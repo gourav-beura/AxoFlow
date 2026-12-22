@@ -24,7 +24,7 @@ Run it before saying a change is done. It needs Node 22.18 or later, Cargo and a
 
 ## Software factory
 
-Features are built through the Cephi software factory (`/factory`, [ADR-0015](docs/adr/0015-software-factory.md)). Its gate is `npm run check`, set in `factory/config.json`, and jobs merge into `fresh-start`. On a new checkout, run `skills/factory/install.sh <this repo>` from the `cephi-software-factory` repo.
+Features are built through the Cephi software factory (`/factory`, [ADR-0015](docs/adr/0015-software-factory.md)). Its gate is `npm run check`, set in `factory/config.json`. Each job is implemented on its own feature branch, a factory job on `factory/<id>`, started from `dev`. Push that feature branch and open a pull request into `dev`. Do not commit on `dev`, and do not push `dev` ([ADR-0035](docs/adr/0035-pull-requests-into-dev.md)). On a new checkout, run `skills/factory/install.sh <this repo>` from the `cephi-software-factory` repo.
 
 ## Boundaries
 

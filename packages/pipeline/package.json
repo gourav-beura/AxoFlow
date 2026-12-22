@@ -2,5 +2,8 @@
   "name": "@axoflow/pipeline",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "check": "node --test 'test/*.test.mjs'"
+  }
 }

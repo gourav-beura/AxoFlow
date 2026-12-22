@@ -17,7 +17,7 @@ spin = { version = "0.10", default-features = false, features = ["lazy"] }
 unicode-normalization = { version = "0.1", default-features = false }
 url = { version = "2", default-features = false }
 
-# The tests and the example use the standard library, and serde_json's file and stream readers.
+# The tests use the standard library, and serde_json's file and stream readers.
 [dev-dependencies]
 serde_json = "1"
 

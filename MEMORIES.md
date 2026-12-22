@@ -12,6 +12,11 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - `env!` and `option_env!` compile under `#![no_std]`, so `no_std` alone does not stop a compile-time read of the build machine's environment. The checker refuses them in the core.
 - A `[features]` value such as `default = ["url/std"]` on the core turns on a dependency's feature without appearing on any dependency line. `cargo metadata` lists it under the package's `features`, which the checker reads.
 
+**Feeds in Rust**
+- `ureq`'s simple read methods stop at 10 MB. `with_config().limit(...)` sets the cap, and reading past it gives `BodyExceedsLimit`, which the feeds crate reports as too large.
+- Building `ureq` with rustls compiles `aws-lc-sys`, so a build machine needs a C compiler and CMake.
+- Workday's `postedOn` is in words: "Posted Today", "Posted Yesterday", "Posted N Days Ago" and "Posted N+ Days Ago" are read. Wording the reader does not know gives no date, so a new form the feed sends would show as undated until it is added. Its `locationsText` says "3 Locations" when a posting has several, which is a count and not a place.
+
 ## 2026-12-21
 
 **Dashboard tooling**

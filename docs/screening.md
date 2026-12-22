@@ -44,9 +44,10 @@ A link you send is never skipped silently: it is shortlisted, or comes back to y
 ```bash
 node packages/pipeline/scripts/try-feed.ts greenhouse stripe
 node packages/pipeline/scripts/try-feed.ts ashby linear private/criteria.json
+node packages/pipeline/scripts/try-feed.ts workday acme.wd5.myworkdayjobs.com/Careers private/criteria.json
 ```
 
-The first form uses the example criteria. Copy `packages/pipeline/criteria.example.json` to `private/criteria.json` and edit it. The script needs Cargo, because the screen runs as `packages/pipeline/examples/screen-jobs.rs`. It reads the postings as JSON on stdin and prints one result per posting.
+The first form uses the example criteria. Copy `packages/pipeline/criteria.example.json` to `private/criteria.json` and edit it. The script needs Cargo, because the feed is read and screened by the Rust crate `packages/feeds` (its example `try-feed`, [ADR-0029](adr/0029-feed-reader.md)). The example reads the criteria file first, so a wrong file stops the run before any job board is contacted, and it names the setting that is wrong. It writes one result per posting as JSON, and the script turns them into the report.
 
 ## Where it came from
 

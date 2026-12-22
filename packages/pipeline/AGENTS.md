@@ -6,7 +6,7 @@ This is the core crate (`layer = "core"` in `Cargo.toml`): rules and types, with
 
 - `src/screen/`: the model-free screen, in Rust (crate `axoflow-pipeline`). Hard filters, a pre-score, and the checks on the Scout's verdict. Tests are in `tests/`.
 - `prompts/`: the instructions for each agent station.
-- `scripts/try-feed.ts`: runs the screen over a public company feed to show what your criteria keep and drop. It fetches the feed and calls `examples/screen-jobs.rs` through Cargo.
+- `scripts/try-feed.ts`: runs the screen over a public company feed to show what your criteria keep and drop. It starts the example `packages/feeds/examples/try-feed.rs` through Cargo, which reads the feed and the criteria file, and prints the report. The feed reader is the adapter crate `packages/feeds` ([ADR-0029](../../docs/adr/0029-feed-reader.md)).
 - `criteria.example.json`: an example. Real criteria and profile go in `private/`, never here.
 
 ## Rules
@@ -16,7 +16,7 @@ This is the core crate (`layer = "core"` in `Cargo.toml`): rules and types, with
 - A signal with no evidence counts in the job's favor. Pay alone never rejects.
 - When you add or change a rule, run `try-feed.ts` on two or three real feeds, read what it drops, and add a test for anything it got wrong. Note surprises in `MEMORIES.md`.
 - The screen is Rust, and `cargo fmt`, `cargo clippy -D warnings` and `cargo test` run in the gate. Keep each rule's test cases when you change it.
-- Scripts are TypeScript, run directly in Node with no build step: import with the `.ts` extension, use `import type` for types and avoid syntax Node cannot strip (enums, namespaces). Nothing type-checks them yet.
+- Scripts are TypeScript, run directly in Node with no build step: import with the `.ts` extension, use `import type` for types and avoid syntax Node cannot strip (enums, namespaces). Nothing type-checks them yet. The tests in `test/` run with `npm run check` in this package, and they never call a job board.
 - Do not add a dependency without asking.
 - The `regex` crate is not JavaScript. Its `\b`, `\d` and `\w` are Unicode, so write `(?-u:\b)` and `[0-9]` where the rule means ASCII. It has no look-around, so write those checks by hand.
 - Rust's `trim` keeps U+FEFF, but JavaScript's `trim` strips it. Use `js_trim` in `src/screen/text.rs` for every trim in the screen, so a byte-order mark in a feed counts as blank as it did in TypeScript.

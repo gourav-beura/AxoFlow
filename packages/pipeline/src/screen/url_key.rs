@@ -1,4 +1,9 @@
-use std::sync::LazyLock;
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use spin::Lazy;
 
 use regex::Regex;
 
@@ -6,15 +11,15 @@ use super::pattern::compile;
 
 use super::text::js_trim;
 
-static TRACKING: LazyLock<Regex> = LazyLock::new(|| {
+static TRACKING: Lazy<Regex> = Lazy::new(|| {
     compile(
         r"(?i)^(utm_.*|gh_src|lever-(source|origin)(\[\])?|fbclid|gclid|msclkid|mc_cid|mc_eid|trk|trackingid)$",
     )
 });
-static BOARD_TRACKING: LazyLock<Regex> = LazyLock::new(|| compile(r"(?i)^(ref|src|source)$"));
-static JOB_BOARDS: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com)$"));
-static WORKDAY_JOB: LazyLock<Regex> = LazyLock::new(|| {
+static BOARD_TRACKING: Lazy<Regex> = Lazy::new(|| compile(r"(?i)^(ref|src|source)$"));
+static JOB_BOARDS: Lazy<Regex> =
+    Lazy::new(|| compile(r"(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com)$"));
+static WORKDAY_JOB: Lazy<Regex> = Lazy::new(|| {
     compile(r"^(?:/[a-z]{2}-[A-Z]{2})?/([^/]+)/job/(?:.*/)?[^/]*_([^/_]*[0-9][^/_]*)$")
 });
 

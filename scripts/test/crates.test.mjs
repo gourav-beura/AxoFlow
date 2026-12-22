@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
-import { checkCrates } from "../crates.mjs";
+import { CORE_OUTSIDE_ALLOW_LIST, checkCrates } from "../crates.mjs";
 import { withTempDir, writeFiles } from "./temp.mjs";
 
 const ROOT_MANIFEST = `[workspace]
@@ -12,12 +12,16 @@ resolver = "3"
 unsafe_code = "forbid"
 `;
 
+// The root of a core crate: built without the standard library, with only `alloc` (docs/engineering-rules.md).
+const CORE_LIB = "#![no_std]\n\nextern crate alloc;\n";
+
 // A crate spec: { layer, deps (TOML lines), lints, extra (TOML lines appended) }.
 function crateFiles(name, { layer = "app", deps = "", lints = true, extra = "" } = {}) {
   const meta = layer === null ? "" : `\n[package.metadata.axoflow]\nlayer = "${layer}"\n`;
   const lintText = lints ? "\n[lints]\nworkspace = true\n" : "";
   const manifest = `[package]\nname = "${name}"\nversion = "0.0.0"\nedition = "2024"\n${meta}${lintText}\n[dependencies]\n${deps}\n${extra}`;
-  return { [`crates/${name}/Cargo.toml`]: manifest, [`crates/${name}/src/lib.rs`]: "" };
+  const lib = layer === "core" ? CORE_LIB : "";
+  return { [`crates/${name}/Cargo.toml`]: manifest, [`crates/${name}/src/lib.rs`]: lib };
 }
 
 function workspace(dir, crates) {
@@ -175,4 +179,93 @@ test("a workspace with two cores fails", () => {
 test("a crate without the shared lints fails, naming the crate", () => {
   const errors = errorsFor({ core: { layer: "core" }, bare: { layer: "app", lints: false } });
   assert.ok(errors.includes('crate "bare" must set [lints] workspace = true so it gets the shared lints'));
+});
+
+// Errors for a workspace whose one core crate has the given library root and extra source files.
+function coreErrors(libText, { extra = "", files = {} } = {}) {
+  return withTempDir((dir) => {
+    const manifest = workspace(dir, { core: { layer: "core", extra } });
+    writeFiles(dir, { "crates/core/src/lib.rs": libText, ...files });
+    return checkCrates(manifest);
+  });
+}
+
+test("the core's outside allow-list is exactly the six crates the rules name", () => {
+  assert.deepEqual(CORE_OUTSIDE_ALLOW_LIST, ["regex", "serde", "serde_json", "spin", "unicode-normalization", "url"]);
+});
+
+test("a core whose root has no no_std fails, naming the crate and the root file", () => {
+  const errors = coreErrors("pub fn add() {}\n");
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /core crate "core" must be built without the standard library: src\/lib\.rs needs #!\[no_std\]/);
+});
+
+test("a core whose root has no_std only under a condition fails", () => {
+  const errors = coreErrors('#![cfg_attr(not(test), no_std)]\nextern crate alloc;\n');
+  assert.ok(errors.some((line) => /src\/lib\.rs needs #!\[no_std\]/.test(line)));
+});
+
+test("the core's library root is found from cargo metadata, not assumed to be src/lib.rs", () => {
+  const errors = coreErrors("pub fn add() {}\n", { extra: '\n[lib]\npath = "src/root.rs"\n', files: { "crates/core/src/root.rs": "pub fn add() {}\n" } });
+  assert.ok(errors.some((line) => /src\/root\.rs needs #!\[no_std\]/.test(line)), errors.join("\n"));
+});
+
+test("extern crate std in the core fails, naming the file", () => {
+  const errors = coreErrors(CORE_LIB + "extern crate std;\n");
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /core crate "core": src\/lib\.rs: extern crate std is not allowed/);
+});
+
+test("extern crate std in a submodule of the core fails, naming that file", () => {
+  const errors = coreErrors(CORE_LIB + "mod sub;\n", { files: { "crates/core/src/sub.rs": "extern crate std as other;\n" } });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /src\/sub\.rs: extern crate std as other is not allowed/);
+});
+
+test("macro_use, a renamed and a spaced extern crate std in the core fail", () => {
+  assert.match(coreErrors(CORE_LIB + "#[macro_use]\nextern crate std;\n")[0], /extern crate std is not allowed/);
+  assert.match(coreErrors(CORE_LIB + "extern\n    crate\n  std ;\n")[0], /extern crate std is not allowed/);
+  assert.match(coreErrors(CORE_LIB + "macro_rules! m { () => { extern crate std; }; }\n")[0], /extern crate std is not allowed/);
+});
+
+test("extern crate std directly under #[cfg(test)] in the core passes", () => {
+  assert.deepEqual(coreErrors(CORE_LIB + "#[cfg(test)]\nextern crate std;\n"), []);
+  assert.deepEqual(coreErrors(CORE_LIB + "#[cfg(test)] #[macro_use]\nextern crate std;\n"), []);
+});
+
+test("the same text in a line comment, a nested block comment or a string in the core passes", () => {
+  const text = CORE_LIB + '// extern crate std;\n/* outer /* extern crate std; */ still */\nconst NOTE: &str = "extern crate std; include!(x)";\n';
+  assert.deepEqual(coreErrors(text), []);
+});
+
+test("include! and #[path] in the core fail, because they could bring in an unread file", () => {
+  const errors = coreErrors(CORE_LIB + 'include!("hidden.rs");\n#[path = "other.rs"]\nmod other;\n');
+  assert.ok(errors.some((line) => /include! is not allowed/.test(line)), errors.join("\n"));
+  assert.ok(errors.some((line) => /#\[path\] is not allowed/.test(line)), errors.join("\n"));
+});
+
+test("#[cfg_attr] with a path in the core fails", () => {
+  const errors = coreErrors(CORE_LIB + '#[cfg_attr(unix, path = "other.rs")]\nmod other;\n');
+  assert.ok(errors.some((line) => /#\[path\] is not allowed/.test(line)), errors.join("\n"));
+});
+
+test("include_str! in the core passes, since the reviewer checks files read at compile time", () => {
+  assert.deepEqual(coreErrors(CORE_LIB + 'pub const TEXT: &str = include_str!("data.txt");\n'), []);
+});
+
+test("an adapter and an app may use the standard library freely", () => {
+  const errors = errorsFor({
+    core: { layer: "core" },
+    store: { layer: "adapter", deps: path_("core") },
+    main: { layer: "app", deps: `${path_("core")}\n${path_("store")}` },
+  });
+  assert.deepEqual(errors, []);
+  const withStd = withTempDir((dir) => {
+    const manifest = workspace(dir, { core: { layer: "core" }, store: { layer: "adapter", deps: path_("core") } });
+    writeFiles(dir, {
+      "crates/store/src/lib.rs": "extern crate std;\nextern crate core as c;\npub fn read() -> bool { std::fs::exists(\"x\").is_ok() }\n",
+    });
+    return checkCrates(manifest);
+  });
+  assert.deepEqual(withStd, []);
 });

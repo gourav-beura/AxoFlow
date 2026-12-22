@@ -1,4 +1,6 @@
 # The core does no input or output (docs/engineering-rules.md). Clippy reads this file for this crate only.
+# The core is built without the standard library (`#![no_std]`, docs/adr/0028-core-without-std.md). This list is a
+# second check for calls that the standard library's absence does not stop, such as a method another crate adds.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
@@ -53,6 +55,7 @@ disallowed-methods = [
     { path = "std::env::current_dir", reason = "the core does no input or output" },
     { path = "std::env::current_exe", reason = "the core does no input or output" },
     { path = "std::time::SystemTime::elapsed", reason = "the core does no input or output; pass the time in" },
+    { path = "url::Url::socket_addrs", reason = "the core does no input or output; a name lookup is a network call. Missing while url has no std feature; a later crate that turns it on is caught here", allow-invalid = true },
 ]
 
 disallowed-macros = [

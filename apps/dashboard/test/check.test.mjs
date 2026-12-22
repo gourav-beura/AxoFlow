@@ -221,3 +221,38 @@ test("a .DS_Store or .gitkeep beside a correct set of files does not fail the ch
     assert.match(result.output, /dashboard source checks pass/);
   });
 });
+
+// An import from a file in src to a local script outside the four folders fails, whatever the script's extension.
+for (const ext of ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"]) {
+  test(`a file in src that imports a .${ext} file outside src fails`, () => {
+    expectFailure(
+      { [`lib/o.${ext}`]: "export const o = 1;\n", "src/components/b.ts": `import { o } from "../../lib/o.${ext}";\n\nexport const b = o;\n` },
+      /boundaries\/no-unknown-dependencies/,
+    );
+  });
+}
+
+test("a file in src that imports a JavaScript file with a .d.ts beside it, outside src, fails", () => {
+  expectFailure(
+    {
+      "lib/o.js": "export const o = 1;\n",
+      "lib/o.d.ts": "export declare const o: number;\n",
+      "src/components/b.ts": 'import { o } from "../../lib/o";\n\nexport const b = o;\n',
+    },
+    /boundaries\/no-unknown-dependencies/,
+  );
+});
+
+test("a file in src that re-exports from a .mts file outside src fails", () => {
+  expectFailure(
+    { "lib/o.mts": "export const o = 1;\n", "src/components/b.ts": 'export { o } from "../../lib/o.mts";\n' },
+    /boundaries\/no-unknown-dependencies/,
+  );
+});
+
+test("a file in src that loads a .mts file outside src with import() fails", () => {
+  expectFailure(
+    { "lib/o.mts": "export const o = 1;\n", "src/components/b.ts": 'export const load = (): Promise<unknown> => import("../../lib/o.mts");\n' },
+    /boundaries\/no-unknown-dependencies/,
+  );
+});

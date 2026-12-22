@@ -2,7 +2,12 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
-## 2026-12-21
+## 2026-12-22
+
+**Core without the standard library**
+- Cargo builds a dev-dependency's features into the library when one run builds the tests with the library (`cargo clippy --all-targets`). `serde_json` with `std` on, as a dev-dependency, made `serde_json::from_reader` pass that run and fail when the library was built alone. The gate runs the core's library alone too.
+- `spin` 0.10 provides `Lazy` for the fixed regular expressions. Its `lazy` feature is the only one on.
+- `f64::floor` and the other rounding methods are not in `core`. The pre-score threshold rounds down with an integer cast and one step back (`floor_to_i64` in `prescore.rs`).
 
 **Dashboard tooling**
 - typescript-eslint 8.77.0 supports TypeScript below 6.1 only, so the dashboard uses TypeScript 6.0.3, not 7.1. Revisit when typescript-eslint supports 7.x.

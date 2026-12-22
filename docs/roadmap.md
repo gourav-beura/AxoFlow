@@ -32,7 +32,6 @@ Start with Greenhouse and Ashby. Then Lever (the old notes say it puts a CAPTCHA
 - Who it applies for, and their target roles and locations.
 - The Google Sheet, shared with the service account once it exists.
 - The Outlook account, and whether it is personal or work.
-- Which skipped or failed jobs you can bring back, and to which stage.
 - Whether Hermes' local model calls tools reliably enough to run the loops.
 - Where cold-email addresses come from: you give them, or a lookup service (a paid service, so ask first).
 - Other job portals beyond the earlier project's sources.

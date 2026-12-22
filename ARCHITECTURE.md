@@ -116,7 +116,7 @@ stateDiagram-v2
 
 - **`needs_you`** can come from any stage, and your reply puts the job back. From `submitting`, it goes back to `ready` only after you confirm the application did not go.
 - **`saved`** holds a job you set aside, from any stage before `submitting`. Bringing it back returns it, except that an approved job asks for approval again.
-- **`skipped` and `failed`** end a job.
+- **`skipped` and `failed`** end a job, but you can restore it to the stage it left, except a job that may already have been submitted ([ADR-0032](docs/adr/0032-restoring-jobs.md)).
 - **Pause** is a flag on the job, not a stage. It works until the Submit click; resuming fills the form again from the start.
 - **Outcome** (pending, callback, interview, offer, rejected) is a separate field on a submitted job. Tracker sets it from email and you can change it.
 

@@ -11,15 +11,24 @@ pub(crate) fn from_rfc3339(text: &str) -> Option<f64> {
     Some((time.unix_timestamp_nanos() / 1_000_000) as f64)
 }
 
-/// Workday's `postedOn` in words, counted back from `now_ms`. Only the four forms the feed sends are read; any
-/// other wording gives none. "30+ days" counts as 30, the least it can mean.
+/// Workday's `postedOn` in words, counted back from `now_ms`: "Posted Today", "Posted Yesterday", and "Posted N Days
+/// Ago" for any whole N. "Posted N+ Days Ago" counts as N, the least it can mean. Any other wording gives none, so a
+/// job of unknown age is not given one.
 pub(crate) fn workday_posted(text: &str, now_ms: f64) -> Option<f64> {
     let days = match text.trim() {
         "Posted Today" => 0.0,
         "Posted Yesterday" => 1.0,
-        "Posted 7 Days Ago" => 7.0,
-        "Posted 30+ Days Ago" => 30.0,
-        _ => return None,
+        words => {
+            let (count, unit) = words.strip_prefix("Posted ")?.split_once(' ')?;
+            if !matches!(unit, "Days Ago" | "Day Ago") {
+                return None;
+            }
+            let count = count.strip_suffix('+').unwrap_or(count);
+            if count.is_empty() || !count.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            f64::from(count.parse::<u32>().ok()?)
+        }
     };
     Some(now_ms - days * DAY_MS)
 }

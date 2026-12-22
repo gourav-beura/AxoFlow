@@ -5,32 +5,43 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::FeedError;
-use crate::feed::{Collect, Feed, usable};
+use crate::feed::{Collect, Feed, usable, web_link};
 use crate::http::Client;
 use crate::platform::{Platform, encode, segment};
 
 const DEFAULT_ORIGIN: &str = "https://api.lever.co";
 
+/// A field of the wrong type reads as none (see `feed::lenient`), so it does not fail the posting.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Posting {
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     text: Option<String>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     hosted_url: Option<String>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     categories: Option<Categories>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     created_at: Option<f64>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     description_plain: Option<String>,
-    lists: Option<Vec<Section>>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
+    lists: Option<Vec<Value>>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     additional_plain: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Categories {
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     location: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Section {
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     text: Option<String>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     content: Option<String>,
 }
 
@@ -43,7 +54,7 @@ pub(crate) fn read(client: &Client, board: &str) -> Result<Feed, FeedError> {
     for item in &items {
         let job = Posting::deserialize(item)
             .ok()
-            .and_then(|posting| posting.into_job(board));
+            .and_then(|posting| posting.into_job(&name));
         collect.push(job);
     }
     Ok(collect.finish(false))
@@ -54,9 +65,11 @@ impl Posting {
         // The description is the plain text, then each list's heading and body, then the additional text. A
         // requirement that appears only in a list reaches the screen this way.
         let mut parts = vec![self.description_plain];
-        for section in self.lists.unwrap_or_default() {
-            parts.push(section.text);
-            parts.push(section.content);
+        for item in self.lists.unwrap_or_default() {
+            if let Ok(section) = Section::deserialize(&item) {
+                parts.push(section.text);
+                parts.push(section.content);
+            }
         }
         parts.push(self.additional_plain);
         let description: Vec<String> = parts
@@ -67,7 +80,7 @@ impl Posting {
         Some(Job {
             title: usable(self.text)?,
             company: company.to_string(),
-            url: usable(self.hosted_url)?,
+            url: web_link(self.hosted_url)?,
             location: self
                 .categories
                 .and_then(|categories| usable(categories.location)),

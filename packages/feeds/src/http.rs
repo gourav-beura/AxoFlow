@@ -19,10 +19,13 @@ pub(crate) struct Client {
 
 impl Client {
     pub(crate) fn new(origin: Option<&str>, timeout: Duration) -> Self {
-        let https_only = !origin.is_some_and(is_loopback_http);
+        // A loopback origin is a test server, so its redirects are returned, not followed: a redirect to another
+        // address must not be followed. Real feeds keep the default, and ureq follows redirects only over HTTPS.
+        let test_origin = origin.is_some_and(is_loopback_http);
         let config = Agent::config_builder()
             .timeout_global(Some(timeout))
-            .https_only(https_only)
+            .https_only(!test_origin)
+            .max_redirects(if test_origin { 0 } else { 10 })
             .http_status_as_error(false)
             .build();
         Self {
@@ -73,8 +76,19 @@ impl Client {
     }
 }
 
-fn is_loopback_http(origin: &str) -> bool {
-    origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:")
+/// True for `http://127.0.0.1:<port>` and `http://localhost:<port>` and nothing else. The address is read up to its
+/// first `/`, so a `user@host` part or a port that is not digits fails the check.
+pub(crate) fn is_loopback_http(origin: &str) -> bool {
+    let Some(rest) = origin.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let Some((host, port)) = authority.rsplit_once(':') else {
+        return false;
+    };
+    (host == "127.0.0.1" || host == "localhost")
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Turns a response into its body. A 404 and any other error status are told apart, and so is a body that is too
@@ -105,7 +119,20 @@ fn read(
         .with_config()
         .limit(MAX_BODY)
         .read_to_string()
-        .map_err(|error| transport(platform, board, &error))
+        .map_err(|error| body_error(platform, board, &error))
+}
+
+/// A reply whose body cannot be read. A body that is not UTF-8 is a reply that is not the feed, not a network fault.
+fn body_error(platform: Platform, board: &str, error: &ureq::Error) -> FeedError {
+    match error {
+        ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::InvalidData => {
+            FeedError::Unexpected {
+                platform,
+                board: board.to_string(),
+            }
+        }
+        _ => transport(platform, board, error),
+    }
 }
 
 fn transport(platform: Platform, board: &str, error: &ureq::Error) -> FeedError {

@@ -14,7 +14,7 @@ Public JSON feeds, one per company board. No key or login.
 | Workday | `POST https://{host}/wday/cxs/{tenant}/{site}/jobs` | `postedOn` (words, e.g. "Posted 7 Days Ago") | genpact: first page of 20 |
 
 - The Workday request is the one its own career sites make, not a documented public API, so it may change. It returns 20 postings per page. The reader reads pages until a short one, or the first page's total, and stops at 100 pages (2,000 postings), saying so when it does.
-- Workday's `postedOn` is read only in four forms: "Posted Today", "Posted Yesterday", "Posted 7 Days Ago" and "Posted 30+ Days Ago". Any other wording gives no date. A location such as "3 Locations" gives none, since it says only how many.
+- Workday's `postedOn` is read as "Posted Today", "Posted Yesterday", "Posted N Days Ago" for any whole N, and "Posted N+ Days Ago" (counted as N). Any other wording gives no date. A location such as "3 Locations" gives none, since it says only how many.
 - A board can answer with an empty list (Lever `spotify` did), so an empty result does not always mean an error.
 
 ## 2. Company list

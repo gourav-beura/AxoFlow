@@ -24,12 +24,17 @@ struct Page {
     job_postings: Vec<Value>,
 }
 
+/// A field of the wrong type reads as none (see `feed::lenient`), so it does not fail the posting.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Posting {
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     title: Option<String>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     external_path: Option<String>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     locations_text: Option<String>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
     posted_on: Option<String>,
 }
 

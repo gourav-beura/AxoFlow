@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axoflow_feeds::{Platform, load_criteria, read_feed};
+use axoflow_feeds::{Platform, load_criteria, read_feed, skipped_note};
 use axoflow_pipeline::{screen, url_key};
 use serde::Serialize;
 
@@ -48,12 +48,8 @@ fn run() -> Result<(), String> {
 
     let now = now_ms()?;
     let feed = read_feed(platform, board, now).map_err(|error| error.to_string())?;
-    if feed.skipped > 0 {
-        eprintln!(
-            "{} {} postings had no usable title or URL and were skipped.",
-            feed.skipped,
-            platform.name()
-        );
+    if let Some(note) = skipped_note(platform, feed.skipped) {
+        eprintln!("{note}");
     }
     if feed.truncated {
         eprintln!(

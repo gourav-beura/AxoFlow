@@ -15,7 +15,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 **Feeds in Rust**
 - `ureq`'s simple read methods stop at 10 MB. `with_config().limit(...)` sets the cap, and reading past it gives `BodyExceedsLimit`, which the feeds crate reports as too large.
 - Building `ureq` with rustls compiles `aws-lc-sys`, so a build machine needs a C compiler and CMake.
-- Workday's `postedOn` has four readable forms only. Its `locationsText` says "3 Locations" when a posting has several, which is a count and not a place.
+- Workday's `postedOn` is in words: "Posted Today", "Posted Yesterday", "Posted N Days Ago" and "Posted N+ Days Ago" are read. Wording the reader does not know gives no date, so a new form the feed sends would show as undated until it is added. Its `locationsText` says "3 Locations" when a posting has several, which is a count and not a place.
 
 ## 2026-12-21
 

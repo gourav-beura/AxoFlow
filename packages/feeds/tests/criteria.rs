@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use axoflow_feeds::{CriteriaError, load_criteria, parse_criteria};
+use axoflow_feeds::{CriteriaError, Expected, Found, Problem, load_criteria, parse_criteria};
 
 const FILE: &str = "private/criteria.json";
 
@@ -119,15 +119,12 @@ fn a_missing_section_is_called_missing_and_the_example_is_named() {
     let null = valid().replace(r#""profile": {"#, r#""profile": null, "old": {"#);
     for text in [without, null] {
         let found = message(&text);
-        assert!(
-            found.contains("missing") || found.contains("has no"),
-            "{found}"
-        );
+        assert!(found.contains("has no"), "{found}");
     }
     let profile_missing = valid().replace(r#""profile": {"#, r#""extra": {"#);
     assert_eq!(
         message(&profile_missing),
-        "private/criteria.json has no \"profile\" section, which is missing. Add it. packages/pipeline/criteria.example.json is an example."
+        "private/criteria.json has no \"profile\" section. Add it. packages/pipeline/criteria.example.json is an example."
     );
 }
 
@@ -182,4 +179,88 @@ fn a_path_with_a_space_loads_and_a_missing_file_is_named() {
             .starts_with(&format!("{} does not exist.", missing.display()))
     );
     fs::remove_dir_all(dir.parent().expect("parent")).expect("clean up");
+}
+
+#[test]
+fn a_list_where_an_object_belongs_says_an_object_is_expected() {
+    let titles = r#"{"criteria": {"titles": ["engineer", "developer"]}, "profile": {}}"#;
+    assert_eq!(
+        message(titles),
+        r#"private/criteria.json: criteria.titles must be an object, but it is a list (line 1)."#
+    );
+    let locations = r#"{"criteria": {"locations": ["remote"]}, "profile": {}}"#;
+    assert_eq!(
+        message(locations),
+        r#"private/criteria.json: criteria.locations must be an object, but it is a list (line 1)."#
+    );
+    let section = r#"{"criteria": ["a"], "profile": {}}"#;
+    assert_eq!(
+        message(section),
+        r#"private/criteria.json: criteria must be an object, but it is a list (line 1)."#
+    );
+}
+
+#[test]
+fn an_empty_list_where_an_object_belongs_says_the_same() {
+    for text in [
+        r#"{"criteria": {"titles": []}, "profile": {}}"#,
+        r#"{"criteria": [], "profile": {}}"#,
+        r#"{"criteria": {"locations": []}, "profile": {}}"#,
+    ] {
+        let found = message(text);
+        assert!(
+            found.contains("must be an object, but it is a list"),
+            "{found}"
+        );
+    }
+}
+
+#[test]
+fn a_byte_order_mark_does_not_stop_a_valid_file() {
+    let text = format!("\u{feff}{}", valid());
+    parse_criteria(&text, FILE).expect("a file saved with a byte-order mark is valid");
+}
+
+#[test]
+fn an_empty_file_says_it_is_empty() {
+    assert_eq!(
+        message(""),
+        "private/criteria.json is empty. Put the \"criteria\" and \"profile\" sections in it. packages/pipeline/criteria.example.json is an example."
+    );
+}
+
+#[test]
+fn a_folder_is_named_as_a_folder() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let error = load_criteria(&dir).expect_err("a folder is not a criteria file");
+    let found = error.to_string();
+    assert!(
+        found.contains("is a folder, not a criteria file"),
+        "{found}"
+    );
+    assert!(!found.contains("os error"), "{found}");
+}
+
+#[test]
+fn a_wrong_setting_is_a_typed_error_with_its_path_and_line() {
+    let text = valid().replace("\"maxAgeDays\": 90", "\"maxAgeDays\": \"30\"");
+    match parse_criteria(&text, FILE) {
+        Err(CriteriaError::Setting {
+            path,
+            line,
+            problem,
+            ..
+        }) => {
+            assert_eq!(path, "criteria.maxAgeDays");
+            assert_eq!(line, Some(7));
+            assert_eq!(
+                problem,
+                Problem::WrongKind {
+                    expected: Expected::Number,
+                    found: Found::Text("30".to_string()),
+                }
+            );
+        }
+        other => panic!("expected a typed setting error, got {other:?}"),
+    }
 }

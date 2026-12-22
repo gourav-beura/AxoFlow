@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use axoflow_pipeline::{Criteria, Profile};
+use core::fmt;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -23,9 +24,13 @@ pub enum CriteriaError {
     NotFound {
         file: String,
     },
+    /// The file cannot be read. `reason` finishes the sentence, in plain words.
     Unreadable {
         file: String,
-        reason: String,
+        reason: &'static str,
+    },
+    Empty {
+        file: String,
     },
     NotJson {
         file: String,
@@ -39,20 +44,58 @@ pub enum CriteriaError {
         file: String,
         section: &'static str,
     },
-    /// A setting has the wrong kind of value, or is missing. `message` is the whole line to show.
+    /// A setting has the wrong kind of value, or lacks a setting it needs. `path` is the setting, such as
+    /// `criteria.maxAgeDays`, and `line` is its line in the person's file.
     Setting {
-        message: String,
+        file: String,
+        path: String,
+        line: Option<usize>,
+        problem: Problem,
     },
 }
 
-impl core::fmt::Display for CriteriaError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+/// What is wrong with a setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// The object lacks a setting it needs.
+    Missing { key: &'static str },
+    /// The setting holds a different kind of value from the one it needs.
+    WrongKind { expected: Expected, found: Found },
+}
+
+/// The kind of value a setting needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expected {
+    Number,
+    Text,
+    Flag,
+    List,
+    Object,
+}
+
+/// The kind of value the file holds where a setting was expected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    Text(String),
+    Number(String),
+    Flag(bool),
+    Null,
+    List,
+    Object,
+}
+
+impl fmt::Display for CriteriaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotFound { file } => write!(
                 f,
                 "{file} does not exist. Check the path. A relative path is read from the folder you ran the command in."
             ),
-            Self::Unreadable { file, reason } => write!(f, "{file} could not be read: {reason}."),
+            Self::Unreadable { file, reason } => write!(f, "{file} {reason}."),
+            Self::Empty { file } => write!(
+                f,
+                "{file} is empty. Put the \"criteria\" and \"profile\" sections in it. packages/pipeline/criteria.example.json is an example."
+            ),
             Self::NotJson { file, line, column } => write!(
                 f,
                 "{file} is not valid JSON at line {line}, column {column}. Check for a missing comma, bracket or quote there."
@@ -63,14 +106,76 @@ impl core::fmt::Display for CriteriaError {
             ),
             Self::MissingSection { file, section } => write!(
                 f,
-                "{file} has no \"{section}\" section, which is missing. Add it. packages/pipeline/criteria.example.json is an example."
+                "{file} has no \"{section}\" section. Add it. packages/pipeline/criteria.example.json is an example."
             ),
-            Self::Setting { message } => f.write_str(message),
+            Self::Setting {
+                file,
+                path,
+                line,
+                problem,
+            } => {
+                let at = line
+                    .map(|line| format!(" (line {line})"))
+                    .unwrap_or_default();
+                match problem {
+                    Problem::Missing { key } => {
+                        write!(f, "{file}: {path} is missing the setting \"{key}\"{at}.")
+                    }
+                    Problem::WrongKind { expected, found } => write!(
+                        f,
+                        "{file}: {path} must be {}, but it is {}{at}.",
+                        expected_words(*expected),
+                        found_words(found)
+                    ),
+                }
+            }
         }
     }
 }
 
 impl core::error::Error for CriteriaError {}
+
+/// The settings whose shape is checked before the file is read into the core's types, with the kind each one needs.
+/// A parent comes before its children. An object lists the keys it cannot do without.
+const SHAPES: &[(&str, Shape)] = &[
+    ("criteria", Shape::Object { required: &[] }),
+    ("criteria.titles", Shape::Object { required: &[] }),
+    ("criteria.titles.include", Shape::TextList),
+    ("criteria.titles.exclude", Shape::TextList),
+    ("criteria.titles.targets", Shape::TextList),
+    ("criteria.titles.adjacent", Shape::TextList),
+    ("criteria.locations", Shape::Object { required: &[] }),
+    ("criteria.locations.alwaysAllow", Shape::TextList),
+    ("criteria.locations.block", Shape::TextList),
+    ("criteria.locations.allow", Shape::TextList),
+    ("criteria.excludeCompanies", Shape::TextList),
+    ("criteria.maxAgeDays", Shape::Number),
+    ("criteria.maxRequiredYears", Shape::Number),
+    (
+        "criteria.minSalary",
+        Shape::Object {
+            required: &["amount", "currency"],
+        },
+    ),
+    ("criteria.minSalary.amount", Shape::Number),
+    ("criteria.minSalary.currency", Shape::Text),
+    ("criteria.prescoreThreshold", Shape::Number),
+    ("profile", Shape::Object { required: &[] }),
+    ("profile.skills", Shape::TextList),
+    ("profile.years", Shape::Number),
+    ("profile.stretchYears", Shape::Number),
+    ("profile.needsSponsorship", Shape::Flag),
+];
+
+/// The kind of value one setting needs.
+#[derive(Clone, Copy)]
+enum Shape {
+    Object { required: &'static [&'static str] },
+    Number,
+    Text,
+    Flag,
+    TextList,
+}
 
 #[derive(Deserialize)]
 struct Sections {
@@ -81,18 +186,36 @@ struct Sections {
 /// Reads and checks the criteria file at `path`. `file` in the messages is the path as the person typed it.
 pub fn load_criteria(path: &Path) -> Result<Input, CriteriaError> {
     let file = path.display().to_string();
-    let text = fs::read_to_string(path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => CriteriaError::NotFound { file: file.clone() },
-        _ => CriteriaError::Unreadable {
+    let text = fs::read_to_string(path).map_err(|error| {
+        let reason = match error.kind() {
+            std::io::ErrorKind::NotFound => {
+                return CriteriaError::NotFound { file: file.clone() };
+            }
+            std::io::ErrorKind::IsADirectory => {
+                "is a folder, not a criteria file. Give the path of the JSON file"
+            }
+            std::io::ErrorKind::PermissionDenied => {
+                "could not be read, because its permissions do not allow it"
+            }
+            _ => "could not be read",
+        };
+        CriteriaError::Unreadable {
             file: file.clone(),
-            reason: error.to_string(),
-        },
+            reason,
+        }
     })?;
     parse_criteria(&text, &file)
 }
 
 /// Checks the text of a criteria file. `file` names it in the messages.
 pub fn parse_criteria(text: &str, file: &str) -> Result<Input, CriteriaError> {
+    // Some editors save a byte-order mark first. It is not part of the JSON, and it does not move any line.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.trim().is_empty() {
+        return Err(CriteriaError::Empty {
+            file: file.to_string(),
+        });
+    }
     let value: Value = serde_json::from_str(text).map_err(|error| CriteriaError::NotJson {
         file: file.to_string(),
         line: error.line(),
@@ -111,114 +234,135 @@ pub fn parse_criteria(text: &str, file: &str) -> Result<Input, CriteriaError> {
             });
         }
     }
-    let sections: Sections = serde_path_to_error::deserialize(&value)
-        .map_err(|error| setting_error(file, text, &value, &error))?;
+    check_shapes(&value, text, file)?;
+    let sections = Sections::deserialize(&value).map_err(|_| CriteriaError::NotAnObject {
+        file: file.to_string(),
+    })?;
     Ok(Input {
         criteria: sections.criteria,
         profile: sections.profile,
     })
 }
 
-/// Builds the message for a setting that failed to read. The path comes from serde, the kind of value found from the
-/// file, and the expected kind from serde's wording, mapped to words.
-fn setting_error(
-    file: &str,
+/// Checks each setting in `SHAPES` that the file holds. A list is not read as an object, and a missing key is named.
+fn check_shapes(value: &Value, text: &str, file: &str) -> Result<(), CriteriaError> {
+    for (path, shape) in SHAPES {
+        let mut steps: Vec<Step<'_>> = Vec::new();
+        let mut current = value;
+        let mut present = true;
+        for key in path.split('.') {
+            match current.get(key) {
+                Some(next) if !next.is_null() => {
+                    steps.push(Step::Key(key));
+                    current = next;
+                }
+                _ => {
+                    present = false;
+                    break;
+                }
+            }
+        }
+        if present {
+            check_one(current, *shape, path, &mut steps, text, file)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_one<'a>(
+    found: &'a Value,
+    shape: Shape,
+    path: &str,
+    steps: &mut Vec<Step<'a>>,
     text: &str,
-    value: &Value,
-    error: &serde_path_to_error::Error<serde_json::Error>,
-) -> CriteriaError {
-    let path = error.path().to_string();
-    let steps: Vec<Step<'_>> = error
-        .path()
-        .iter()
-        .filter_map(|segment| match segment {
-            serde_path_to_error::Segment::Map { key } => Some(Step::Key(key)),
-            serde_path_to_error::Segment::Seq { index } => Some(Step::Index(*index)),
-            _ => None,
-        })
-        .collect();
-    let line = line_of(text, &steps);
-    let at = line
-        .map(|line| format!(" (line {line})"))
-        .unwrap_or_default();
-    let inner = error.inner().to_string();
-    let message = if let Some(key) = inner
-        .strip_prefix("missing field `")
-        .and_then(|rest| rest.strip_suffix('`'))
-    {
-        // The path already names the section that lacks the setting, so the line is the section's line.
-        format!("{file}: {path} is missing the setting \"{key}\"{at}.")
-    } else if let Some(expected) = inner
-        .strip_prefix("invalid type: ")
-        .and_then(|rest| rest.rsplit_once(", expected "))
-    {
-        let found = value_at(value, &steps)
-            .map(found_words)
-            .unwrap_or_else(|| "a different kind of value".into());
-        format!(
-            "{file}: {path} must be {}, but it is {}{at}.",
-            expected_words(expected.1),
-            found
-        )
-    } else {
-        format!("{file}: {path} is not in the right form{at}.")
+    file: &str,
+) -> Result<(), CriteriaError> {
+    let wrong = |steps: &[Step<'_>], path: String, expected: Expected, value: &Value| {
+        CriteriaError::Setting {
+            file: file.to_string(),
+            path,
+            line: line_of(text, steps),
+            problem: Problem::WrongKind {
+                expected,
+                found: found_of(value),
+            },
+        }
     };
-    CriteriaError::Setting { message }
+    match shape {
+        Shape::Object { required } => {
+            if !found.is_object() {
+                return Err(wrong(steps, path.to_string(), Expected::Object, found));
+            }
+            for key in required {
+                if found.get(*key).is_none_or(Value::is_null) {
+                    return Err(CriteriaError::Setting {
+                        file: file.to_string(),
+                        path: path.to_string(),
+                        line: line_of(text, steps),
+                        problem: Problem::Missing { key },
+                    });
+                }
+            }
+        }
+        Shape::Number if !found.is_number() => {
+            return Err(wrong(steps, path.to_string(), Expected::Number, found));
+        }
+        Shape::Text if !found.is_string() => {
+            return Err(wrong(steps, path.to_string(), Expected::Text, found));
+        }
+        Shape::Flag if !found.is_boolean() => {
+            return Err(wrong(steps, path.to_string(), Expected::Flag, found));
+        }
+        Shape::TextList => {
+            let Some(items) = found.as_array() else {
+                return Err(wrong(steps, path.to_string(), Expected::List, found));
+            };
+            for (index, item) in items.iter().enumerate() {
+                if !item.is_string() {
+                    steps.push(Step::Index(index));
+                    let error = wrong(steps, format!("{path}[{index}]"), Expected::Text, item);
+                    return Err(error);
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
-fn value_at<'a>(value: &'a Value, steps: &[Step<'_>]) -> Option<&'a Value> {
-    steps.iter().try_fold(value, |current, step| match step {
-        Step::Key(key) => current.get(*key),
-        Step::Index(index) => current.get(*index),
-    })
-}
-
-/// What the value is, in words: "the text "30"", "a number", "a list".
-fn found_words(value: &Value) -> String {
+fn found_of(value: &Value) -> Found {
     match value {
-        Value::String(text) => {
+        Value::String(text) => Found::Text(text.clone()),
+        Value::Number(number) => Found::Number(number.to_string()),
+        Value::Bool(flag) => Found::Flag(*flag),
+        Value::Null => Found::Null,
+        Value::Array(_) => Found::List,
+        Value::Object(_) => Found::Object,
+    }
+}
+
+/// What the value is, in words: "the text "30"", "the number 5", "a list".
+fn found_words(found: &Found) -> String {
+    match found {
+        Found::Text(text) => {
             let shown: String = text.chars().take(60).collect();
             let more = if text.chars().count() > 60 { "..." } else { "" };
             format!("the text \"{shown}{more}\"")
         }
-        Value::Number(number) => format!("the number {number}"),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Null => "null".into(),
-        Value::Array(_) => "a list".into(),
-        Value::Object(_) => "an object".into(),
+        Found::Number(number) => format!("the number {number}"),
+        Found::Flag(flag) => flag.to_string(),
+        Found::Null => "null".into(),
+        Found::List => "a list".into(),
+        Found::Object => "an object".into(),
     }
 }
 
-/// serde's name for the expected type, in words. Unknown names give a general phrase rather than a Rust type name.
-fn expected_words(expected: &str) -> &'static str {
-    let name = expected.trim();
-    if name.starts_with("a sequence") {
-        "a list"
-    } else if name.starts_with("a string") || name == "String" || name == "&str" {
-        "text"
-    } else if name.starts_with("a boolean") || name == "bool" {
-        "true or false"
-    } else if name.starts_with("a map") || name.starts_with("struct") {
-        "an object"
-    } else if matches!(
-        name,
-        "f32"
-            | "f64"
-            | "i8"
-            | "i16"
-            | "i32"
-            | "i64"
-            | "i128"
-            | "isize"
-            | "u8"
-            | "u16"
-            | "u32"
-            | "u64"
-            | "u128"
-            | "usize"
-    ) {
-        "a number"
-    } else {
-        "a different kind of value"
+fn expected_words(expected: Expected) -> &'static str {
+    match expected {
+        Expected::Number => "a number",
+        Expected::Text => "text",
+        Expected::Flag => "true or false",
+        Expected::List => "a list",
+        Expected::Object => "an object",
     }
 }

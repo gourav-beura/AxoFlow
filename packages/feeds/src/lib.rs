@@ -16,7 +16,7 @@ mod locate;
 mod platform;
 mod workday;
 
-pub use criteria::{CriteriaError, Input, load_criteria, parse_criteria};
+pub use criteria::{CriteriaError, Expected, Found, Input, Problem, load_criteria, parse_criteria};
 pub use error::FeedError;
-pub use feed::{Feed, read_feed, read_feed_at};
+pub use feed::{Feed, read_feed, read_feed_at, skipped_note};
 pub use platform::Platform;

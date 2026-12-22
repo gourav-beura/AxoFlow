@@ -24,6 +24,8 @@ pub enum FeedError {
     Unreachable { platform: Platform, board: String },
     /// The reply is larger than the limit after decompression.
     TooLarge { platform: Platform, board: String },
+    /// The address is plain HTTP and not a loopback address, so the feed is not read.
+    InsecureAddress { platform: Platform, board: String },
 }
 
 impl FeedError {
@@ -36,7 +38,8 @@ impl FeedError {
             | Self::Unexpected { platform, .. }
             | Self::Timeout { platform, .. }
             | Self::Unreachable { platform, .. }
-            | Self::TooLarge { platform, .. } => *platform,
+            | Self::TooLarge { platform, .. }
+            | Self::InsecureAddress { platform, .. } => *platform,
         }
     }
 }
@@ -61,7 +64,7 @@ impl fmt::Display for FeedError {
                 status,
             } => write!(
                 f,
-                "{} did not answer for board \"{board}\" (HTTP {status}). Try again later.",
+                "{} returned HTTP {status} for board \"{board}\", not the feed. Try again later.",
                 platform.name()
             ),
             Self::Unexpected { platform, board } => write!(
@@ -78,6 +81,11 @@ impl fmt::Display for FeedError {
             Self::Unreachable { platform, board } => write!(
                 f,
                 "could not reach {} for board \"{board}\". Check the network connection, then try again.",
+                platform.name()
+            ),
+            Self::InsecureAddress { platform, board } => write!(
+                f,
+                "{} must be read over HTTPS, so the feed for board \"{board}\" was not read.",
                 platform.name()
             ),
             Self::TooLarge { platform, board } => write!(

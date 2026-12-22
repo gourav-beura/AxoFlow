@@ -31,6 +31,8 @@ pub struct Reply {
     pub status: u16,
     pub body: Vec<u8>,
     pub delay: Duration,
+    /// Sent as a `Location` header, for a redirect.
+    pub location: Option<String>,
 }
 
 impl Reply {
@@ -39,6 +41,17 @@ impl Reply {
             status,
             body: body.as_bytes().to_vec(),
             delay: Duration::ZERO,
+            location: None,
+        }
+    }
+
+    /// A 302 redirect to `to`, with no body.
+    pub fn redirect(to: &str) -> Reply {
+        Reply {
+            status: 302,
+            body: Vec::new(),
+            delay: Duration::ZERO,
+            location: Some(to.to_string()),
         }
     }
 
@@ -76,8 +89,13 @@ impl Server {
                     let reply = route(&request);
                     log.lock().expect("log lock").push(request);
                     thread::sleep(reply.delay);
+                    let location = reply
+                        .location
+                        .as_deref()
+                        .map(|to| format!("Location: {to}\r\n"))
+                        .unwrap_or_default();
                     let head = format!(
-                        "HTTP/1.1 {} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 {} Test\r\nContent-Type: application/json\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n",
                         reply.status,
                         reply.body.len()
                     );

@@ -34,7 +34,7 @@ fn a_server_error_is_a_status_error() {
     );
     assert_eq!(
         error.to_string(),
-        r#"lever did not answer for board "acme" (HTTP 500). Try again later."#
+        r#"lever returned HTTP 500 for board "acme", not the feed. Try again later."#
     );
 }
 
@@ -97,6 +97,7 @@ fn a_reply_over_the_size_limit_is_too_large() {
         status: 200,
         body: vec![b'a'; size],
         delay: Duration::ZERO,
+        location: None,
     });
     let error =
         read_from(&server.origin, Platform::Greenhouse, "acme").expect_err("over the limit");
@@ -121,4 +122,74 @@ fn no_message_has_a_debug_form_or_a_stack_trace() {
     .to_string();
     assert!(!message.contains("NotFound"), "{message}");
     assert!(!message.contains("panicked"), "{message}");
+}
+
+#[test]
+fn a_reply_that_is_not_utf8_is_unexpected_not_unreachable() {
+    let server = Server::start(|_| Reply {
+        status: 200,
+        body: vec![b'[', 0xFF, b']'],
+        delay: Duration::ZERO,
+        location: None,
+    });
+    let error =
+        read_from(&server.origin, Platform::Lever, "acme").expect_err("not UTF-8 is an error");
+    assert!(matches!(error, FeedError::Unexpected { .. }), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .starts_with("lever sent something other than the expected JSON"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_redirect_to_plain_http_is_not_followed() {
+    let target = Server::start(|_| Reply::json(200, "[]"));
+    let location = format!("{}/v0/postings/acme?mode=json", target.origin);
+    let source = Server::start(move |_| Reply::redirect(&location));
+    let error =
+        read_from(&source.origin, Platform::Lever, "acme").expect_err("a redirect is not followed");
+    assert!(
+        matches!(error, FeedError::Status { status: 302, .. }),
+        "{error:?}"
+    );
+    assert!(
+        target.requests().is_empty(),
+        "the redirect target was contacted"
+    );
+}
+
+#[test]
+fn an_http_address_that_is_not_loopback_is_refused_before_any_request() {
+    let target = Server::start(|_| Reply::json(200, "[]"));
+    // The part before the `@` is loopback. A request would go to the part after it.
+    let host = target.origin.trim_start_matches("http://");
+    let tricky = format!("http://127.0.0.1:9@{host}");
+    let error = read_feed_at(
+        Some(&tricky),
+        Duration::from_secs(10),
+        Platform::Lever,
+        "acme",
+        NOW,
+    )
+    .expect_err("a plain HTTP address that is not loopback is refused");
+    assert!(
+        matches!(error, FeedError::InsecureAddress { .. }),
+        "{error:?}"
+    );
+    assert!(target.requests().is_empty(), "a request reached the server");
+
+    let plain = read_feed_at(
+        Some("http://example.com"),
+        Duration::from_secs(10),
+        Platform::Lever,
+        "acme",
+        NOW,
+    )
+    .expect_err("plain HTTP to a named host is refused");
+    assert!(
+        matches!(plain, FeedError::InsecureAddress { .. }),
+        "{plain:?}"
+    );
 }

@@ -60,7 +60,7 @@ test("a criteria file without a criteria section says the section is missing and
     writeFileSync(file, JSON.stringify({ profile: { skills: [] } }));
     const result = run(["ashby", "acme", file]);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /has no "criteria" section, which is missing/);
+    assert.match(result.stderr, /has no "criteria" section\. Add it\./);
     assert.match(result.stderr, /packages\/pipeline\/criteria\.example\.json/);
   } finally {
     scratchDir.cleanup();
@@ -109,7 +109,27 @@ test("the report counts a repeated URL key once, with its last posting, and list
   ]);
 });
 
-test("the report keeps at most twelve postings, highest score first", () => {
+test("a board name the feed refuses stops the command on stderr with exit 1, and no feed is read", () => {
+  const result = run(["greenhouse", "a/b", EXAMPLE]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^greenhouse board "a\/b" is not valid\. /m);
+  assert.doesNotMatch(result.stderr, /ENOENT|panicked|Error: "/);
+});
+
+test("a reason with three postings gives two examples, not three", () => {
+  const rows = ["One", "Two", "Three"].map((title, index) => ({
+    title,
+    location: "Remote",
+    urlKey: `u${index}`,
+    pass: false,
+    by: "filter",
+    reason: "title excluded",
+    score: null,
+  }));
+  assert.deepEqual(reportLines("acme", rows)[1], "  dropped 3: title excluded   e.g. One [Remote] | Two [Remote]");
+});
+
+test("the report keeps at most twelve kept lines, in reverse text order", () => {
   const rows = Array.from({ length: 14 }, (_, index) => ({
     title: `Role ${index}`,
     location: "Remote",

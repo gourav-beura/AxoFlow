@@ -7,7 +7,7 @@
 
 mod support;
 
-use axoflow_feeds::Platform;
+use axoflow_feeds::{FeedError, Platform};
 use serde_json::Value;
 use support::{DAY_MS, NOW, Reply, Server, read_from};
 
@@ -133,7 +133,9 @@ fn dates_in_words_count_back_from_the_time_passed_in() {
       {"title":"C","externalPath":"/job/c","postedOn":"Posted 7 Days Ago"},
       {"title":"D","externalPath":"/job/d","postedOn":"Posted 30+ Days Ago"},
       {"title":"E","externalPath":"/job/e","postedOn":"Posted 3 Days Ago"},
-      {"title":"F","externalPath":"/job/f"}
+      {"title":"F","externalPath":"/job/f"},
+      {"title":"G","externalPath":"/job/g","postedOn":"Posted 12 Days Ago"},
+      {"title":"H","externalPath":"/job/h","postedOn":"Posted Last Week"}
     ]}"#;
     let server = Server::start(move |_| Reply::json(200, body));
     let feed = read_from(&server.origin, Platform::Workday, BOARD).expect("feed reads");
@@ -145,7 +147,9 @@ fn dates_in_words_count_back_from_the_time_passed_in() {
             Some(NOW - DAY_MS),
             Some(NOW - 7.0 * DAY_MS),
             Some(NOW - 30.0 * DAY_MS),
+            Some(NOW - 3.0 * DAY_MS),
             None,
+            Some(NOW - 12.0 * DAY_MS),
             None,
         ]
     );
@@ -162,4 +166,18 @@ fn a_posting_without_a_path_or_a_title_is_skipped_and_counted() {
     let feed = read_from(&server.origin, Platform::Workday, BOARD).expect("feed reads");
     assert_eq!(feed.postings.len(), 1);
     assert_eq!(feed.skipped, 2);
+}
+
+#[test]
+fn a_later_page_that_fails_fails_the_whole_read() {
+    let server = Server::start(|request| match offset_of(&request.body) {
+        0 => Reply::json(200, &page(0, 20, Some(45))),
+        _ => Reply::json(500, "oops"),
+    });
+    let error = read_from(&server.origin, Platform::Workday, BOARD)
+        .expect_err("a failed page is an error, not a partial list");
+    assert!(
+        matches!(error, FeedError::Status { status: 500, .. }),
+        "{error:?}"
+    );
 }

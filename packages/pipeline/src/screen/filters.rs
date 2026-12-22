@@ -2,6 +2,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::pattern::compile;
+
 use super::experience::required_years;
 use super::text::{first_match, fold, html_to_text, js_trim};
 use super::types::{Criteria, Job, Profile};
@@ -14,7 +16,7 @@ static SPONSORSHIP_REFUSALS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"(?-u:\b)without (?:the need for |requiring |needing |need for )?(?:current or future )?(?:visa |immigration |employment |employer |company )?sponsorship",
     ]
     .iter()
-    .map(|pattern| Regex::new(pattern).unwrap())
+    .map(|pattern| compile(pattern))
     .collect()
 });
 
@@ -28,8 +30,7 @@ pub fn refuses_sponsorship(description: &str) -> bool {
 
 /// Feeds put these where a location should be. They say nothing, so they count as no location.
 static NO_LOCATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(n/?a|none|tbd|tba|unknown|various|multiple( locations)?|anywhere|-+|\.+)$")
-        .unwrap()
+    compile(r"(?i)^(n/?a|none|tbd|tba|unknown|various|multiple( locations)?|anywhere|-+|\.+)$")
 });
 
 /// The reason a posting is ruled out, or None. Only stated facts rule a job out:

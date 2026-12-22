@@ -7,6 +7,7 @@ Target: a working first version in 2 to 3 days.
 - [x] **Done:** job screening rules, tested on real feeds ([screening](screening.md)).
 - [x] **Day 1, done:** the Cargo workspace and its checks in the gate, and screening in Rust.
 - [x] **Day 1, done:** the dashboard API description and its samples ([packages/api](../packages/api/AGENTS.md)).
+- [x] **Day 1, done:** engineering rules for the Rust and TypeScript code, with the checks that enforce them ([rules](engineering-rules.md), [ADR-0027](adr/0027-engineering-rules.md)).
 - [ ] **Day 1, still open:** database, stage rules, the tools server, the four company feeds in Rust and a job list. Run the loops with stand-in stations. The Kanban board, reading from Postgres.
 - [ ] **Day 2:** the writing, answering and review [skills](skills.md), web search, Scout, Writer and Reviewer on real providers, brief approval in the dashboard, link intake with guided mode, cold-email drafts, Sheet sync.
 - [ ] **Day 3:** filler and gate for Greenhouse in dry run, the live card, then the first real submissions.

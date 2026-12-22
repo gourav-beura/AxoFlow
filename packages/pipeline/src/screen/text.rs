@@ -1,17 +1,18 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+
+use super::pattern::compile;
 use unicode_normalization::UnicodeNormalization;
 
 // The regex crate's `\b`, `\d` and `\w` are Unicode by default. JavaScript's are ASCII, so these keep the ASCII meaning.
 static BLOCK_TAG: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)</?(p|div|li|ul|ol|br|h[1-6]|tr)(?-u:\b)[^>]*>").unwrap());
-static ANY_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</?[a-z][^>]*>").unwrap());
-static ENTITY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)&(#x[0-9a-f]+|#[0-9]+|[a-z]+);").unwrap());
-static RUN_OF_SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t\u{a0}]+").unwrap());
-static SPACE_BEFORE_NEWLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" ?\n\s*").unwrap());
-static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{M}").unwrap());
+    LazyLock::new(|| compile(r"(?i)</?(p|div|li|ul|ol|br|h[1-6]|tr)(?-u:\b)[^>]*>"));
+static ANY_TAG: LazyLock<Regex> = LazyLock::new(|| compile(r"(?i)</?[a-z][^>]*>"));
+static ENTITY: LazyLock<Regex> = LazyLock::new(|| compile(r"(?i)&(#x[0-9a-f]+|#[0-9]+|[a-z]+);"));
+static RUN_OF_SPACE: LazyLock<Regex> = LazyLock::new(|| compile(r"[ \t\u{a0}]+"));
+static SPACE_BEFORE_NEWLINE: LazyLock<Regex> = LazyLock::new(|| compile(r" ?\n\s*"));
+static MARKS: LazyLock<Regex> = LazyLock::new(|| compile(r"\p{M}"));
 
 fn named_entity(name: &str) -> Option<&'static str> {
     Some(match name {

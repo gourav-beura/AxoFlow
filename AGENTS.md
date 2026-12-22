@@ -7,16 +7,18 @@ AxoFlow is an agent-driven job application pipeline: Hermes, Postgres, an apply 
 - [ARCHITECTURE.md](ARCHITECTURE.md): how the parts fit, and the invariants.
 - [MEMORIES.md](MEMORIES.md): facts and pitfalls already learned.
 - [docs/roadmap.md](docs/roadmap.md): what to build next and what is still undecided.
+- [docs/engineering-rules.md](docs/engineering-rules.md): the design rules for Rust and TypeScript code. They are mandatory for every code change.
 
 Each package has its own `AGENTS.md` with local rules. Read it before editing there.
 
 ## Commands
 
 ```bash
-npm run check    # markdown links, skill files, each package's checks, then cargo fmt, clippy and test
+npm run check    # markdown links, skill files, crate layers, the rules tests, each package's checks, then cargo fmt, clippy and test
+npm run advisories  # known-vulnerable crates in Cargo.lock; run it when Cargo.lock changes
 ```
 
-Run it before saying a change is done. It needs Node 22.18 or later and Cargo. On a new checkout, run `npm ci` first, because the gate uses the packages' dependencies. Packages with code: `packages/pipeline` (screening in Rust, covered by the Cargo workspace at the root, and the try-feed script in TypeScript) and `packages/api` (the dashboard API description and its samples, see [packages/api/AGENTS.md](packages/api/AGENTS.md)). Add a `check` script to a package when you add code to it.
+Run it before saying a change is done. It needs Node 22.18 or later and Cargo. On a new checkout, run `npm ci` first, because the gate uses the packages' dependencies. `npm run advisories` also needs `cargo-deny` (`brew install cargo-deny`) and the network, so it is not part of `npm run check`. Packages with code: `packages/pipeline` (screening in Rust, covered by the Cargo workspace at the root, and the try-feed script in TypeScript), `packages/api` (the dashboard API description and its samples, see [packages/api/AGENTS.md](packages/api/AGENTS.md)) and `apps/dashboard` (its check reads the source under `src/` once there is some, see [apps/dashboard/AGENTS.md](apps/dashboard/AGENTS.md)). Add a `check` script to a package when you add code to it.
 
 ## Software factory
 
@@ -26,6 +28,7 @@ Features are built through the Cephi software factory (`/factory`, [ADR-0015](do
 
 **Always**
 - Update docs in the same change as the behavior they describe.
+- Follow [docs/engineering-rules.md](docs/engineering-rules.md) for every code change. A reviewer fails a change that breaks it.
 - Record decisions with the `record-decision` skill.
 - Keep personal data (résumé, profile, answers) in `private/` or Postgres.
 

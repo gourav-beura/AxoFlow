@@ -30,6 +30,8 @@ flowchart TD
 
 Only the backend writes to the stage. The dashboard and the worker go through it.
 
+Stage rules live in the core crate, `packages/pipeline` (`axoflow-pipeline`), and the backend calls them ([ADR-0027](docs/adr/0027-engineering-rules.md)). Every Rust crate is one of three kinds: `core` holds rules and types and does no input or output; `adapter` talks to one outside thing, such as Postgres or a job feed; `app` is a program that connects them. Core depends on no workspace crate, an adapter on the core only, and an app on the core and adapters. The rules are in [engineering-rules.md](docs/engineering-rules.md). New crates are added when a job needs them, not in advance.
+
 The web app and its backend run on a second server behind Nginx, a load balancer and a reverse proxy, and backend services talk to each other over gRPC. Postgres is there too. Hermes, Magnitude, the other AI services, the apply worker and CloakBrowser run on the ZBook. The web app is reachable only through Tailscale ([ADR-0025](docs/adr/0025-two-hosts-grpc-nginx.md)). The dashboard only reads the state and sends your actions, so closing it stops nothing.
 
 ## Who decides what
@@ -267,8 +269,8 @@ The mailbox is Outlook, reached through Microsoft Graph ([ADR-0014](docs/adr/001
 ```
 apps/dashboard      React client
 apps/worker         TypeScript browser worker
-apps/backend        (to add) Rust: stage rules, tools server, API, station adapter
-packages/pipeline   screening rules (Rust crate) and Scout prompt
+apps/backend        (to add) Rust: tools server, API, station adapter; calls the stage rules in the core crate
+packages/pipeline   core crate: stage rules and screening (Rust crate), and Scout prompt
 packages/db         Postgres schema and seed data
 packages/api        dashboard API description (OpenAPI) and its samples
 hermes/             runtime skills and cron jobs

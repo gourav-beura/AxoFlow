@@ -7,24 +7,31 @@ import { createServer } from "vite";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export async function createRenderer() {
+export async function createRenderer(options = {}) {
   const vite = await createServer({
     configFile: path.join(appDir, "vite.config.ts"),
     root: appDir,
     appType: "custom",
     logLevel: "error",
+    ...(options.base === undefined ? {} : { base: options.base }),
     server: {
       middlewareMode: true,
       watch: { ignored: ["**"] },
+      hmr: false,
     },
   });
-  const [{ AppRoutes }, { StaticRouter }] = await Promise.all([
+  const [{ App, AppRoutes }, { StaticRouter }] = await Promise.all([
     vite.ssrLoadModule("/src/app/App.tsx"),
     vite.ssrLoadModule("react-router"),
   ]);
 
   return {
     html(url, basename) {
+      const props = basename === undefined ? { location: url } : { location: url, basename };
+      return renderToString(createElement(StaticRouter, props, createElement(AppRoutes)));
+    },
+    htmlFromApp(url) {
+      const basename = App().props.basename;
       const props = basename === undefined ? { location: url } : { location: url, basename };
       return renderToString(createElement(StaticRouter, props, createElement(AppRoutes)));
     },

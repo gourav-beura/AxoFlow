@@ -26,11 +26,11 @@ Start with Greenhouse and Ashby. Then Lever (the old notes say it puts a CAPTCHA
 - How a hostile posting is kept from influencing results in automatic mode.
 - Which providers have API keys, and which only a subscription.
 - Who it applies for, and their target roles and locations.
-- Which model Hermes uses.
 - The Google Sheet, shared with the service account once it exists.
 - The Outlook account, and whether it is personal or work.
-- The daily start time and time zone.
-- How the dashboard wakes Hermes for Run now and for a job you sent. The plan is a cheap pre-check every few minutes.
+- Which skipped or failed jobs you can bring back, and to which stage.
+- Whether Hermes' local model calls tools reliably enough to run the loops.
 - Where cold-email addresses come from: you give them, or a lookup service (a paid service, so ask first).
 - Other job portals beyond the earlier project's sources.
 - How web search stays within budget: once a day, 3 titles use the free searches in about a month.
+- Which services talk over gRPC, and what the load balancer balances.

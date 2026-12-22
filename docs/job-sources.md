@@ -94,7 +94,7 @@ In `ai-job-agent/discovery/data/`:
 
 ## career-ops
 
-[career-ops](reference-career-ops.md) has 208 source adapters and a registry of 60,181 company boards, far wider than the list here. Start with the boards already seen in `job-boards.csv`, and use the registry to widen it. The adapters come later, as a separate process that returns jobs for the backend to save ([ADR-0022](adr/0022-job-source-ingest.md)).
+[career-ops](reference-career-ops.md) has 208 source adapters and a registry of 60,181 company boards, far wider than the list here. Ingest starts with the 1,081 boards in `job-boards.csv` ([ADR-0023](adr/0023-starting-boards-and-run-times.md)); use the registry to widen it later. The adapters come later, as a separate process that returns jobs for the backend to save ([ADR-0022](adr/0022-job-source-ingest.md)).
 
 ## LinkedIn
 

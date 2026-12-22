@@ -7,6 +7,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 **Host**
 - The ZBook Fury that runs AxoFlow has Ubuntu.
 - The host has Docker and Hermes, but no Node or Cargo. The Postgres containers already on it belong to other projects.
+- The second server's main Tailscale HTTPS address already serves another app, so AxoFlow needs its own port or name there.
 
 **CloakBrowser**
 - There is no Rust wrapper.

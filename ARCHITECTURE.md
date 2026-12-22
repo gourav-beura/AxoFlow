@@ -30,7 +30,7 @@ flowchart TD
 
 Only the backend writes to the stage. The dashboard and the worker go through it.
 
-Everything runs as services on the ZBook. The dashboard only reads the state and sends your actions, so closing it stops nothing.
+The web app and its backend run on a second server behind Nginx, a load balancer and a reverse proxy, and backend services talk to each other over gRPC. Postgres is there too. Hermes, Magnitude, the other AI services, the apply worker and CloakBrowser run on the ZBook. The web app is reachable only through Tailscale ([ADR-0025](docs/adr/0025-two-hosts-grpc-nginx.md)). The dashboard only reads the state and sends your actions, so closing it stops nothing.
 
 ## Who decides what
 
@@ -47,9 +47,9 @@ Each loop is a Hermes cron job with its own skill. A pre-check script prints `{"
 
 | Loop | Starting schedule | Takes | Does |
 |---|---|---|---|
-| Ingest | 3 times a day; web search once a day | [Job sources](docs/job-sources.md) | Script only: adds `found` jobs |
+| Ingest | 6 AM, 12 PM, 6 PM Central; web search at 6 AM | [Job sources](docs/job-sources.md) | Script only: adds `found` jobs |
 | [Prepare](hermes/skills/prepare-applications/SKILL.md) | Every 10 minutes | `found`, `shortlisted`, `drafted` | Scout, write, review |
-| [Apply](hermes/skills/apply-job/SKILL.md) | Checked every 5 minutes; runs at your start time, or for a job you sent | `ready`, `waiting_code` | Fill, gate, submit, one at a time, until the cap or the queue is empty |
+| [Apply](hermes/skills/apply-job/SKILL.md) | Checked every 5 minutes; runs at your start time (9 AM Central to begin with), or for a job you sent | `ready`, `waiting_code` | Fill, gate, submit, one at a time, until the cap or the queue is empty |
 | [Follow-up](hermes/skills/track-applications/SKILL.md) | Hourly | Replies found by Reply watch, follow-ups due | Update status, draft follow-ups |
 | [Digest](hermes/skills/track-applications/SKILL.md) | Daily, after the Apply run | The day's counts, new replies | Tells you where the search stands |
 
@@ -76,7 +76,7 @@ A [link you send](hermes/skills/intake-link/SKILL.md) does not wait for a tick. 
 
 ## Stages
 
-Proposed, except what [ADR-0020](docs/adr/0020-submitting-stage.md) and [ADR-0021](docs/adr/0021-scout-and-writer.md) settle. Only code writes a stage. Agents return results and cannot approve.
+Proposed, except what [ADR-0020](docs/adr/0020-submitting-stage.md), [ADR-0021](docs/adr/0021-scout-and-writer.md) and [ADR-0024](docs/adr/0024-approval-and-hermes.md) settle. Only code writes a stage. Agents return results and cannot approve.
 
 ```mermaid
 stateDiagram-v2
@@ -89,6 +89,7 @@ stateDiagram-v2
     awaiting_approval --> ready: approved
     awaiting_approval --> with_you: guided
     ready --> submitting: gate passed
+    ready --> shortlisted: new question
     ready --> filled: dry run
     submitting --> waiting_code
     waiting_code --> submitting
@@ -173,6 +174,8 @@ Planned as one MCP server. Its timeout must be raised above Hermes' 300-second d
 | `sync_sheet` | Copies Postgres to the Google Sheet |
 
 Hermes gets no tool to approve or submit, no database access, no mailbox and no shell. `draft_outreach` can create a draft but cannot send. Approval happens in the dashboard.
+
+Hermes itself runs on the local model that Magnitude serves on the host ([ADR-0024](docs/adr/0024-approval-and-hermes.md)).
 
 ## The browser
 

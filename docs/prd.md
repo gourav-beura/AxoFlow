@@ -5,7 +5,7 @@ Status: draft, 2026-12-21. The story is in [product](product.md), the design in 
 ## User and setting
 
 - One user. No accounts, logins or multi-user data.
-- Runs on a ZBook Fury with Ubuntu.
+- The AI services run on a ZBook Fury with Ubuntu; the web app and its backend run on a second server ([ADR-0025](adr/0025-two-hosts-grpc-nginx.md)).
 - The dashboard is reachable from the private network only. No phone access for now.
 
 ## Goals
@@ -96,7 +96,7 @@ The numbers here are estimates until measured.
 
 - **R50** Report errors to GlitchTip and dashboard usage to Umami ([ADR-0016](adr/0016-glitchtip-umami.md)).
 - **R51** Send no personal data with either.
-- **R52** Run all the time on the ZBook, whether or not the dashboard is open. Services start again after a crash or a restart. Opening the dashboard shows the current state and what happened while it was closed. A daily run missed because the machine was off runs as soon as it is back, checking first that each posting is still open.
+- **R52** Run all the time on both hosts, whether or not the dashboard is open. Services start again after a crash or a restart. Opening the dashboard shows the current state and what happened while it was closed. A daily run missed because the machine was off runs as soon as it is back, checking first that each posting is still open.
 
 ## Not now
 
@@ -106,6 +106,5 @@ Phone access, automatic sending of email, automating LinkedIn and more than one 
 
 - Target roles, locations and the rest of your criteria.
 - Which providers have API keys, and the monthly budget.
-- Daily start time and time zone.
 - The Outlook account, and whether it is personal or work.
 

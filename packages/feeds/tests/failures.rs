@@ -265,7 +265,7 @@ fn a_status_that_retrying_will_not_fix_does_not_say_try_again_later() {
 
 #[test]
 fn a_status_that_retrying_may_fix_still_says_try_again_later() {
-    for status in [429, 500, 503] {
+    for status in [408, 429, 500, 503] {
         let error = FeedError::Status {
             platform: Platform::Lever,
             board: "acme".to_string(),
@@ -290,4 +290,33 @@ fn an_unreachable_workday_host_says_to_check_the_host_in_the_board_name() {
         message.contains("acme.wd5.myworkdayjobs.com/Careers"),
         "{message}"
     );
+}
+
+#[test]
+fn every_message_without_an_obvious_fix_says_what_to_do_next() {
+    let platform = Platform::Greenhouse;
+    let board = "acme".to_string();
+    let cases = [
+        (
+            FeedError::Unexpected {
+                platform,
+                board: board.clone(),
+            },
+            "Check the board name",
+        ),
+        (
+            FeedError::InsecureAddress {
+                platform,
+                board: board.clone(),
+            },
+            "Check the board's careers link",
+        ),
+        (
+            FeedError::TooLarge { platform, board },
+            "until the size limit in packages/feeds is raised",
+        ),
+    ];
+    for (error, advice) in cases {
+        assert!(error.to_string().contains(advice), "{error}");
+    }
 }

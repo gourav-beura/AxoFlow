@@ -5,11 +5,12 @@
 //! in the order the board sent them. Notes (postings left out, a Workday list that was cut short) go to stderr.
 //! A failure prints its message on stderr and exits 1.
 
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axoflow_feeds::{Platform, load_criteria, read_feed, skipped_note};
+use axoflow_feeds::{Feed, Platform, load_criteria, read_feed, skipped_note};
 use axoflow_pipeline::{screen, url_key};
 use serde::Serialize;
 
@@ -48,15 +49,8 @@ fn run() -> Result<(), String> {
 
     let now = now_ms()?;
     let feed = read_feed(platform, board, now).map_err(|error| error.to_string())?;
-    if let Some(note) = skipped_note(platform, feed.skipped) {
-        eprintln!("{note}");
-    }
-    if feed.truncated {
-        eprintln!(
-            "{} stopped after 2,000 postings, so the list may be incomplete. Only the first 2,000 were screened.",
-            platform.name()
-        );
-    }
+    write_notes(platform, &feed, &mut io::stderr().lock())
+        .map_err(|error| format!("could not write the notes: {error}"))?;
 
     let rows: Vec<Row> = feed
         .postings
@@ -75,10 +69,25 @@ fn run() -> Result<(), String> {
         })
         .collect();
 
-    let stdout = std::io::stdout().lock();
+    let stdout = io::stdout().lock();
     serde_json::to_writer(stdout, &rows)
         .map_err(|error| format!("could not write the results: {error}"))?;
     println!();
+    Ok(())
+}
+
+/// Says what the results leave out, so a partial list is never shown as the full one.
+fn write_notes(platform: Platform, feed: &Feed, out: &mut impl Write) -> io::Result<()> {
+    if let Some(note) = skipped_note(platform, feed.skipped) {
+        writeln!(out, "{note}")?;
+    }
+    if feed.truncated {
+        writeln!(
+            out,
+            "{} stopped after 2,000 postings, so the list may be incomplete. Only the first 2,000 were screened.",
+            platform.name()
+        )?;
+    }
     Ok(())
 }
 
@@ -87,4 +96,35 @@ fn now_ms() -> Result<f64, String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|error| format!("the clock is before 1970: {error}"))?;
     Ok(elapsed.as_millis() as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notes(skipped: usize, truncated: bool) -> String {
+        let feed = Feed {
+            postings: Vec::new(),
+            skipped,
+            truncated,
+        };
+        let mut out = Vec::new();
+        write_notes(Platform::Workday, &feed, &mut out).expect("write to memory");
+        String::from_utf8(out).expect("UTF-8")
+    }
+
+    #[test]
+    fn a_cut_short_list_and_skipped_postings_are_both_said() {
+        let text = notes(2, true);
+        assert!(
+            text.contains("2 workday postings had no usable title or URL"),
+            "{text}"
+        );
+        assert!(text.contains("the list may be incomplete"), "{text}");
+    }
+
+    #[test]
+    fn a_complete_list_has_no_notes() {
+        assert_eq!(notes(0, false), "");
+    }
 }

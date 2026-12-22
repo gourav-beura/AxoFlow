@@ -1,4 +1,4 @@
-# ADR-0029: Company feeds are read in Rust, in an adapter crate
+# ADR-0031: Company feeds are read in Rust, in an adapter crate
 
 Status: Accepted (2026-12-22)
 

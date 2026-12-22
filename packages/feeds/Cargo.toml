@@ -16,6 +16,11 @@ time = { version = "0.3", default-features = false, features = ["parsing"] }
 # Blocking HTTPS client. Its default features are rustls and gzip.
 ureq = "3.6"
 
+# The example writes the command's notes, so its tests run with the others.
+[[example]]
+name = "try-feed"
+test = true
+
 [lints]
 workspace = true
 

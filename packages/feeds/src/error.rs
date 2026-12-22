@@ -73,13 +73,13 @@ impl fmt::Display for FeedError {
                     "{} no longer has board \"{board}\" (HTTP 410). Check the name in the board's careers link.",
                     platform.name()
                 ),
-                400..=499 if *status != 429 => write!(
+                400..=499 if !matches!(status, 408 | 429) => write!(
                     f,
                     "{} rejected the request for board \"{board}\" (HTTP {status}). Check the board name in its careers link.",
                     platform.name()
                 ),
-                // A server error or a rate limit can pass, so trying again later can help.
-                429 | 500..=599 => write!(
+                // A timeout, a rate limit or a server error can pass, so trying again later can help.
+                408 | 429 | 500..=599 => write!(
                     f,
                     "{} returned HTTP {status} for board \"{board}\", not the feed. Try again later.",
                     platform.name()
@@ -92,7 +92,7 @@ impl fmt::Display for FeedError {
             },
             Self::Unexpected { platform, board } => write!(
                 f,
-                "{} sent something other than the expected JSON for board \"{board}\". The feed's format may have changed.",
+                "{} sent something other than the expected JSON for board \"{board}\". Check the board name in its careers link. If the name is right, the feed's format may have changed and the reader needs an update.",
                 platform.name()
             ),
             Self::Timeout { platform, board } => write!(
@@ -115,12 +115,12 @@ impl fmt::Display for FeedError {
             },
             Self::InsecureAddress { platform, board } => write!(
                 f,
-                "{} must be read over HTTPS, so the feed for board \"{board}\" was not read.",
+                "{} must be read over HTTPS, so the feed for board \"{board}\" was not read. Check the board's careers link, or try again later.",
                 platform.name()
             ),
             Self::TooLarge { platform, board } => write!(
                 f,
-                "{} sent more than {} MiB for board \"{board}\", so it was not read.",
+                "{} sent more than {} MiB for board \"{board}\", so it was not read. This board cannot be read until the size limit in packages/feeds is raised.",
                 platform.name(),
                 crate::http::MAX_BODY / (1024 * 1024)
             ),

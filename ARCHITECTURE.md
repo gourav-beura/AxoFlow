@@ -142,7 +142,7 @@ One record per job, keyed on platform, company and requisition ID.
 | Outreach writer | Agent | Profile text you pasted, a short profile of you, optionally a job | A cold email's subject and body. Fact check runs on it |
 | Tracker | Agent | One reply, that application | Status and a draft follow-up |
 
-Ingest reads the four company feeds, through the adapter crate in `packages/feeds` ([ADR-0029](docs/adr/0029-feed-reader.md)), and runs web search itself. More sources come later from the [career-ops](docs/reference-career-ops.md) adapters, run as a separate process that only returns jobs ([ADR-0022](docs/adr/0022-job-source-ingest.md)). The code checks can also come from career-ops.
+Ingest reads the four company feeds, through the adapter crate in `packages/feeds` ([ADR-0031](docs/adr/0031-feed-reader.md)), and runs web search itself. More sources come later from the [career-ops](docs/reference-career-ops.md) adapters, run as a separate process that only returns jobs ([ADR-0022](docs/adr/0022-job-source-ingest.md)). The code checks can also come from career-ops.
 
 Greenhouse's public job API lists each job's questions (checked 2026-12-21), so the brief can cover the whole form before a browser opens. Where a platform does not, the worker reads the form first without filling it.
 

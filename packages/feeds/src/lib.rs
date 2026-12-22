@@ -2,7 +2,7 @@
 //!
 //! This is an adapter: it talks to the job boards over HTTPS and parses their replies here, so the core never sees
 //! raw JSON ([docs/engineering-rules.md](../../../docs/engineering-rules.md)). It depends on `axoflow-pipeline` only.
-//! The HTTP choice is in [ADR-0029](../../../docs/adr/0029-feed-reader.md).
+//! The HTTP choice is in [ADR-0031](../../../docs/adr/0031-feed-reader.md).
 
 mod ashby;
 mod criteria;

@@ -301,7 +301,7 @@ fn a_file_saved_as_latin1_says_it_is_not_utf8_and_how_to_fix_it() {
 
 #[test]
 fn a_setting_written_twice_is_named_at_the_line_the_reader_used() {
-    // The reader keeps the last value, so the wrong one is on line 4, not the first one on line 3.
+    // The reader keeps the last value, so the wrong one is on line 8, not the first one on line 7.
     let text = valid().replace(
         "\"maxAgeDays\": 90,",
         "\"maxAgeDays\": 90,\n    \"maxAgeDays\": \"30\",",

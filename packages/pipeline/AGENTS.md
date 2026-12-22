@@ -6,7 +6,7 @@ This is the core crate (`layer = "core"` in `Cargo.toml`): rules and types, with
 
 - `src/screen/`: the model-free screen, in Rust (crate `axoflow-pipeline`). Hard filters, a pre-score, and the checks on the Scout's verdict. Tests are in `tests/`.
 - `prompts/`: the instructions for each agent station.
-- `scripts/try-feed.ts`: runs the screen over a public company feed to show what your criteria keep and drop. It starts the example `packages/feeds/examples/try-feed.rs` through Cargo, which reads the feed and the criteria file, and prints the report. The feed reader is the adapter crate `packages/feeds` ([ADR-0029](../../docs/adr/0029-feed-reader.md)).
+- `scripts/try-feed.ts`: runs the screen over a public company feed to show what your criteria keep and drop. It starts the example `packages/feeds/examples/try-feed.rs` through Cargo, which reads the feed and the criteria file, and prints the report. The feed reader is the adapter crate `packages/feeds` ([ADR-0031](../../docs/adr/0031-feed-reader.md)).
 - `criteria.example.json`: an example. Real criteria and profile go in `private/`, never here.
 
 ## Rules

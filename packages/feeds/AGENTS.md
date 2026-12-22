@@ -1,6 +1,6 @@
 # Feeds
 
-The company job feeds (Greenhouse, Lever, Ashby, Workday) read into the core's `Job` type. This is an adapter crate (`layer = "adapter"` in `Cargo.toml`): it talks to the boards over HTTPS and parses their replies here. It depends on `axoflow-pipeline` only. [Engineering rules](../../docs/engineering-rules.md) apply, and the choice of HTTP client, dates and criteria messages is in [ADR-0029](../../docs/adr/0029-feed-reader.md).
+The company job feeds (Greenhouse, Lever, Ashby, Workday) read into the core's `Job` type. This is an adapter crate (`layer = "adapter"` in `Cargo.toml`): it talks to the boards over HTTPS and parses their replies here. It depends on `axoflow-pipeline` only. [Engineering rules](../../docs/engineering-rules.md) apply, and the choice of HTTP client, dates and criteria messages is in [ADR-0031](../../docs/adr/0031-feed-reader.md).
 
 - `src/platform.rs`: the platform names and the board-name checks. A board name is checked before any request. Names are percent-encoded once, so `edison%20scientific` is not encoded twice.
 - `src/http.rs`: the one HTTP client. HTTPS only, except for a loopback address in the tests. A 404, another error status, a timeout, an unreachable host and an oversized reply are different errors.

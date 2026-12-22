@@ -16,7 +16,7 @@ use std::time::Duration;
 use axoflow_db::{Error, Pickup};
 use axoflow_pipeline::claim::Queue;
 use axoflow_pipeline::stage::{Refusal, Stage, Step};
-use support::{act, fresh, new_job, server_pool, station, to_awaiting, you};
+use support::{act, fresh, key_of, new_job, server_pool, station, to_awaiting, you};
 
 /// Expires a claim by moving its lease into the past, then processes it as the sweep does.
 async fn run_out_lease(
@@ -422,4 +422,213 @@ async fn a_release_is_refused_in_a_submit_stage() {
         store.release(id, claim.number).await,
         Err(Error::CannotChangeWhileSubmitting { .. })
     ));
+}
+
+/// AC3: the job longest in its stage comes first, even when it has the higher ID.
+#[tokio::test]
+async fn ac3_the_job_longest_in_its_stage_comes_first_even_with_a_higher_id() {
+    let (store, options) = fresh("ac3 age").await;
+    let newer_id = store
+        .add(new_job("https://example.com/age-low-id"))
+        .await
+        .unwrap();
+    let older_id = store
+        .add(new_job("https://example.com/age-high-id"))
+        .await
+        .unwrap();
+    let pool = server_pool(options).await;
+    sqlx::query("UPDATE jobs SET entered_at_ms = 2000 WHERE id = $1")
+        .bind(newer_id.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE jobs SET entered_at_ms = 1000 WHERE id = $1")
+        .bind(older_id.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(newer_id.id < older_id.id);
+    let (first, _) = claimed(store.claim_next(Queue::Prepare, "loop").await.unwrap());
+    assert_eq!(
+        first, older_id.id,
+        "the job longest in its stage, not the lowest ID"
+    );
+}
+
+/// Inserts a job whose stored overruled list repeats a rule, so the core's `restore` refuses it. The row is what a
+/// database edit or an old build could leave behind.
+async fn insert_unreadable(pool: &sqlx::PgPool, url: &str, stage: &str, entered_at_ms: i64) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, \
+         maybe_submitted, review_rounds, overruled, approved, entered_at_ms) \
+         VALUES ('greenhouse', 'test', $1, $2, 'raw', $3, false, false, $4, 0, ARRAY['title','title']::TEXT[], false, $5) \
+         RETURNING id",
+    )
+    .bind(url.to_string())
+    .bind(key_of(url))
+    .bind(stage.to_string())
+    .bind(stage == "submitting")
+    .bind(entered_at_ms)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// A stored job the rules refuse is skipped by a pickup and listed, and the job after it is still handed out.
+#[tokio::test]
+async fn a_stored_job_the_rules_refuse_is_skipped_and_the_queue_goes_on() {
+    let (store, options) = fresh("skip stored").await;
+    let pool = server_pool(options).await;
+    let unreadable =
+        insert_unreadable(&pool, "https://example.com/unreadable-found", "found", 1000).await;
+    let healthy = store
+        .add(new_job("https://example.com/healthy-after"))
+        .await
+        .unwrap();
+    match store.claim_next(Queue::Prepare, "loop").await.unwrap() {
+        Pickup::Claimed { claim, skipped } => {
+            assert_eq!(claim.job.id, healthy.id, "the next job is taken");
+            assert_eq!(skipped, vec![unreadable], "the refused job is listed");
+        }
+        other => panic!("expected the healthy job, got {other:?}"),
+    }
+    assert_eq!(
+        store.board(Queue::Prepare).await.unwrap().waiting,
+        1,
+        "the refused job still waits on the board, and the board still answers"
+    );
+}
+
+/// An expired lease the rules refuse does not stop the sweep: a healthy expired job after it is recovered, the
+/// pickup still hands out work, and the refused job is listed.
+#[tokio::test]
+async fn an_expired_job_the_rules_refuse_does_not_block_the_sweep_or_the_queue() {
+    let (store, options) = fresh("expired unreadable").await;
+    let pool = server_pool(options.clone()).await;
+    let unreadable = insert_unreadable(
+        &pool,
+        "https://example.com/unreadable-submit",
+        "submitting",
+        1000,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE job_work SET claimed_by = 'old-loop', claim_number = 1, lease_until = clock_timestamp() - interval '1 second' \
+         WHERE job_id = $1",
+    )
+    .bind(unreadable)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let started = to_awaiting(&store, "https://example.com/expired-healthy").await;
+    store
+        .act(started, &act(Step::Approve, you()))
+        .await
+        .unwrap();
+    let claim = store.claim_job(started, "filler").await.unwrap();
+    store
+        .start_submitting(started, claim.number, station("filler"), "start")
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE job_work SET lease_until = clock_timestamp() - interval '1 second' WHERE job_id = $1",
+    )
+    .bind(started)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let waiting = store
+        .add(new_job("https://example.com/queue-after"))
+        .await
+        .unwrap();
+    match store.claim_next(Queue::Prepare, "loop").await.unwrap() {
+        Pickup::Claimed { claim, skipped } => {
+            assert_eq!(claim.job.id, waiting.id, "the queue still hands out work");
+            assert_eq!(
+                skipped,
+                vec![unreadable],
+                "the refused expired job is listed"
+            );
+        }
+        other => panic!("expected a claimed job, got {other:?}"),
+    }
+    assert_eq!(
+        store.job(started).await.unwrap().state.stage(),
+        Stage::NeedsYou,
+        "the healthy expired submit after the refused job is recovered"
+    );
+}
+
+/// Two expiry sweeps at once: the expiry is counted once.
+#[tokio::test]
+async fn two_expiry_sweeps_at_once_count_one_expiry() {
+    let (store, options) = fresh("two sweeps").await;
+    let id = store
+        .add(new_job("https://example.com/two-sweeps"))
+        .await
+        .unwrap()
+        .id;
+    let (claimed_id, _) = claimed(store.claim_next(Queue::Prepare, "loop").await.unwrap());
+    assert_eq!(claimed_id, id);
+    let pool = server_pool(options).await;
+    sqlx::query(
+        "UPDATE job_work SET lease_until = clock_timestamp() - interval '1 second' WHERE job_id = $1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (a, b) = tokio::join!(store.expire_leases(), store.expire_leases());
+    a.unwrap();
+    b.unwrap();
+    let expiries: i32 = sqlx::query_scalar("SELECT expiries FROM job_work WHERE job_id = $1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(expiries, 1, "one lease ran out, so one expiry is counted");
+}
+
+/// AC14, a stored move: your own `CodeFound` cannot move a claimed job into `submitting`, which would leave it there with
+/// no holder and no lease. The job stays in `waiting_code` under its claim.
+#[tokio::test]
+async fn ac14_you_cannot_move_a_claimed_job_into_submitting_with_code_found() {
+    let (store, _options) = fresh("code found by you").await;
+    let id = to_awaiting(&store, "https://example.com/code-found").await;
+    store.act(id, &act(Step::Approve, you())).await.unwrap();
+    let claim = store.claim_job(id, "filler").await.unwrap();
+    store
+        .start_submitting(id, claim.number, station("filler"), "start")
+        .await
+        .unwrap();
+    store
+        .report(id, claim.number, &act(Step::CodeNeeded, station("filler")))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.job(id).await.unwrap().state.stage(),
+        Stage::WaitingCode
+    );
+
+    let refused = store.act(id, &act(Step::CodeFound, you())).await;
+    assert!(refused.is_err(), "the move is refused");
+    assert_eq!(
+        store.job(id).await.unwrap().state.stage(),
+        Stage::WaitingCode
+    );
+    assert!(
+        store.job_work(id).await.unwrap().claimed,
+        "the claim is still held"
+    );
+
+    store
+        .report(id, claim.number, &act(Step::CodeFound, station("filler")))
+        .await
+        .expect("the worker's own code report still goes through under its claim");
+    assert_eq!(
+        store.job(id).await.unwrap().state.stage(),
+        Stage::Submitting
+    );
 }

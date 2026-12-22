@@ -32,18 +32,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     let (name, rest) = args.split_first().ok_or_else(|| usage.to_string())?;
     match name.as_str() {
         "serve" if rest.is_empty() => Ok(Command::Serve),
-        "add" => {
-            let platform = flag(rest, "--platform")?;
-            let company = flag(rest, "--company")?;
-            let title = flag(rest, "--title")?;
-            let url = flag(rest, "--url")?;
-            Ok(Command::Add {
-                platform,
-                company,
-                title,
-                url,
-            })
-        }
+        "add" => add(rest),
         "pause" => Ok(Command::Pause(target(rest)?)),
         "resume" => Ok(Command::Resume(target(rest)?)),
         "cap" => match rest {
@@ -57,13 +46,44 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     }
 }
 
-fn flag(rest: &[String], name: &str) -> Result<String, String> {
-    let value = rest
-        .windows(2)
-        .find(|pair| pair[0] == name)
-        .map(|pair| pair[1].trim().to_string())
-        .filter(|value| !value.is_empty());
-    value.ok_or_else(|| format!("{name} needs a value, such as: {name} greenhouse"))
+/// The `add` arguments: each of the four flags once, each followed by its value. A flag's value cannot start with `--`,
+/// and any other word is refused, so an unquoted value with spaces is never cut short without a message.
+fn add(rest: &[String]) -> Result<Command, String> {
+    const FLAGS: [(&str, &str); 4] = [
+        ("--platform", "greenhouse"),
+        ("--company", "\"Acme\""),
+        ("--title", "\"Senior Engineer\""),
+        ("--url", "https://boards.greenhouse.io/acme/jobs/1"),
+    ];
+    let mut values: [Option<String>; 4] = [None, None, None, None];
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        let Some(index) = FLAGS.iter().position(|(name, _)| name == word) else {
+            return Err(format!(
+                "unexpected {word:?}: add takes --platform, --company, --title and --url, each followed by one value. Quote a value that has spaces, such as --title \"Senior Engineer\""
+            ));
+        };
+        let (name, example) = FLAGS[index];
+        let value = match words.next() {
+            Some(value) if !value.starts_with("--") && !value.trim().is_empty() => value.trim(),
+            _ => return Err(format!("{name} needs a value, such as: {name} {example}")),
+        };
+        if values[index].is_some() {
+            return Err(format!("{name} is given more than once: give it once"));
+        }
+        values[index] = Some(value.to_string());
+    }
+    let [platform, company, title, url] = values;
+    let missing = |index: usize| {
+        let (name, example) = FLAGS[index];
+        format!("{name} is missing: add {name} {example}")
+    };
+    Ok(Command::Add {
+        platform: platform.ok_or_else(|| missing(0))?,
+        company: company.ok_or_else(|| missing(1))?,
+        title: title.ok_or_else(|| missing(2))?,
+        url: url.ok_or_else(|| missing(3))?,
+    })
 }
 
 fn target(rest: &[String]) -> Result<Target, String> {
@@ -87,8 +107,8 @@ pub async fn execute(store: &Store, command: Command) -> Result<String, String> 
             title,
             url,
         } => {
-            let job = store
-                .add(NewJob {
+            let (job, created) = store
+                .add_and_report(NewJob {
                     posting: Posting {
                         platform,
                         source: "manual".to_string(),
@@ -108,6 +128,13 @@ pub async fn execute(store: &Store, command: Command) -> Result<String, String> 
                 })
                 .await
                 .map_err(|error| error.to_string())?;
+            if !created {
+                return Err(format!(
+                    "job {} is already stored, as {}, so nothing was added. To act on it, use its ID with pause or resume",
+                    job.id,
+                    job.state.stage().as_str()
+                ));
+            }
             Ok(format!("job {} is {}", job.id, job.state.stage().as_str()))
         }
         Command::Pause(Target::Job(id)) => {

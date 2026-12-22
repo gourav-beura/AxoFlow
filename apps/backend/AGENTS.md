@@ -7,9 +7,9 @@ The tools server: the MCP endpoint that agent loops call (`board` and `step`), t
 - `src/tools.rs`: the two MCP tools. Nothing else is exposed. Untrusted text (company, title, platform, reason) is cleaned and cut before it is returned, and a job's description is never returned.
 - `src/runner.rs`: runs one station on a claim with a time limit, renews the claim at the renewal interval while it works, and reports the result as one move. A refused renewal stops the station and returns `claim_lost`.
 - `src/stations/`: the station trait, and `stand_in.rs`, the three stand-ins (Scout, Writer, Reviewer) that answer the same way every time. Their history names start with `stand-in-`.
-- `src/server.rs`: `serve`. It migrates the database, listens on loopback, sweeps the leases that run out once per renewal interval, and on Ctrl-C lets running steps finish for up to 10 seconds.
+- `src/server.rs`: `serve`. It migrates the database, listens on loopback, sweeps the leases that run out once per renewal interval, and on Ctrl-C or SIGTERM lets running steps finish for up to 10 seconds.
 - `src/commands.rs`: `add`, `pause`, `resume` and `cap`.
-- `tests/`: the endpoint over HTTP, the runner with scripted stations, and the commands and settings. `tests/support/mod.rs` reuses the adapter's test support by path.
+- `tests/`: the endpoint over HTTP, the runner with scripted stations, the server (the sweep on its timer, the stop grace, SIGTERM and SIGINT), and the commands and settings. `tests/support/mod.rs` reuses the adapter's test support by path.
 
 ## Rules
 

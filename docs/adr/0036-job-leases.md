@@ -44,7 +44,7 @@ The details below are Claude's proposals, accepted with the spec.
 - `settings` has exactly one row: pause all (off), daily cap (60), time zone (`America/Chicago`), lease (600 seconds) and renewal (60 seconds). The database refuses a negative cap and a renewal above half the lease. The store checks a time zone name before it is set.
 - Lock order is settings, then the job, then its work row. Pickups and the expiry sweep skip rows they cannot lock, so they never wait.
 - The cap check and the move into `submitting` run in one transaction that locks the settings row first, so two starts cannot both take the last place.
-- `UPDATE_STAGE` stays the only statement that writes a stage. Expiries that need `needs_you` go through the core's `decide`, with a history row and a reason a person can read.
+- `UPDATE_STAGE` stays the only statement that writes a stage. Expiries that need `needs_you` go through the core's `decide`, with a history row and a reason a person can read. Your actions cannot move a job into `submitting`: only `start_submitting`, under a claim, does.
 
 ### When a lease runs out
 
@@ -53,5 +53,5 @@ The sweep runs before every pickup and every board read, and on the server at th
 ## Consequences
 
 - The tools server and the adapter need no other coordination for one job: the claim number and the database decide.
-- A stored job that the core's rules do not accept is skipped and logged. It does not block its queue.
+- A stored job that the core's rules do not accept is skipped and logged. It does not block its queue. The same holds for an expired lease on such a job: the sweep lists it and goes on to the next expired job.
 - The tests cover the rules in `packages/pipeline/tests/claim.rs`, the store in `packages/db/tests/claims.rs` and `limits.rs`, and the runner in `apps/backend/tests/runner.rs`.

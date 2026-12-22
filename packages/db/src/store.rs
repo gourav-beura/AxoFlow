@@ -1,4 +1,4 @@
-use axoflow_pipeline::stage::{Action, Actor, Change, Step, decide, open};
+use axoflow_pipeline::stage::{Action, Actor, Change, Stage, Step, decide, open};
 use axoflow_pipeline::url_key;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::{Postgres, Row, Transaction};
@@ -122,6 +122,11 @@ impl Store {
     /// Adds a job. Returns the new job, or the one already on record when its posting key, or its platform, company
     /// and requisition ID, matches one. A match adds no row and changes no stage.
     pub async fn add(&self, new: NewJob) -> Result<Job, Error> {
+        Ok(self.add_and_report(new).await?.0)
+    }
+
+    /// As `add`, and also says whether the job is new (true) or was already on record (false).
+    pub async fn add_and_report(&self, new: NewJob) -> Result<(Job, bool), Error> {
         let posting = new.posting.checked().map_err(Error::InvalidJob)?;
         let key = posting_key(&posting.url).map_err(Error::InvalidJob)?;
         let reason = checked_reason(&new.reason).map_err(Error::InvalidJob)?;
@@ -129,16 +134,16 @@ impl Store {
         let now = db_now(&mut tx).await?;
         let change = open(new.guided, new.sent_by_you, now, new.by, reason);
         let inserted = insert_job(&mut tx, &posting, &key, &change).await?;
-        let id = match inserted {
+        let (id, created) = match inserted {
             Some(id) => {
                 insert_history(&mut tx, id, &change).await?;
-                id
+                (id, true)
             }
-            None => existing_id(&mut tx, &key, &posting).await?,
+            None => (existing_id(&mut tx, &key, &posting).await?, false),
         };
         let job = read_job(&mut tx, id).await?;
         tx.commit().await?;
-        Ok(job)
+        Ok((job, created))
     }
 
     /// Reads one job by its ID.
@@ -156,7 +161,7 @@ impl Store {
     ///
     /// Your accepted action ends any claim on the job and sets its expiry count back to 0. A station's action is
     /// refused while the job is claimed, because the claim holder reports through `report`. `start submitting` is
-    /// refused here always: it needs a claim and goes through `start_submitting`.
+    /// refused here always: it needs a claim and goes through `start_submitting`, and so does any move into `submitting`.
     pub async fn act(&self, id: i64, action: &Action) -> Result<Job, Error> {
         if action.step() == Step::StartSubmitting {
             return Err(Error::StartNeedsClaim { id });
@@ -178,6 +183,11 @@ impl Store {
         let now = db_now(&mut tx).await?;
         let change =
             decide(&job.state, action, now).map_err(|refusal| Error::Refused { id, refusal })?;
+        // Nothing moves into a submit stage here: `CodeFound` would leave the job in `submitting` with no claim, and no
+        // lease would ever end it. Only `start_submitting` starts submitting, under a claim.
+        if change.to() == Stage::Submitting {
+            return Err(Error::StartNeedsClaim { id });
+        }
         update_job(&mut tx, id, &change).await?;
         insert_history(&mut tx, id, &change).await?;
         if yours {

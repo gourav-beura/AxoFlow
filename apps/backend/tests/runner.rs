@@ -17,7 +17,8 @@ use axoflow_backend::stations::{Reply, StationError};
 use axoflow_db::{Pickup, Store};
 use axoflow_pipeline::claim::Queue;
 use axoflow_pipeline::stage::{Stage, Step};
-use support::{Script, act, fresh, new_job, station, verdict, you};
+use serde_json::json;
+use support::{Script, act, call, fresh, new_job, serve_with, station, verdict, you};
 
 /// Claims the job by ID and runs the station once. Returns the outcome.
 async fn run_once(store: &Store, id: i64, stations: &Script, limit: Duration) -> RunOutcome {
@@ -115,19 +116,61 @@ async fn ac15_a_malformed_reply_fails_the_job_and_the_server_keeps_going() {
         .unwrap()
         .id;
     let script = Script::with(Stage::Found, Ok(Reply::Verdict("not json at all".into())));
-    run_once(&store, id, &script, Duration::from_secs(5)).await;
-    let job = store.job(id).await.unwrap();
-    assert_eq!(job.state.stage(), Stage::Failed);
+    let url = serve_with(store.clone(), script, Duration::from_secs(5)).await;
+    let reply = call(&url, "step", json!({"job_id": id})).await.unwrap();
+    assert_eq!(reply["result"], "moved");
+    assert_eq!(reply["to_stage"], "failed");
+    let reason = reply["reason"].as_str().unwrap();
     assert!(
-        job.reason.contains("not usable"),
-        "the reason says why: {}",
-        job.reason
+        reason.contains("not usable"),
+        "the reason says why: {reason}"
     );
-    let next = store
+    store
         .add(new_job("https://example.com/after-malformed"))
         .await
         .unwrap();
-    assert_eq!(next.state.stage(), Stage::Found);
+    let board = call(&url, "board", json!({"queue": "prepare"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        board["waiting"], 1,
+        "the server still answers, and the next job waits"
+    );
+    assert_eq!(board["stages"][0]["stage"], "found");
+}
+
+/// AC3's restore: a link the Scout stopped, that you restored, is not stopped again by the Scout. The Scout treats it as
+/// a link you sent, so the run finishes and the job moves on instead of failing with a refusal.
+#[tokio::test]
+async fn a_job_the_scout_stopped_and_you_restored_is_not_refused_when_the_scout_stops_it_again() {
+    let (store, _options) = fresh("scout overruled").await;
+    let id = store
+        .add(new_job("https://example.com/overruled"))
+        .await
+        .unwrap()
+        .id;
+    let skip = Script::with(Stage::Found, Ok(verdict(2.0, &[])));
+    run_once(&store, id, &skip, Duration::from_secs(5)).await;
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Skipped);
+
+    store.act(id, &act(Step::Restore, you())).await.unwrap();
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Found);
+    let outcome = run_once(&store, id, &skip, Duration::from_secs(5)).await;
+    assert!(
+        matches!(outcome, RunOutcome::Moved(_)),
+        "the run moves the job, and is not refused: {outcome:?}"
+    );
+    let job = store.job(id).await.unwrap();
+    assert_eq!(
+        job.state.stage(),
+        Stage::Shortlisted,
+        "a link you sent is shortlisted"
+    );
+    assert!(
+        job.state
+            .overruled()
+            .contains(&axoflow_pipeline::screen::Rule::Scout)
+    );
 }
 
 #[tokio::test]

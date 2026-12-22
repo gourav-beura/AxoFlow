@@ -70,6 +70,6 @@ Feature: Preparing and approving applications
     Then the job is waiting for a loop again, in the same stage
 
   Scenario: A job that loops keep losing goes to me
-    Given a job's lease has run out three times
+    Given a job's lease has run out twice
     When it runs out a third time
     Then the job needs me, and the reason says why

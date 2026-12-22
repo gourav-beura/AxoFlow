@@ -15,7 +15,7 @@ mod settings;
 mod store;
 
 pub use board::{BOARD_LIST_LIMIT, Board, WaitingJob};
-pub use claim::{Claim, Pickup};
+pub use claim::{Claim, JobWork, Pickup};
 pub use error::{Error, InvalidJob, StoredProblem};
 pub use job::{Job, Posting};
 pub use settings::Settings;

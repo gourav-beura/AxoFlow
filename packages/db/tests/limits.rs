@@ -212,3 +212,101 @@ async fn bad_settings_are_refused_and_nothing_is_set() {
     assert_eq!(settings.time_zone, "America/Chicago");
     assert_eq!(settings.renew_seconds, 60);
 }
+
+/// AC11: a start counts on the day it fell on in the set zone. A start at 23:30 on the 21st in Chicago (05:30 UTC on the
+/// 22nd) is not a start on the 22nd in Chicago, although its UTC date is the 22nd.
+#[tokio::test]
+async fn ac11_the_day_is_the_set_zones_day_not_utc() {
+    let (store, options) = fresh("zone day").await;
+    store.set_time_zone("America/Chicago").await.unwrap();
+    store.set_daily_cap(5).await.unwrap();
+    let (id, number) = ready_and_claimed(&store, "https://example.com/zone-day").await;
+    store
+        .start_submitting(id, number, station("filler"), "start")
+        .await
+        .unwrap();
+    let pool = server_pool(options).await;
+    let late_on_the_21st: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch from TIMESTAMPTZ '2026-12-22 05:30:00+00') * 1000)::bigint",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE job_history SET at_ms = $2 WHERE job_id = $1 AND action = 'start_submitting'",
+    )
+    .bind(id)
+    .bind(late_on_the_21st)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let noon_on_the_22nd: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch from TIMESTAMPTZ '2026-12-22 12:00:00+00') * 1000)::bigint",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let noon_on_the_21st: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch from TIMESTAMPTZ '2026-12-21 12:00:00+00') * 1000)::bigint",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        store.starts_on_day(noon_on_the_22nd).await.unwrap(),
+        0,
+        "23:30 on the 21st in Chicago is not on the 22nd"
+    );
+    assert_eq!(
+        store.starts_on_day(noon_on_the_21st).await.unwrap(),
+        1,
+        "the same start is on the 21st in Chicago"
+    );
+}
+
+#[tokio::test]
+async fn a_time_zone_must_be_one_postgres_knows() {
+    let (store, _options) = fresh("zone set").await;
+    store.set_time_zone("Pacific/Auckland").await.unwrap();
+    assert_eq!(
+        store.settings().await.unwrap().time_zone,
+        "Pacific/Auckland"
+    );
+    let refused = store.set_time_zone("Mars/Olympus").await;
+    assert!(matches!(
+        refused,
+        Err(Error::BadSetting {
+            setting: "time zone",
+            ..
+        })
+    ));
+    assert_eq!(
+        store.settings().await.unwrap().time_zone,
+        "Pacific/Auckland",
+        "a refused zone changes nothing"
+    );
+}
+
+/// The table refuses a negative cap and a renewal above half the lease, whatever the store checks first.
+#[tokio::test]
+async fn the_database_refuses_a_negative_cap_and_a_renewal_above_half_the_lease() {
+    let (store, options) = fresh("db refusals").await;
+    let pool = server_pool(options).await;
+    assert!(
+        sqlx::query("UPDATE settings SET daily_cap = -1")
+            .execute(&pool)
+            .await
+            .is_err(),
+        "a negative cap is refused by the table"
+    );
+    assert!(
+        sqlx::query("UPDATE settings SET renew_seconds = 301")
+            .execute(&pool)
+            .await
+            .is_err(),
+        "a renewal above half of the 600-second lease is refused by the table"
+    );
+    let settings = store.settings().await.unwrap();
+    assert_eq!(settings.daily_cap, 60);
+    assert_eq!(settings.renew_seconds, 60);
+}

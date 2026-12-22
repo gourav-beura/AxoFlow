@@ -45,6 +45,7 @@ impl Config {
     /// Reads the settings with `get`, which returns a variable's value or None. Tests pass their own lookup.
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Config, ConfigError> {
         let database_url = required(&get, "DATABASE_URL")?;
+        check_database_url(&database_url)?;
         let addr_text = get("AXOFLOW_TOOLS_ADDR").unwrap_or_else(|| DEFAULT_ADDR.to_string());
         let addr: SocketAddr = addr_text.parse().map_err(|_| ConfigError::Invalid {
             name: "AXOFLOW_TOOLS_ADDR",
@@ -92,8 +93,20 @@ impl Config {
         reason = "the commands read the database URL here, as serve does"
     )]
     pub fn database_from_env() -> Result<String, ConfigError> {
-        required(&|name: &str| std::env::var(name).ok(), "DATABASE_URL")
+        let url = required(&|name: &str| std::env::var(name).ok(), "DATABASE_URL")?;
+        check_database_url(&url)?;
+        Ok(url)
     }
+}
+
+/// The database URL must have the shape the store accepts. The message names the setting and the rule, never the URL.
+fn check_database_url(url: &str) -> Result<(), ConfigError> {
+    axoflow_db::Store::connect_options(url)
+        .map(|_| ())
+        .map_err(|_| ConfigError::Invalid {
+            name: "DATABASE_URL",
+            reason: "must be postgres://user:password@ADDRESS:port/database, where ADDRESS is an IP address such as 127.0.0.1 (not localhost)",
+        })
 }
 
 fn required(

@@ -5,9 +5,9 @@ use axoflow_pipeline::claim::Queue;
 use axoflow_pipeline::stage::Stage;
 use sqlx::Row;
 
-use crate::claim::SENT_TODAY;
 use crate::error::{Error, StoredProblem};
 use crate::settings::Settings;
+use crate::store::NOW_MS;
 use crate::store::Store;
 
 /// How many waiting jobs the board lists.
@@ -60,7 +60,8 @@ impl Store {
             .iter()
             .map(|stage| stage.as_str().to_string())
             .collect();
-        let sent_today: i64 = sqlx::query_scalar(SENT_TODAY).fetch_one(&self.pool).await?;
+        let now: i64 = sqlx::query_scalar(NOW_MS).fetch_one(&self.pool).await?;
+        let sent_today = self.starts_on_day(now).await?;
         let counts = sqlx::query(QUEUE_COUNTS)
             .bind(stages.clone())
             .fetch_one(&self.pool)

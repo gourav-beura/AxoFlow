@@ -1,0 +1,189 @@
+//! The server's run: the lease sweep on its timer with no tool call (AC9), the grace after a stop signal (SIGINT and
+//! SIGTERM), and the step that finishes or is cut at the grace.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test unwraps its setup and fails with the message if the setup is wrong"
+)]
+
+mod support;
+
+use std::time::Duration;
+
+use axoflow_backend::server::{run, shutdown_signal};
+use axoflow_backend::stations::stand_in::StandIns;
+use axoflow_pipeline::stage::{Stage, Step};
+use serde_json::json;
+use support::{Script, TOKEN, act, call, fresh, new_job, station, to_awaiting, verdict, you};
+use tokio::net::TcpListener;
+
+async fn listener() -> TcpListener {
+    TcpListener::bind("127.0.0.1:0").await.unwrap()
+}
+
+fn url_of(listener: &TcpListener) -> String {
+    format!("http://{}/mcp", listener.local_addr().unwrap())
+}
+
+/// AC9: a claim in `submitting` whose lease runs out is moved to `needs_you` by the server's timer, within one renewal
+/// interval, with no tool call.
+#[tokio::test]
+async fn ac9_an_expired_submit_is_swept_by_the_running_server_with_no_tool_call() {
+    let (store, _options) = fresh("sweep timer").await;
+    store.set_lease_timing(2, 1).await.unwrap();
+    let id = to_awaiting(&store, "https://example.com/sweep").await;
+    store.act(id, &act(Step::Approve, you())).await.unwrap();
+    let claim = store.claim_job(id, "filler").await.unwrap();
+    store
+        .start_submitting(id, claim.number, station("filler"), "start")
+        .await
+        .unwrap();
+
+    let listener = listener().await;
+    let server = tokio::spawn(run(
+        store.clone(),
+        listener,
+        TOKEN.to_string(),
+        StandIns,
+        std::future::pending::<()>(),
+        Duration::from_secs(5),
+    ));
+    let started = std::time::Instant::now();
+    loop {
+        if store.job(id).await.unwrap().state.stage() == Stage::NeedsYou {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "the sweep did not move the job to you in time"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let history: Vec<String> = sqlx::query_scalar(
+        "SELECT who FROM job_history WHERE job_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_all(&support::db::server_pool(_options.clone()).await)
+    .await
+    .unwrap();
+    assert_eq!(history, vec!["lease-sweeper".to_string()]);
+    server.abort();
+}
+
+/// The grace: a step that is running when the stop signal comes finishes and is saved, and the server then stops.
+#[tokio::test]
+async fn a_step_running_at_the_stop_signal_finishes_within_the_grace() {
+    let (store, _options) = fresh("grace finish").await;
+    let id = store
+        .add(new_job("https://example.com/grace-finish"))
+        .await
+        .unwrap()
+        .id;
+    let slow = Script::with(Stage::Found, Ok(verdict(4.5, &[]))).slow(Duration::from_millis(1500));
+    let listener = listener().await;
+    let url = url_of(&listener);
+    let (stop, stopping) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(run(
+        store.clone(),
+        listener,
+        TOKEN.to_string(),
+        slow,
+        async move {
+            let _ = stopping.await;
+        },
+        Duration::from_secs(10),
+    ));
+    let step_url = url.clone();
+    let step = tokio::spawn(async move { call(&step_url, "step", json!({"job_id": id})).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    stop.send(()).unwrap();
+
+    let answer = step.await.unwrap().unwrap();
+    assert_eq!(
+        answer["result"], "moved",
+        "the running step gets its answer"
+    );
+    server.await.unwrap().unwrap();
+    assert_eq!(
+        store.job(id).await.unwrap().state.stage(),
+        Stage::Shortlisted
+    );
+}
+
+/// The grace ends: a step still running when it runs out is not waited for, so the server stops first and the step's
+/// result is not saved. The lease recovers the claim later.
+#[tokio::test]
+async fn a_step_still_running_when_the_grace_ends_is_not_waited_for() {
+    let (store, _options) = fresh("grace cut").await;
+    let id = store
+        .add(new_job("https://example.com/grace-cut"))
+        .await
+        .unwrap()
+        .id;
+    let slow = Script::with(Stage::Found, Ok(verdict(4.5, &[]))).slow(Duration::from_secs(4));
+    let listener = listener().await;
+    let url = url_of(&listener);
+    let (stop, stopping) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(run(
+        store.clone(),
+        listener,
+        TOKEN.to_string(),
+        slow,
+        async move {
+            let _ = stopping.await;
+        },
+        Duration::from_millis(500),
+    ));
+    let step_url = url.clone();
+    tokio::spawn(async move { call(&step_url, "step", json!({"job_id": id})).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let stopped = std::time::Instant::now();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    assert!(
+        stopped.elapsed() < Duration::from_secs(2),
+        "the server stopped at the grace, not when the step ended"
+    );
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Found);
+}
+
+/// Both stop signals start the same shutdown: SIGTERM from a service manager or Docker, and Ctrl-C (SIGINT).
+#[tokio::test]
+async fn sigterm_and_sigint_both_start_the_shutdown() {
+    for signal in ["TERM", "INT"] {
+        let waiting = tokio::spawn(shutdown_signal());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let status = std::process::Command::new("kill")
+            .args([format!("-{signal}"), std::process::id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success(), "could not send SIG{signal}");
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap_or_else(|_| panic!("SIG{signal} did not start the shutdown"))
+            .unwrap();
+    }
+}
+
+/// The server's routing check: a listener made here answers the endpoint with the token.
+#[tokio::test]
+async fn the_listener_answers_with_the_token() {
+    let (store, _options) = fresh("listener").await;
+    let listener = listener().await;
+    let url = url_of(&listener);
+    let server = tokio::spawn(run(
+        store,
+        listener,
+        TOKEN.to_string(),
+        StandIns,
+        std::future::pending::<()>(),
+        Duration::from_secs(1),
+    ));
+    let answer = call(&url, "board", json!({"queue": "prepare"}))
+        .await
+        .unwrap();
+    assert_eq!(answer["queue"], "prepare");
+    server.abort();
+}

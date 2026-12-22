@@ -8,7 +8,7 @@ use axoflow_db::{Claim, Error, Store};
 use axoflow_pipeline::screen::{
     Action as ScoutAction, Rule, decide as decide_scout, parse_scout_verdict,
 };
-use axoflow_pipeline::stage::{Action, Actor, Stage, Step};
+use axoflow_pipeline::stage::{Action, Actor, JobState, Stage, Step};
 use tokio::time::error::Elapsed;
 
 use crate::stations::{Reply, StationError, Stations};
@@ -65,7 +65,7 @@ pub async fn run_claim<S: Stations>(
     else {
         return Ok(RunOutcome::ClaimLost);
     };
-    let (step, reason) = plan(result, job.state.sent_by_you(), limit);
+    let (step, reason) = plan(result, sent_by_user(&job.state), limit);
     let action = Action::new(step, station_actor(station), clip(&reason));
     match store.report(job.id, number, &action).await {
         Ok(updated) => Ok(RunOutcome::Moved(Moved {
@@ -109,6 +109,12 @@ where
             },
         }
     }
+}
+
+/// Whether the Scout treats the job as a link you sent. That is true for a link you sent, and for a job whose Scout
+/// rule you overruled: the Scout never drops it silently, so a restored job cannot be stopped by the Scout again.
+fn sent_by_user(state: &JobState) -> bool {
+    state.sent_by_you() || state.overruled().contains(&Rule::Scout)
 }
 
 /// The move a station's result makes, and its reason. A station that ran past the limit, failed, or gave a reply the

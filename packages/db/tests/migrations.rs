@@ -14,6 +14,18 @@ use axoflow_db::Error;
 use sqlx::migrate::MigrateError;
 use support::{fresh, server_pool};
 
+type HistoryRow = (i64, i64, Option<String>, String, String, String, String);
+
+/// Every history row, in order, as its stored columns.
+async fn history_rows(pool: &sqlx::PgPool) -> Vec<HistoryRow> {
+    sqlx::query_as(
+        "SELECT job_id, at_ms, from_stage, to_stage, action, who, reason FROM job_history ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
     let (store, options) = fresh("migrations").await;
@@ -106,10 +118,25 @@ async fn ac17_a_database_at_0001_keeps_its_jobs_and_gains_the_work_rows() {
     let stored_id = raw_insert(&pool, "https://example.com/existing", "found", None, false)
         .await
         .unwrap();
+    sqlx::query(
+        "INSERT INTO job_history (job_id, at_ms, from_stage, to_stage, action, who, reason) \
+         VALUES ($1, 1000, NULL, 'found', 'added', 'scout', 'found by the feed')",
+    )
+    .bind(stored_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let history_before = history_rows(&pool).await;
+    assert_eq!(history_before.len(), 1);
 
     let store = Store::connect_with(options.clone()).await.unwrap();
     store.migrate().await.unwrap();
 
+    assert_eq!(
+        history_rows(&pool).await,
+        history_before,
+        "the history is unchanged by 0002"
+    );
     let job = store.job(stored_id).await.unwrap();
     assert_eq!(job.state.stage(), axoflow_pipeline::stage::Stage::Found);
     assert_eq!(job.reason, "raw");

@@ -10,11 +10,17 @@
 
 mod support;
 
+use axoflow_backend::stations::Reply;
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_pipeline::stage::{Stage, Step};
 use serde_json::json;
+use std::io::Write;
+use std::net::Shutdown;
 use std::time::Duration;
-use support::{TOKEN, act, call, fresh, new_job, rpc, serve_with, to_awaiting, you};
+use support::{
+    Script, TOKEN, act, call, fresh, new_job, rpc, serve_with, server_pool, station, to_awaiting,
+    verdict, you,
+};
 
 const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"#;
 
@@ -200,4 +206,205 @@ async fn the_board_lists_every_stage_total() {
         .find(|stage| stage["stage"] == "found")
         .unwrap();
     assert_eq!(found["count"], 1);
+}
+
+/// AC14 and the answers of `step` by job ID: each refusal is a normal result, not an error. A paused job, a job another
+/// loop holds, an unknown ID and a job outside the queues each get their own answer.
+#[tokio::test]
+async fn step_by_job_id_answers_each_refusal_as_a_result() {
+    let (store, _options) = fresh("step by id").await;
+    let url = serve_with(store.clone(), StandIns, Duration::from_secs(240)).await;
+
+    let missing = call(&url, "step", json!({"job_id": 999_999}))
+        .await
+        .unwrap();
+    assert_eq!(missing["result"], "not_found");
+
+    let paused = store
+        .add(new_job("https://example.com/by-id-paused"))
+        .await
+        .unwrap();
+    store.set_job_paused(paused.id, true).await.unwrap();
+    let answer = call(&url, "step", json!({"job_id": paused.id}))
+        .await
+        .unwrap();
+    assert_eq!(answer["result"], "paused");
+
+    let held = store
+        .add(new_job("https://example.com/by-id-held"))
+        .await
+        .unwrap();
+    store.claim_job(held.id, "another-loop").await.unwrap();
+    let answer = call(&url, "step", json!({"job_id": held.id}))
+        .await
+        .unwrap();
+    assert_eq!(answer["result"], "already_claimed");
+
+    let submitting = to_awaiting(&store, "https://example.com/by-id-submitting").await;
+    store
+        .act(submitting, &act(Step::Approve, you()))
+        .await
+        .unwrap();
+    let claim = store.claim_job(submitting, "filler").await.unwrap();
+    store
+        .start_submitting(submitting, claim.number, station("filler"), "start")
+        .await
+        .unwrap();
+    let answer = call(&url, "step", json!({"job_id": submitting}))
+        .await
+        .unwrap();
+    assert_eq!(answer["result"], "not_in_a_queue");
+
+    let moved = store
+        .add(new_job("https://example.com/by-id-moved"))
+        .await
+        .unwrap();
+    let answer = call(&url, "step", json!({"job_id": moved.id}))
+        .await
+        .unwrap();
+    assert_eq!(answer["result"], "moved", "a job named by ID is worked");
+    assert_eq!(answer["to_stage"], "shortlisted");
+
+    store.set_pause_all(true).await.unwrap();
+    let answer = call(&url, "step", json!({"queue": "prepare"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        answer["result"], "paused",
+        "pause all answers on the prepare queue too"
+    );
+}
+
+/// A job you skip while a station works on it: the station's result is refused, and the step says `claim_lost`.
+#[tokio::test]
+async fn ac14_a_job_you_skip_during_a_step_answers_claim_lost_through_the_tool() {
+    let (store, _options) = fresh("claim lost tool").await;
+    let id = store
+        .add(new_job("https://example.com/claim-lost-tool"))
+        .await
+        .unwrap()
+        .id;
+    let slow = Script::with(Stage::Found, Ok(verdict(4.5, &[]))).slow(Duration::from_millis(1500));
+    let url = serve_with(store.clone(), slow, Duration::from_secs(10)).await;
+    let step_url = url.clone();
+    let running = tokio::spawn(async move { call(&step_url, "step", json!({"job_id": id})).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    store.act(id, &act(Step::Skip, you())).await.unwrap();
+    let answer = running.await.unwrap().unwrap();
+    assert_eq!(answer["result"], "claim_lost");
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Skipped);
+}
+
+/// The apply queue by job ID: a paused job says `paused` even when another job waits, and a job that is not paused
+/// says `no_apply_worker`.
+#[tokio::test]
+async fn the_apply_gate_answers_for_the_job_asked_about() {
+    let (store, _options) = fresh("apply by id").await;
+    let paused = to_awaiting(&store, "https://example.com/apply-paused").await;
+    store.act(paused, &act(Step::Approve, you())).await.unwrap();
+    let other = to_awaiting(&store, "https://example.com/apply-other").await;
+    store.act(other, &act(Step::Approve, you())).await.unwrap();
+    store.set_job_paused(paused, true).await.unwrap();
+    let url = serve_with(store.clone(), StandIns, Duration::from_secs(240)).await;
+
+    let by_paused = call(&url, "step", json!({"job_id": paused})).await.unwrap();
+    assert_eq!(by_paused["result"], "paused");
+    let by_other = call(&url, "step", json!({"job_id": other})).await.unwrap();
+    assert_eq!(by_other["result"], "no_apply_worker");
+}
+
+/// The returned text is cut at its limits: 200 characters for a company, 500 for a reason.
+#[tokio::test]
+async fn returned_text_is_cut_at_its_limits() {
+    let (store, options) = fresh("cut limits").await;
+    let company_job = store
+        .add(new_job("https://example.com/cut-company"))
+        .await
+        .unwrap();
+    // The store refuses a company longer than 200 characters, so the row is widened through SQL, with the check
+    // dropped for this database only, to show what the board returns for a longer stored value.
+    let pool = server_pool(options).await;
+    sqlx::query("ALTER TABLE jobs DROP CONSTRAINT jobs_company_check")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE jobs SET company = repeat('c', 250) WHERE id = $1")
+        .bind(company_job.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let job = store
+        .add(new_job("https://example.com/cut-reason"))
+        .await
+        .unwrap();
+    store
+        .act(job.id, &act(Step::Shortlist, station("scout")))
+        .await
+        .unwrap();
+    let writer = Script::with(
+        Stage::Shortlisted,
+        Ok(Reply::Written {
+            reason: "r".repeat(600),
+        }),
+    );
+    let url = serve_with(store.clone(), writer, Duration::from_secs(240)).await;
+
+    let board = call(&url, "board", json!({"queue": "prepare"}))
+        .await
+        .unwrap();
+    let company = board["first_waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|waiting| waiting["job_id"] == company_job.id)
+        .unwrap()["company"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(company.chars().count(), 200, "a company is cut at 200");
+
+    let moved = call(&url, "step", json!({"job_id": job.id})).await.unwrap();
+    assert_eq!(moved["result"], "moved");
+    let reason = moved["reason"].as_str().unwrap();
+    assert_eq!(
+        reason.chars().count(),
+        500,
+        "a returned reason is cut at 500"
+    );
+}
+
+/// A client that disconnects during a step: the step still finishes and its result is saved.
+#[tokio::test]
+async fn a_client_that_disconnects_during_a_step_still_gets_its_result_saved() {
+    let (store, _options) = fresh("disconnect").await;
+    let id = store
+        .add(new_job("https://example.com/disconnect"))
+        .await
+        .unwrap()
+        .id;
+    let slow = Script::with(Stage::Found, Ok(verdict(4.5, &[]))).slow(Duration::from_millis(1500));
+    let url = serve_with(store.clone(), slow, Duration::from_secs(10)).await;
+    let address = url
+        .trim_start_matches("http://")
+        .trim_end_matches("/mcp")
+        .to_string();
+    let body = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"step","arguments":{"job_id": id}}})
+        .to_string();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    tokio::task::spawn_blocking(move || {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        stream.shutdown(Shutdown::Both).unwrap();
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(
+        store.job(id).await.unwrap().state.stage(),
+        Stage::Shortlisted,
+        "the step finished after the client left, and its result is saved"
+    );
 }

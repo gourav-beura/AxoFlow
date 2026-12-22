@@ -209,3 +209,93 @@ fn ac16_serve_refuses_a_missing_or_bad_setting_and_names_it_without_its_value() 
         );
     }
 }
+
+#[test]
+fn add_refuses_a_flag_as_a_value_and_any_word_it_does_not_know() {
+    let flag_as_value = parse(&args(
+        "add --platform --company Acme --title T --url https://example.com/a",
+    ));
+    assert!(
+        flag_as_value
+            .unwrap_err()
+            .contains("--platform needs a value"),
+        "a flag name is never taken as a value"
+    );
+
+    let unquoted = parse(&args(
+        "add --platform greenhouse --company Acme --title Senior Engineer --url https://example.com/a",
+    ))
+    .unwrap_err();
+    assert!(unquoted.contains("\"Engineer\""), "{unquoted}");
+    assert!(
+        unquoted.contains("Quote"),
+        "the message says what to type: {unquoted}"
+    );
+
+    let repeated = parse(&args(
+        "add --platform greenhouse --platform greenhouse --company Acme --title T --url https://example.com/a",
+    ));
+    assert!(repeated.unwrap_err().contains("more than once"));
+
+    let missing_url = parse(&args("add --platform greenhouse --company Acme --title T"));
+    assert!(missing_url.unwrap_err().contains("--url is missing"));
+}
+
+#[tokio::test]
+async fn add_says_when_the_job_was_already_stored_and_adds_nothing() {
+    let (store, _options) = fresh("duplicate add").await;
+    let line =
+        "add --platform greenhouse --company Acme --title Engineer --url https://example.com/dup";
+    execute(&store, parse(&args(line)).unwrap()).await.unwrap();
+    let again = execute(
+        &store,
+        parse(&args(
+            "add --platform lever --company Other --title Other --url https://example.com/dup",
+        ))
+        .unwrap(),
+    )
+    .await;
+    let message = again.unwrap_err();
+    assert!(message.contains("already stored"), "{message}");
+    assert_eq!(store.board(Queue::Prepare).await.unwrap().waiting, 1);
+}
+
+#[test]
+fn a_database_url_that_is_not_an_ip_address_names_the_setting_and_its_rule() {
+    let with_localhost = [
+        (
+            "DATABASE_URL",
+            "postgres://axoflow:secret-password@localhost:5432/axoflow",
+        ),
+        ("AXOFLOW_TOOLS_TOKEN", TOKEN),
+        ("AXOFLOW_STATIONS", "stand-in"),
+    ];
+    let text = Config::from_lookup(env(&with_localhost))
+        .unwrap_err()
+        .to_string();
+    assert!(text.starts_with("DATABASE_URL must be"), "{text}");
+    assert!(text.contains("127.0.0.1"), "{text}");
+    assert!(!text.contains("secret-password"), "{text}");
+}
+
+/// AC18 at the process boundary: bad input exits non-zero and prints what to fix. The binary is run with no database,
+/// so the parse is what decides the exit code.
+#[test]
+fn bad_input_exits_non_zero_with_a_message_that_says_what_to_fix() {
+    let binary = env!("CARGO_BIN_EXE_axoflow-backend");
+    let run = |text: &str| {
+        std::process::Command::new(binary)
+            .args(text.split_whitespace())
+            .env_clear()
+            .output()
+            .unwrap()
+    };
+    let flag_as_value = run("add --platform --company Acme --title T --url https://example.com/a");
+    assert!(!flag_as_value.status.success(), "bad input exits non-zero");
+    let stderr = String::from_utf8_lossy(&flag_as_value.stderr);
+    assert!(stderr.contains("--platform needs a value"), "{stderr}");
+
+    let unknown = run("bogus");
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).starts_with("usage:"));
+}

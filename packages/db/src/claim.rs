@@ -30,6 +30,13 @@ pub struct Claim {
     pub number: i64,
 }
 
+/// Whether one job is paused, and whether a loop holds a claim on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobWork {
+    pub paused: bool,
+    pub claimed: bool,
+}
+
 /// What a pickup from a queue found. `skipped` lists the stored jobs the rules would not accept: they do not block the
 /// queue, and the caller logs them.
 #[derive(Debug, Clone)]
@@ -68,12 +75,12 @@ const RENEW_CLAIM: &str = "UPDATE job_work SET lease_until = clock_timestamp() +
     make_interval(secs => (SELECT lease_seconds FROM settings WHERE id = 1)::double precision) \
     WHERE job_id = $1 AND claim_number = $2 AND claimed_by IS NOT NULL AND lease_until > clock_timestamp()";
 
-/// Starts of submitting today in the set time zone. A start is counted by its history row, so a job later confirmed as
-/// not sent still counts.
-pub(crate) const SENT_TODAY: &str = "SELECT count(*) FROM job_history h, settings s WHERE s.id = 1 \
+/// Starts of submitting on the day of `$1` (epoch milliseconds) in the set time zone. The day runs from local midnight to
+/// local midnight. A start is counted by its history row, so a job later confirmed as not sent still counts.
+pub(crate) const SENT_ON_DAY: &str = "SELECT count(*) FROM job_history h, settings s WHERE s.id = 1 \
     AND h.action = 'start_submitting' \
     AND (to_timestamp(h.at_ms::double precision / 1000.0) AT TIME ZONE s.time_zone)::date \
-        = (clock_timestamp() AT TIME ZONE s.time_zone)::date";
+        = (to_timestamp($1::double precision / 1000.0) AT TIME ZONE s.time_zone)::date";
 
 /// The settings row, locked first in every transaction that starts submitting.
 pub(crate) const LOCK_SETTINGS: &str =
@@ -92,7 +99,7 @@ impl Store {
     /// rules do not accept is skipped and listed, so it does not block the queue.
     pub async fn claim_next(&self, queue: Queue, holder: &str) -> Result<Pickup, Error> {
         check_holder(holder)?;
-        self.expire_leases().await?;
+        let mut skipped = self.expire_leases().await?;
         if self.settings().await?.pause_all {
             return Ok(Pickup::Paused);
         }
@@ -101,7 +108,6 @@ impl Store {
             .iter()
             .map(|stage| stage.as_str().to_string())
             .collect();
-        let mut skipped: Vec<i64> = Vec::new();
         loop {
             let mut tx = self.pool.begin().await?;
             let candidate: Option<i64> = sqlx::query_scalar(PICK_NEXT)
@@ -243,7 +249,11 @@ impl Store {
         };
         let job = lock_job(&mut tx, id).await?;
         let paused = check_claim(&mut tx, id, number).await?;
-        let sent_today: i64 = sqlx::query_scalar(SENT_TODAY).fetch_one(&mut *tx).await?;
+        let now = db_now(&mut tx).await?;
+        let sent_today: i64 = sqlx::query_scalar(SENT_ON_DAY)
+            .bind(now)
+            .fetch_one(&mut *tx)
+            .await?;
         may_start_submitting(settings.0, paused, i64::from(settings.1), sent_today).map_err(
             |refusal| match refusal {
                 StartRefusal::PausedAll => Error::PausedAll,
@@ -255,7 +265,6 @@ impl Store {
             },
         )?;
         let action = Action::new(Step::StartSubmitting, by, reason);
-        let now = db_now(&mut tx).await?;
         let change =
             decide(&job.state, &action, now).map_err(|refusal| Error::Refused { id, refusal })?;
         update_job(&mut tx, id, &change).await?;
@@ -267,14 +276,46 @@ impl Store {
 
     /// Processes every lease that has run out. Each job is handled once, even when two sweeps run at once: a job another
     /// sweep holds is skipped, and a job whose claim is gone when it is locked is left alone.
-    pub async fn expire_leases(&self) -> Result<(), Error> {
+    ///
+    /// A job whose stored state the rules refuse is left as it is and listed in the result; it does not stop the sweep,
+    /// so the jobs after it are still recovered and the queue still works.
+    pub async fn expire_leases(&self) -> Result<Vec<i64>, Error> {
         let due: Vec<i64> = sqlx::query_scalar(EXPIRED_JOBS)
             .fetch_all(&self.pool)
             .await?;
+        let mut unreadable = Vec::new();
         for id in due {
-            self.expire_one(id).await?;
+            match self.expire_one(id).await {
+                Ok(()) => {}
+                Err(Error::StoredState { .. }) => unreadable.push(id),
+                Err(error) => return Err(error),
+            }
         }
-        Ok(())
+        Ok(unreadable)
+    }
+
+    /// The starts of submitting on the day of `at_ms` (epoch milliseconds) in the set time zone. Today's count is this for
+    /// the database clock.
+    pub async fn starts_on_day(&self, at_ms: i64) -> Result<i64, Error> {
+        Ok(sqlx::query_scalar(SENT_ON_DAY)
+            .bind(at_ms)
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
+    /// The paused flag and whether a claim is held, for one job. Read without a lock.
+    pub async fn job_work(&self, id: i64) -> Result<JobWork, Error> {
+        let row = sqlx::query(
+            "SELECT paused, claimed_by IS NOT NULL AS claimed FROM job_work WHERE job_id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(Error::NotFound { id })?;
+        Ok(JobWork {
+            paused: row.try_get("paused")?,
+            claimed: row.try_get("claimed")?,
+        })
     }
 
     /// Pauses or resumes one job. A job in `submitting` or `waiting_code` cannot be paused. Asking for the state a job

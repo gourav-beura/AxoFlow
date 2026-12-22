@@ -125,16 +125,11 @@ impl<S: Stations> Tools<S> {
         &self,
         Parameters(params): Parameters<StepParams>,
     ) -> Result<Json<StepReply>, ErrorData> {
-        let reply = match (params.queue, params.job_id) {
-            (Some(name), None) => self.step_queue(parse_queue(&name)?).await?,
-            (None, Some(id)) => {
-                if id < 1 {
-                    return Err(invalid("job_id must be 1 or more"));
-                }
-                self.step_job(id).await?
-            }
-            _ => return Err(invalid("give exactly one of queue and job_id")),
-        };
+        // The whole step runs on its own task, the claim included, so a client that disconnects does not stop it.
+        let tools = self.clone();
+        let reply = tokio::spawn(async move { tools.dispatch_step(params).await })
+            .await
+            .map_err(|_| ErrorData::internal_error("the step stopped unexpectedly", None))??;
         Ok(Json(reply))
     }
 }
@@ -143,6 +138,19 @@ impl<S: Stations> Tools<S> {
 impl<S: Stations> ServerHandler for Tools<S> {}
 
 impl<S: Stations> Tools<S> {
+    async fn dispatch_step(&self, params: StepParams) -> Result<StepReply, ErrorData> {
+        match (params.queue, params.job_id) {
+            (Some(name), None) => self.step_queue(parse_queue(&name)?).await,
+            (None, Some(id)) => {
+                if id < 1 {
+                    return Err(invalid("job_id must be 1 or more"));
+                }
+                self.step_job(id).await
+            }
+            _ => Err(invalid("give exactly one of queue and job_id")),
+        }
+    }
+
     async fn step_queue(&self, queue: Queue) -> Result<StepReply, ErrorData> {
         match queue {
             Queue::Apply => self.apply_gate().await,
@@ -175,7 +183,7 @@ impl<S: Stations> Tools<S> {
         };
         match queue_of(job.state.stage()) {
             None => Ok(nothing("not_in_a_queue")),
-            Some(Queue::Apply) => self.apply_gate().await,
+            Some(Queue::Apply) => self.apply_job_gate(id).await,
             Some(Queue::Prepare) => match self.store.claim_job(id, HOLDER).await {
                 Ok(claim) => self.run(claim).await,
                 Err(DbError::NotFound { .. }) => Ok(nothing("not_found")),
@@ -196,6 +204,27 @@ impl<S: Stations> Tools<S> {
             "cap_reached"
         } else if board.waiting == 0 {
             "nothing_waiting"
+        } else {
+            "no_apply_worker"
+        };
+        Ok(nothing(result))
+    }
+
+    /// The apply gate for one job: pause (for all jobs, or this one), the cap, then whether a loop holds the job. Nothing
+    /// is claimed.
+    async fn apply_job_gate(&self, id: i64) -> Result<StepReply, ErrorData> {
+        let work = match self.store.job_work(id).await {
+            Ok(work) => work,
+            Err(DbError::NotFound { .. }) => return Ok(nothing("not_found")),
+            Err(error) => return Err(store_error(error)),
+        };
+        let board = self.store.board(Queue::Apply).await.map_err(store_error)?;
+        let result = if board.settings.pause_all || work.paused {
+            "paused"
+        } else if board.cap_reached {
+            "cap_reached"
+        } else if work.claimed {
+            "already_claimed"
         } else {
             "no_apply_worker"
         };

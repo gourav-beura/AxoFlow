@@ -181,8 +181,19 @@ test("the core's library source is built with no_std, so a plain call to std fai
   withTempDir((dir) => {
     const manifest = writeProbe(dir, { source: "#![no_std]\npub fn file_exists() -> bool { std::fs::exists(\"x\").is_ok() }\n" });
     const result = runCargo(["build"], manifest);
-    assert.equal(result.ok, false);
+    assert.equal(result.ok, false, result.output);
+    assert.match(result.output, /cannot find module or crate `std` in this scope/);
   });
+
+// An unrelated build error must not pass the test above: the failure has to be the missing standard library.
+test("a build error that is not about std does not count as the std check failing", () => {
+  withTempDir((dir) => {
+    const manifest = writeProbe(dir, { source: "#![no_std]\npub fn wrong() -> u8 {\n    \"not a number\"\n}\n" });
+    const result = runCargo(["build"], manifest);
+    assert.equal(result.ok, false, result.output);
+    assert.doesNotMatch(result.output, /cannot find module or crate `std`/);
+  });
+});
 });
 
 // The url crate has no socket_addrs without its std feature. A local crate named url gives the method, and the ban

@@ -344,3 +344,75 @@ test("a core dependency with default features on fails, and so does one that tur
   const devDefaults = checkMetadata(core([dep("serde_json", { kind: "dev", uses_default_features: true })]), read);
   assert.deepEqual(devDefaults, []);
 });
+
+// Errors for a workspace whose one core crate has the given dependencies, [features] table, library root and files.
+function coreErrorsWith({ deps = "", extra = "", libText = CORE_LIB, files = {} }) {
+  return withTempDir((dir) => {
+    const manifest = workspace(dir, { core: { layer: "core", deps, extra } });
+    writeFiles(dir, { "crates/core/src/lib.rs": libText, ...files });
+    return checkCrates(manifest);
+  });
+}
+
+const URL_DEP = 'url = { version = "2", default-features = false }';
+
+test("a core feature table that turns on a dependency's std, through default or any other feature, fails", () => {
+  const byDefault = coreErrorsWith({ deps: URL_DEP, extra: '\n[features]\ndefault = ["url/std"]\n' });
+  assert.ok(byDefault.some((line) => /core crate "core" feature "default" turns on feature "std" of "url"/.test(line)), byDefault.join("\n"));
+  const named = coreErrorsWith({ deps: URL_DEP, extra: '\n[features]\nio = ["url/std"]\n' });
+  assert.ok(named.some((line) => /feature "io" turns on feature "std" of "url"/.test(line)), named.join("\n"));
+  const optional = coreErrorsWith({ deps: 'url = { version = "2", default-features = false, optional = true }', extra: '\n[features]\nio = ["url?/std"]\n' });
+  assert.ok(optional.some((line) => /feature "io" turns on feature "std" of "url"/.test(line)), optional.join("\n"));
+});
+
+test("a core feature table that turns on only allowed features of its dependencies passes", () => {
+  const deps = 'serde_json = { version = "1", default-features = false, features = ["alloc"] }';
+  assert.deepEqual(coreErrorsWith({ deps, extra: '\n[features]\ndefault = []\nio = ["serde_json/alloc"]\n' }), []);
+});
+
+test("white space between #, ! and [ in an attribute is still an attribute, so #[path] in the core fails", () => {
+  assert.ok(sourceProblems('#[rustfmt::skip]\n# [path = "hidden.txt"]\npub mod hid;\n').some((line) => /#\[path\] is not allowed/.test(line)));
+  assert.ok(sourceProblems('#\n\t[path = "hidden.txt"]\npub mod hid;\n').some((line) => /#\[path\] is not allowed/.test(line)));
+  assert.ok(sourceProblems('# /* x */ [cfg_attr(unix, path = "x.rs")]\nmod x;\n').some((line) => /#\[path\] is not allowed/.test(line)));
+});
+
+test("extern crate std after a spaced #[cfg(test)] is still under cfg(test), and stacked attributes keep working", () => {
+  assert.deepEqual(sourceProblems("# [cfg(test)]\nextern crate std;\n"), []);
+  assert.deepEqual(sourceProblems("#[cfg(test)] #[macro_use]\nextern crate std;\n"), []);
+});
+
+test("Rust's white space around extern crate is matched, so U+0085 and the bidi marks do not hide it", () => {
+  assert.ok(sourceProblems("extern\u0085crate std;\n").some((line) => /extern crate/.test(line)));
+  assert.ok(sourceProblems("extern\u200Ecrate std;\n").some((line) => /extern crate/.test(line)));
+  assert.ok(sourceProblems("#[rustfmt::skip]\nextern\u200Fcrate\u0085std;\n").some((line) => /extern crate/.test(line)));
+});
+
+test("a string that follows a number is a string, so the code after it is still read", () => {
+  assert.ok(sourceProblems('stringify!(1"+");\nextern crate std;\n').some((line) => /extern crate std is not allowed/.test(line)));
+});
+
+test("a raw identifier followed by a string does not start a raw string, so the code after it is still read", () => {
+  assert.ok(sourceProblems(String.raw`stringify!(r#r"\"");` + "\nextern crate std;\n").some((line) => /extern crate std is not allowed/.test(line)));
+});
+
+test("a lifetime followed by a string does not start a raw string, so the code after it is still read", () => {
+  assert.ok(sourceProblems(String.raw`fn f<'r>() { stringify!('r"\""); }` + "\nextern crate std;\n").some((line) => /extern crate std is not allowed/.test(line)));
+});
+
+test("a first-line shebang is not code, but a first line that is an attribute is", () => {
+  assert.ok(sourceProblems('#!/x "\nextern crate std;\n').some((line) => /extern crate std is not allowed/.test(line)));
+  const errors = coreErrorsWith({ libText: "#!/x #![no_std]\nextern crate alloc;\n" });
+  assert.ok(errors.some((line) => /src\/lib\.rs needs #!\[no_std\]/.test(line)), errors.join("\n"));
+});
+
+test("a source file whose name differs only in case from .rs is read, since a case-insensitive disk compiles it", () => {
+  const errors = coreErrorsWith({ files: { "crates/core/src/sub.RS": "extern crate std;\n" }, libText: CORE_LIB + "mod sub;\n" });
+  assert.ok(errors.some((line) => /src\/sub\.RS: extern crate std is not allowed/.test(line)), errors.join("\n"));
+});
+
+test("env! and option_env! in the core fail, since they read the build machine's environment at compile time", () => {
+  assert.ok(sourceProblems('pub const HOME: &str = env!("HOME");\n').some((line) => /env! and option_env! are not allowed/.test(line)));
+  assert.ok(sourceProblems('pub const USER: Option<&str> = option_env!("USER");\n').some((line) => /env! and option_env!/.test(line)));
+  assert.ok(sourceProblems('pub const HOME: &str = env ! ( "HOME" );\n').some((line) => /env! and option_env!/.test(line)));
+  assert.deepEqual(sourceProblems("fn f(env: u8) -> bool { env != 2 }\n"), []);
+});

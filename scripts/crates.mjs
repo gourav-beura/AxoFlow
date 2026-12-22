@@ -19,8 +19,9 @@ export const MAY_DEPEND_ON = {
 // Outside crates the core may depend on. Changing this list is a rule change: update the doc first.
 export const CORE_OUTSIDE_ALLOW_LIST = ["regex", "serde", "serde_json", "spin", "unicode-normalization", "url"];
 
-// The features the core's normal dependencies may turn on, each with default features off. Turning on `std`, or
-// the defaults, is refused: `cargo metadata` reports both per dependency.
+// The features the core may turn on in its normal dependencies, each with default features off. Turning on `std`,
+// or the defaults, is refused. The features are checked in the dependency lines and in the core's own [features]
+// table, where a value such as `default = ["url/std"]` would turn them on.
 export const CORE_OUTSIDE_FEATURES = {
   regex: ["perf", "unicode"],
   serde: ["alloc", "derive"],
@@ -29,6 +30,12 @@ export const CORE_OUTSIDE_FEATURES = {
   "unicode-normalization": [],
   url: [],
 };
+
+// The white space Rust accepts: its Pattern_White_Space set, which JavaScript's \s does not fully cover (U+0085,
+// U+200E and U+200F are missing from \s).
+const S = "[\\s\\u0085\\u200E\\u200F]";
+const SPACES = new RegExp(`${S}+`, "g");
+const TRAILING_SPACE = new RegExp(`${S}+$`);
 
 function coreFeatureProblems(crateName, dep) {
   const problems = [];
@@ -43,6 +50,26 @@ function coreFeatureProblems(crateName, dep) {
       problems.push(
         `core crate "${crateName}" turns on feature "${feature}" of "${dep.name}", which is not on the core's feature list (${allowed.join(", ") || "none"})`,
       );
+    }
+  }
+  return problems;
+}
+
+// The core's own [features] table. A value names what it turns on: `dep:name`, `dep/feature`, `dep?/feature` or
+// another feature. A dependency feature counts only if the core's feature list allows it.
+export function coreTableFeatureProblems(crateName, features) {
+  const problems = [];
+  for (const [feature, values] of Object.entries(features ?? {})) {
+    for (const value of values) {
+      const match = /^(?:dep:)?([A-Za-z0-9_-]+)(\?)?(?:\/(.+))?$/.exec(value);
+      if (!match || match[3] === undefined) continue;
+      const [, dep, , depFeature] = match;
+      const allowed = CORE_OUTSIDE_FEATURES[dep] ?? [];
+      if (!allowed.includes(depFeature)) {
+        problems.push(
+          `core crate "${crateName}" feature "${feature}" turns on feature "${depFeature}" of "${dep}", which is not on the core's feature list (${allowed.join(", ") || "none"})`,
+        );
+      }
     }
   }
   return problems;
@@ -114,16 +141,43 @@ export function checkMetadata(metadata, readManifest) {
         errors.push(...coreFeatureProblems(pkg.name, dep));
       }
     }
+    if (layer === "core") errors.push(...coreTableFeatureProblems(pkg.name, pkg.features));
   }
   return errors;
 }
 
 // Replaces comments, the contents of string and character literals, and raw strings with blanks, keeping the
 // line breaks, so the checks below read only code. Handles nested block comments, raw strings with hashes, byte
-// and C string prefixes, and character literals of any code point. A lifetime is kept.
-const RAW_STRING_START = /(?<![A-Za-z0-9_])[bc]?r(#*)"/y;
-const STRING_START = /(?<![A-Za-z0-9_])[bc]?"/y;
+// and C string prefixes, character literals of any code point, lifetimes and a first-line shebang. A string may
+// follow a number or a raw identifier, as Rust's lexer reads it, and a lifetime is read whole so that the letters
+// after its quote are not taken for a string prefix.
+const RAW_STRING_START = /(?<![A-Za-z_#])[bc]?r(#*)"/y;
+const STRING_START = /[bc]?"/y;
 const CHAR_LITERAL = /'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|[^\n])|[^\\'\n\r])'/uy;
+const LIFETIME = /'(?:r#)?[A-Za-z_][A-Za-z0-9_]*/y;
+
+// rustc drops a first line that starts `#!` unless the next thing, after white space and comments, is `[`, which
+// starts an attribute.
+function isShebang(text) {
+  if (!text.startsWith("#!")) return false;
+  const space = new RegExp(S);
+  let j = 2;
+  for (;;) {
+    while (j < text.length && space.test(text[j])) j += 1;
+    if (text.startsWith("//", j)) {
+      const end = text.indexOf("\n", j);
+      if (end === -1) break;
+      j = end;
+    } else if (text.startsWith("/*", j)) {
+      const end = text.indexOf("*/", j + 2);
+      if (end === -1) break;
+      j = end + 2;
+    } else {
+      break;
+    }
+  }
+  return text[j] !== "[";
+}
 
 export function stripRustNonCode(text) {
   let out = "";
@@ -134,6 +188,12 @@ export function stripRustNonCode(text) {
     regex.lastIndex = pos;
     return regex.exec(text);
   };
+  if (isShebang(text)) {
+    const end = text.indexOf("\n");
+    const stop = end === -1 ? n : end;
+    out += blank(0, stop);
+    i = stop;
+  }
   while (i < n) {
     const c = text[i];
     const next = text[i + 1];
@@ -174,6 +234,9 @@ export function stripRustNonCode(text) {
     } else if (c === "'" && (match = at(CHAR_LITERAL, i))) {
       out += blank(i, i + match[0].length);
       i += match[0].length;
+    } else if (c === "'" && (match = at(LIFETIME, i))) {
+      out += match[0];
+      i += match[0].length;
     } else {
       out += c;
       i += 1;
@@ -205,10 +268,10 @@ function rootMatch(code, regex) {
   return null;
 }
 
-// The text of every attribute, `#[...]` or `#![...]`, with its brackets.
+// The text of every attribute, `#[...]` or `#![...]`, with its brackets. White space may sit between `#`, `!` and `[`.
 function attributeTexts(code) {
   const texts = [];
-  for (const start of code.matchAll(/#!?\[/g)) {
+  for (const start of code.matchAll(new RegExp(`#${S}*!?${S}*\\[`, "g"))) {
     let depth = 0;
     let k = start.index + start[0].length - 1;
     for (; k < code.length; k += 1) {
@@ -226,7 +289,7 @@ function attributeTexts(code) {
 // The attributes written directly before position `end` of `code`, nearest first, each as text without spaces, such as `#[cfg(test)]`.
 function attributesBefore(code, end) {
   const attributes = [];
-  let at = code.slice(0, end).replace(/\s+$/, "").length;
+  let at = code.slice(0, end).replace(TRAILING_SPACE, "").length;
   while (code[at - 1] === "]") {
     let depth = 0;
     let start = at - 1;
@@ -235,25 +298,30 @@ function attributesBefore(code, end) {
       if (code[start] === "[") depth -= 1;
       if (depth === 0) break;
     }
-    if (start < 1 || code[start - 1] !== "#") break;
-    attributes.push(code.slice(start - 1, at).replace(/\s+/g, ""));
-    at = code.slice(0, start - 1).replace(/\s+$/, "").length;
+    if (start < 1) break;
+    const hash = code.slice(0, start).replace(TRAILING_SPACE, "").length - 1;
+    if (code[hash] !== "#") break;
+    attributes.push(code.slice(hash, at).replace(SPACES, ""));
+    at = code.slice(0, hash).replace(TRAILING_SPACE, "").length;
   }
   return attributes;
 }
 
 const WORD = "(?<![A-Za-z0-9_])";
 const NOT_WORD_AFTER = "(?![A-Za-z0-9_])";
-const CORE_ALLOWED_EXTERN_BODY = /^\s*(?:r#)?alloc\s*$/;
+const CORE_ALLOWED_EXTERN_BODY = new RegExp(`^${S}*(?:r#)?alloc${S}*$`);
+const NO_STD_ROOT = new RegExp(`#${S}*!${S}*\\[${S}*no_std${S}*\\]`, "g");
+const CFG_ROOT = new RegExp(`#${S}*!${S}*\\[${S}*cfg\\b`, "g");
 
 // What the core's library source may not do, checked in `code` (already stripped) for one file. Every
 // `extern crate` must be `alloc` with no alias, outside #[cfg(test)]. include! and the identifier include in a use
 // item are refused, so no renamed include can bring in an unread file. #[path] is refused wherever an attribute
 // names the word path, including raw spellings and cfg_attr. macro_rules! is refused, since a macro could build
-// any of the above where this check cannot read it.
+// any of the above where this check cannot read it. env! and option_env! are refused: they read the build
+// machine's environment at compile time, which compiles under no_std.
 export function coreSourceProblems(code, file) {
   const problems = [];
-  for (const match of code.matchAll(new RegExp(`${WORD}extern\\s+crate\\b([^;]*)(;?)`, "g"))) {
+  for (const match of code.matchAll(new RegExp(`${WORD}extern${S}+crate\\b([^;]*)(;?)`, "g"))) {
     const [, body, semicolon] = match;
     if (attributesBefore(code, match.index).includes("#[cfg(test)]")) continue;
     if (semicolon !== ";" || !CORE_ALLOWED_EXTERN_BODY.test(body)) {
@@ -268,7 +336,7 @@ export function coreSourceProblems(code, file) {
       problems.push(`${file}: a use of include is not allowed in the core; it could bring in a file the check does not read`);
     }
   }
-  if (new RegExp(`${WORD}(?:r#)?include\\s*!`).test(code)) {
+  if (new RegExp(`${WORD}(?:r#)?include${S}*!`).test(code)) {
     problems.push(`${file}: include! is not allowed in the core; it could bring in a file the check does not read`);
   }
   for (const attribute of attributeTexts(code)) {
@@ -276,14 +344,18 @@ export function coreSourceProblems(code, file) {
       problems.push(`${file}: #[path] is not allowed in the core; it could bring in a file the check does not read`);
     }
   }
-  if (new RegExp(`${WORD}macro_rules\\s*!`).test(code)) {
+  if (new RegExp(`${WORD}macro_rules${S}*!`).test(code)) {
     problems.push(`${file}: macro_rules! is not allowed in the core; a macro could build extern crate or include! where this check cannot read it`);
+  }
+  if (new RegExp(`${WORD}(?:option_)?env${S}*!${S}*[({\\[]`).test(code)) {
+    problems.push(`${file}: env! and option_env! are not allowed in the core; they read the build machine's environment when it is compiled`);
   }
   return problems;
 }
 
 // Every .rs file under `dir`, and the problems found on the way: a symbolic link is not followed, because the check
-// would not read what it points to.
+// would not read what it points to. The extension is read without regard to case, since a case-insensitive disk
+// (macOS) lets `mod sub;` compile `sub.RS`.
 function rustFilesUnder(dir, problems) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
@@ -292,7 +364,7 @@ function rustFilesUnder(dir, problems) {
       return [];
     }
     if (entry.isDirectory()) return rustFilesUnder(full, problems);
-    return entry.name.endsWith(".rs") ? [full] : [];
+    return entry.name.toLowerCase().endsWith(".rs") ? [full] : [];
   });
 }
 
@@ -307,12 +379,12 @@ export function checkCoreSource(pkg) {
   const crateDir = path.dirname(pkg.manifest_path);
   const rel = (file) => path.relative(crateDir, file);
   const rootText = stripRustNonCode(readFileSync(lib.src_path, "utf8"));
-  if (!rootMatch(rootText, /#!\[\s*no_std\s*\]/g)) {
+  if (!rootMatch(rootText, NO_STD_ROOT)) {
     errors.push(
       `core crate "${pkg.name}" must be built without the standard library: ${rel(lib.src_path)} needs #![no_std] with no condition, at the crate root`,
     );
   }
-  if (rootMatch(rootText, /#!\[\s*cfg\b/g)) {
+  if (rootMatch(rootText, CFG_ROOT)) {
     errors.push(`core crate "${pkg.name}": ${rel(lib.src_path)} may not be conditional with #![cfg], so the core is always built`);
   }
   const fileProblems = [];

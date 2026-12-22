@@ -9,6 +9,8 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - `spin` 0.10 provides `Lazy` for the fixed regular expressions. Its `lazy` feature is the only one on.
 - `f64::floor` and the other rounding methods are not in `core`. The pre-score threshold rounds down with an integer cast and one step back (`floor_to_i64` in `prescore.rs`).
 - Cargo's `--no-deps` metadata lists each dependency's features and default-features flag, which is how `scripts/crates.mjs` checks the core's dependencies. A symbolic link or a `macro_rules!` could bring source the check does not read, so the check refuses both in the core.
+- `env!` and `option_env!` compile under `#![no_std]`, so `no_std` alone does not stop a compile-time read of the build machine's environment. The checker refuses them in the core.
+- A `[features]` value such as `default = ["url/std"]` on the core turns on a dependency's feature without appearing on any dependency line. `cargo metadata` lists it under the package's `features`, which the checker reads.
 
 ## 2026-12-21
 

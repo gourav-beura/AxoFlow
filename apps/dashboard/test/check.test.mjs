@@ -256,3 +256,24 @@ test("a file in src that loads a .mts file outside src with import() fails", () 
     /boundaries\/no-unknown-dependencies/,
   );
 });
+
+test("a file in src that imports a .mts file outside src without its extension fails", () => {
+  expectFailure(
+    { "lib/o.mts": "export const o = 1;\n", "src/components/b.ts": 'import { o } from "../../lib/o";\n\nexport const b = o;\n' },
+    /boundaries\/no-unknown-dependencies/,
+  );
+});
+
+test("a file in src that imports a type from a .mts file outside src fails, since a type-only import is still an import", () => {
+  expectFailure(
+    { "lib/o.mts": "export type O = number;\n", "src/components/b.ts": 'import type { O } from "../../lib/o.mts";\n\nexport const b: O = 1;\n' },
+    /boundaries\/no-unknown-dependencies/,
+  );
+});
+
+test("a file in src that re-exports everything from a .mts file outside src fails", () => {
+  expectFailure(
+    { "lib/o.mts": "export const o = 1;\n", "src/components/b.ts": 'export * from "../../lib/o.mts";\n' },
+    /boundaries\/no-unknown-dependencies/,
+  );
+});

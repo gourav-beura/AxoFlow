@@ -66,3 +66,28 @@ export function actionControls(html) {
 export function hasInput(html) {
   return /<input\b|<textarea\b/i.test(html);
 }
+
+export function jobCards(html) {
+  const cards = [];
+  for (const match of html.matchAll(/<a\b([^>]*)class="kc"([^>]*)>([\s\S]*?)<\/a>/g)) {
+    const attrs = `${match[1]}${match[2]}`;
+    const href = /href="([^"]*)"/.exec(attrs)?.[1] ?? "";
+    const id = /\/jobs\/([^/?#]+)/.exec(href)?.[1];
+    cards.push({ id, href, html: match[3], text: visibleText(match[3]) });
+  }
+  return cards;
+}
+
+export function jobFieldList(html) {
+  const section = /<h2 class="h">Job<\/h2>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? "";
+  return [...section.matchAll(/<dt>([\s\S]*?)<\/dt>\s*<dd>([\s\S]*?)<\/dd>/g)].map((match) => ({
+    label: visibleText(match[1]),
+    value: visibleText(match[2]),
+  }));
+}
+
+export function afterHeading(html, heading) {
+  const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`<h2 class="h">${escaped}<\\/h2>([\\s\\S]*?)(?=<h2 class="h">|$)`);
+  return re.exec(html)?.[1] ?? "";
+}

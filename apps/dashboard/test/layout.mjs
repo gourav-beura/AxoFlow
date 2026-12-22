@@ -150,22 +150,105 @@ function wraps(decls) {
 }
 
 function minContentPx(text, decls) {
-  if (wraps(decls) && text.length > 0) return CHAR_PX;
-  return Math.max(text.length, 1) * CHAR_PX;
+  const white = decls["white-space"] ?? "";
+  if (white === "nowrap") return Math.max(text.length, 1) * CHAR_PX;
+  const word = decls["word-break"] ?? "";
+  if (word === "break-all") return CHAR_PX;
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const longest = tokens.reduce((n, token) => Math.max(n, token.length), 1);
+  return longest * CHAR_PX;
 }
 
-export function reducedMotionRoute(css) {
-  const reduce = { width: 1024, reducedMotion: true };
-  const star = declarationsFor(css, "*", reduce);
-  const route = declarationsFor(css, ".route", reduce);
-  const merged = { ...star, ...route };
-  const animation = `${merged.animation ?? ""} ${merged["animation-name"] ?? ""} ${merged.transform ?? ""}`.toLowerCase();
+function parseKeyframes(css) {
+  const text = stripComments(css);
+  const frames = {};
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf("{", i);
+    if (open === -1) break;
+    const prelude = text.slice(i, open).trim();
+    const close = matchingBrace(text, open);
+    if (close === -1) break;
+    const kf = /^@keyframes\s+(.+)$/i.exec(prelude);
+    if (kf) frames[kf[1].trim()] = text.slice(open + 1, close);
+    i = close + 1;
+  }
+  return frames;
+}
+
+function selectorsUsedBy(html) {
+  const classes = new Set();
+  const ids = new Set();
+  for (const match of html.matchAll(/class="([^"]*)"/g)) {
+    for (const name of match[1].split(/\s+/)) {
+      if (name !== "") classes.add(name);
+    }
+  }
+  for (const match of html.matchAll(/\bid="([^"]*)"/g)) ids.add(match[1]);
+  return { classes, ids };
+}
+
+function classInSelector(selector, className) {
+  return new RegExp(`(^|[^A-Za-z0-9_-])\\.${className}([^A-Za-z0-9_-]|$)`).test(selector);
+}
+
+function preludeUses(prelude, used) {
+  return prelude.split(",").some((item) => {
+    const selector = item.trim();
+    if (selector === "*" || selector === "*::before" || selector === "*::after") return true;
+    for (const name of used.classes) {
+      if (classInSelector(selector, name)) return true;
+    }
+    for (const id of used.ids) {
+      if (selector.includes(`#${id}`)) return true;
+    }
+    return false;
+  });
+}
+
+function animationName(decls) {
+  const named = decls["animation-name"];
+  if (named !== undefined && named !== "none") return named.split(",")[0].trim();
+  const animation = decls.animation ?? "";
+  if (animation === "" || animation === "none") return "";
+  const token = animation.trim().split(/[\s,]+/)[0] ?? "";
+  if (["none", "inherit", "initial", "unset"].includes(token)) return "";
+  return token;
+}
+
+function motionFlags(text) {
+  const lower = text.toLowerCase();
+  const slides = /slide|translate/.test(lower);
+  const springs = /spring/.test(lower);
+  const loops = /infinite/.test(lower);
+  return { slides, springs, loops };
+}
+
+export function reducedMotionOnNavigation(html, css) {
+  const ctx = { width: 1024, reducedMotion: true };
+  const used = selectorsUsedBy(html);
+  const keyframes = parseKeyframes(css);
+  let slides = false;
+  let springs = false;
+  let loops = false;
+  walkCss(css, ctx, (prelude, decls) => {
+    if (!preludeUses(prelude, used)) return;
+    const animation = `${decls.animation ?? ""} ${decls["animation-name"] ?? ""} ${decls.transition ?? ""}`;
+    if (/^\s*none\b/i.test((decls.animation ?? "").trim()) && decls["animation-name"] === undefined) {
+      return;
+    }
+    const name = animationName(decls);
+    const flags = motionFlags(`${animation} ${name ? keyframes[name] ?? "" : ""}`);
+    slides = slides || flags.slides;
+    springs = springs || flags.springs;
+    loops = loops || flags.loops;
+  });
   return {
     screensChange: true,
-    animation,
-    slides: /translate|slide|spring/i.test(animation) && !/none/.test(merged.animation ?? ""),
-    loops: /infinite/.test(animation),
-    staticOrFade: /none/.test(merged.animation ?? "") || (/opacity/.test(animation) && !/translate/.test(animation)),
+    slides,
+    springs,
+    loops,
+    staticOrFade: !slides && !springs && !loops,
   };
 }
 

@@ -5,8 +5,16 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { applicationView, load, loadDashboard, loadFromSamples } from "../src/api/load.ts";
-import { proofTableAt390, reducedMotionRoute } from "./layout.mjs";
-import { actionControls, createRenderer, hasInput, visibleText } from "./render.mjs";
+import { proofTableAt390, reducedMotionOnNavigation } from "./layout.mjs";
+import {
+  actionControls,
+  afterHeading,
+  createRenderer,
+  hasInput,
+  jobCards,
+  jobFieldList,
+  visibleText,
+} from "./render.mjs";
 import { applicationHref, includeHidden, jobsHref } from "../src/components/hiddenFilter.ts";
 import { jobHeading } from "../src/components/jobHeading.ts";
 import { jobFields } from "../src/features/application/jobFields.ts";
@@ -262,24 +270,53 @@ test("nav routes other than Jobs are placeholders named for the page", () => {
   }
 });
 
+function assertCardShowsSample(card, job) {
+  assert.ok(card, `missing default-board card ${job.id}`);
+  if (job.company !== null) {
+    assert.equal(card.text.includes(job.company), true, `${job.id} company`);
+  }
+  if (job.title !== null) {
+    assert.equal(card.text.includes(job.title), true, `${job.id} title`);
+  }
+  assert.equal(card.text.includes(job.platform), true, `${job.id} platform`);
+  if (job.activity !== null) {
+    assert.equal(card.text.includes(job.activity), true, `${job.id} activity`);
+  }
+}
+
+function assertJobFieldsOnView(html, job) {
+  const fields = jobFieldList(html);
+  for (const expected of jobFields(job)) {
+    const got = fields.find((field) => field.label === expected.label);
+    assert.ok(got, `${job.id} missing job field ${expected.label}`);
+    assert.equal(got.value, expected.value, `${job.id} ${expected.label}`);
+  }
+}
+
+function sectionText(html, heading) {
+  return visibleText(afterHeading(html, heading));
+}
+
 test("default-board cards show company, title, platform, and activity from the sample", () => {
   const html = screen("/");
-  const text = visibleText(html);
-  assert.match(text, /Greenhouse/);
-  assert.match(text, /reading link/);
-  assert.match(text, /Corvid Robotics/);
-  assert.match(text, /Site Reliability Engineer/);
-  assert.match(text, /Lever/);
-  assert.match(text, /paused by you/);
-  assert.match(text, /Paused/);
-  assert.match(text, /Orchard Credit/);
-  assert.match(text, /Senior Backend Engineer/);
-  assert.match(text, /LinkedIn/);
-  assert.match(text, /waiting for you to submit/);
-  assert.match(text, /Guided/);
-  assert.doesNotMatch(text, /Pinecrest Cloud/);
-  assert.doesNotMatch(text, /Sable Retail/);
-  assert.doesNotMatch(text, /Granite Robotics/);
+  const { jobs } = loadDashboard();
+  const cards = jobCards(html);
+  const shown = jobs.filter(onDefaultBoard);
+  assert.equal(cards.length, shown.length);
+  for (const job of shown) {
+    assertCardShowsSample(
+      cards.find((card) => card.id === job.id),
+      job,
+    );
+  }
+  const hidden = jobs.filter((job) => !onDefaultBoard(job));
+  for (const job of hidden) {
+    assert.equal(
+      cards.some((card) => card.id === job.id),
+      false,
+      `${job.id} must stay off the default board`,
+    );
+  }
 });
 
 test("turning the filter on shows saved, skipped, and failed with no restore or bring-back action", () => {
@@ -305,75 +342,148 @@ test("turning the filter on shows saved, skipped, and failed with no restore or 
 });
 
 test("opening a matching application sample shows posting, brief review and resume, replies, history, and proof", () => {
-  const j002 = visibleText(screen("/jobs/j_002"));
-  assert.match(j002, /Northwind Analytics/);
-  assert.match(j002, /Data Platform Engineer/);
-  assert.match(j002, /https:\/\/boards\.example\.com\/northwind-analytics\/jobs\/4421/);
-  assert.match(j002, /Northwind Analytics is hiring a data platform engineer/);
-  assert.match(j002, /Found on the Greenhouse feed/);
-  assert.match(j002, /Posting/);
-  assert.match(j002, /Replies/);
-  assert.match(j002, /History/);
+  const data = loadDashboard();
+
+  const j002Html = screen("/jobs/j_002");
+  const j002 = visibleText(j002Html);
+  const j002App = data.applications["j_002"];
+  assert.ok(j002App);
+  assertJobFieldsOnView(j002Html, j002App.job);
+  assert.match(sectionText(j002Html, "Posting"), /https:\/\/boards\.example\.com\/northwind-analytics\/jobs\/4421/);
+  assert.match(sectionText(j002Html, "Posting"), /Northwind Analytics is hiring a data platform engineer/);
+  assert.match(sectionText(j002Html, "Replies"), /No replies in this sample/);
+  assert.match(sectionText(j002Html, "History"), /Found on the Greenhouse feed/);
+  assert.equal(afterHeading(j002Html, "Brief"), "");
+  assert.equal(afterHeading(j002Html, "Proof"), "");
   assert.doesNotMatch(j002, /Answer sheet/);
 
-  const j005 = visibleText(screen("/jobs/j_005"));
-  assert.match(j005, /Lumen Pay/);
-  assert.match(j005, /https:\/\/boards\.example\.com\/lumen-pay\/jobs\/1182/);
-  assert.match(j005, /Lumen Pay is hiring a platform engineer/);
-  assert.match(j005, /Review PASS/);
-  assert.match(j005, /Built the ingestion service in Rust/);
-  assert.match(j005, /Migrated 40 services to Kubernetes/);
-  assert.match(j005, /Brief ready for approval/);
-  assert.match(j005, /Posting/);
-  assert.match(j005, /Replies/);
-  assert.match(j005, /History/);
+  const j005Html = screen("/jobs/j_005");
+  const j005App = data.applications["j_005"];
+  assert.ok(j005App);
+  assertJobFieldsOnView(j005Html, j005App.job);
+  const j005Brief = sectionText(j005Html, "Brief");
+  assert.match(sectionText(j005Html, "Posting"), /https:\/\/boards\.example\.com\/lumen-pay\/jobs\/1182/);
+  assert.match(sectionText(j005Html, "Posting"), /Lumen Pay is hiring a platform engineer/);
+  assert.match(j005Brief, /Review PASS/);
+  assert.match(j005Brief, /Years of experience with Kubernetes/);
+  assert.match(j005Brief, /Four years, running production clusters/);
+  assert.match(j005Brief, /Why this company\?/);
+  assert.match(j005Brief, /The payments team is rebuilding its ledger on event streams/);
+  assert.match(j005Brief, /Notice period/);
+  assert.match(j005Brief, /Four weeks/);
+  assert.match(sectionText(j005Html, "Résumé"), /Built the ingestion service in Rust/);
+  assert.match(sectionText(j005Html, "Résumé"), /Migrated 40 services to Kubernetes/);
+  assert.match(sectionText(j005Html, "Replies"), /No replies in this sample/);
+  assert.match(sectionText(j005Html, "History"), /Brief ready for approval/);
 
-  const j011 = visibleText(screen("/jobs/j_011"));
-  assert.match(j011, /Answer sheet/);
-  assert.match(j011, /Are you legally able to work in the UK\?/);
-  assert.match(j011, /Moved a ledger service from batch to streaming/);
-  assert.match(j011, /https:\/\/jobs\.example\.com\/orchard-credit\/senior-backend/);
-  assert.match(j011, /Orchard Credit is hiring a senior backend engineer/);
-  assert.match(j011, /Chose guided mode/);
+  const j011Html = screen("/jobs/j_011");
+  const j011App = data.applications["j_011"];
+  assert.ok(j011App);
+  assertJobFieldsOnView(j011Html, j011App.job);
+  const sheet = sectionText(j011Html, "Answer sheet");
+  assert.match(sheet, /Are you legally able to work in the UK\?/);
+  assert.match(sheet, /Moved a ledger service from batch to streaming/);
+  assert.match(sectionText(j011Html, "Posting"), /https:\/\/jobs\.example\.com\/orchard-credit\/senior-backend/);
+  assert.match(sectionText(j011Html, "Posting"), /Orchard Credit is hiring a senior backend engineer/);
+  assert.match(sectionText(j011Html, "History"), /Chose guided mode/);
+  assert.match(sectionText(j011Html, "Replies"), /No replies in this sample/);
 
-  const j014 = visibleText(screen("/jobs/j_014"));
-  assert.match(j014, /Years of experience with Terraform/);
-  assert.match(j014, /No answer yet/);
-  assert.match(j014, /Required/);
-  assert.match(j014, /https:\/\/boards\.example\.com\/ironbridge-health\/jobs\/5530/);
-  assert.match(j014, /New question sent to you/);
+  const j014Html = screen("/jobs/j_014");
+  const j014App = data.applications["j_014"];
+  assert.ok(j014App);
+  assertJobFieldsOnView(j014Html, j014App.job);
+  const unanswered = sectionText(j014Html, "Brief");
+  assert.match(unanswered, /Years of experience with Terraform/);
+  assert.match(unanswered, /No answer yet/);
+  assert.match(unanswered, /Required/);
+  assert.match(sectionText(j014Html, "Posting"), /https:\/\/boards\.example\.com\/ironbridge-health\/jobs\/5530/);
+  assert.match(sectionText(j014Html, "History"), /New question sent to you/);
+  assert.match(sectionText(j014Html, "Replies"), /No replies in this sample/);
 
-  const j013 = visibleText(screen("/jobs/j_013"));
-  assert.match(j013, /Vantage Software/);
-  assert.match(j013, /https:\/\/boards\.example\.com\/vantage-software\/jobs\/7716/);
-  assert.match(j013, /Thanks for applying/);
-  assert.match(j013, /Submitted with a confirmation page/);
-  assert.match(j013, /Proof/);
-  assert.match(j013, /Match/);
-  assert.match(j013, /sam\.rivera@example\.com/);
+  const j013Html = screen("/jobs/j_013");
+  const j013App = data.applications["j_013"];
+  assert.ok(j013App);
+  assertJobFieldsOnView(j013Html, j013App.job);
+  assert.match(sectionText(j013Html, "Posting"), /https:\/\/boards\.example\.com\/vantage-software\/jobs\/7716/);
+  assert.match(sectionText(j013Html, "Replies"), /Thanks for applying/);
+  assert.match(sectionText(j013Html, "History"), /Submitted with a confirmation page/);
+  const proof = sectionText(j013Html, "Proof");
+  assert.match(proof, /Match/);
+  assert.match(proof, /sam\.rivera@example\.com/);
+});
+
+test("opening a card with no application sample shows list fields and does not invent application data", () => {
+  const { jobs } = loadDashboard();
+  for (const id of ["j_003", "j_018"]) {
+    const html = screen(`/jobs/${id}`);
+    const text = visibleText(html);
+    const job = jobs.find((item) => item.id === id);
+    assert.ok(job, id);
+    assertJobFieldsOnView(html, job);
+    assert.match(text, /full application sample is not in the contract yet/i);
+    assert.equal(afterHeading(html, "Posting"), "", id);
+    assert.equal(afterHeading(html, "Brief"), "", id);
+    assert.equal(afterHeading(html, "Answer sheet"), "", id);
+    assert.equal(afterHeading(html, "Replies"), "", id);
+    assert.equal(afterHeading(html, "History"), "", id);
+    assert.equal(afterHeading(html, "Proof"), "", id);
+    assert.equal(afterHeading(html, "Résumé"), "", id);
+  }
 });
 
 test("the board and application view offer no skip, save, pause, resume, approve, send-back, answer, mark submitted, restore, or record-outcome action", () => {
-  const urls = ["/", "/?hidden=1", "/jobs/j_004", "/jobs/j_005", "/jobs/j_011", "/jobs/j_013", "/jobs/j_014", "/jobs/j_015"];
+  const urls = [
+    "/",
+    "/?hidden=1",
+    "/jobs/j_004",
+    "/jobs/j_005",
+    "/jobs/j_011",
+    "/jobs/j_013",
+    "/jobs/j_014",
+    "/jobs/j_015",
+    "/jobs/j_016",
+    "/jobs/j_017",
+  ];
   for (const url of urls) {
     assertNoActions(screen(url), url);
   }
 });
 
 test("reduced-motion navigation uses a short cross-fade or a static change", () => {
-  const board = visibleText(screen("/"));
-  const home = visibleText(screen("/home"));
-  const job = visibleText(screen("/jobs/j_002"));
+  const boardHtml = screen("/");
+  const homeHtml = screen("/home");
+  const jobHtml = screen("/jobs/j_002");
+  const board = visibleText(boardHtml);
+  const home = visibleText(homeHtml);
+  const job = visibleText(jobHtml);
   assert.match(board, /Northwind Analytics/);
   assert.match(home, /Home is a placeholder/);
   assert.match(job, /Northwind Analytics is hiring a data platform engineer/);
   assert.notEqual(board, home);
   assert.notEqual(home, job);
   const css = readFileSync(APP_CSS, "utf8");
-  const motion = reducedMotionRoute(css);
+  const motion = reducedMotionOnNavigation(`${boardHtml}${homeHtml}${jobHtml}`, css);
   assert.equal(motion.slides, false);
   assert.equal(motion.loops, false);
+  assert.equal(motion.springs, false);
   assert.equal(motion.staticOrFade, true);
+});
+
+test("reduced-motion navigation fails when a used selector slides or loops", () => {
+  const html = `<main class="route"><a class="kc" href="/jobs/j_002">card</a></main>`;
+  const css = `
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+      .kc { animation: slide-in 400ms infinite; }
+    }
+    @keyframes slide-in {
+      from { transform: translateX(40px); }
+      to { transform: none; }
+    }
+  `;
+  const motion = reducedMotionOnNavigation(html, css);
+  assert.equal(motion.slides, true, "a slide on .kc must fail the reduced-motion check");
+  assert.equal(motion.loops, true, "a looping animation on .kc must fail the reduced-motion check");
 });
 
 test("the j_013 proof table fits a 390px viewport without clipping Match or the email read-back", () => {
@@ -385,6 +495,32 @@ test("the j_013 proof table fits a 390px viewport without clipping Match or the 
   assert.ok(layout.tableWidth <= layout.cardWidth, `table ${layout.tableWidth}px wider than card ${layout.cardWidth}px`);
   assert.equal(layout.emailClipped, false, "email read-back is clipped");
   assert.equal(layout.matchClipped, false, "Match column is clipped");
+});
+
+test("the 390px proof-table check fails when table-layout:fixed is removed and the table grows past the card", () => {
+  const html = `
+    <table class="proof">
+      <tr><th>Field</th><th>Approved</th><th>Read back</th><th>Match</th></tr>
+      <tr><td>Email</td><td>sam.rivera@example.com</td><td>sam.rivera@example.com</td><td>Yes</td></tr>
+    </table>
+  `;
+  const css = `
+    .pad { padding: 12px 16px 16px; }
+    .cardp { padding: 16px; }
+    .card { border: 1px solid #000; }
+    .proof { width: 100%; }
+    .proof th, .proof td {
+      padding: 8px 6px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+  `;
+  const layout = proofTableAt390(html, css);
+  assert.ok(layout.email?.includes("sam.rivera@example.com"));
+  assert.ok(
+    layout.tableWidth > layout.cardWidth,
+    `wrapping cells must not hide overflow: table ${layout.tableWidth}px card ${layout.cardWidth}px`,
+  );
 });
 
 test("a.kc in the control reset does not beat board card surface, accent, or inset", () => {

@@ -15,7 +15,17 @@ const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", 
 // A fake docker. `mode` picks what `info` and the endpoint answer; `port` is what `docker port` prints.
 function fakeDocker(
   dir,
-  { info = "ok", endpoint = "unix:///var/run/docker.sock", port = 54321, readyAfter = 0, run = 'echo "0123456789abcdef"; exit 0', rmStatus = 0 } = {},
+  {
+    info = "ok",
+    endpoint = "unix:///var/run/docker.sock",
+    port = 54321,
+    readyAfter = 0,
+    run = 'echo "0123456789abcdef"; exit 0',
+    rmStatus = 0,
+    portFailures = 0,
+    state = "running",
+    logs = "",
+  } = {},
 ) {
   const log = path.join(dir, "calls.log");
   const script = `#!/bin/sh
@@ -27,7 +37,14 @@ case "$1" in
     echo "${endpoint}"; exit 0 ;;
   run)
     ${run} ;;
+  inspect)
+    echo "${state}"; exit 0 ;;
+  logs)
+    printf '%s\n' "${logs}"; exit 0 ;;
   port)
+    n=$(cat "${path.join(dir, "port-count")}" 2>/dev/null || echo 0)
+    n=$((n + 1)); echo $n > "${path.join(dir, "port-count")}"
+    if [ "$n" -le ${portFailures} ]; then echo "Error: no public port" >&2; exit 1; fi
     echo "127.0.0.1:${port}"; echo "[::1]:${port}"; exit 0 ;;
   exec)
     n=$(cat "${path.join(dir, "ready-count")}" 2>/dev/null || echo 0)
@@ -254,3 +271,54 @@ async function withTempDirAsync(fn) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("a failed docker run names Docker's error line, not its help hint", () => {
+  withTempDir((dir) => {
+    fakeDocker(dir, {
+      run: 'echo "docker: Error response from daemon: pull access denied for postgres" >&2; echo "Run \'docker run --help\' for more information" >&2; exit 125',
+    });
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"]);
+    assert.notEqual(result.status, 0);
+    // The message the script ends with must carry the line that says what went wrong, not the help hint after it.
+    const message = result.stderr.split("\n").find((line) => line.startsWith("the test database could not be started"));
+    assert.ok(message, `the script reports the failure: ${result.stderr}`);
+    assert.match(message, /Error response from daemon: pull access denied/, "the reported reason keeps the error line");
+  });
+});
+
+test("while Postgres starts, the script says so, and a container that exited says why", () => {
+  withTempDir((dir) => {
+    fakeDocker(dir, { readyAfter: 1_000_000, state: "exited", logs: "initdb: error: could not create directory" });
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /waiting for the test database/, "the wait is not silent");
+    assert.match(result.stderr, /exited/, "the container's state is given");
+    assert.match(result.stderr, /initdb: error: could not create directory/, "the reason in the container's log is given");
+  });
+});
+
+test("a database that never answers is reported with its state and log, after the wait", () => {
+  withTempDir((dir) => {
+    fakeDocker(dir, { readyAfter: 1_000_000, state: "running", logs: "LOG: waiting for connections" });
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"], { AXOFLOW_TEST_DB_WAIT_MS: "1500" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /did not start in time/);
+    assert.match(result.stderr, /state running/);
+    assert.match(result.stderr, /LOG: waiting for connections/);
+  });
+});
+
+test("a SIGTERM while the published port is being read stops the command from starting", async () => {
+  await withTempDirAsync(async (dir) => {
+    const log = fakeDocker(dir, { portFailures: 5 });
+    const marker = path.join(dir, "command-started");
+    const child = `require("fs").writeFileSync(${JSON.stringify(marker)}, "x");`;
+    const { script, exited } = await startScript(dir, ["--", process.execPath, "-e", child], "port axoflow-test-");
+    script.kill("SIGTERM");
+    const { code, signal } = await exited;
+    assert.ok(code === 143 || signal === "SIGTERM", `the script ends with SIGTERM (${code}, ${signal})`);
+    assert.equal(existsSync(marker), false, "the command did not start after the interrupt");
+    assert.match(readFileSync(log, "utf8"), /rm -f axoflow-test-/, "the container was removed");
+  });
+});
+

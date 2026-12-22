@@ -1,6 +1,6 @@
 use axoflow_pipeline::stage::{Action, Actor, Change, decide, open};
 use axoflow_pipeline::url_key;
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::{Postgres, Row, Transaction};
 use std::net::IpAddr;
 use std::str::FromStr;
@@ -72,14 +72,34 @@ impl Store {
         Store::connect_with(options).await
     }
 
-    /// The options for `url`. The URL must be `postgres://user:password@address:port/database` with an IP address for
-    /// the host, and no query or fragment. sqlx fills in anything a URL leaves out from the `PG*` variables, so the URL
-    /// has to give every part that decides where the connection goes and as whom. The address dialled is the URL's
-    /// host, so `PGHOSTADDR` cannot change it. The adapter's own code reads no environment variable.
+    /// The options for `url`, which must be `postgres://user:password@address:port/database` with an IP address for the
+    /// host and no query or fragment. The URL is read by sqlx's parser, the one that connects, and the shape it must
+    /// have is checked against the same text, so the two cannot read it differently. The address dialled is the host
+    /// the options name, so `PGHOSTADDR` cannot change it.
+    ///
+    /// sqlx reads the `PG*` variables for anything the options do not hold. The URL gives the host, port, user,
+    /// password and database, so the variables that still reach the connection are the TLS files (`PGSSLROOTCERT`,
+    /// `PGSSLCERT`, `PGSSLKEY`, which matter only with a TLS feature this crate does not enable). Two settings are
+    /// set here, so the environment cannot change them: the TLS mode and the application name. Session options
+    /// (`PGOPTIONS`) cannot come from a URL, so they are refused.
     pub fn connect_options(url: &str) -> Result<PgConnectOptions, Error> {
-        let address = address_of(url).ok_or(Error::Connect)?;
+        let (ip, port) = shape_of(url).ok_or(Error::Connect)?;
         let options = PgConnectOptions::from_str(url).map_err(|_| Error::Connect)?;
-        Ok(options.hostaddr(address))
+        let parsed_ip = options
+            .get_host()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>();
+        if parsed_ip != Ok(ip) || options.get_port() != port || options.get_socket().is_some() {
+            return Err(Error::Connect);
+        }
+        if options.get_options().is_some() {
+            return Err(Error::Connect);
+        }
+        Ok(options
+            .hostaddr(ip)
+            .ssl_mode(PgSslMode::Prefer)
+            .application_name("axoflow"))
     }
 
     /// Connects with options the caller built.
@@ -153,34 +173,31 @@ impl Store {
     }
 }
 
-/// The IP address that `url` names, when it has the strict shape of `connect_options`: a `postgres` or `postgresql`
-/// scheme, a user and a password, an IP address (IPv6 in brackets), a port, and a database, with no query or
-/// fragment. Anything else is None, so an ambiguous URL is refused rather than read two ways.
-fn address_of(url: &str) -> Option<IpAddr> {
+/// The address and port that `url` names, when it has the strict shape `connect_options` requires: a `postgres` or
+/// `postgresql` scheme, a user and a password, an IP address (IPv6 in brackets), a port, and a database, with no query
+/// or fragment. The authority ends at the first `/` and the user information at the last `@` before it, as a URL
+/// parser reads them. Anything else is None, so an ambiguous URL is refused rather than read two ways.
+fn shape_of(url: &str) -> Option<(IpAddr, u16)> {
     let rest = url
         .strip_prefix("postgres://")
         .or_else(|| url.strip_prefix("postgresql://"))?;
-    if rest.contains(['?', '#']) {
+    let (authority, database) = rest.split_once('/')?;
+    if database.is_empty() || database.contains(['/', '?', '#']) {
         return None;
     }
-    let (userinfo, after) = rest.split_once('@')?;
+    let (userinfo, hostport) = authority.rsplit_once('@')?;
     let (user, password) = userinfo.split_once(':')?;
     if user.is_empty() || password.is_empty() {
         return None;
     }
-    let (authority, database) = after.split_once('/')?;
-    if database.is_empty() || database.contains('/') {
-        return None;
-    }
-    let (host, port) = match authority.strip_prefix('[') {
+    let (host, port) = match hostport.strip_prefix('[') {
         Some(bracketed) => {
             let (host, tail) = bracketed.split_once(']')?;
             (host, tail.strip_prefix(':')?)
         }
-        None => authority.rsplit_once(':')?,
+        None => hostport.rsplit_once(':')?,
     };
-    port.parse::<u16>().ok()?;
-    host.parse::<IpAddr>().ok()
+    Some((host.parse::<IpAddr>().ok()?, port.parse::<u16>().ok()?))
 }
 
 /// The posting key, checked against what the unique index and the text type can hold. A key that is too long, or

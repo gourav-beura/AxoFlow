@@ -13,7 +13,9 @@ mod support;
 use axoflow_db::{Error, InvalidJob, NewJob, Store, StoredProblem};
 use axoflow_pipeline::Salary;
 use axoflow_pipeline::stage::{Action, Stage, StateError, Step, Stored};
-use support::{act_with, fresh, key_of, new_job, raw_insert, server_pool, station, stored_for};
+use support::{
+    act_with, fresh, key_of, loopback_only, new_job, server_pool, station, stored_for, to_awaiting,
+};
 
 #[tokio::test]
 async fn ac12_the_same_url_twice_returns_the_job_on_record_and_adds_no_row() {
@@ -60,6 +62,60 @@ async fn ac12_the_same_platform_company_and_requisition_id_returns_the_job_on_re
         .await
         .unwrap();
     assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn ac12_a_job_that_has_moved_on_keeps_its_stage_and_its_history_when_added_again() {
+    let (store, options) = fresh("ac12 moved").await;
+    let id = to_awaiting(&store, "https://example.com/moved").await;
+    let before = store.job(id).await.unwrap();
+    assert_eq!(before.state.stage(), Stage::AwaitingApproval);
+
+    // The same posting by its URL, and by platform, company and requisition ID, while the job is awaiting approval.
+    let again = store
+        .add(new_job("https://example.com/moved?utm_source=feed"))
+        .await
+        .unwrap();
+    assert_eq!(again.id, id);
+    assert_eq!(
+        again.state.stage(),
+        Stage::AwaitingApproval,
+        "an add that matches a job on record does not move it"
+    );
+
+    let mut requisition = new_job("https://example.com/elsewhere");
+    requisition.posting.requisition_id = Some("R-moved".into());
+    let first = store.add(requisition).await.unwrap();
+    assert_eq!(first.state.stage(), Stage::Found);
+    let mut moved = store
+        .act(
+            first.id,
+            &act_with(Step::Shortlist, station("scout"), "shortlisted"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(moved.state.stage(), Stage::Shortlisted);
+    let mut same = new_job("https://example.com/other");
+    same.posting.requisition_id = Some("R-moved".into());
+    let again = store.add(same).await.unwrap();
+    assert_eq!(again.id, first.id);
+    moved = store.job(first.id).await.unwrap();
+    assert_eq!(
+        moved.state.stage(),
+        Stage::Shortlisted,
+        "the requisition match keeps the stage"
+    );
+
+    let pool = server_pool(options).await;
+    let history: i64 = sqlx::query_scalar("SELECT count(*) FROM job_history WHERE job_id = $1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        history, 4,
+        "the added row and the three moves, and no row for the add that matched"
+    );
 }
 
 #[tokio::test]
@@ -135,12 +191,13 @@ async fn a_stored_state_the_rules_refuse_names_the_job() {
     let pool = server_pool(options).await;
     // The database accepts this row, because `with_you` is a stage a skipped or failed job can hold. The rules do not:
     // a failed job cannot have come from `with_you`.
-    let id = raw_insert(
+    let id = support::raw_insert_with(
         &pool,
         "https://example.com/bad",
         "failed",
         Some("with_you"),
         false,
+        true,
     )
     .await
     .unwrap();
@@ -460,6 +517,101 @@ async fn a_stored_rule_name_the_code_does_not_know_is_a_typed_error() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_url_is_read_one_way_by_the_check_and_the_connection() {
+    // sqlx ends the authority at the first `/`, so this URL names 127.0.0.1 with no password and the database
+    // `x@8.8.8.8:5432/db`. A check that split at the first `@` would dial 8.8.8.8. It must be refused.
+    assert!(
+        Store::connect_options("postgres://127.0.0.1:54502/x@8.8.8.8:5432/db").is_err(),
+        "a URL with no user, password or port in the authority is refused"
+    );
+    assert!(
+        Store::connect_options("postgres://axoflow:pw@127.0.0.1:5432/x@8.8.8.8:5432/db").is_err(),
+        "a database name that holds the rest of an address is refused"
+    );
+    assert!(Store::connect_options("postgres://axoflow:pw@127.0.0.1:5432/axoflow").is_ok());
+}
+
+#[test]
+fn the_test_guard_dials_the_host_it_checked() {
+    // Whatever address the options carry, the guard pins the address it dials to the loopback host it checked.
+    let options = Store::connect_options("postgres://axoflow:pw@127.0.0.1:5432/axoflow")
+        .unwrap()
+        .hostaddr(std::net::IpAddr::from([8, 8, 8, 8]));
+    let guarded = loopback_only(options).expect("the host is loopback");
+    assert!(
+        format!("{guarded:?}").contains("hostaddr: Some(127.0.0.1)"),
+        "the dialled address is the loopback host, not 8.8.8.8"
+    );
+}
+
+/// Runs one test of this file again in a child process, with extra environment, and returns whether it passed.
+/// The child reads the environment when it builds its options, so the variables reach the code under test.
+fn run_child(name: &str, vars: &[(&str, &str)]) -> bool {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", name, "--ignored", "--test-threads=1"]);
+    command
+        .env_remove("PGOPTIONS")
+        .env_remove("PGSSLMODE")
+        .env_remove("PGAPPNAME");
+    for (key, value) in vars {
+        command.env(key, value);
+    }
+    command.status().unwrap().success()
+}
+
+#[test]
+fn the_environment_does_not_change_where_or_how_the_connection_goes() {
+    // Session options cannot come from a URL (it has no parameters), so the environment supplied them: refused.
+    assert!(run_child(
+        "child_with_session_options_in_the_environment",
+        &[("PGOPTIONS", "-c default_transaction_read_only=on")]
+    ));
+    // The TLS mode and the application name come from the environment and are set by the store, not taken from it.
+    assert!(run_child(
+        "child_with_connection_variables_in_the_environment",
+        &[
+            ("PGSSLMODE", "require"),
+            ("PGAPPNAME", "someone-else"),
+            ("PGHOST", "192.0.2.9"),
+            ("PGPORT", "1")
+        ]
+    ));
+}
+
+#[test]
+#[ignore = "run by the_environment_does_not_change_where_or_how_the_connection_goes with PGOPTIONS set"]
+fn child_with_session_options_in_the_environment() {
+    let url = "postgres://axoflow:pw@127.0.0.1:5432/axoflow";
+    assert!(
+        Store::connect_options(url).is_err(),
+        "PGOPTIONS would set session settings"
+    );
+}
+
+#[test]
+#[ignore = "run by the_environment_does_not_change_where_or_how_the_connection_goes with PG variables set"]
+fn child_with_connection_variables_in_the_environment() {
+    let url = "postgres://axoflow:pw@127.0.0.1:5432/axoflow";
+    let options = Store::connect_options(url).expect("the URL gives every part");
+    let debug = format!("{options:?}");
+    assert!(
+        debug.contains("hostaddr: Some(127.0.0.1)"),
+        "PGHOST does not move the address"
+    );
+    assert_eq!(options.get_host(), "127.0.0.1");
+    assert_eq!(options.get_port(), 5432);
+    assert!(
+        matches!(options.get_ssl_mode(), sqlx::postgres::PgSslMode::Prefer),
+        "PGSSLMODE is not used"
+    );
+    assert_eq!(
+        options.get_application_name(),
+        Some("axoflow"),
+        "PGAPPNAME is not used"
+    );
 }
 
 #[test]

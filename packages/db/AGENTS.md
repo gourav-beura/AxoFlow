@@ -6,7 +6,7 @@ Postgres schema, migrations and seed data.
 - One row per job, unique on platform, company and requisition ID.
 - Change the schema through a new migration. Never edit an applied one. `sqlx` refuses to run when an applied file's checksum has changed.
 - The stage is written by one statement only (`UPDATE_STAGE` in `src/store.rs`), with the values of a change from `axoflow_pipeline::stage::decide`. Add no other statement that writes a stage.
-- The adapter's own code reads no environment variable. The connection URL is `postgres://user:password@ip-address:port/database` with no parameters, and `Store::connect_options` checks that (sqlx fills the gaps of a URL from `PG*` variables, so every part must be given). Only `tests/support` reads `AXOFLOW_TEST_DATABASE_URL`, and only on loopback.
+- The adapter's own code reads no environment variable. The connection URL is `postgres://user:password@ip-address:port/database` with no parameters, and `Store::connect_options` checks that against the same text sqlx parses. sqlx also reads `PGOPTIONS` (refused), `PGSSLMODE` and `PGAPPNAME` (overridden) and the TLS files from the environment; the ADR says so. Only `tests/support` reads `AXOFLOW_TEST_DATABASE_URL`, and only on loopback.
 - A leftover test container from a killed gate is removed by name, after `docker ps -a --filter label=axoflow-test` shows it is not in use (see the root [AGENTS.md](../../AGENTS.md)).
 - The tests run on the throwaway container from `node scripts/with-test-db.mjs -- cargo test -p axoflow-db --locked`. Run them through the script, or `npm run check` does it. Plain `cargo test` fails and names the script.
 - Postgres 18 is the only tested version ([ADR-0033](../../docs/adr/0033-postgres-adapter-and-stage-rules.md)).

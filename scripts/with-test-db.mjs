@@ -13,7 +13,8 @@ import { fileURLToPath } from "node:url";
 export const IMAGE =
   "postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0";
 export const LABEL = "axoflow-test";
-const WAIT_MS = 90_000;
+// How long Postgres may take to answer. AXOFLOW_TEST_DB_WAIT_MS shortens it, for the script's own tests.
+const DEFAULT_WAIT_MS = 90_000;
 const POLL_MS = 500;
 
 // Environment names the command must not see: the database variables a developer may have set on this machine.
@@ -61,17 +62,18 @@ function checkDocker(env) {
   }
 }
 
-// Reads the host port Docker gave the container's Postgres port on 127.0.0.1. It retries for a few seconds, and if the
-// port still cannot be read, the message carries what Docker printed.
-async function publishedPort(name, env) {
+// Reads the host port Docker gave the container's Postgres port on 127.0.0.1. It retries for a few seconds, and stops
+// retrying at once when an interrupt arrives. If the port still cannot be read, the message carries what Docker printed.
+async function publishedPort(name, env, interrupted) {
   const deadline = Date.now() + 10_000;
   let out = { status: 1, stdout: "", stderr: "" };
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && !interrupted()) {
     out = docker(["port", name, "5432/tcp"], env);
     const match = /127\.0\.0\.1:(\d+)/.exec(out.stdout ?? "");
     if (out.status === 0 && match) return Number(match[1]);
     await sleep(POLL_MS);
   }
+  if (interrupted()) return 0;
   const said = `${out.stdout ?? ""}${out.stderr ?? ""}`.trim().replace(/\s+/g, " ");
   throw new Error(`could not read the port of the test database${said ? `: docker port said ${said}` : ""}`);
 }
@@ -80,16 +82,36 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// The last line of the container's log: what Postgres or initdb said last, which is the reason it did not start.
+function lastLogLine(name, env) {
+  const logs = docker(["logs", "--tail", "20", name], env);
+  return lastLine(`${logs.stdout ?? ""}${logs.stderr ?? ""}`);
+}
+
 // Waits until Postgres answers over TCP inside the container. While the image starts, a temporary server answers only
-// on the Unix socket, so a TCP answer means the real server is up.
-async function waitForPostgres(name, env, interrupted) {
-  const deadline = Date.now() + WAIT_MS;
+// on the Unix socket, so a TCP answer means the real server is up. The wait says it is happening, and it stops at once
+// if the container has stopped, with the container's state and its last log line.
+async function waitForPostgres(name, env, interrupted, waitMs) {
+  process.stderr.write("waiting for the test database to accept connections\n");
+  const deadline = Date.now() + waitMs;
   while (Date.now() < deadline && !interrupted()) {
     const ready = docker(["exec", name, "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "postgres"], env);
     if (ready.status === 0) return;
+    const state = (docker(["inspect", "--format", "{{.State.Status}}", name], env).stdout ?? "").trim();
+    if (state === "exited" || state === "dead") {
+      const reason = lastLogLine(name, env);
+      throw new Error(
+        `the test database container stopped (state ${state}) before Postgres answered${reason ? `: ${reason}` : ""}`,
+      );
+    }
     await sleep(POLL_MS);
   }
-  throw new Error("the test database did not start in time");
+  if (interrupted()) return;
+  const state = (docker(["inspect", "--format", "{{.State.Status}}", name], env).stdout ?? "").trim();
+  const reason = lastLogLine(name, env);
+  throw new Error(
+    `the test database did not start in time (state ${state || "unknown"})${reason ? `: ${reason}` : ""}`,
+  );
 }
 
 function removeContainer(name, env) {
@@ -123,13 +145,17 @@ function dockerRun(args, env, onStart) {
   });
 }
 
-// The last line Docker printed, which says what went wrong.
+// The line Docker printed that says what went wrong: the last one that reports an error. Docker's final hint, such as
+// "Run 'docker run --help' for more information", says only how to ask for help, so it is passed over.
 function lastLine(text) {
   const lines = text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+  const failed = lines.filter((line) => /error/i.test(line));
+  if (failed.length > 0) return failed[failed.length - 1];
   return lines.length > 0 ? lines[lines.length - 1] : "";
 }
 
 export async function main(argv, baseEnv = process.env) {
+  const waitMs = Number(baseEnv.AXOFLOW_TEST_DB_WAIT_MS) > 0 ? Number(baseEnv.AXOFLOW_TEST_DB_WAIT_MS) : DEFAULT_WAIT_MS;
   const separator = argv.indexOf("--");
   const command = separator === -1 ? [] : argv.slice(separator + 1);
   if (command.length === 0) {
@@ -197,9 +223,11 @@ export async function main(argv, baseEnv = process.env) {
       );
     }
     if (interrupted) throw new Error("the run was interrupted");
-    await waitForPostgres(name, env, () => interrupted !== null);
+    await waitForPostgres(name, env, () => interrupted !== null, waitMs);
     if (interrupted) throw new Error("the run was interrupted");
-    const port = await publishedPort(name, env);
+    const port = await publishedPort(name, env, () => interrupted !== null);
+    // An interrupt that arrives while the port is read stops the command before it starts.
+    if (interrupted) throw new Error("the run was interrupted");
     const url = `postgres://postgres:${password}@127.0.0.1:${port}/postgres`;
     const childEnv = scrubbedEnv({ ...env, AXOFLOW_TEST_DATABASE_URL: url });
     status = await run(command, childEnv, (child) => {

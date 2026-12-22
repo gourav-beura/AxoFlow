@@ -2,8 +2,9 @@
 //! crate asks them for each move and writes the result, the history row and the time in one transaction.
 //!
 //! The schema is in `migrations/`, embedded with `sqlx::migrate!`. The adapter's own code reads no environment variable.
-//! sqlx reads the `PG*` variables only for a part a connection URL leaves out, so `Store::connect_options` requires the
-//! URL to give every part.
+//! sqlx reads `PG*` variables for the parts a connection URL leaves out and for the settings it cannot take from a URL,
+//! so `Store::connect_options` checks the URL's shape, refuses session options and sets the TLS mode and the
+//! application name itself (see its documentation).
 
 mod error;
 mod job;

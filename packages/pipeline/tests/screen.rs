@@ -10,7 +10,7 @@
 use std::fs;
 
 use axoflow_pipeline::{
-    Criteria, Job, Profile, Rule, confidence, decide, hard_filter, html_to_text, keyword,
+    Criteria, Job, Profile, Rule, Titles, confidence, decide, hard_filter, html_to_text, keyword,
     parse_scout_verdict, prescore, refuses_sponsorship, required_years, screen, screen_except,
     url_key,
 };
@@ -345,6 +345,21 @@ fn each_rule_names_itself_and_an_overruled_rule_does_not_stop_the_job() {
                 needs_sponsorship: Some(true),
                 ..Default::default()
             },
+        ),
+        (
+            Rule::Title,
+            Job {
+                title: "Sales Manager".into(),
+                ..job()
+            },
+            Criteria {
+                titles: Some(Titles {
+                    exclude: Some(vec!["manager".into()]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            Profile::default(),
         ),
         (
             Rule::Experience,

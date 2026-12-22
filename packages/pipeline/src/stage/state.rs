@@ -88,8 +88,11 @@ pub enum StateError {
     ReviewRounds(u8),
     /// The overruled list repeats a rule.
     RepeatedRule(Rule),
-    /// A guided job is never in ready, and a job that is not guided is never with you.
+    /// A guided job is never in ready, submitting, waiting for a code or filled, and a job that is not guided is never
+    /// with you.
     Guided,
+    /// A stage left of ready, filled or with you means the job was approved, and the approval flag says so.
+    Approved,
 }
 
 impl core::fmt::Display for StateError {
@@ -108,6 +111,7 @@ impl core::fmt::Display for StateError {
                 write!(f, "the overruled list repeats {}", rule.as_str())
             }
             StateError::Guided => write!(f, "the guided flag does not fit the stage"),
+            StateError::Approved => write!(f, "the approval flag does not fit the stages it left"),
         }
     }
 }
@@ -188,11 +192,28 @@ impl JobState {
             return Err(StateError::MaybeSubmitted);
         }
 
-        // A guided job never enters ready, and a job that is not guided never enters with_you. The stage left counts too.
+        // A guided job is never sent by the agent, so it never enters ready, submitting, waiting for a code or filled,
+        // and a job that is not guided never enters with_you. The stage left counts too.
         let lefts = [left_for_needs_you, left_for_saved, left_for_skipped];
         let visited = |target: Stage| stage == target || lefts.contains(&Some(target));
-        if (guided && visited(Stage::Ready)) || (!guided && visited(Stage::WithYou)) {
+        let agent_submits = [
+            Stage::Ready,
+            Stage::Submitting,
+            Stage::WaitingCode,
+            Stage::Filled,
+        ];
+        if (guided && agent_submits.iter().any(|target| visited(*target)))
+            || (!guided && visited(Stage::WithYou))
+        {
             return Err(StateError::Guided);
+        }
+        // Approved is set when a job leaves ready, filled or with you, and stays set. A stage left of one of those with
+        // the flag clear is a row the moves cannot produce.
+        let left_approval = |from: &Option<Stage>| {
+            matches!(from, Some(Stage::Ready | Stage::Filled | Stage::WithYou))
+        };
+        if !approved && lefts.iter().any(left_approval) {
+            return Err(StateError::Approved);
         }
         // A job that left a submit stage for needs you may have been submitted, and keeps the mark until you confirm.
         if matches!(

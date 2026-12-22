@@ -44,15 +44,21 @@ pub fn ensure_loopback(url: &str) -> Result<PgConnectOptions, String> {
     let options = Store::connect_options(url).map_err(|_| {
         "AXOFLOW_TEST_DATABASE_URL must be postgres://user:password@ip-address:port/database, with no parameters".to_string()
     })?;
-    let host = options.get_host();
-    let loopback = host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-    if loopback {
-        Ok(options)
-    } else {
-        Err(format!(
-            "the test database must be on loopback, not on {host}"
-        ))
-    }
+    loopback_only(options)
+}
+
+/// The options with the address they dial set to the loopback host they name. A host that is not loopback is refused.
+pub fn loopback_only(options: PgConnectOptions) -> Result<PgConnectOptions, String> {
+    let host = options.get_host().to_string();
+    let ip = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<IpAddr>()
+        .ok()
+        .filter(IpAddr::is_loopback)
+        .ok_or_else(|| format!("the test database must be on loopback, not on {host}"))?;
+    // The address dialled is set here from the host that was checked, so no other address the options carry is used.
+    Ok(options.hostaddr(ip))
 }
 
 /// A new, empty database on the server, migrated. Returns the store and the options that reach it.
@@ -200,17 +206,30 @@ pub async fn raw_insert(
     left_for_skipped: Option<&str>,
     maybe_submitted: bool,
 ) -> Result<i64, sqlx::Error> {
+    raw_insert_with(pool, url, stage, left_for_skipped, maybe_submitted, false).await
+}
+
+/// As `raw_insert`, with the approval flag given.
+pub async fn raw_insert_with(
+    pool: &PgPool,
+    url: &str,
+    stage: &str,
+    left_for_skipped: Option<&str>,
+    maybe_submitted: bool,
+    approved: bool,
+) -> Result<i64, sqlx::Error> {
     let key = axoflow_pipeline::url_key(url);
     sqlx::query_scalar::<_, i64>(
         "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, \
          left_for_skipped, maybe_submitted, review_rounds, approved, entered_at_ms) \
-         VALUES ('greenhouse', 'test', $1, $2, 'raw', $3, false, false, $4, $5, 0, false, 1000) RETURNING id",
+         VALUES ('greenhouse', 'test', $1, $2, 'raw', $3, false, false, $4, $5, 0, $6, 1000) RETURNING id",
     )
     .bind(url.to_string())
     .bind(key)
     .bind(stage.to_string())
     .bind(left_for_skipped.map(str::to_string))
     .bind(maybe_submitted)
+    .bind(approved)
     .fetch_one(pool)
     .await
 }

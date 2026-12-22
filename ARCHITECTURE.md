@@ -113,11 +113,11 @@ stateDiagram-v2
 | `filled` | Nobody. Dry run ends here | `awaiting_approval` when dry run is turned off |
 | `with_you` | You, on a guided job | `submitted` when you confirm, or `skipped` |
 | `submitted` | Reply watch | `confirmed` when the email arrives |
-| `failed` | Nobody. A failure ends the job | `failed` from `found`, `shortlisted`, `drafted` or `ready`; restore returns it to the stage it left |
+| `failed` | Nobody. A failure ends the job | Nothing moves it on. Restore returns it to the stage it left, or to `awaiting_approval` if it had been approved |
 
 - **`needs_you`** comes from `found`, `shortlisted`, `drafted`, `awaiting_approval`, `ready`, `submitting`, `waiting_code` or `with_you` ([ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md)), and your reply puts the job back. A job that may have been submitted cannot be put back, saved or restored, but you can still skip it. What you confirm is that the application was not sent: only that confirmation returns a job that may have been submitted to `ready`.
 - **`saved`** holds a job you set aside, from any stage before `submitting`. Bringing it back returns it, except that an approved job asks for approval again.
-- **`skipped` and `failed`** end a job, but you can restore it to the stage it left, except a job that may already have been submitted ([ADR-0032](docs/adr/0032-restoring-jobs.md)).
+- **`skipped` and `failed`** end a job, but you can restore it to the stage it left, except a job that may already have been submitted ([ADR-0032](docs/adr/0032-restoring-jobs.md)). A failure comes from `found`, `shortlisted`, `drafted` or `ready` only.
 - **Pause** is a flag on the job, not a stage. It works until the Submit click; resuming fills the form again from the start.
 - **Outcome** (pending, callback, interview, offer, rejected) is a separate field on a submitted job. Tracker sets it from email and you can change it.
 

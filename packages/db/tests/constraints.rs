@@ -82,20 +82,109 @@ async fn ac14_the_database_refuses_a_put_back_to_a_submit_that_is_not_marked() {
     assert!(marked.is_ok(), "{marked:?}");
 }
 
+/// Writes a row with the flags given, straight through SQL. The posting fields are fixed; the stage columns are not.
+async fn raw_row(
+    pool: &sqlx::PgPool,
+    url: &str,
+    stage: &str,
+    left_for_skipped: Option<&str>,
+    approved: bool,
+    guided: bool,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, left_for_skipped, \
+         maybe_submitted, review_rounds, approved, entered_at_ms) \
+         VALUES ('greenhouse', 'test', $1, $2, 'raw', $3, $4, false, $5, false, 0, $6, 1000) RETURNING id",
+    )
+    .bind(url.to_string())
+    .bind(support::key_of(url))
+    .bind(stage.to_string())
+    .bind(guided)
+    .bind(left_for_skipped.map(str::to_string))
+    .bind(approved)
+    .fetch_one(pool)
+    .await
+}
+
+#[tokio::test]
+async fn ac14_the_database_refuses_an_approval_the_moves_never_set() {
+    let (_store, options) = fresh("ac14 approval").await;
+    let pool = server_pool(options).await;
+    // Skipped from ready, approved clear: a job leaves ready only as an approved job, so the row cannot exist.
+    assert!(
+        raw_row(
+            &pool,
+            "https://example.com/c8",
+            "skipped",
+            Some("ready"),
+            false,
+            false
+        )
+        .await
+        .is_err(),
+        "skipped from ready needs the approval flag"
+    );
+    assert!(
+        raw_row(
+            &pool,
+            "https://example.com/c9",
+            "skipped",
+            Some("filled"),
+            false,
+            false
+        )
+        .await
+        .is_err(),
+        "skipped from filled needs the approval flag"
+    );
+}
+
+#[tokio::test]
+async fn ac14_the_database_refuses_a_guided_job_the_agent_would_submit() {
+    let (_store, options) = fresh("ac14 guided").await;
+    let pool = server_pool(options).await;
+    let direct = sqlx::query(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, maybe_submitted, \
+         review_rounds, approved, entered_at_ms) VALUES ('greenhouse', 'test', 'https://example.com/g1', 'k-g1', \
+         'raw', 'submitting', true, false, true, 0, false, 1000)",
+    )
+    .execute(&pool)
+    .await;
+    assert!(
+        direct.is_err(),
+        "a guided job is never submitted by the agent"
+    );
+    assert!(
+        raw_row(
+            &pool,
+            "https://example.com/g2",
+            "skipped",
+            Some("filled"),
+            true,
+            true
+        )
+        .await
+        .is_err(),
+        "a guided job never reaches filled"
+    );
+}
+
 #[tokio::test]
 async fn ac14_the_database_accepts_a_row_it_should() {
     let (_store, options) = fresh("ac14 ok").await;
     let pool = server_pool(options).await;
     assert!(
-        raw_insert(
+        raw_row(
             &pool,
             "https://example.com/c4",
             "skipped",
             Some("ready"),
+            true,
             false
         )
         .await
-        .is_ok()
+        .is_ok(),
+        "an approved job skipped from ready is a row the moves produce"
     );
     assert!(
         raw_insert(&pool, "https://example.com/c5", "submitting", None, true)

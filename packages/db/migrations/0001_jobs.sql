@@ -1,6 +1,8 @@
 -- The jobs and the history of each job's stage. The stage state is the one axoflow_pipeline's stage rules hold, and
--- only the adapter writes it (in one transaction with its history row). The checks here refuse the rows the rules
--- cannot produce, so a direct write cannot make one.
+-- only the adapter writes it (in one transaction with its history row). The checks here refuse the shapes the rules
+-- cannot produce: a stage name, the stages left, the maybe-submitted mark, the approval flag and the guided flag. They
+-- do not repeat every rule (for example, which stage a failed job may come from). The adapter reads each row through
+-- the rules' `restore`, which refuses those too.
 
 CREATE TABLE jobs (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -61,7 +63,19 @@ CREATE TABLE jobs (
     )),
     -- A job that left a submit stage, for needs you (here or nested in saved or skipped), keeps the mark until you
     -- confirm it was not sent.
-    CHECK (left_for_needs_you NOT IN ('submitting', 'waiting_code') OR maybe_submitted)
+    CHECK (left_for_needs_you NOT IN ('submitting', 'waiting_code') OR maybe_submitted),
+    -- Approval is set when a job leaves ready, filled or with you, and stays set. A stage left of one of those with
+    -- the flag clear is a row the moves cannot produce.
+    CHECK (approved OR left_for_needs_you IS NULL OR left_for_needs_you NOT IN ('ready', 'filled', 'with_you')),
+    CHECK (approved OR left_for_saved IS NULL OR left_for_saved NOT IN ('ready', 'filled', 'with_you')),
+    CHECK (approved OR left_for_skipped IS NULL OR left_for_skipped NOT IN ('ready', 'filled', 'with_you')),
+    -- A guided job is never sent by the agent, so it is never in ready, submitting, waiting for a code or filled.
+    CHECK (NOT guided OR stage NOT IN ('ready', 'submitting', 'waiting_code', 'filled')),
+    CHECK (NOT guided OR left_for_needs_you IS NULL
+        OR left_for_needs_you NOT IN ('ready', 'submitting', 'waiting_code', 'filled')),
+    CHECK (NOT guided OR left_for_saved IS NULL OR left_for_saved NOT IN ('ready', 'submitting', 'waiting_code', 'filled')),
+    CHECK (NOT guided OR left_for_skipped IS NULL
+        OR left_for_skipped NOT IN ('ready', 'submitting', 'waiting_code', 'filled'))
 );
 
 -- The posting key is one job. A company and requisition ID, with the platform, are one job too, ignoring case.

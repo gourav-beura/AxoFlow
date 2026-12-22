@@ -418,6 +418,51 @@ fn restore_refuses_a_stored_submit_that_is_not_marked_and_a_guided_job_in_ready(
 }
 
 #[test]
+fn restore_refuses_an_approval_and_a_guided_stage_the_moves_never_produce() {
+    // Skipped from ready with the approval mark clear: a job leaves ready only as an approved job.
+    let mut unapproved = stored(Stage::Skipped);
+    unapproved.left_for_skipped = Some(Stage::Ready);
+    unapproved.approved = false;
+    assert_eq!(JobState::restore(unapproved), Err(StateError::Approved));
+
+    // Failed from ready, the same way.
+    let mut failed = stored(Stage::Failed);
+    failed.left_for_skipped = Some(Stage::Ready);
+    assert_eq!(JobState::restore(failed), Err(StateError::Approved));
+
+    // Needs you, left from with you, and skipped: approved is set when with you is left, so it must be set here.
+    let mut nested = stored(Stage::Skipped);
+    nested.left_for_skipped = Some(Stage::NeedsYou);
+    nested.left_for_needs_you = Some(Stage::WithYou);
+    nested.guided = true;
+    assert_eq!(JobState::restore(nested), Err(StateError::Approved));
+
+    // The same row with the mark is a job you approved, and restore accepts it.
+    let mut approved = stored(Stage::Skipped);
+    approved.left_for_skipped = Some(Stage::Ready);
+    approved.approved = true;
+    assert!(JobState::restore(approved).is_ok());
+
+    // A guided job is never submitted by the agent, so it is never in submitting, waiting for a code or filled.
+    let mut guided_submitting = stored(Stage::Submitting);
+    guided_submitting.guided = true;
+    assert_eq!(
+        JobState::restore(guided_submitting),
+        Err(StateError::Guided)
+    );
+
+    let mut guided_filled = stored(Stage::Filled);
+    guided_filled.guided = true;
+    assert_eq!(JobState::restore(guided_filled), Err(StateError::Guided));
+
+    let mut guided_held = stored(Stage::NeedsYou);
+    guided_held.guided = true;
+    guided_held.left_for_needs_you = Some(Stage::WaitingCode);
+    guided_held.maybe_submitted = true;
+    assert_eq!(JobState::restore(guided_held), Err(StateError::Guided));
+}
+
+#[test]
 fn stage_names_round_trip() {
     for stage in Stage::ALL {
         assert_eq!(Stage::from_name(stage.as_str()), Some(stage));

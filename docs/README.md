@@ -10,6 +10,7 @@
 | [job-sources.md](job-sources.md) | Where job postings come from |
 | [screening.md](screening.md) | How postings are filtered and scored |
 | [engineering-rules.md](engineering-rules.md) | Design rules for the Rust backend and the dashboard, and what checks each one |
+| [deploy.md](deploy.md) | Pull request checks, and the Tailscale `/job-dev/` and `/jobs/` sites |
 | [reuse-job-applier.md](reuse-job-applier.md) | What to take from the earlier project |
 | [reference-career-ops.md](reference-career-ops.md) | What to take from the open-source career-ops |
 | [adr/](adr/) | Decisions |

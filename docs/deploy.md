@@ -1,0 +1,31 @@
+# Deploy
+
+CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md).
+
+| Event | What runs | Where |
+|---|---|---|
+| Pull request | `npm run check` | GitHub-hosted Ubuntu runner |
+| Push to `dev` | Check, then deploy | [dev](https://cephilab.tail6bc98a.ts.net/job-dev/) |
+| Push to `main` | Check, then deploy | [prod](https://cephilab.tail6bc98a.ts.net/jobs/) |
+
+Both URLs work only on the tailnet. `/job-dev` and `/jobs` redirect to those trailing-slash addresses. The deployed site is still the [dashboard prototype](../apps/dashboard/design/prototype/index.html), with made-up data. The React app is in the repo, and it will need to run under the same path prefixes before a deploy can publish it.
+
+## One-time host setup
+
+On cephi-server, from a checkout of this repo:
+
+```bash
+bash deploy/host-setup.sh
+```
+
+That starts the two site containers, joins them to the Forgejo Docker network, and adds `/job-dev/` and `/jobs/` to the existing nginx on `:443`. It leaves `/git/`, `/errors/` and `/analytics` alone.
+
+## One-time GitHub and Tailscale setup
+
+1. `dev` is the branch pull requests merge into. Keep `main` as prod.
+2. In Tailscale, add `tag:ci` and a grant from `tag:ci` to `tag:axolab` on TCP 22. Create a federated identity with Auth Keys write, limited to `tag:ci`.
+3. Add a deploy key for `cephi@cephilab`. Put the private key in `CEPHI_SSH_KEY`, and the server host keys in `CEPHI_KNOWN_HOSTS`.
+4. Add repository secrets `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` from the federated identity.
+5. Create GitHub environments `dev` and `prod`.
+
+The deploy job fails until those secrets exist. Pull request checks do not need them.

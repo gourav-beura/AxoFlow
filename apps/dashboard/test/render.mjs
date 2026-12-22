@@ -24,8 +24,9 @@ export async function createRenderer() {
   ]);
 
   return {
-    html(url) {
-      return renderToString(createElement(StaticRouter, { location: url }, createElement(AppRoutes)));
+    html(url, basename) {
+      const props = basename === undefined ? { location: url } : { location: url, basename };
+      return renderToString(createElement(StaticRouter, props, createElement(AppRoutes)));
     },
     async close() {
       await vite.close();

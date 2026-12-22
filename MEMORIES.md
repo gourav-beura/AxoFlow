@@ -5,6 +5,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 ## 2026-12-22
 
 **Deploy**
+- Forgejo nginx strips `/job-dev/` before the site container, which serves files from `/`. A React pack therefore sets Vite `base` to `/job-dev/` so the browser still requests `/job-dev/assets/...`. Client routes use React Router `basename` from that same `BASE_URL`; `useLocation().pathname` stays `/` and `/jobs/:id`.
 - The second server is cephi-server, Tailscale name `cephilab`. Its `:443` address already serves Forgejo, GlitchTip and Umami, so AxoFlow uses `/job-dev/` and `/jobs/` on that same address.
 - Forgejo nginx runs in Docker, so it reaches the AxoFlow sites by container name on the `forgejo_forgejo` network. A proxy to `127.0.0.1` from that container would miss the host.
 - cephi-server has Docker and Tailscale Serve. It has no GitHub Actions runner; the Anydea runners there are Forgejo runners.

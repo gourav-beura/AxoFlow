@@ -1,6 +1,6 @@
 # Deploy
 
-CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md).
+CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md). Which tree each environment publishes is in [ADR-0036](adr/0036-dev-site-react-dashboard.md).
 
 | Event | What runs | Where |
 |---|---|---|
@@ -8,7 +8,7 @@ CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md).
 | Push to `dev` | Check, then deploy | [dev](https://cephilab.tail6bc98a.ts.net/job-dev/) |
 | Push to `main` | Check, then deploy | [prod](https://cephilab.tail6bc98a.ts.net/jobs/) |
 
-Both URLs work only on the tailnet. `/job-dev` and `/jobs` redirect to those trailing-slash addresses. The deployed site is still the [dashboard prototype](../apps/dashboard/design/prototype/index.html), with made-up data. The React app is in the repo, and it will need to run under the same path prefixes before a deploy can publish it.
+Both URLs work only on the tailnet. `/job-dev` and `/jobs` redirect to those trailing-slash addresses. The `dev` site serves the sample-data [React dashboard](../apps/dashboard/AGENTS.md) built so far (`packSite` stamps `site: "dashboard"`). The `prod` site still serves the [dashboard prototype](../apps/dashboard/design/prototype/index.html) (`site: "prototype"`). A `dev` pack runs the Vite production build with `base` `/job-dev/` so assets and client routes match the browser path after Forgejo nginx strips the prefix. Local `npm run dev --workspace @axoflow/dashboard` stays at `/`.
 
 ## One-time host setup
 

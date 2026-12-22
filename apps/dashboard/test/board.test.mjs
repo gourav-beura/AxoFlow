@@ -238,9 +238,9 @@ after(async () => {
   await renderer?.close();
 });
 
-function screen(url) {
+function screen(url, basename) {
   assert.ok(renderer, "renderer");
-  return renderer.html(url);
+  return renderer.html(url, basename);
 }
 
 function assertNav(html) {
@@ -648,6 +648,34 @@ test("a.nav in the control reset does not beat sidebar nav padding", () => {
   assert.equal(hasDecl(aNav, "padding", "0(?!\\s+8px)"), false);
   const nav = declarationsFor(css, ".nav");
   assert.equal(hasDecl(nav, "padding", "0 8px"), true);
+});
+
+test("App supplies BrowserRouter basename from Vite BASE_URL", () => {
+  const src = readFileSync(new URL("../src/app/App.tsx", import.meta.url), "utf8");
+  assert.match(src, /BrowserRouter/);
+  assert.match(src, /import\.meta\.env\.BASE_URL/);
+  assert.match(src, /basename=\{/);
+});
+
+test("a /job-dev basename keeps board and job routes as / and /jobs/:id", () => {
+  const board = screen("/job-dev/", "/job-dev");
+  assert.match(board, /id="bview"/);
+  const cards = jobCards(board);
+  assert.ok(cards.some((card) => card.href.startsWith("/job-dev/jobs/")));
+  const jobsNav = /<nav id="side"[\s\S]*?<\/nav>/.exec(board)?.[0] ?? "";
+  assert.match(jobsNav, /class="nav on"[^>]*>Jobs</);
+
+  const job = screen("/job-dev/jobs/j_002", "/job-dev");
+  assert.match(visibleText(job), /Northwind Analytics is hiring a data platform engineer/);
+  const jobNav = /<nav id="side"[\s\S]*?<\/nav>/.exec(job)?.[0] ?? "";
+  assert.match(jobNav, /class="nav on"[^>]*>Jobs</);
+  assert.match(jobNav, /href="\/job-dev\/?"/);
+
+  const filtered = screen("/job-dev/?hidden=1", "/job-dev");
+  const hidden = jobCards(filtered).find((card) => card.id === "j_015");
+  assert.ok(hidden);
+  assert.match(hidden.href, /\/job-dev\/jobs\/j_015/);
+  assert.match(hidden.href, /hidden=1/);
 });
 
 test("sample checking refuses a Url longer than the contract maxLength", () => {

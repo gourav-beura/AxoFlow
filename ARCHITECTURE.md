@@ -210,7 +210,7 @@ One CloakBrowser does every browser job: reading forms, filling them, the live v
 
 ## Dashboard
 
-The dashboard uses JSON over HTTP, with Server-Sent Events for changes. It sends what you did and never sets a stage ([ADR-0026](docs/adr/0026-dashboard-api.md)).
+The dashboard uses JSON over HTTP, with Server-Sent Events for changes. It sends what you did and never sets a stage ([ADR-0026](docs/adr/0026-dashboard-api.md)). The contract is the API description in [packages/api/openapi.json](packages/api/openapi.json), with samples beside it.
 
 The first page is Home: every job found, as match cards or a list, with filters and a side panel for details. The Jobs page is a Kanban board where a card moves as its stage changes.
 
@@ -270,6 +270,7 @@ apps/worker         TypeScript browser worker
 apps/backend        (to add) Rust: stage rules, tools server, API, station adapter
 packages/pipeline   screening rules (Rust crate) and Scout prompt
 packages/db         Postgres schema and seed data
+packages/api        dashboard API description (OpenAPI) and its samples
 hermes/             runtime skills and cron jobs
 docs/               product, roadmap, decisions
 .agents/skills      skills for coding agents working on this repo

@@ -1,0 +1,21 @@
+{
+  "company": "Northwind Analytics",
+  "title": "Data Platform Engineer",
+  "platform": "Greenhouse",
+  "source": "Greenhouse feed",
+  "location": "Remote, Europe",
+  "remote": true,
+  "score": 4,
+  "paused": false,
+  "guided": false,
+  "activity": null,
+  "reason": null,
+  "flags": [],
+  "briefVersion": null,
+  "outcome": null,
+  "submittedAt": null,
+  "id": "j_002",
+  "stage": "found",
+  "foundAt": "2026-12-20T07:40:00Z",
+  "updatedAt": "2026-12-20T07:41:00Z"
+}

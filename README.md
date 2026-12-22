@@ -13,5 +13,8 @@ An agent-driven job application pipeline.
 Needs Node 22.18 or later and Cargo (Rust), because the gate runs the Rust checks.
 
 ```bash
+npm ci
 npm run check
 ```
+
+`npm ci` installs the packages' dependencies, and is needed once per checkout before `npm run check`.

@@ -1,0 +1,40 @@
+{
+  "job": {
+    "company": "Northwind Analytics",
+    "title": "Data Platform Engineer",
+    "platform": "Greenhouse",
+    "source": "Greenhouse feed",
+    "location": "Remote, Europe",
+    "remote": true,
+    "score": 4,
+    "paused": false,
+    "guided": false,
+    "activity": null,
+    "reason": null,
+    "flags": [],
+    "briefVersion": null,
+    "outcome": null,
+    "submittedAt": null,
+    "id": "j_002",
+    "stage": "found",
+    "foundAt": "2026-12-20T07:40:00Z",
+    "updatedAt": "2026-12-20T07:41:00Z"
+  },
+  "posting": {
+    "url": "https://boards.example.com/northwind-analytics/jobs/4421",
+    "description": "Northwind Analytics is hiring a data platform engineer to run the ingestion layer for its analytics product.",
+    "postedAt": "2026-12-17T00:00:00Z",
+    "salary": null
+  },
+  "brief": null,
+  "replies": [],
+  "history": [
+    {
+      "at": "2026-12-20T07:40:00Z",
+      "by": "Scout",
+      "text": "Found on the Greenhouse feed",
+      "verdict": null
+    }
+  ],
+  "proof": null
+}

@@ -224,6 +224,38 @@ fn ac6_message_names_the_problem() {
     );
 }
 
+/// A note that is not a string or null is untrusted model output: an error, never a panic.
+#[test]
+fn ac6_bad_dimension_note_is_an_error_not_a_panic() {
+    for note in [
+        serde_json::json!(5),
+        serde_json::json!(true),
+        serde_json::json!(["x"]),
+        serde_json::json!({"a": 1}),
+    ] {
+        let reply = serde_json::json!({
+            "score": 4.0, "hardStops": [], "reason": "fits",
+            "dimensions": {
+                "cvMatch": {"status": "supported", "note": note},
+                "direction": {"status": "supported"}, "pay": {"status": "supported"},
+                "culture": {"status": "supported"}, "redFlags": {"status": "supported"}
+            }
+        })
+        .to_string();
+        let error = parse_scout_verdict(&reply).expect_err(&reply);
+        assert!(
+            error
+                .to_string()
+                .starts_with("invalid Scout verdict: cvMatch"),
+            "{error}"
+        );
+    }
+    let null_note = r#"{"score": 4.0, "hardStops": [], "reason": "fits", "dimensions": {
+        "cvMatch": {"status": "supported", "note": null}, "direction": {"status": "supported"},
+        "pay": {"status": "supported"}, "culture": {"status": "supported"}, "redFlags": {"status": "supported"}}}"#;
+    assert!(parse_scout_verdict(null_note).is_ok());
+}
+
 #[test]
 fn ac6_dimension_without_note_and_extra_fields_are_accepted() {
     let reply = r#"{"score": 4.2, "hardStops": [], "reason": "fits", "extra": 1, "dimensions": {

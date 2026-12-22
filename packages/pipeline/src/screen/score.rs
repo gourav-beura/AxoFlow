@@ -80,6 +80,13 @@ pub fn parse_scout_verdict(reply: &str) -> Result<ScoutVerdict, VerdictError> {
         {
             return fail(format!("{name} needs a status"));
         }
+        let note = value
+            .get("dimensions")
+            .and_then(|dims| dims.get(name))
+            .and_then(|dim| dim.get("note"));
+        if note.is_some_and(|note| !note.is_null() && !note.is_string()) {
+            return fail(format!("{name} note must be a string"));
+        }
     }
     let stops = value.get("hardStops").and_then(Value::as_array);
     if !stops.is_some_and(|stops| stops.iter().all(Value::is_string)) {
@@ -90,17 +97,19 @@ pub fn parse_scout_verdict(reply: &str) -> Result<ScoutVerdict, VerdictError> {
         return fail("reason is required");
     }
 
-    let dimension = |name: &str| -> Dimension {
-        serde_json::from_value(value["dimensions"][name].clone()).expect("checked above")
+    // The checks above cover every field this reads, but a failure here is still an error, not a panic.
+    let dimension = |name: &str| -> Result<Dimension, VerdictError> {
+        serde_json::from_value(value["dimensions"][name].clone())
+            .map_err(|error| VerdictError(format!("{name} is malformed ({error})")))
     };
     Ok(ScoutVerdict {
         score: score.unwrap_or_default(),
         dimensions: Dimensions {
-            cv_match: dimension("cvMatch"),
-            direction: dimension("direction"),
-            pay: dimension("pay"),
-            culture: dimension("culture"),
-            red_flags: dimension("redFlags"),
+            cv_match: dimension("cvMatch")?,
+            direction: dimension("direction")?,
+            pay: dimension("pay")?,
+            culture: dimension("culture")?,
+            red_flags: dimension("redFlags")?,
         },
         hard_stops: stops
             .into_iter()

@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axoflow_pipeline::{Criteria, Job, Profile, screen, url_key};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,10 +26,25 @@ struct Output {
     score: Option<f64>,
 }
 
+/// Reads each section on its own, so an error names the section it came from. A whole-document parse
+/// would report a line and column inside the generated stdin, which the user never wrote.
+fn read_input(stdin: &str) -> Result<Input, String> {
+    let value: Value =
+        serde_json::from_str(stdin).map_err(|error| format!("stdin is not JSON: {error}"))?;
+    let section = |name: &str| value.get(name).cloned().unwrap_or(Value::Null);
+    Ok(Input {
+        criteria: serde_json::from_value(section("criteria"))
+            .map_err(|error| format!("criteria: {error}"))?,
+        profile: serde_json::from_value(section("profile"))
+            .map_err(|error| format!("profile: {error}"))?,
+        jobs: serde_json::from_value(section("jobs")).map_err(|error| format!("jobs: {error}"))?,
+    })
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stdin = String::new();
     io::stdin().read_to_string(&mut stdin)?;
-    let input: Input = serde_json::from_str(&stdin)?;
+    let input = read_input(&stdin)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as f64;
 
     let results: Vec<Output> = input

@@ -35,7 +35,9 @@ try {
   );
   results = JSON.parse(stdout);
 } catch (error: any) {
-  console.error(error.stderr?.toString() || error.message);
+  // The Rust error names the section that failed (criteria, profile or jobs). Name the file too, since
+  // criteria and profile come from it.
+  console.error(`screen failed (criteria file: ${file}): ${error.stderr?.toString() || error.message}`);
   process.exit(1);
 }
 

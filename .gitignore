@@ -3,6 +3,7 @@ node_modules/
 .next/
 dist/
 coverage/
+target/
 *.tsbuildinfo
 __pycache__/
 *.pyc
@@ -14,9 +15,18 @@ __pycache__/
 !.env.example
 *.pem
 *service-account*.json
+*.key
+*.p12
+*.pfx
+credentials*.json
+client_secret*.json
+token*.json
 
 # Personal data: résumé, profile, answers
 private/
+*.pdf
+*.doc
+*.docx
 
 # Runtime output
 *.db
@@ -24,10 +34,25 @@ private/
 *.log
 screenshots/
 browser-profiles/
+*.sqlite3
+*.dump
+*.bak
+tmp/
+*.swp
+.idea/
+.vscode/
 .DS_Store
 
-# Machine-specific agent settings
-.claude/settings.local.json
+# Local agent state and settings. Shared repo skills and AGENTS.md stay tracked
+.claude/*
+!.claude/skills/
+.vibe-wise/
+.sensible-vibes/
+.playwright-mcp/
+graphify-out/
+.cursor/
+.codex/
+.hermes/
 
 # Cephi factory jobs, proposals, intake (local only)
 .cephi/

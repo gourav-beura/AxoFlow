@@ -104,3 +104,73 @@ test("a request body with a stage fails", () =>
     writeJson(path.join(dir, "openapi.json"), spec);
     assertFails(await checkPackage(dir), "openapi.json");
   }));
+
+for (const schema of ["CreateJobRequest", "EmptyRequest", "Job"]) {
+  test(`a schema that accepts undefined fields fails: ${schema}`, () =>
+    withCopy(async (dir) => {
+      const spec = readJson(path.join(dir, "openapi.json"));
+      delete spec.components.schemas[schema].additionalProperties;
+      writeJson(path.join(dir, "openapi.json"), spec);
+      assertFails(await checkPackage(dir), "openapi.json");
+    }));
+}
+
+test("a board job without flags fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    const file = path.join(dir, "samples", "jobs.json");
+    const board = readJson(file);
+    delete board.jobs[0].flags;
+    writeJson(file, board);
+    assertFails(await checkPackage(dir), "jobs.json");
+  }));
+
+test("an application sample without brief answers fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    const file = path.join(dir, "samples", "application-needs-you.json");
+    const application = readJson(file);
+    delete application.brief.answers;
+    writeJson(file, application);
+    assertFails(await checkPackage(dir), "application-needs-you.json");
+  }));
+
+test("an application sample without a job fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    const file = path.join(dir, "samples", "application-found.json");
+    const application = readJson(file);
+    delete application.job;
+    writeJson(file, application);
+    assertFails(await checkPackage(dir), "application-found.json");
+  }));
+
+test("a refused approval result without an error fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    const file = path.join(dir, "samples", "approvals-refusals.json");
+    const response = readJson(file);
+    for (const result of response.results ?? []) delete result.error;
+    writeJson(file, response);
+    assertFails(await checkPackage(dir), "approvals-refusals.json");
+  }));
+
+test("a missing events sample fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    unlinkSync(path.join(dir, "samples", "events.txt"));
+    assertFails(await checkPackage(dir), "events.txt");
+  }));
+
+test("a renamed board example fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    const examples = spec.paths["/api/jobs"].get.responses["200"].content["application/json"].examples;
+    examples.boardRenamed = examples.board;
+    delete examples.board;
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));
+
+test("a missing GET /api/events operation fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    delete spec.paths["/api/events"];
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));

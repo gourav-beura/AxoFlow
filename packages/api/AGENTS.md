@@ -6,7 +6,7 @@
 
 - A contract change updates `openapi.json` and its samples in the same change. Both sides build and test against this file, so do not change one without the other.
 - Every request and response object rejects fields the description does not define. Add a field here before any side sends it.
-- The API sends the board column and never a stage. No request body may have a stage, a column or an outcome. The check fails on one.
+- The API sends the stage and never a board column. No request body may have a stage, a column or an outcome. The check fails on one.
 - Every sample is named by an `examples` entry with a relative `externalValue`. A sample nothing names fails the check.
 - Samples are made up. Invent people, companies and answers. Use `example.com` or `.example` for links and addresses, and 555-01xx numbers for phones. Never copy from `private/` or a real posting.
 
@@ -21,4 +21,4 @@ The check validates `openapi.json` as OpenAPI 3.1, validates every sample agains
 
 ## Dependencies
 
-`ajv`, `ajv-formats` and `@seriousme/openapi-schema-validator`, all MIT. They are pinned exactly in `package.json`.
+`ajv`, `ajv-formats` and `@seriousme/openapi-schema-validator`, all MIT. They are pinned exactly in `package.json` under `devDependencies`.

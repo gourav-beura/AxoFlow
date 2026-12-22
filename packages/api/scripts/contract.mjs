@@ -30,15 +30,27 @@ const FORBIDDEN_REQUEST_FIELDS = ["stage", "column", "outcome"];
 const ERROR_CODES = ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "internal"];
 const APPROVAL_CODES = ["brief_changed", "flagged", "not_found", "wrong_stage"];
 
+// Never throws: a failure the checks did not foresee is reported against the description.
 export async function checkPackage(dir) {
   const errors = [];
+  try {
+    await runChecks(dir, errors);
+  } catch (error) {
+    errors.push(`openapi.json: the check stopped early (${error.message}); fix the file or sample it names and run it again`);
+  }
+  return errors;
+}
+
+async function runChecks(dir, errors) {
   const fail = (file, message) => errors.push(`${file}: ${message}`);
+  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
   let spec;
   try {
     spec = JSON.parse(readFileSync(path.join(dir, "openapi.json"), "utf8"));
   } catch (error) {
-    return [`openapi.json: cannot be read as JSON: ${error.message}`];
+    fail("openapi.json", `cannot be read as JSON: ${error.message}`);
+    return;
   }
 
   // 1. The description is valid OpenAPI 3.1.
@@ -49,8 +61,12 @@ export async function checkPackage(dir) {
       const text = typeof error === "string" ? error : `${error.instancePath ?? ""} ${error.message ?? JSON.stringify(error)}`;
       fail("openapi.json", `not valid OpenAPI 3.1: ${text}`);
     }
-    return errors;
+    return;
   }
+
+  // Every object in the description rejects fields it does not define, request and response alike.
+  checkClosedObjects(spec, (where) =>
+    fail("openapi.json", `${where} does not reject undefined fields (additionalProperties must be false)`));
 
   const ajv = new Ajv2020({ allErrors: true, strict: false });
   addFormats(ajv);
@@ -79,14 +95,11 @@ export async function checkPackage(dir) {
   const sampleJson = new Map(); // external value -> parsed sample, for the checks below
   const approvalCodes = new Set();
   const errorCodes = new Set();
-  let boardFile = null;
-  const applicationFiles = [];
-  let eventsFile = null;
 
   // 2. Each operation: exact set, JSON bodies with samples, the statuses it can return.
   for (const [route, operation] of Object.entries(spec.paths ?? {})) {
     for (const method of ["get", "post", "put", "patch", "delete"]) {
-      const op = operation[method];
+      const op = operation?.[method];
       if (!op) continue;
       const key = `${method} ${route}`;
       const label = `${method.toUpperCase()} ${route}`;
@@ -108,7 +121,7 @@ export async function checkPackage(dir) {
         }
         for (const [mediaType, content] of Object.entries(op.requestBody.content ?? {})) {
           if (mediaType !== "application/json") fail("openapi.json", `${label} request body must be application/json`);
-          checkExamples(label, content, content.schema, mediaType, "request");
+          checkExamples(label, content, content?.schema, mediaType, "request");
         }
       }
 
@@ -124,7 +137,7 @@ export async function checkPackage(dir) {
       for (const [status, rawResponse] of Object.entries(op.responses ?? {})) {
         const response = resolve(rawResponse);
         for (const [mediaType, content] of Object.entries(response?.content ?? {})) {
-          const schema = content.schema ? content.schema : undefined;
+          const schema = content?.schema ? content.schema : undefined;
           if (mediaType === "text/event-stream") {
             checkExamples(label, content, undefined, mediaType, `${status} response`, true);
             continue;
@@ -132,7 +145,7 @@ export async function checkPackage(dir) {
           checkExamples(label, content, schema, mediaType, `${status} response`);
           if (status >= "400" && status < "600") {
             const resolvedSchema = resolve(schema);
-            if (resolvedSchema !== spec.components.schemas.Error) {
+            if (resolvedSchema !== spec.components?.schemas?.Error) {
               fail("openapi.json", `${label} ${status} must use the Error shape`);
             }
           }
@@ -147,10 +160,10 @@ export async function checkPackage(dir) {
 
   // Every sample that a JSON content slot names, validated against that slot's schema.
   function checkExamples(label, content, schema, mediaType, slot, streamOnly = false) {
-    const examples = Object.entries(content.examples ?? {});
+    const examples = Object.entries(content?.examples ?? {});
     if (examples.length === 0) fail("openapi.json", `${label} ${slot} has no examples`);
     for (const [name, example] of examples) {
-      const external = example.externalValue;
+      const external = example?.externalValue;
       if (typeof external !== "string" || !external.startsWith("samples/") || external.includes("..")) {
         fail("openapi.json", `${label} example "${name}" needs a relative externalValue under samples/`);
         continue;
@@ -186,22 +199,35 @@ export async function checkPackage(dir) {
     if (!referenced.has(file)) fail(`samples/${file}`, "is not named by openapi.json");
   }
 
-  // Collect the samples by operation.
-  const named = (route, method, status) => {
-    const response = resolve(spec.paths[route]?.[method]?.responses?.[status]);
-    return Object.values(response?.content?.["application/json"]?.examples ?? {}).map((e) => e.externalValue);
+  // The external value of one named example, or undefined when the description does not name it.
+  const exampleFile = (route, method, status, mediaType, name) => {
+    const response = resolve(spec.paths?.[route]?.[method]?.responses?.[status]);
+    return response?.content?.[mediaType]?.examples?.[name]?.externalValue;
   };
-  boardFile = spec.paths["/api/jobs"].get.responses["200"].content["application/json"].examples.board.externalValue;
-  applicationFiles.push(...Object.values(spec.paths["/api/jobs/{id}"].get.responses["200"].content["application/json"].examples).map((e) => e.externalValue));
-  eventsFile = spec.paths["/api/events"].get.responses["200"].content["text/event-stream"].examples.stream.externalValue;
-  for (const file of named("/api/approvals", "post", "200")) {
-    for (const result of sampleJson.get(file)?.results ?? []) {
-      if (result.result === "refused") approvalCodes.add(result.error.code);
+  const namedFiles = (route, method, status) => {
+    const response = resolve(spec.paths?.[route]?.[method]?.responses?.[status]);
+    return Object.values(response?.content?.["application/json"]?.examples ?? {}).map((e) => e?.externalValue);
+  };
+
+  const boardFile = exampleFile("/api/jobs", "get", "200", "application/json", "board");
+  if (!boardFile) fail("openapi.json", "GET /api/jobs 200 has no example named board");
+  const applicationFiles = namedFiles("/api/jobs/{id}", "get", "200").filter((file) => typeof file === "string");
+  const eventsFile = exampleFile("/api/events", "get", "200", "text/event-stream", "stream");
+  if (!eventsFile) fail("openapi.json", "GET /api/events 200 has no example named stream");
+
+  // Collect the codes that the approval and error samples show.
+  for (const file of namedFiles("/api/approvals", "post", "200")) {
+    const results = sampleJson.get(file)?.results;
+    if (!Array.isArray(results)) continue;
+    for (const result of results) {
+      if (result?.result !== "refused") continue;
+      if (result.error?.code) approvalCodes.add(result.error.code);
+      else fail(file, `refused result for job ${result.jobId ?? "?"} has no error`);
     }
   }
-  for (const response of Object.values(spec.components.responses)) {
-    for (const example of Object.values(response.content?.["application/json"]?.examples ?? {})) {
-      const value = sampleJson.get(example.externalValue);
+  for (const response of Object.values(spec.components?.responses ?? {})) {
+    for (const example of Object.values(resolve(response)?.content?.["application/json"]?.examples ?? {})) {
+      const value = sampleJson.get(example?.externalValue);
       if (value?.code) errorCodes.add(value.code);
     }
   }
@@ -213,17 +239,18 @@ export async function checkPackage(dir) {
   }
 
   // 4. Stage coverage on the board, and the application samples match it.
-  const board = sampleJson.get(boardFile)?.jobs;
-  if (!Array.isArray(board)) {
-    fail(boardFile ?? "samples", "the board sample has no jobs");
+  const boardValue = boardFile ? sampleJson.get(boardFile) : undefined;
+  const board = Array.isArray(boardValue?.jobs) ? boardValue.jobs.filter(isObject) : null;
+  if (!board) {
+    fail(boardFile ?? "openapi.json", "the board sample has no jobs");
   } else {
     const stages = new Set(board.map((job) => job.stage));
     for (const stage of STAGES) {
       if (!stages.has(stage)) fail(boardFile, `no job in stage ${stage}`);
     }
-    if (!board.some((job) => job.paused)) fail(boardFile, "no paused job");
-    if (!board.some((job) => job.flags.length > 0)) fail(boardFile, "no flagged job");
-    if (!board.some((job) => job.guided)) fail(boardFile, "no guided job");
+    if (!board.some((job) => job.paused === true)) fail(boardFile, "no paused job");
+    if (!board.some((job) => Array.isArray(job.flags) && job.flags.length > 0)) fail(boardFile, "no flagged job");
+    if (!board.some((job) => job.guided === true)) fail(boardFile, "no guided job");
     if (!board.some((job) => job.company === null && job.title === null)) fail(boardFile, "no link not yet read");
     if (!board.some((job) => job.stage === "submitted" && job.outcome && job.outcome !== "pending")) {
       fail(boardFile, "no submitted job with an outcome other than pending");
@@ -233,66 +260,108 @@ export async function checkPackage(dir) {
   const byId = new Map((board ?? []).map((job) => [job.id, job]));
   const applications = applicationFiles.map((file) => [file, sampleJson.get(file)]);
   for (const [file, application] of applications) {
-    if (!application) continue;
-    const boardJob = byId.get(application.job?.id);
-    if (!boardJob) fail(file, `job ${application.job?.id} is not on the board sample`);
+    if (!isObject(application)) continue;
+    if (!isObject(application.job)) {
+      fail(file, "has no job");
+      continue;
+    }
+    const boardJob = byId.get(application.job.id);
+    if (!boardJob) fail(file, `job ${application.job.id} is not on the board sample`);
     else if (JSON.stringify(boardJob) !== JSON.stringify(application.job)) {
       fail(file, `job ${application.job.id} differs from the board sample`);
     }
   }
-  const apps = applications.map(([, app]) => app).filter(Boolean);
-  const needs = (ok, message) => {
-    if (!ok) fail(applicationFiles[0] ?? "samples", message);
+  const apps = applications.map(([, app]) => app).filter(isObject);
+  // A predicate that trips over a malformed sample counts as not met; the schema check has already named that sample.
+  const met = (predicate) => {
+    try {
+      return Boolean(predicate());
+    } catch {
+      return false;
+    }
   };
-  needs(apps.some((a) => a.job.stage === "found" && a.brief === null), "no found application without a brief");
+  const needs = (ok, message) => {
+    if (!ok) fail(applicationFiles[0] ?? "openapi.json", message);
+  };
+  needs(apps.some((a) => met(() => a.job.stage === "found" && a.brief === null)), "no found application without a brief");
   needs(
-    apps.some((a) => a.job.stage === "awaiting_approval" && a.brief && a.job.flags.length === 0 &&
-      a.brief.resume?.sections.some((s) => JSON.stringify(s.tailored) !== JSON.stringify(s.original))),
+    apps.some((a) => met(() => a.job.stage === "awaiting_approval" && a.brief && a.job.flags.length === 0 &&
+      a.brief.resume.sections.some((s) => JSON.stringify(s.tailored) !== JSON.stringify(s.original)))),
     "no awaiting-approval application with a clean brief and a reordered résumé",
   );
   needs(
-    apps.some((a) => a.job.stage === "needs_you" && a.brief?.answers.some((x) => x.required && x.value === null)),
+    apps.some((a) => met(() => a.job.stage === "needs_you" && a.brief.answers.some((x) => x.required && x.value === null))),
     "no needs_you application with an unanswered required question",
   );
-  needs(apps.some((a) => a.job.stage === "with_you" && a.job.guided), "no with_you application for a guided job");
+  needs(apps.some((a) => met(() => a.job.stage === "with_you" && a.job.guided === true)), "no with_you application for a guided job");
   needs(
-    apps.some((a) => a.job.stage === "submitted" && a.proof && a.replies.length > 0),
+    apps.some((a) => met(() => a.job.stage === "submitted" && a.proof && a.replies.length > 0)),
     "no submitted application with proof and a reply",
   );
   if (apps.length < 5) fail("openapi.json", "needs at least five application samples");
 
   // 5. The event stream: every event is a job event whose data matches JobChanged.
-  const stream = readFileSync(path.join(dir, eventsFile ?? "samples/events.txt"), "utf8");
-  const validateChanged = validatorFor(spec.components.schemas.JobChanged);
-  let jobEvents = 0;
-  let comments = 0;
-  for (const block of stream.split(/\n\s*\n/).filter((b) => b.trim())) {
-    const lines = block.split("\n");
-    if (lines.every((line) => line.startsWith(":"))) {
-      comments += 1;
-      continue;
+  const changedSchema = spec.components?.schemas?.JobChanged;
+  if (!changedSchema) fail("openapi.json", "has no JobChanged schema");
+  if (eventsFile && !existsSync(path.join(dir, eventsFile))) {
+    fail(eventsFile, "does not exist");
+  } else if (eventsFile && changedSchema) {
+    const stream = readFileSync(path.join(dir, eventsFile), "utf8");
+    const validateChanged = validatorFor(changedSchema);
+    let jobEvents = 0;
+    let comments = 0;
+    for (const block of stream.split(/\n\s*\n/).filter((b) => b.trim())) {
+      const lines = block.split("\n");
+      if (lines.every((line) => line.startsWith(":"))) {
+        comments += 1;
+        continue;
+      }
+      const name = lines.find((line) => line.startsWith("event:"))?.slice(6).trim();
+      const data = lines.find((line) => line.startsWith("data:"))?.slice(5).trim();
+      if (name !== "job") {
+        fail(eventsFile, `event name must be job, found ${name ?? "none"}`);
+        continue;
+      }
+      let payload;
+      try {
+        payload = JSON.parse(data);
+      } catch {
+        fail(eventsFile, "an event's data is not JSON");
+        continue;
+      }
+      if (!validateChanged(payload)) fail(eventsFile, `an event's data does not match JobChanged`);
+      jobEvents += 1;
     }
-    const name = lines.find((line) => line.startsWith("event:"))?.slice(6).trim();
-    const data = lines.find((line) => line.startsWith("data:"))?.slice(5).trim();
-    if (name !== "job") {
-      fail(eventsFile, `event name must be job, found ${name ?? "none"}`);
-      continue;
-    }
-    let payload;
-    try {
-      payload = JSON.parse(data);
-    } catch {
-      fail(eventsFile, "an event's data is not JSON");
-      continue;
-    }
-    if (!validateChanged(payload)) fail(eventsFile, `an event's data does not match JobChanged`);
-    jobEvents += 1;
+    if (jobEvents < 2) fail(eventsFile, "needs at least two job events");
+    if (comments < 1) fail(eventsFile, "needs a comment line");
   }
-  if (jobEvents < 2) fail(eventsFile, "needs at least two job events");
-  if (comments < 1) fail(eventsFile, "needs a comment line");
-
-  return errors;
 }
+
+// Calls visit(where) for every object schema (one with a type of object or with properties) that does not set
+// additionalProperties to false. Examples are skipped: they are samples, checked against the schemas above.
+function checkClosedObjects(spec, report) {
+  const visit = (value, where) => {
+    if (Array.isArray(value)) {
+      value.forEach((child, index) => visit(child, `${where}/${index}`));
+      return;
+    }
+    if (value === null || typeof value !== "object") return;
+    const types = [].concat(value.type ?? []);
+    const isObjectSchema = types.includes("object") || (isPlainObject(value.properties));
+    if (isObjectSchema && value.additionalProperties !== false) report(where);
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "examples") continue;
+      if (key === "properties" && isPlainObject(child)) {
+        for (const [name, schema] of Object.entries(child)) visit(schema, `${where}/properties/${name}`);
+      } else {
+        visit(child, `${where}/${key}`);
+      }
+    }
+  };
+  visit(spec, "");
+}
+
+const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 // Property names anywhere in a schema reached from this node, following references.
 function propertyNames(requestBody, resolve) {
@@ -310,6 +379,6 @@ function propertyNames(requestBody, resolve) {
       walk(child);
     }
   };
-  for (const content of Object.values(requestBody.content ?? {})) walk(content.schema);
+  for (const content of Object.values(requestBody.content ?? {})) walk(content?.schema);
   return found;
 }

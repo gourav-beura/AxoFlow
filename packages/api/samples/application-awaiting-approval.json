@@ -85,19 +85,19 @@
   "history": [
     {
       "at": "2026-12-17T13:25:00Z",
-      "by": "station",
+      "by": "Scout",
       "text": "Scored 5 of 5",
       "verdict": null
     },
     {
       "at": "2026-12-19T10:00:00Z",
-      "by": "station",
+      "by": "Writer",
       "text": "Brief drafted",
       "verdict": "PASS"
     },
     {
       "at": "2026-12-21T06:45:00Z",
-      "by": "station",
+      "by": "Reviewer",
       "text": "Brief ready for approval",
       "verdict": "PASS"
     }

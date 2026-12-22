@@ -71,19 +71,19 @@
   "history": [
     {
       "at": "2026-12-12T09:45:00Z",
-      "by": "station",
+      "by": "Scout",
       "text": "Found on the Greenhouse feed",
       "verdict": null
     },
     {
       "at": "2026-12-16T10:20:00Z",
-      "by": "station",
+      "by": "Filler",
       "text": "Submitted with a confirmation page",
       "verdict": "PASS"
     },
     {
       "at": "2026-12-18T08:15:00Z",
-      "by": "station",
+      "by": "Tracker",
       "text": "Reply read: callback requested",
       "verdict": null
     }

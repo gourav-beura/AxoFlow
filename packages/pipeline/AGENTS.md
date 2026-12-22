@@ -17,4 +17,6 @@ Stage rules, screening and station prompts. Today only screening exists.
 - Scripts are TypeScript, run directly in Node with no build step: import with the `.ts` extension, use `import type` for types and avoid syntax Node cannot strip (enums, namespaces). Nothing type-checks them yet.
 - Do not add a dependency without asking.
 - The `regex` crate is not JavaScript. Its `\b`, `\d` and `\w` are Unicode, so write `(?-u:\b)` and `[0-9]` where the rule means ASCII. It has no look-around, so write those checks by hand.
+- Rust's `trim` keeps U+FEFF, but JavaScript's `trim` strips it. Use `js_trim` in `src/screen/text.rs` for every trim in the screen, so a byte-order mark in a feed counts as blank as it did in TypeScript.
+- In a `.ts` script, take a path from a file URL with `fileURLToPath`. `URL.pathname` keeps percent-encoding, so a checkout path with a space breaks.
 - Logic adapted from career-ops keeps its notice in `THIRD_PARTY_NOTICES.md`.

@@ -2,6 +2,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::text::js_trim;
+
 static TRACKING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(utm_.*|gh_src|lever-(source|origin)(\[\])?|fbclid|gclid|msclkid|mc_cid|mc_eid|trk|trackingid)$")
         .unwrap()
@@ -18,7 +20,7 @@ static WORKDAY_JOB: LazyLock<Regex> = LazyLock::new(|| {
 /// One key per posting. It strips too little rather than too much: two keys for one job
 /// is a duplicate to notice, one key for two jobs silently loses a job.
 pub fn url_key(raw: &str) -> String {
-    let trimmed = raw.trim();
+    let trimmed = js_trim(raw);
     let Ok(url) = url::Url::parse(trimmed) else {
         return trimmed.to_string();
     };

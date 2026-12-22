@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::experience::required_years;
-use super::text::{first_match, fold, html_to_text};
+use super::text::{first_match, fold, html_to_text, js_trim};
 use super::types::{Criteria, Job, Profile};
 
 static SPONSORSHIP_REFUSALS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -35,12 +35,12 @@ static NO_LOCATION: LazyLock<Regex> = LazyLock::new(|| {
 /// The reason a posting is ruled out, or None. Only stated facts rule a job out:
 /// a missing location, date, salary or description never does.
 pub fn hard_filter(job: &Job, criteria: &Criteria, profile: &Profile, now: f64) -> Option<String> {
-    let company = fold(&job.company).trim().to_string();
+    let company = js_trim(&fold(&job.company)).to_string();
     let excluded_company = criteria
         .exclude_companies
         .iter()
         .flatten()
-        .any(|name| fold(name).trim() == company);
+        .any(|name| js_trim(&fold(name)) == company);
     if excluded_company {
         return Some("excluded company".into());
     }
@@ -55,7 +55,7 @@ pub fn hard_filter(job: &Job, criteria: &Criteria, profile: &Profile, now: f64) 
     }
 
     let locations = criteria.locations.clone().unwrap_or_default();
-    let location = job.location.as_deref().unwrap_or("").trim();
+    let location = js_trim(job.location.as_deref().unwrap_or(""));
     if !location.is_empty() && !NO_LOCATION.is_match(location) {
         let always_allowed = first_match(locations.always_allow.as_deref(), location).is_some();
         if !always_allowed {

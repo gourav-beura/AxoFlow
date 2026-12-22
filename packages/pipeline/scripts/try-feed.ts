@@ -3,8 +3,9 @@
 // The screen itself is Rust (examples/screen-jobs.rs). This script only fetches and reports. It needs cargo.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const [platform, board, file = new URL("../criteria.example.json", import.meta.url).pathname] = process.argv.slice(2);
+const [platform, board, file = fileURLToPath(new URL("../criteria.example.json", import.meta.url))] = process.argv.slice(2);
 if (!["greenhouse", "ashby"].includes(platform) || !board) {
   console.error("usage: try-feed.ts greenhouse|ashby <board> [criteria.json]");
   process.exit(1);
@@ -22,7 +23,7 @@ const postings = jobs.map((raw) => platform === "greenhouse"
   : { title: raw.title, company: board, url: raw.jobUrl, location: raw.location, description: raw.descriptionPlain, postedAt: Date.parse(raw.publishedAt) || undefined });
 
 const { criteria, profile } = JSON.parse(readFileSync(file, "utf8"));
-const rustPath = new URL("../Cargo.toml", import.meta.url).pathname;
+const rustPath = fileURLToPath(new URL("../Cargo.toml", import.meta.url));
 
 // One Rust run screens every posting, in order. A failed run stops the script with the Rust error.
 let results: { urlKey: string; pass: boolean; by: string; reason: string; score: number | null }[];

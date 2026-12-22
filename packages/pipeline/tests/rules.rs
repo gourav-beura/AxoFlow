@@ -234,7 +234,126 @@ fn ac6_dimension_without_note_and_extra_fields_are_accepted() {
     assert_eq!(verdict.reason, "fits");
 }
 
+/// Each check in `parse_scout_verdict` on its own: every case breaks one field of an otherwise valid
+/// reply, so deleting a check fails its own case rather than only the list above.
+#[test]
+fn ac6_each_check_rejects_its_own_bad_field() {
+    let valid: serde_json::Value =
+        serde_json::from_str(&verdict(4.0, "supported", &[], "fits")).unwrap();
+    let break_field = |key: &str, value: serde_json::Value| {
+        let mut reply = valid.clone();
+        reply[key] = value;
+        reply.to_string()
+    };
+    let cases = [
+        (
+            break_field("score", serde_json::json!("4")),
+            "score must be 1 to 5",
+        ),
+        (
+            break_field("score", serde_json::json!(0.0)),
+            "score must be 1 to 5",
+        ),
+        (
+            break_field("score", serde_json::json!(0.5)),
+            "score must be 1 to 5",
+        ),
+        (
+            break_field("score", serde_json::json!(5.5)),
+            "score must be 1 to 5",
+        ),
+        (
+            break_field("hardStops", serde_json::json!([1])),
+            "hardStops must be a list of strings",
+        ),
+        (
+            break_field("hardStops", serde_json::json!(null)),
+            "hardStops must be a list of strings",
+        ),
+        (
+            break_field("hardStops", serde_json::json!("a")),
+            "hardStops must be a list of strings",
+        ),
+        (
+            break_field("reason", serde_json::json!("   ")),
+            "reason is required",
+        ),
+        (
+            break_field("reason", serde_json::json!("\u{feff}")),
+            "reason is required",
+        ),
+        (
+            break_field("reason", serde_json::json!(null)),
+            "reason is required",
+        ),
+    ];
+    for (reply, message) in cases {
+        let error = parse_scout_verdict(&reply).expect_err(&reply);
+        assert_eq!(
+            error.to_string(),
+            format!("invalid Scout verdict: {message}"),
+            "{reply}"
+        );
+    }
+    for score in [1.0, 5.0] {
+        assert!(parse_scout_verdict(&break_field("score", serde_json::json!(score))).is_ok());
+    }
+}
+
+/// Valid JSON that is not an object is still an error with the prefix, as is text that is not JSON.
+#[test]
+fn ac6_non_object_json_gets_the_same_prefix() {
+    for reply in ["null", "[]", "not json at all"] {
+        let error = parse_scout_verdict(reply).expect_err(reply);
+        assert!(
+            error.to_string().starts_with("invalid Scout verdict: "),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn ac6_dimension_note_is_kept() {
+    let reply = r#"{"score": 4, "hardStops": [], "reason": "fits", "dimensions": {
+        "cvMatch": {"status": "supported", "note": "5 years of Rust"}, "direction": {"status": "supported"},
+        "pay": {"status": "partial"}, "culture": {"status": "unknown"}, "redFlags": {"status": "supported"}}}"#;
+    let verdict = parse_scout_verdict(reply).unwrap();
+    assert_eq!(
+        verdict.dimensions.cv_match.note.as_deref(),
+        Some("5 years of Rust")
+    );
+    assert_eq!(verdict.dimensions.direction.note, None);
+}
+
 // Edge cases from the spec
+
+#[test]
+fn edge_byte_order_mark_counts_as_space_like_javascript() {
+    let profile = example().profile;
+    let allow: Criteria =
+        serde_json::from_value(serde_json::json!({ "locations": { "allow": ["remote"] } }))
+            .unwrap();
+    let blank_location = Job {
+        location: Some("\u{feff}".into()),
+        ..job()
+    };
+    assert_eq!(hard_filter(&blank_location, &allow, &profile, 0.0), None);
+
+    let exclude: Criteria =
+        serde_json::from_value(serde_json::json!({ "excludeCompanies": ["Acme"] })).unwrap();
+    let company = Job {
+        company: "Acme\u{feff}".into(),
+        ..job()
+    };
+    assert_eq!(
+        hard_filter(&company, &exclude, &profile, 0.0).as_deref(),
+        Some("excluded company")
+    );
+    assert_eq!(
+        url_key("\u{feff}https://acme.com/j?ref=1"),
+        "acme.com/j?ref=1"
+    );
+}
 
 #[test]
 fn edge_keyword_finds_a_later_match_when_the_first_is_inside_a_word() {

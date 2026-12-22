@@ -59,7 +59,13 @@ pub fn html_to_text(input: &str) -> String {
     let text = decode(&stripped);
     let text = RUN_OF_SPACE.replace_all(&text, " ");
     let text = SPACE_BEFORE_NEWLINE.replace_all(&text, "\n");
-    text.trim().to_string()
+    js_trim(&text).to_string()
+}
+
+/// JavaScript's `trim`, which the TypeScript used. Rust's `trim` keeps U+FEFF and strips U+0085,
+/// so this strips the same set as JavaScript: Unicode White_Space minus U+0085, plus U+FEFF.
+pub fn js_trim(text: &str) -> &str {
+    text.trim_matches(|ch: char| (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}')
 }
 
 /// Lowercases and strips accents, so `cafe` matches "Café".
@@ -80,12 +86,11 @@ fn is_word_char(ch: char) -> bool {
 /// A lone `*` or an empty term matches nothing.
 pub fn keyword(term: &str) -> impl Fn(&str) -> bool + use<> {
     let prefix = term.ends_with('*');
-    let bare = fold(if prefix {
+    let bare = js_trim(&fold(if prefix {
         &term[..term.len() - 1]
     } else {
         term
-    })
-    .trim()
+    }))
     .to_string();
     let start_guard = bare.chars().next().is_some_and(is_word_char);
     let end_guard = !prefix && bare.chars().last().is_some_and(is_word_char);

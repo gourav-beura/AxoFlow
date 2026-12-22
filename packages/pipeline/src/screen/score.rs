@@ -2,6 +2,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::prescore::fmt_num;
+use super::text::js_trim;
 
 /// Checks the Scout's verdict and turns it into an action. The bands are career-ops'.
 pub const APPLY_MIN: f64 = 4.0;
@@ -16,9 +17,12 @@ pub enum Status {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Dimension {
     pub status: Status,
+    /// The Scout's note on this dimension. Optional, and kept as the TypeScript did.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,11 +86,7 @@ pub fn parse_scout_verdict(reply: &str) -> Result<ScoutVerdict, VerdictError> {
         return fail("hardStops must be a list of strings");
     }
     let reason = value.get("reason").and_then(Value::as_str);
-    if !reason.is_some_and(|reason| {
-        !reason
-            .trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
-            .is_empty()
-    }) {
+    if !reason.is_some_and(|reason| !js_trim(reason).is_empty()) {
         return fail("reason is required");
     }
 
@@ -123,11 +123,11 @@ pub enum Confidence {
 pub fn confidence(verdict: &ScoutVerdict) -> Confidence {
     let dims = &verdict.dimensions;
     let all = [
-        dims.cv_match,
-        dims.direction,
-        dims.pay,
-        dims.culture,
-        dims.red_flags,
+        &dims.cv_match,
+        &dims.direction,
+        &dims.pay,
+        &dims.culture,
+        &dims.red_flags,
     ];
     if dims.cv_match.status == Status::Unknown || dims.direction.status == Status::Unknown {
         return Confidence::Low;

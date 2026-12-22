@@ -5,7 +5,8 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 ## 2026-12-21
 
 **Screening in Rust**
-- Running `try-feed.ts` on the Stripe feed gave the same report before and after the port. A differential run over 9,600 generated screens matched the TypeScript everywhere except a zero pay floor, which the spec now treats as not comparable.
+- Rust's `trim` keeps a byte-order mark (U+FEFF) that JavaScript's `trim` strips. A feed can put one in a location or company name, so the port trims with `js_trim` everywhere.
+- `URL.pathname` keeps percent-encoding. A default path built from it failed in a checkout whose path had a space, so `try-feed.ts` uses `fileURLToPath`.
 
 **Host**
 - The ZBook Fury that runs AxoFlow has Ubuntu.

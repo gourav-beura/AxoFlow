@@ -1,0 +1,59 @@
+# Screening
+
+Most postings are plainly wrong for you, so rules drop them before any model reads one. What is left is scored by the Scout. The code is in [`packages/pipeline`](../packages/pipeline/AGENTS.md).
+
+```
+posting ─▶ hard filters ─▶ pre-score ─▶ Scout (model) ─▶ shortlist / ask you / skip
+```
+
+## 1. Hard filters
+
+Each returns the reason it dropped a job.
+
+| Filter | Drops a job when |
+|---|---|
+| Company | It is on your exclude list |
+| Title | It has an excluded word, or none of the wanted words |
+| Location | It is blocked, or not in your allowed list (always-allow wins over block) |
+| Age | It was posted before your limit |
+| Sponsorship | You need it and the posting refuses it |
+| Experience | It requires more years than your limit |
+
+Words match whole words only, so "AI" does not match "maintain", and `engineer*` also matches "engineering". A missing or placeholder location, date, salary or description never drops a job.
+
+## 2. Pre-score
+
+Four signals from 1 to 5, weighted: title 35%, skills 35%, experience 10%, pay 20%. A signal with no evidence scores 4, so a posting is never dropped for what it leaves out. The default threshold is 3.0.
+
+Two rules hold at any threshold: a job is only dropped when at least one signal with evidence counts against it, and pay alone never drops one.
+
+## 3. Scout
+
+A model scores five dimensions (CV match, direction, pay, culture, red flags) and gives one overall score from 1 to 5, using [the Scout prompt](../packages/pipeline/prompts/scout.md). Code checks the reply and applies the bands:
+
+| Score | Action |
+|---|---|
+| 4.0 and above | Shortlist, unless the evidence is thin, then ask you |
+| 3.0 to 3.9 | Ask you |
+| Below 3.0, or any hard stop | Skip |
+
+A link you send is never skipped silently: it is shortlisted, or comes back to you if it hits a hard stop.
+
+## Using it
+
+```bash
+node packages/pipeline/scripts/try-feed.ts greenhouse stripe
+node packages/pipeline/scripts/try-feed.ts ashby linear private/criteria.json
+```
+
+The first form uses the example criteria. Copy `packages/pipeline/criteria.example.json` to `private/criteria.json` and edit it.
+
+## Where it came from
+
+Adapted from [career-ops](reference-career-ops.md): the filter set, the pre-score weights and its unknown-counts-in-favor rules, the Scout's dimensions and score bands. It is simpler than the original:
+
+- Location matching is keywords, with no country or state knowledge, so list the places you want or block the ones you do not.
+- The skills signal counts how many of your skills the posting names. career-ops extracts the posting's must-haves and checks your CV against them.
+- There is no check yet for reposts or closed postings.
+
+Lessons from running it on real feeds are in [MEMORIES.md](../MEMORIES.md).

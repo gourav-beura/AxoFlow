@@ -1,0 +1,5 @@
+{
+  "test_command": ["npm", "run", "check"],
+  "integration_branch": "fresh-start",
+  "extra_protected_paths": []
+}

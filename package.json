@@ -1,0 +1,14 @@
+{
+  "name": "axoflow",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs && npm run check --workspaces --if-present"
+  }
+}

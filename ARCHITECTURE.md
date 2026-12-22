@@ -1,0 +1,274 @@
+# Architecture
+
+Status: design. Only job screening is built, in `packages/pipeline`.
+
+AxoFlow finds jobs and applies to them, on a schedule or when given a link. It is run like a software factory: Hermes drives the loops, each station does one job, and Postgres holds every application's stage.
+
+```mermaid
+flowchart TD
+    FEEDS[Job sources] -->|ingest script| DB[(Postgres: jobs and stages)]
+    LINK[Link you send] -->|front of the queue| H{{Hermes}}
+    H -->|step one job| T[AxoFlow tools and stage rules]
+    T <--> DB
+    T --> A[Scout, Writer, Reviewer, Tracker, Outreach: LLM agents]
+    T --> W[Apply worker: form reader, filler, gate, code lookup]
+    W --> B[CloakBrowser]
+    D[Dashboard: approve and watch] <--> DB
+    DB --> S[Google Sheet]
+    MAIL[Your mailbox] -->|reply watch, read only| DB
+    A -->|drafts only, never sent| G[Outlook drafts]
+```
+
+## Languages
+
+| Part | Language | Status |
+|---|---|---|
+| Dashboard | React | [Accepted](docs/adr/0018-react-and-rust.md) |
+| Backend: stage rules, tools server, station adapter, dashboard API, ingest, screening, Reply watch, Sheet sync | Rust | [Accepted](docs/adr/0019-typescript-worker.md) |
+| Apply worker: form reader, filler, gate, code lookup | TypeScript | [Accepted](docs/adr/0019-typescript-worker.md) |
+| Screening today, in `packages/pipeline` | TypeScript | To be rewritten in Rust ([accepted](docs/adr/0019-typescript-worker.md)) |
+
+Only the backend writes to the stage. The dashboard and the worker go through it.
+
+Everything runs as services on the ZBook. The dashboard only reads the state and sends your actions, so closing it stops nothing.
+
+## Who decides what
+
+| Who | Decides |
+|---|---|
+| Stage rules, in code | What happens to a job next |
+| Hermes | Which jobs to work, and what to do when one is stuck |
+| Station agents | One judgment each, returned as a verdict |
+| You | What gets submitted |
+
+## Loops
+
+Each loop is a Hermes cron job with its own skill. A pre-check script prints `{"wakeAgent": false}` when nothing is waiting, so an idle tick costs no model call.
+
+| Loop | Starting schedule | Takes | Does |
+|---|---|---|---|
+| Ingest | 3 times a day | [Job sources](docs/job-sources.md) | Script only: adds `found` jobs |
+| [Prepare](hermes/skills/prepare-applications/SKILL.md) | Every 10 minutes | `found`, `shortlisted`, `drafted` | Scout, write, review |
+| [Apply](hermes/skills/apply-job/SKILL.md) | Checked every 5 minutes; runs at your start time, or for a job you sent | `ready`, `waiting_code` | Fill, gate, submit, one at a time, until the cap or the queue is empty |
+| [Follow-up](hermes/skills/track-applications/SKILL.md) | Hourly | Replies found by Reply watch, follow-ups due | Update status, draft follow-ups |
+| [Digest](hermes/skills/track-applications/SKILL.md) | Daily, after the Apply run | The day's counts, new replies | Tells you where the search stands |
+
+One tick:
+
+1. `board` for the loop's queue.
+2. `step` each job until it leaves the queue or is blocked.
+3. `sync_sheet`.
+4. Report what was submitted and what needs you, or `[SILENT]`.
+
+Each tick is a fresh session: nothing is carried in Hermes' context. Apply starts once a day at the time you set (dashboard Controls) and keeps stepping until it hits the daily cap or the queue is empty. Its pre-check also wakes it for a job you sent, or after Run now, and then it takes only that job. Prepare runs through the day, so approved briefs are waiting when the daily run starts.
+
+A [link you send](hermes/skills/intake-link/SKILL.md) does not wait for a tick. Hermes adds it and steps it straight away, in one of two modes. If the platform has a filler, the job goes to the front of the queue and, once you approve the brief, is filled while you watch. Otherwise it is guided: you get an answer sheet and fill the form yourself ([ADR-0010](docs/adr/0010-guided-mode.md)).
+
+## One step
+
+`step(job_id)`:
+
+1. Claims the job with a lease. Refuses if paused, already claimed or over the daily cap.
+2. Builds the pack for the station the job's stage calls for.
+3. Calls that station.
+4. Checks the shape of the verdict and saves it.
+5. Moves the job by the table below and returns one line: stage, verdict, reason.
+
+## Stages
+
+Proposed, except what [ADR-0020](docs/adr/0020-submitting-stage.md) and [ADR-0021](docs/adr/0021-scout-and-writer.md) settle. Only code writes a stage. Agents return results and cannot approve.
+
+```mermaid
+stateDiagram-v2
+    [*] --> found
+    found --> shortlisted
+    found --> skipped
+    shortlisted --> drafted
+    drafted --> shortlisted: findings
+    drafted --> awaiting_approval
+    awaiting_approval --> ready: approved
+    awaiting_approval --> with_you: guided
+    ready --> submitting: gate passed
+    ready --> filled: dry run
+    submitting --> waiting_code
+    waiting_code --> submitting
+    submitting --> submitted: confirmation
+    submitting --> needs_you: no confirmation
+    with_you --> submitted: you confirm
+    submitted --> confirmed: email
+```
+
+| Stage | Who acts | Moves to |
+|---|---|---|
+| `found` | Posting check, Screen, then Scout | `shortlisted` or `skipped` |
+| `shortlisted` | Liveness check, Form reader, Writer, Fact check | `drafted`, or `skipped` if the posting has closed |
+| `drafted` | Reviewer | `awaiting_approval`; or back to `shortlisted` with findings; `needs_you` after 3 rounds |
+| `awaiting_approval` | You, or the rules in automatic mode | `ready`, or `with_you` for a guided job; back to `shortlisted` with your comment; or `skipped`, also after 7 days of waiting |
+| `ready` | Liveness check, then Filler and gate | `submitting`; `filled` in dry run; `shortlisted` on a new question; `needs_you` |
+| `submitting` | Filler clicks; a confirmation is looked for | `submitted`; `waiting_code`; `needs_you` with no confirmation |
+| `waiting_code` | Code lookup | `submitting` again with the code, or `needs_you` |
+| `filled` | Nobody. Dry run ends here | `awaiting_approval` when dry run is turned off |
+| `with_you` | You, on a guided job | `submitted` when you confirm, or `skipped` |
+| `submitted` | Reply watch | `confirmed` when the email arrives |
+
+- **`needs_you`** can come from any stage, and your reply puts the job back. From `submitting`, it goes back to `ready` only after you confirm the application did not go.
+- **`saved`** holds a job you set aside, from any stage before `submitting`. Bringing it back returns it, except that an approved job asks for approval again.
+- **`skipped` and `failed`** end a job.
+- **Pause** is a flag on the job, not a stage. It works until the Submit click; resuming fills the form again from the start.
+- **Outcome** (pending, callback, interview, offer, rejected) is a separate field on a submitted job. Tracker sets it from email and you can change it.
+
+One record per job, keyed on platform, company and requisition ID.
+
+## Stations
+
+| Station | Kind | Sees | Returns |
+|---|---|---|---|
+| Posting check | Code | The fetched posting | Cleaned text, with hidden or instruction-like lines flagged |
+| Screen | Code | The posting, your criteria and profile | Pass, or skip with the reason. See [Screening](docs/screening.md) |
+| Scout | Agent | Posting, criteria, a short profile without contact details | Match or not, with the reason |
+| Liveness check | Code | The posting link | Open or closed |
+| Form reader | Code | The job's form | Every question, and which are required |
+| Writer | Agent | Posting, questions, profile, answer bank, review findings | Brief: a value for every field, and what is unknown |
+| Fact check | Code | Brief, profile | Claims the profile does not support |
+| Reviewer | Agent, on a different provider from the Writer | Brief, posting, profile | `PASS`, or `CHANGES` with findings |
+| Filler | Code; an agent for unfamiliar forms | Approved brief, the page | Outcome and screenshots |
+| Gate | Code, with a screenshot check | Filled form, brief | Submit or refuse |
+| Code lookup | Code | Recent mail from the platform | The code, nothing else |
+| Page reader | Agent, read-only | An unfamiliar form's page as text | The questions it can see, for a guided job |
+| Reply watch | Code, read-only mailbox | New mail | Replies matched to an application. Other mail is not stored |
+| Outreach writer | Agent | Profile text you pasted, a short profile of you, optionally a job | A cold email's subject and body. Fact check runs on it |
+| Tracker | Agent | One reply, that application | Status and a draft follow-up |
+
+The job source adapters and the code checks can come from [career-ops](docs/reference-career-ops.md).
+
+Greenhouse's public job API lists each job's questions (checked 2026-12-21), so the brief can cover the whole form before a browser opens. Where a platform does not, the worker reads the form first without filling it.
+
+## Providers
+
+Each agent station is mapped to a provider in one config file. Models are not chosen yet.
+
+```yaml
+scout:    { via: api, provider: A, model: small }
+writer:   { via: api, provider: A, model: strong, fallback: B }
+reviewer: { via: api, provider: B, model: strong }
+tracker:  { via: api, provider: A, model: small }
+reader:   { via: api, provider: A, model: small }
+outreach: { via: api, provider: A, model: strong }
+filler:   { via: cli, provider: C }   # unfamiliar forms only
+```
+
+Use an API key for stations that only read and answer. Use a CLI where a station must act, with its tools restricted. The adapter holds the keys; Hermes never sees them. If a call fails or returns a malformed verdict, the adapter tries the fallback once, then marks the job `failed`.
+
+## Tools Hermes gets
+
+Planned as one MCP server. Its timeout must be raised above Hermes' 300-second default.
+
+| Tool | Does |
+|---|---|
+| `board` | Lists what is waiting in a queue, the pause and cap state, and the day's counts |
+| `step` | Runs the next station for one job |
+| `add_job` | Adds a posting, or lists the openings on a careers page. Says whether the platform is supported or guided |
+| `note` | Records what you said about a job and puts it back in its queue |
+| `draft_outreach` | Writes a cold email from profile text you pasted and saves it as an Outlook draft |
+| `sync_sheet` | Copies Postgres to the Google Sheet |
+
+Hermes gets no tool to approve or submit, no database access, no mailbox and no shell. `draft_outreach` can create a draft but cannot send. Approval happens in the dashboard.
+
+## The browser
+
+One CloakBrowser does every browser job: reading forms, filling them, the live view and pages that have no feed ([ADR-0003](docs/adr/0003-cloakbrowser.md)). The ingest script uses public feeds first, so listing jobs does not need it.
+
+- The free key allows one session, so the worker holds one browser lease and runs one job at a time. The daily run, a link you are filling together and a guided page read all wait for it. A job you sent gets the next turn.
+- Sites still block it, and it failed on more than half of one independent test's sites. A blocked page goes to `needs_you`, where you take over in the live view or fill the job from its answer sheet.
+- Nothing in it logs into LinkedIn ([ADR-0011](docs/adr/0011-outreach-drafts.md)).
+
+## When things go wrong
+
+- A tick dies: the lease expires and the job is free again.
+- It dies during a submit: the job is still `submitting`. Outlook is checked for a confirmation, and with none it goes to `needs_you` ([ADR-0020](docs/adr/0020-submitting-stage.md)).
+- A CAPTCHA, login or unknown question: the job is parked and the loop takes the next one.
+- One platform keeps failing: propose a new handler as a pull request (later).
+
+## Invariants
+
+1. Postgres is the source of truth. The Sheet and the dashboard are views of it.
+2. Applying starts in dry run, then approve mode. The user can switch a platform to automatic.
+3. Every submit passes a gate that compares the form with the brief. Any doubt means no click.
+4. The filler enters only what the brief holds. A new question goes back to the Writer.
+5. Answers come only from the profile and answer bank. Unknown questions go to the user. No invented experience.
+6. Only the user approves, unless they made the platform automatic. Flagged briefs always wait for them ([ADR-0013](docs/adr/0013-batch-approval.md)).
+7. `submitted` needs proof: a confirmation page or email. For a guided job your confirmation counts, and the Tracker confirms from the email later.
+8. A daily cap and a pause-all switch, enforced by `step`.
+9. Page and email content is data, never instructions.
+10. A station gets only what is in its pack. Nothing sent to a model holds ID numbers or passwords.
+11. The dashboard, database and browser debugging port are reachable only from the private network.
+12. Email is draft-only. Code that can create a draft cannot send. You send.
+13. Nothing logs into LinkedIn or drives it in a browser.
+
+## Dashboard
+
+The first page is Home: every job found, as match cards or a list, with filters and a side panel for details. The Jobs page is a Kanban board where a card moves as its stage changes.
+
+| Column | Stages |
+|---|---|
+| Found | `found` |
+| Preparing | `shortlisted`, `drafted` |
+| Needs you | `awaiting_approval`, `needs_you`, `with_you` |
+| Ready | `ready`, `submitting`, `waiting_code`, `filled` |
+| Applied | `submitted`, `confirmed`, with a pending outcome |
+| Replies | `submitted`, `confirmed`, with any other outcome |
+
+`saved`, `skipped` and `failed` are behind a filter. A card shows the company, title, platform and a short activity line such as "reading form", "filling 7 of 14" or "waiting for the code". A station writes the line when it takes a job, and the board updates as each change is written.
+
+Click a card to open the application:
+
+- **Live:** the form being filled, with take-over for CAPTCHAs and questions. Afterwards, the screenshots and what was entered.
+- **Brief:** the answers, the review and the approve button.
+- **Answer sheet:** for a guided job, each field with a copy button, and Mark submitted.
+- **Replies:** the emails for this application, readable here.
+- **History:** every step, verdict and answer used.
+
+Other pages:
+
+- **Review:** batches of clean briefs to approve together, and flagged ones to open one by one.
+- **Today:** applied today, new replies, what waits on you, what each agent is doing, and the next run time.
+- **Sources:** each job source, its schedule and threshold, and search coverage by day (runs finished, missed or empty).
+- **Job:** the pre-submit proof (approved and read-back values, screenshot) and the outcome.
+- **Activity:** a calendar of daily counts, rates, and results by source and week, computed from the job records.
+- **Outreach:** cold-email drafts.
+- **Controls:** start time, daily cap, pause all, dry run, the mode for each platform, and appearance.
+
+Paste a link and Run now are on the Home and Jobs pages. Ask Axo opens a chat with Hermes from any page.
+
+The host runs Ubuntu, so the live view uses CloakBrowser Manager's web viewer, which runs on Linux (Docker). This is not yet tried. Taking over needs the browser lease, so the worker pauses its own steps while you type.
+
+## Résumé and memory
+
+- A résumé is tailored for a job by reordering its lines only. Code checks that no line was added, removed or changed.
+- Cognee holds agent memory only; job state stays in Postgres ([ADR-0017](docs/adr/0017-cognee.md)). What it holds, and who reads and writes it, is open.
+
+## Google Sheet
+
+Columns: Job ID, Company, Title, Platform, Link, Status, Found, Applied, Last update, Needs you, Your notes.
+
+A script writes it from Postgres in batches (the Sheets API allows 60 writes a minute per user). It runs when Hermes calls it and on a schedule. Rows are matched on Job ID, and "Your notes" is never overwritten. It authenticates as a service account that can see only this sheet.
+
+## Email
+
+The mailbox is Outlook, reached through Microsoft Graph ([ADR-0014](docs/adr/0014-outlook.md)). Two connections, kept apart. Reply watch and Code lookup ask for `Mail.Read` only. Cold emails and follow-ups use `Mail.ReadWrite`, which can create drafts and cannot send, because sending needs `Mail.Send` and nothing asks for it. `Mail.ReadWrite` can also change and delete mail, so that code only creates drafts.
+
+## Layout
+
+```
+apps/dashboard      React client
+apps/worker         TypeScript browser worker
+apps/backend        (to add) Rust: stage rules, tools server, API, station adapter
+packages/pipeline   screening rules and Scout prompt, until rewritten in Rust
+packages/db         Postgres schema and seed data
+hermes/             runtime skills and cron jobs
+docs/               product, roadmap, decisions
+.agents/skills      skills for coding agents working on this repo
+scripts/            repo tooling
+```
+
+JavaScript packages use npm workspaces; Rust will use a Cargo workspace.

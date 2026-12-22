@@ -1,0 +1,35 @@
+# Roadmap
+
+Target: a working first version in 2 to 3 days.
+
+## Build order
+
+- [x] **Done:** job screening rules, tested on real feeds ([screening](screening.md)).
+- [ ] **Day 1:** the Cargo workspace and its checks in the gate, screening in Rust, database, stage rules, the tools server, company feeds (career-ops adapters) and a job list. Run the loops with stand-in stations. The Kanban board, reading from Postgres.
+- [ ] **Day 2:** the writing, answering and review [skills](skills.md), Scout, Writer and Reviewer on real providers, brief approval in the dashboard, link intake with guided mode, cold-email drafts, Sheet sync.
+- [ ] **Day 3:** filler and gate for Greenhouse in dry run, the live card, then the first real submissions.
+- [ ] **After:** Ashby, reply watch and the daily digest, take-over in the live view, saving your profile from LinkedIn's PDF.
+
+The story in [product](product.md) is wider than two or three days of work. Guided mode and cold emails need no browser, so they come early and are useful before any filler works. The host runs Ubuntu, so the CloakBrowser viewer can serve the live view (not yet tried).
+
+The target of 50 to 60 applications a day ([PRD](prd.md)) comes after the first real submission, by ramping up. Measure early how many openings match on Greenhouse and Ashby.
+
+Biggest risk: separating the old apply engine from its database and its applicant.
+
+## Which platforms first
+
+Start with Greenhouse and Ashby. Then Lever (the old notes say it puts a CAPTCHA before submit) and Workable. LinkedIn jobs are guided, since applying needs your account.
+
+## Open questions
+
+- How the right code email is picked when several arrive.
+- How a hostile posting is kept from influencing results in automatic mode.
+- Which providers have API keys, and which only a subscription.
+- Who it applies for, and their target roles and locations.
+- Which model Hermes uses.
+- The Google Sheet, shared with the service account once it exists.
+- The Outlook account, and whether it is personal or work.
+- The daily start time and time zone.
+- How the dashboard wakes Hermes for Run now and for a job you sent. The plan is a cheap pre-check every few minutes.
+- Where cold-email addresses come from: you give them, or a lookup service (a paid service, so ask first).
+- Other job portals beyond the earlier project's sources.

@@ -1,0 +1,50 @@
+Feature: Finding jobs
+
+  @R2 @R3
+  Scenario: A posting that fails my criteria
+    Given a new posting with an excluded word in its title
+    When ingest runs
+    Then the job is skipped with that reason
+    And no model is called for it
+
+  @R3
+  Scenario: The same job under two links
+    Given I already applied to a job
+    When the same job is found under another URL
+    Then no second record is created
+
+  @R4
+  Scenario: Not enough jobs for the day
+    Given the daily target is 50
+    And fewer than 50 jobs can still be applied to today
+    Then the dashboard says how many are short and which sources gave few
+
+  @R5
+  Scenario: I send a link
+    When I paste a job link on a supported platform
+    Then the job goes to the front of the queue
+    And it waits for my approval
+
+  @R1
+  Scenario: Searching on schedule
+    When a scheduled search time arrives
+    Then each source that is on is searched
+
+  @R37
+  Scenario: I turn a source off
+    Given a source is off
+    When the next search runs
+    Then that source is skipped
+
+  @R6
+  Scenario: Reading a job description
+    Given a job was found by a search
+    When I open its description
+    Then I see the full text saved from the posting
+    And any markup in it is not run
+
+  @R54
+  Scenario: A run that did not happen
+    Given a source had a scheduled run while the ZBook was off
+    When I look at search coverage for that day
+    Then that run is shown as missed

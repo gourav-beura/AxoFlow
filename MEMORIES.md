@@ -1,0 +1,46 @@
+# Memories
+
+Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
+
+## 2026-12-21
+
+**Host**
+- The ZBook Fury that runs AxoFlow has Ubuntu.
+- The host has Docker and Hermes, but no Node or Cargo. The Postgres containers already on it belong to other projects.
+
+**CloakBrowser**
+- There is no Rust wrapper.
+- The wrapper is MIT, but the browser binary is proprietary and needs a license key. The free key allows one session.
+- `cloakserve` exposes a debugging endpoint and is headless by default.
+- CloakBrowser Manager's web viewer works on Linux (Docker) only.
+
+**Hermes**
+- `browser.cdp_url` attaches Hermes to a running browser from any session. `/browser connect` works from the terminal only.
+- Cron jobs start a fresh session and cannot ask questions.
+- It scans project rule files for prompt injection and drops the whole file on one match, even for a rule that quotes an attack phrase in order to forbid it (reported in the career-ops Hermes guide).
+- A cron pre-check script can print `{"wakeAgent": false}` to skip the model run.
+- `delegate_task` sub-agents inherit the orchestrator's tools, share one delegation model and cannot ask the user.
+- MCP tool calls time out after 300 seconds by default. Set `mcp_servers.<name>.timeout` for slow tools.
+- `mcp_servers.<name>.tools.include` limits which tools get registered; it is not a check at call time.
+- It reads `AGENTS.md` from the working directory only, and finds project skills in `.agents/skills` for trusted project directories.
+
+**Agent CLIs and providers**
+- Cursor's print mode (`-p`) has every tool by default, including write and shell.
+- Claude Code: `--tools ""` disables built-in tools (not MCP tools), and `--json-schema` returns a checked object.
+- Claude's terms ask developers building products to use API keys, and subscription limits assume ordinary individual use (Claude Code legal and compliance page).
+
+**Job sources**
+- Greenhouse's public job API returns a job's form questions with `?questions=true`.
+- Greenhouse's `first_published` can be months old (median 77 days across Stripe's engineering roles), so a short age limit drops jobs that are still open.
+- Feeds put placeholders such as "N/A" in the location field.
+- Google's date filter matches crawl date, not posting date.
+- One job can appear under several URLs (`/apply` suffixes, Workday locale or city segments).
+- A board feed can return an empty list without an error (Lever `spotify`).
+
+**Email and Sheets**
+- The mailbox is Outlook, not Gmail. Graph `Mail.ReadWrite` can create drafts and cannot send.
+- The Sheets API allows 60 writes a minute per user.
+
+**Old Job-Applier project**
+- Its answer prompt tells the model to claim experience and invent examples. Do not port it, and review any saved answers before importing them.
+- Its profile and visa rules are for a different applicant and are written into the code.

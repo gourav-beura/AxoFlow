@@ -1,0 +1,24 @@
+{
+  "criteria": {
+    "titles": {
+      "include": ["engineer*", "developer"],
+      "exclude": ["intern", "internship", "manager", "director"],
+      "targets": ["software engineer", "full stack engineer", "backend engineer"],
+      "adjacent": ["platform engineer", "forward deployed engineer"]
+    },
+    "locations": {
+      "alwaysAllow": ["united states"],
+      "block": ["india", "germany"],
+      "allow": ["remote", "us", "usa", "new york", "nyc", "san francisco", "sf", "seattle"]
+    },
+    "maxAgeDays": 90,
+    "maxRequiredYears": 7,
+    "minSalary": { "amount": 130000, "currency": "USD" }
+  },
+  "profile": {
+    "skills": ["typescript", "javascript", "react", "node.js", "python", "postgres*", "docker", "aws", "kubernetes", "graphql"],
+    "years": 4,
+    "stretchYears": 2,
+    "needsSponsorship": false
+  }
+}

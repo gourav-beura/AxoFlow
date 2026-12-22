@@ -1,0 +1,10 @@
+{
+  "name": "@axoflow/pipeline",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/screen/index.ts",
+  "scripts": {
+    "check": "node --test \"test/*.test.ts\""
+  }
+}

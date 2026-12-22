@@ -1,6 +1,15 @@
 # AxoFlow
-![AxoFlow Banner](./docs/axoflow_banner.png)
 
-An agent-driven job application pipeline
+An agent-driven job application pipeline.
 
-[Decisions](docs/decisions.md)
+**Status:** design stage. Job screening is built; the rest is not.
+
+| Read | For |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How it works |
+| [docs/](docs/README.md) | Product, roadmap, decisions |
+| [AGENTS.md](AGENTS.md) | Working in this repo with a coding agent |
+
+```bash
+npm run check
+```

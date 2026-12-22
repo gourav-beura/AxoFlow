@@ -2,13 +2,15 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { applicationView, loadDashboard, loadFromSamples } from "../src/api/load.ts";
+import { applicationView, load, loadDashboard, loadFromSamples } from "../src/api/load.ts";
+import { proofTableAt390, reducedMotionRoute } from "./layout.mjs";
+import { actionControls, createRenderer, hasInput, visibleText } from "./render.mjs";
 import { applicationHref, includeHidden, jobsHref } from "../src/components/hiddenFilter.ts";
 import { jobHeading } from "../src/components/jobHeading.ts";
 import { jobFields } from "../src/features/application/jobFields.ts";
-import { columnForJob, columnsToShow, onDefaultBoard } from "../src/features/board/columns.ts";
+import { columnForJob, onDefaultBoard } from "../src/features/board/columns.ts";
 import { documentTitle, NAV, pageTitle } from "../src/features/shell/nav.ts";
 import openapi from "../../../packages/api/openapi.json" with { type: "json" };
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
@@ -97,11 +99,14 @@ test("sample JSON is checked against the contract before the board reads it", ()
   const empty = loadFromSamples({ jobs: [] }, [], openapi);
   assert.deepEqual(empty.jobs, []);
   assert.equal(loadDashboard().jobs.length, 18);
-  const loadSrc = readFileSync(new URL("../src/api/load.ts", import.meta.url), "utf8");
-  const loadFn = /function load\(\)[\s\S]*?\n\}/.exec(loadSrc)?.[0] ?? "";
-  assert.match(loadFn, /loadFromSamples|parseAgainstSchema/);
-  assert.match(loadSrc, /parseAgainstSchema\(jobsValue, "JobsResponse"/);
-  assert.match(loadSrc, /parseAgainstSchema\(sample, "Application"/);
+});
+
+test("the sample-loading path the board uses checks each sample against the contract", () => {
+  assert.throws(() => load({ jobs: [], extra: true }, [], openapi));
+  assert.throws(() => load({ jobs: "nope" }, [], openapi));
+  const data = load();
+  assert.equal(data.jobs.length, 18);
+  assert.ok(data.applications["j_013"]);
 });
 
 const APP_CSS = fileURLToPath(new URL("../src/app/app.css", import.meta.url));
@@ -183,13 +188,37 @@ test("the application column caps line length", () => {
   assert.match(css, /\.jmain\s*\{[^}]*max-width:\s*40rem/s);
 });
 
-const APP = fileURLToPath(new URL("../src/app/App.tsx", import.meta.url));
-const PLACEHOLDER = fileURLToPath(new URL("../src/features/shell/PlaceholderPage.tsx", import.meta.url));
-const JOBCARD = fileURLToPath(new URL("../src/components/JobCard.tsx", import.meta.url));
-const BOARD = fileURLToPath(new URL("../src/features/board/BoardPage.tsx", import.meta.url));
-const APPLICATION = fileURLToPath(new URL("../src/features/application/ApplicationPage.tsx", import.meta.url));
 const SCHEMA = fileURLToPath(new URL("../src/api/schema.ts", import.meta.url));
-const NAV_SRC = fileURLToPath(new URL("../src/features/shell/nav.ts", import.meta.url));
+const NAV_LABELS = ["Home", "Jobs", "Review", "Today", "Sources", "Activity", "Outreach", "Controls"];
+const PLACEHOLDERS = ["Home", "Review", "Today", "Sources", "Activity", "Outreach", "Controls"];
+
+/** @type {{ html: (url: string) => string, close: () => Promise<void> } | undefined} */
+let renderer;
+
+before(async () => {
+  renderer = await createRenderer();
+});
+
+after(async () => {
+  await renderer?.close();
+});
+
+function screen(url) {
+  assert.ok(renderer, "renderer");
+  return renderer.html(url);
+}
+
+function assertNav(html) {
+  const nav = /<nav id="side"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? "";
+  for (const label of NAV_LABELS) {
+    assert.match(nav, new RegExp(`>${label}<`));
+  }
+}
+
+function assertNoActions(html, where) {
+  assert.deepEqual(actionControls(html), [], `${where} must not offer pipeline actions`);
+  assert.equal(hasInput(html), false, `${where} must not offer inputs`);
+}
 
 function declarationsFor(css, selector) {
   const blocks = [];
@@ -209,150 +238,153 @@ function hasDecl(blocks, property, value) {
 }
 
 test("the Jobs board is the first page and the shell lists every nav item", () => {
-  const app = readFileSync(APP, "utf8");
-  assert.match(app, /path="\/" element=\{<BoardPage \/>\}/);
-  assert.doesNotMatch(app, /path="\/" element=\{<PlaceholderPage/);
+  const html = screen("/");
+  const text = visibleText(html);
+  assert.match(html, /id="bview"/);
+  assert.match(html, /data-column="Found"/);
+  assert.match(text, /Jobs/);
+  assertNav(html);
   assert.deepEqual(
     NAV.map((item) => item.label),
-    ["Home", "Jobs", "Review", "Today", "Sources", "Activity", "Outreach", "Controls"],
+    NAV_LABELS,
   );
-  const shell = readFileSync(SHELL, "utf8");
-  assert.match(shell, /NAV\.map/);
-  const nav = readFileSync(NAV_SRC, "utf8");
-  for (const label of ["Home", "Jobs", "Review", "Today", "Sources", "Activity", "Outreach", "Controls"]) {
-    assert.match(nav, new RegExp(`label: "${label}"`));
-  }
 });
 
 test("nav routes other than Jobs are placeholders named for the page", () => {
-  const app = readFileSync(APP, "utf8");
-  for (const name of ["Home", "Review", "Today", "Sources", "Activity", "Outreach", "Controls"]) {
-    assert.match(app, new RegExp(`path="/${name.toLowerCase()}" element=\\{<PlaceholderPage name="${name}" />\\}`));
+  for (const name of PLACEHOLDERS) {
+    const html = screen(`/${name.toLowerCase()}`);
+    const text = visibleText(html);
+    assert.match(text, new RegExp(`${name} is a placeholder`));
+    assert.doesNotMatch(html, /id="bview"/);
+    assert.doesNotMatch(html, /data-column=/);
+    assert.doesNotMatch(text, /match card|Review batch/i);
+    assertNav(html);
   }
-  const page = readFileSync(PLACEHOLDER, "utf8");
-  assert.match(page, /\{name\} is a placeholder/);
-  assert.doesNotMatch(page, /BoardPage|JobCard|match card|batch/i);
 });
 
 test("default-board cards show company, title, platform, and activity from the sample", () => {
-  const { jobs } = loadDashboard();
-  const byId = Object.fromEntries(jobs.map((job) => [job.id, job]));
-  const j001 = byId["j_001"];
-  const j004 = byId["j_004"];
-  const j011 = byId["j_011"];
-  assert.ok(j001);
-  assert.ok(j004);
-  assert.ok(j011);
-  assert.equal(j001.company, null);
-  assert.equal(j001.title, null);
-  assert.equal(j001.platform, "Greenhouse");
-  assert.equal(j001.activity, "reading link");
-  assert.equal(j004.paused, true);
-  assert.equal(j004.activity, "paused by you");
-  assert.equal(j011.guided, true);
-  const card = readFileSync(JOBCARD, "utf8");
-  assert.match(card, /company \?\? platform/);
-  assert.match(card, /title !== null \? <span className="r">\{title\}/);
-  assert.match(card, /\{platform\}/);
-  assert.match(card, /activity !== null \? <span className="m">\{activity\}/);
-  assert.match(card, /label="Paused"/);
-  assert.match(card, /label="Guided"/);
-  const board = readFileSync(BOARD, "utf8");
-  assert.match(board, /company=\{job\.company\}/);
-  assert.match(board, /title=\{job\.title\}/);
-  assert.match(board, /platform=\{job\.platform\}/);
-  assert.match(board, /activity=\{job\.activity\}/);
-  assert.match(board, /paused=\{job\.paused\}/);
-  assert.match(board, /guided=\{job\.guided\}/);
+  const html = screen("/");
+  const text = visibleText(html);
+  assert.match(text, /Greenhouse/);
+  assert.match(text, /reading link/);
+  assert.match(text, /Corvid Robotics/);
+  assert.match(text, /Site Reliability Engineer/);
+  assert.match(text, /Lever/);
+  assert.match(text, /paused by you/);
+  assert.match(text, /Paused/);
+  assert.match(text, /Orchard Credit/);
+  assert.match(text, /Senior Backend Engineer/);
+  assert.match(text, /LinkedIn/);
+  assert.match(text, /waiting for you to submit/);
+  assert.match(text, /Guided/);
+  assert.doesNotMatch(text, /Pinecrest Cloud/);
+  assert.doesNotMatch(text, /Sable Retail/);
+  assert.doesNotMatch(text, /Granite Robotics/);
 });
 
 test("turning the filter on shows saved, skipped, and failed with no restore or bring-back action", () => {
-  const { jobs } = loadDashboard();
-  assert.deepEqual(
-    jobs.filter((job) => !onDefaultBoard(job)).map((job) => job.id),
-    ["j_015", "j_016", "j_017"],
-  );
-  assert.deepEqual([...columnsToShow(true)].slice(-3), ["Saved", "Skipped", "Failed"]);
-  assert.equal(includeHidden("?hidden=1"), true);
-  const board = readFileSync(BOARD, "utf8");
-  assert.match(board, /showHidden \? jobs : jobs\.filter\(onDefaultBoard\)/);
-  assert.doesNotMatch(board, /Bring back|Restore/);
-  const application = readFileSync(APPLICATION, "utf8");
-  assert.doesNotMatch(application, /Bring back|Restore/);
+  const off = visibleText(screen("/"));
+  assert.doesNotMatch(off, /Pinecrest Cloud/);
+  assert.doesNotMatch(off, /Sable Retail/);
+  assert.doesNotMatch(off, /Granite Robotics/);
+  const html = screen("/?hidden=1");
+  const text = visibleText(html);
+  assert.match(text, /Pinecrest Cloud/);
+  assert.match(text, /Staff Engineer/);
+  assert.match(text, /Ashby/);
+  assert.match(text, /Sable Retail/);
+  assert.match(text, /Backend Engineer/);
+  assert.match(text, /Lever/);
+  assert.match(text, /Granite Robotics/);
+  assert.match(text, /Software Engineer/);
+  assert.match(text, /Workable/);
+  assert.match(html, /data-column="Saved"/);
+  assert.match(html, /data-column="Skipped"/);
+  assert.match(html, /data-column="Failed"/);
+  assertNoActions(html, "filtered board");
 });
 
 test("opening a matching application sample shows posting, brief review and resume, replies, history, and proof", () => {
-  const src = readFileSync(APPLICATION, "utf8");
-  assert.match(src, /<h2 className="h">Posting<\/h2>/);
-  assert.match(src, /<h2 className="h">Replies<\/h2>/);
-  assert.match(src, /<h2 className="h">History<\/h2>/);
-  assert.match(src, /<h2 className="h">Proof<\/h2>/);
-  assert.match(src, /brief\.review/);
-  assert.match(src, /brief\.resume/);
-  assert.match(src, /review\.verdict/);
-  assert.match(src, /resume\.sections/);
-  const data = loadDashboard();
-  const j005 = applicationView("j_005", data);
-  assert.equal(j005.kind, "application");
-  assert.equal(j005.application.brief?.review?.verdict, "PASS");
-  assert.equal(j005.application.brief?.resume?.sections[0]?.name, "Experience");
-  const j011 = applicationView("j_011", data);
-  assert.equal(j011.kind, "application");
-  assert.equal(j011.application.job.guided, true);
-  assert.match(src, /job\.guided \? "Answer sheet" : "Brief"/);
-  const j014 = applicationView("j_014", data);
-  assert.equal(j014.kind, "application");
-  assert.ok(j014.application.brief?.answers.some((answer) => answer.required && answer.value === null));
-  assert.match(src, /unanswered/);
-  const j013 = applicationView("j_013", data);
-  assert.equal(j013.kind, "application");
-  assert.equal(j013.application.replies.length, 1);
-  assert.ok(j013.application.proof);
-  assert.match(src, /reply\.body/);
-  assert.match(src, /proof\.fields/);
-  const j002 = applicationView("j_002", data);
-  assert.equal(j002.kind, "application");
-  assert.equal(j002.application.brief, null);
+  const j002 = visibleText(screen("/jobs/j_002"));
+  assert.match(j002, /Northwind Analytics/);
+  assert.match(j002, /Data Platform Engineer/);
+  assert.match(j002, /https:\/\/boards\.example\.com\/northwind-analytics\/jobs\/4421/);
+  assert.match(j002, /Northwind Analytics is hiring a data platform engineer/);
+  assert.match(j002, /Found on the Greenhouse feed/);
+  assert.match(j002, /Posting/);
+  assert.match(j002, /Replies/);
+  assert.match(j002, /History/);
+  assert.doesNotMatch(j002, /Answer sheet/);
+
+  const j005 = visibleText(screen("/jobs/j_005"));
+  assert.match(j005, /Lumen Pay/);
+  assert.match(j005, /https:\/\/boards\.example\.com\/lumen-pay\/jobs\/1182/);
+  assert.match(j005, /Lumen Pay is hiring a platform engineer/);
+  assert.match(j005, /Review PASS/);
+  assert.match(j005, /Built the ingestion service in Rust/);
+  assert.match(j005, /Migrated 40 services to Kubernetes/);
+  assert.match(j005, /Brief ready for approval/);
+  assert.match(j005, /Posting/);
+  assert.match(j005, /Replies/);
+  assert.match(j005, /History/);
+
+  const j011 = visibleText(screen("/jobs/j_011"));
+  assert.match(j011, /Answer sheet/);
+  assert.match(j011, /Are you legally able to work in the UK\?/);
+  assert.match(j011, /Moved a ledger service from batch to streaming/);
+  assert.match(j011, /https:\/\/jobs\.example\.com\/orchard-credit\/senior-backend/);
+  assert.match(j011, /Orchard Credit is hiring a senior backend engineer/);
+  assert.match(j011, /Chose guided mode/);
+
+  const j014 = visibleText(screen("/jobs/j_014"));
+  assert.match(j014, /Years of experience with Terraform/);
+  assert.match(j014, /No answer yet/);
+  assert.match(j014, /Required/);
+  assert.match(j014, /https:\/\/boards\.example\.com\/ironbridge-health\/jobs\/5530/);
+  assert.match(j014, /New question sent to you/);
+
+  const j013 = visibleText(screen("/jobs/j_013"));
+  assert.match(j013, /Vantage Software/);
+  assert.match(j013, /https:\/\/boards\.example\.com\/vantage-software\/jobs\/7716/);
+  assert.match(j013, /Thanks for applying/);
+  assert.match(j013, /Submitted with a confirmation page/);
+  assert.match(j013, /Proof/);
+  assert.match(j013, /Match/);
+  assert.match(j013, /sam\.rivera@example\.com/);
 });
 
 test("the board and application view offer no skip, save, pause, resume, approve, send-back, answer, mark submitted, restore, or record-outcome action", () => {
-  const files = [BOARD, APPLICATION, JOBCARD, SHELL, PLACEHOLDER];
-  const forbidden = [
-    "Bring back",
-    "Mark submitted",
-    "Send back",
-    "Record outcome",
-    ">Skip<",
-    ">Save<",
-    ">Pause<",
-    ">Resume<",
-    ">Approve<",
-    ">Restore<",
-    'label="Skip"',
-    'label="Save"',
-    'label="Pause"',
-    'label="Resume"',
-    'label="Approve"',
-    'label="Restore"',
-  ];
-  for (const file of files) {
-    const src = readFileSync(file, "utf8");
-    for (const phrase of forbidden) {
-      assert.equal(src.includes(phrase), false, `${path.basename(file)} must not offer ${phrase}`);
-    }
-    assert.doesNotMatch(src, /<input|<textarea/);
+  const urls = ["/", "/?hidden=1", "/jobs/j_004", "/jobs/j_005", "/jobs/j_011", "/jobs/j_013", "/jobs/j_014", "/jobs/j_015"];
+  for (const url of urls) {
+    assertNoActions(screen(url), url);
   }
 });
 
 test("reduced-motion navigation uses a short cross-fade or a static change", () => {
+  const board = visibleText(screen("/"));
+  const home = visibleText(screen("/home"));
+  const job = visibleText(screen("/jobs/j_002"));
+  assert.match(board, /Northwind Analytics/);
+  assert.match(home, /Home is a placeholder/);
+  assert.match(job, /Northwind Analytics is hiring a data platform engineer/);
+  assert.notEqual(board, home);
+  assert.notEqual(home, job);
   const css = readFileSync(APP_CSS, "utf8");
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*animation:\s*none\s*!important/);
-  const fade = /@keyframes fade\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
-  assert.match(fade, /opacity/);
-  assert.doesNotMatch(fade, /translate|scale|rotate|spring/i);
-  assert.match(css, /@media \(prefers-reduced-motion: no-preference\)[\s\S]*\.route\s*\{[^}]*animation:\s*fade 180ms ease/s);
-  assert.doesNotMatch(css, /\.route\s*\{[^}]*infinite/s);
-  assert.doesNotMatch(css, /\.route\s*\{[^}]*translate/s);
+  const motion = reducedMotionRoute(css);
+  assert.equal(motion.slides, false);
+  assert.equal(motion.loops, false);
+  assert.equal(motion.staticOrFade, true);
+});
+
+test("the j_013 proof table fits a 390px viewport without clipping Match or the email read-back", () => {
+  const html = screen("/jobs/j_013");
+  const css = readFileSync(APP_CSS, "utf8");
+  const layout = proofTableAt390(html, css);
+  assert.ok(layout.email?.includes("sam.rivera@example.com"), "email read-back must be in the table");
+  assert.equal(layout.matchHeader, "Match");
+  assert.ok(layout.tableWidth <= layout.cardWidth, `table ${layout.tableWidth}px wider than card ${layout.cardWidth}px`);
+  assert.equal(layout.emailClipped, false, "email read-back is clipped");
+  assert.equal(layout.matchClipped, false, "Match column is clipped");
 });
 
 test("a.kc in the control reset does not beat board card surface, accent, or inset", () => {

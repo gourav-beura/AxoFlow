@@ -48,8 +48,12 @@ export function loadFromSamples(
   return { jobs: jobsResponse.jobs, applications };
 }
 
-function load(): DashboardData {
-  return loadFromSamples(jobsSample, APPLICATION_SAMPLES, document);
+export function load(
+  jobsValue: unknown = jobsSample,
+  applicationValues: readonly unknown[] = APPLICATION_SAMPLES,
+  contract: OpenApiDocument = document,
+): DashboardData {
+  return loadFromSamples(jobsValue, applicationValues, contract);
 }
 
 const dashboard: DashboardData = load();

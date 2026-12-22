@@ -1,22 +1,6 @@
-// Request and response types from packages/api/openapi.json components.schemas.
-// GET /api/jobs → JobsResponse. GET /api/jobs/{id} → Application.
+// Generated from packages/api/openapi.json. Do not edit by hand.
 
-export type Stage =
-  | "found"
-  | "shortlisted"
-  | "drafted"
-  | "awaiting_approval"
-  | "ready"
-  | "submitting"
-  | "waiting_code"
-  | "filled"
-  | "with_you"
-  | "submitted"
-  | "confirmed"
-  | "needs_you"
-  | "saved"
-  | "skipped"
-  | "failed";
+export type Stage = "found" | "shortlisted" | "drafted" | "awaiting_approval" | "ready" | "submitting" | "waiting_code" | "filled" | "with_you" | "submitted" | "confirmed" | "needs_you" | "saved" | "skipped" | "failed";
 
 export type Outcome = "pending" | "callback" | "interview" | "offer" | "rejected" | null;
 
@@ -132,10 +116,4 @@ export type Application = {
   replies: readonly Reply[];
   history: readonly HistoryEntry[];
   proof: Proof | null;
-};
-
-export type OpenApiDocument = {
-  components: {
-    schemas: { readonly [name: string]: unknown };
-  };
 };

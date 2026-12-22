@@ -91,3 +91,13 @@ export function afterHeading(html, heading) {
   const re = new RegExp(`<h2 class="h">${escaped}<\\/h2>([\\s\\S]*?)(?=<h2 class="h">|$)`);
   return re.exec(html)?.[1] ?? "";
 }
+
+export function boardColumns(html) {
+  const columns = [];
+  for (const match of html.matchAll(/<section\b([^>]*)>([\s\S]*?)<\/section>/g)) {
+    const name = /data-column="([^"]*)"/.exec(match[1])?.[1];
+    if (name === undefined) continue;
+    columns.push({ column: name, cards: jobCards(match[2]) });
+  }
+  return columns;
+}

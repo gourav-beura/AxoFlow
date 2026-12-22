@@ -6,8 +6,8 @@ import applicationNeedsYou from "../../../../packages/api/samples/application-ne
 import applicationSubmitted from "../../../../packages/api/samples/application-submitted.json" with { type: "json" };
 import applicationWithYou from "../../../../packages/api/samples/application-with-you.json" with { type: "json" };
 import jobsSample from "../../../../packages/api/samples/jobs.json" with { type: "json" };
-import { parseAgainstSchema } from "./schema.ts";
-import type { Application, Job, JobsResponse, OpenApiDocument } from "./types.ts";
+import { parseAgainstSchema, type OpenApiDocument } from "./schema.ts";
+import type { Application, Job, JobsResponse } from "./types.ts";
 
 export type { Application, Job } from "./types.ts";
 export { parseAgainstSchema } from "./schema.ts";

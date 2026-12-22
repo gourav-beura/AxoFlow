@@ -4,6 +4,7 @@ import { loadDashboard } from "../../api/load.ts";
 import { jobsHref } from "../../components/hiddenFilter.ts";
 import { jobHeading } from "../../components/jobHeading.ts";
 import { documentTitle, jobsPath, NAV, pageTitle } from "./nav.ts";
+import { prefersReducedMotion } from "./reducedMotion.ts";
 
 function navClass(active: boolean): string {
   return active ? "nav on" : "nav";
@@ -23,6 +24,7 @@ export function Shell() {
   const heading = job !== undefined ? jobHeading(job) : undefined;
   const title = pageTitle(pathname, heading);
   const jobsTo = jobsHref(search);
+  const reducedMotion = prefersReducedMotion();
 
   useEffect(() => {
     document.title = documentTitle(pathname, heading);
@@ -30,7 +32,7 @@ export function Shell() {
   }, [pathname, heading]);
 
   return (
-    <div id="app">
+    <div id="app" {...(reducedMotion ? { "data-reduced-motion": "reduce" } : {})}>
       <nav id="side" aria-label="Main">
         <div className="brand">
           <span className="mark" aria-hidden="true" />

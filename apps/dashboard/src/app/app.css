@@ -697,6 +697,19 @@ a {
   }
 }
 
+[data-reduced-motion="reduce"] *,
+[data-reduced-motion="reduce"] *::before,
+[data-reduced-motion="reduce"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+[data-reduced-motion="reduce"] .nav:active,
+[data-reduced-motion="reduce"] .btn:active,
+[data-reduced-motion="reduce"] .kc:active,
+[data-reduced-motion="reduce"] .sw:active {
+  transform: none;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   #side,
   #toolbar,

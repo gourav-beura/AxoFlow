@@ -1,5 +1,16 @@
 // Checks a value against a named schema in packages/api/openapi.json.
-import type { OpenApiDocument } from "./types.ts";
+
+export type OpenApiDocument = {
+  components: {
+    schemas: { readonly [name: string]: unknown };
+  };
+};
+
+let parseCalls = 0;
+
+export function schemaParseCalls(): number {
+  return parseCalls;
+}
 
 function isRecord(value: unknown): value is { readonly [key: string]: unknown } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -122,6 +133,7 @@ function validate(value: unknown, schema: unknown, document: OpenApiDocument, pa
 }
 
 export function parseAgainstSchema(value: unknown, schemaName: string, document: OpenApiDocument): unknown {
+  parseCalls += 1;
   const schema = document.components.schemas[schemaName];
   if (schema === undefined) {
     throw new Error(`unknown schema ${schemaName}`);

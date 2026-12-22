@@ -176,6 +176,90 @@ function parseKeyframes(css) {
   return frames;
 }
 
+const POSITION_PROPS = new Set([
+  "left",
+  "right",
+  "top",
+  "bottom",
+  "inset",
+  "inset-inline",
+  "inset-inline-start",
+  "inset-inline-end",
+  "inset-block",
+  "inset-block-start",
+  "inset-block-end",
+  "margin",
+  "margin-left",
+  "margin-right",
+  "margin-top",
+  "margin-bottom",
+  "margin-inline",
+  "margin-block",
+  "translate",
+  "offset",
+  "offset-path",
+  "offset-distance",
+]);
+
+function transformTranslates(value) {
+  return /translate(?:X|Y|Z|3d)?\s*\(|\bmatrix(?:3d)?\s*\(/i.test(value ?? "");
+}
+
+function declsMove(decls) {
+  for (const [prop, value] of Object.entries(decls)) {
+    if (POSITION_PROPS.has(prop) && value !== undefined && value !== "auto") return true;
+    if (prop === "transform" && transformTranslates(value)) return true;
+  }
+  return false;
+}
+
+function keyframeMoves(body) {
+  const decls = {};
+  walkCss(body, { width: 1024, reducedMotion: true }, (_prelude, nested) => {
+    Object.assign(decls, nested);
+  });
+  if (Object.keys(decls).length === 0) Object.assign(decls, parseDecls(body.replace(/[^{}]+\{/g, "").replace(/\}/g, "")));
+  const blocks = [...body.matchAll(/\{([^{}]+)\}/g)];
+  if (blocks.length > 0) {
+    return blocks.some((block) => declsMove(parseDecls(block[1])));
+  }
+  return declsMove(decls);
+}
+
+function transitionMoves(decls) {
+  const named = decls["transition-property"] ?? "";
+  const shorthand = decls.transition ?? "";
+  const props = [...named.split(","), ...shorthand.split(",")].map((item) => item.trim().split(/\s+/)[0] ?? "");
+  return props.some((prop) => POSITION_PROPS.has(prop) || prop === "translate");
+}
+
+function timingSpring(value) {
+  if (/\bspring\s*\(/i.test(value)) return true;
+  for (const match of value.matchAll(/cubic-bezier\(\s*([^)]+)\)/gi)) {
+    const nums = match[1].split(",").map((item) => Number(item.trim()));
+    if (nums.length === 4 && nums.every((n) => Number.isFinite(n))) {
+      if (nums[1] < 0 || nums[1] > 1 || nums[3] < 0 || nums[3] > 1) return true;
+    }
+  }
+  return false;
+}
+
+function iterationCount(decls) {
+  const named = decls["animation-iteration-count"];
+  if (named !== undefined) {
+    if (named.trim() === "infinite") return Number.POSITIVE_INFINITY;
+    const count = Number(named.trim());
+    if (Number.isFinite(count)) return count;
+  }
+  const animation = decls.animation ?? "";
+  const tokens = animation.trim().split(/[\s,]+/).filter(Boolean);
+  for (const token of tokens) {
+    if (token === "infinite") return Number.POSITIVE_INFINITY;
+    if (/^\d+(\.\d+)?$/.test(token) && Number(token) > 1) return Number(token);
+  }
+  return 1;
+}
+
 function selectorsUsedBy(html) {
   const classes = new Set();
   const ids = new Set();
@@ -216,35 +300,53 @@ function animationName(decls) {
   return token;
 }
 
-function motionFlags(text) {
-  const lower = text.toLowerCase();
-  const slides = /slide|translate/.test(lower);
-  const springs = /spring/.test(lower);
-  const loops = /infinite/.test(lower);
-  return { slides, springs, loops };
+export function withPrefersReducedMotion(run) {
+  const previous = globalThis.matchMedia;
+  globalThis.matchMedia = (query) => ({
+    matches: /prefers-reduced-motion:\s*reduce/i.test(String(query)),
+    media: String(query),
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {
+      return false;
+    },
+  });
+  try {
+    return run();
+  } finally {
+    if (previous === undefined) delete globalThis.matchMedia;
+    else globalThis.matchMedia = previous;
+  }
 }
 
-export function reducedMotionOnNavigation(html, css) {
+export function reducedMotionOnNavigation(screens, css) {
+  const list = Array.isArray(screens) ? screens : [{ html: String(screens), text: String(screens) }];
   const ctx = { width: 1024, reducedMotion: true };
-  const used = selectorsUsedBy(html);
   const keyframes = parseKeyframes(css);
   let slides = false;
   let springs = false;
   let loops = false;
-  walkCss(css, ctx, (prelude, decls) => {
-    if (!preludeUses(prelude, used)) return;
-    const animation = `${decls.animation ?? ""} ${decls["animation-name"] ?? ""} ${decls.transition ?? ""}`;
-    if (/^\s*none\b/i.test((decls.animation ?? "").trim()) && decls["animation-name"] === undefined) {
-      return;
-    }
-    const name = animationName(decls);
-    const flags = motionFlags(`${animation} ${name ? keyframes[name] ?? "" : ""}`);
-    slides = slides || flags.slides;
-    springs = springs || flags.springs;
-    loops = loops || flags.loops;
-  });
+  for (const screen of list) {
+    const used = selectorsUsedBy(screen.html);
+    walkCss(css, ctx, (prelude, decls) => {
+      if (!preludeUses(prelude, used)) return;
+      const animation = decls.animation ?? "";
+      if (/^\s*none\b/i.test(animation.trim()) && decls["animation-name"] === undefined) return;
+      const name = animationName(decls);
+      if (name !== "" && keyframeMoves(keyframes[name] ?? "")) slides = true;
+      if (transitionMoves(decls)) slides = true;
+      const timing = `${decls["animation-timing-function"] ?? ""} ${decls["transition-timing-function"] ?? ""} ${animation} ${decls.transition ?? ""}`;
+      if (timingSpring(timing)) springs = true;
+      if (iterationCount(decls) > 1) loops = true;
+    });
+  }
+  const texts = list.map((screen) => screen.text);
+  const screensChange = texts.some((text, index) => index > 0 && text !== texts[index - 1]);
   return {
-    screensChange: true,
+    screensChange,
     slides,
     springs,
     loops,

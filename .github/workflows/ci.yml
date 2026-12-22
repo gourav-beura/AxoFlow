@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Require Node 22.18 or later
+        run: |
+          node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 18)) { console.error(process.versions.node); process.exit(1); }'
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --component rustfmt --component clippy
+          rustup default stable
+      - run: npm ci
+      - name: Require Docker
+        run: docker info
+      - run: npm run check
+
+  deploy:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'dev' }}
+    concurrency:
+      group: deploy-${{ github.ref == 'refs/heads/main' && 'prod' || 'dev' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "22"
+      - name: Choose the environment
+        id: target
+        run: |
+          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            echo "name=prod" >> "$GITHUB_OUTPUT"
+            echo "path=/jobs/" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=dev" >> "$GITHUB_OUTPUT"
+            echo "path=/job-dev/" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Pack the site
+        run: node scripts/pack-site.mjs --environment "${{ steps.target.outputs.name }}" --commit "${GITHUB_SHA}" --out dist/site
+      - name: Require deploy secrets
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+          CEPHI_SSH_KEY: ${{ secrets.CEPHI_SSH_KEY }}
+          CEPHI_KNOWN_HOSTS: ${{ secrets.CEPHI_KNOWN_HOSTS }}
+        run: |
+          missing=0
+          for name in TS_OAUTH_CLIENT_ID TS_AUDIENCE CEPHI_SSH_KEY CEPHI_KNOWN_HOSTS; do
+            if [[ -z "${!name}" ]]; then
+              echo "missing secret ${name}"
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - name: Join the tailnet
+        uses: tailscale/github-action@v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+          ping: cephilab
+      - name: Publish the site
+        env:
+          CEPHI_SSH_KEY: ${{ secrets.CEPHI_SSH_KEY }}
+          CEPHI_KNOWN_HOSTS: ${{ secrets.CEPHI_KNOWN_HOSTS }}
+          CEPHI_HOST: cephilab.tail6bc98a.ts.net
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$CEPHI_SSH_KEY" > ~/.ssh/cephi
+          chmod 600 ~/.ssh/cephi
+          printf '%s\n' "$CEPHI_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh_opts=(-i "$HOME/.ssh/cephi" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+          rsync -az --delete -e "ssh ${ssh_opts[*]}" dist/site/ "cephi@${CEPHI_HOST}:/home/cephi/axoflow/${{ steps.target.outputs.name }}/site/"
+          ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "/home/cephi/axoflow/bin/ensure.sh ${{ steps.target.outputs.name }}"
+          curl -fsS "https://${CEPHI_HOST}${{ steps.target.outputs.path }}release.json"

@@ -4,6 +4,13 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-22
 
+**Deploy**
+- The second server is cephi-server, Tailscale name `cephilab`. Its `:443` address already serves Forgejo, GlitchTip and Umami, so AxoFlow uses `/job-dev/` and `/jobs/` on that same address.
+- Forgejo nginx runs in Docker, so it reaches the AxoFlow sites by container name on the `forgejo_forgejo` network. A proxy to `127.0.0.1` from that container would miss the host.
+- cephi-server has Docker and Tailscale Serve. It has no GitHub Actions runner; the Anydea runners there are Forgejo runners.
+- The GitHub repo is public, so CI uses GitHub-hosted runners.
+- `npm run check` starts a throwaway Postgres container, so the CI check job needs Docker on the GitHub-hosted runner.
+
 **Database and stage rules**
 - A `CHECK` constraint passes when it evaluates to NULL. `left_for_saved = 'needs_you'` is NULL when the column is NULL, so a check written that way passes a bad row. The migration writes these with `IS NOT DISTINCT FROM`.
 - `sqlx` 0.9 takes a query string only as a `'static` literal, or wrapped in `AssertSqlSafe` for a built string. The one dynamic statement is `CREATE DATABASE` in the test support.
@@ -41,7 +48,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 **Host**
 - The ZBook Fury that runs AxoFlow has Ubuntu.
 - The host has Docker and Hermes, but no Node or Cargo. The Postgres containers already on it belong to other projects.
-- The second server's main Tailscale HTTPS address already serves another app, so AxoFlow needs its own port or name there.
+- The second server's main Tailscale HTTPS address already serves Forgejo, GlitchTip and Umami. AxoFlow uses `/job-dev/` and `/jobs/` on that same address ([ADR-0030](docs/adr/0030-axoflow-path-urls.md)).
 
 **CloakBrowser**
 - There is no Rust wrapper.

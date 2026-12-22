@@ -24,6 +24,7 @@ The trial also found three ways around it, which the checks above close: an `ext
 - The core cannot use anything from `std`, including its file, process, network, environment, standard stream and clock calls. Tests and examples still use the standard library, with their exceptions.
 - A new dependency of the core must work with `alloc` alone, and must be on the allow-list in `scripts/crates.mjs`. The owner approves it first ([AGENTS.md](../../AGENTS.md)).
 - The checker reads the core's source with a lexer for comments, strings, raw strings and character literals. It does not expand macros, so it refuses `macro_rules!` instead of reading what a macro would make.
-- Two things stay outside the gate: `include_str!` and `include_bytes!` read files at compile time, and what an allowed dependency does inside itself. The reviewer checks both ([engineering-rules.md](../engineering-rules.md)).
+- The source checks stop mistakes, not deliberate circumvention. Review found ways around them: a crate root with an extension other than `.rs`, unusual spellings that mislead the lexer, and a renamed `env!`. The reviewer covers these. The core uses none of them.
+- Two things also stay outside the gate: `include_str!` and `include_bytes!` read files at compile time, and what an allowed dependency does inside itself. The reviewer checks both ([engineering-rules.md](../engineering-rules.md)).
 - Core code imports `String`, `Vec` and `format!` from `alloc`.
 - This ADR adds to [ADR-0027](0027-engineering-rules.md) and does not replace it: the three kinds of crate and the rules stay as they are.

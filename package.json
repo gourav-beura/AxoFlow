@@ -9,6 +9,6 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "check": "node scripts/check.mjs && npm run check --workspaces --if-present"
+    "check": "node scripts/check.mjs && npm run check --workspaces --if-present && cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked"
   }
 }

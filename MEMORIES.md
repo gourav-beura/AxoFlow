@@ -4,6 +4,9 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-21
 
+**Screening in Rust**
+- Running `try-feed.ts` on the Stripe feed gave the same report before and after the port. A differential run over 9,600 generated screens matched the TypeScript everywhere except a zero pay floor, which the spec now treats as not comparable.
+
 **Host**
 - The ZBook Fury that runs AxoFlow has Ubuntu.
 - The host has Docker and Hermes, but no Node or Cargo. The Postgres containers already on it belong to other projects.

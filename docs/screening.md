@@ -1,6 +1,6 @@
 # Screening
 
-Most postings are plainly wrong for you, so rules drop them before any model reads one. What is left is scored by the Scout. The code is in [`packages/pipeline`](../packages/pipeline/AGENTS.md).
+Most postings are plainly wrong for you, so rules drop them before any model reads one. What is left is scored by the Scout. The rules are in Rust, in the crate `axoflow-pipeline` under [`packages/pipeline`](../packages/pipeline/AGENTS.md). They are the same rules that were TypeScript before, with the same test cases. `npm run check` runs the Rust checks too (fmt, clippy and tests), so Cargo is needed for the gate as well as for the script.
 
 ```
 posting ─▶ hard filters ─▶ pre-score ─▶ Scout (model) ─▶ shortlist / ask you / skip
@@ -46,7 +46,7 @@ node packages/pipeline/scripts/try-feed.ts greenhouse stripe
 node packages/pipeline/scripts/try-feed.ts ashby linear private/criteria.json
 ```
 
-The first form uses the example criteria. Copy `packages/pipeline/criteria.example.json` to `private/criteria.json` and edit it.
+The first form uses the example criteria. Copy `packages/pipeline/criteria.example.json` to `private/criteria.json` and edit it. The script needs Cargo, because the screen runs as `packages/pipeline/examples/screen-jobs.rs`. It reads the postings as JSON on stdin and prints one result per posting.
 
 ## Where it came from
 

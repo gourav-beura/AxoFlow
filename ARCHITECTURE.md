@@ -26,7 +26,7 @@ flowchart TD
 | Dashboard | React | [Accepted](docs/adr/0018-react-and-rust.md) |
 | Backend: stage rules, tools server, station adapter, dashboard API, ingest, screening, Reply watch, Sheet sync | Rust | [Accepted](docs/adr/0019-typescript-worker.md) |
 | Apply worker: form reader, filler, gate, code lookup | TypeScript | [Accepted](docs/adr/0019-typescript-worker.md) |
-| Screening today, in `packages/pipeline` | TypeScript | To be rewritten in Rust ([accepted](docs/adr/0019-typescript-worker.md)) |
+| Screening, in `packages/pipeline` (the Rust crate `axoflow-pipeline`) | Rust | Rewritten from TypeScript ([accepted](docs/adr/0019-typescript-worker.md)) |
 
 Only the backend writes to the stage. The dashboard and the worker go through it.
 
@@ -266,7 +266,7 @@ The mailbox is Outlook, reached through Microsoft Graph ([ADR-0014](docs/adr/001
 apps/dashboard      React client
 apps/worker         TypeScript browser worker
 apps/backend        (to add) Rust: stage rules, tools server, API, station adapter
-packages/pipeline   screening rules and Scout prompt, until rewritten in Rust
+packages/pipeline   screening rules (Rust crate) and Scout prompt
 packages/db         Postgres schema and seed data
 hermes/             runtime skills and cron jobs
 docs/               product, roadmap, decisions
@@ -274,4 +274,4 @@ docs/               product, roadmap, decisions
 scripts/            repo tooling
 ```
 
-JavaScript packages use npm workspaces; Rust will use a Cargo workspace.
+JavaScript packages use npm workspaces. Rust uses the Cargo workspace at the root (`Cargo.toml`), and `npm run check` runs its fmt, clippy and tests.

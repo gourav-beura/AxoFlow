@@ -18,7 +18,9 @@ const srcDir = path.join(projectDir, "src");
 const FOLDERS = new Set(["app", "features", "components", "api"]);
 const TYPED = /\.(ts|tsx)$/;
 // Every other script type is refused in src/, so none slips past tsc and ESLint unchecked.
-const SCRIPTED = /\.(js|jsx|mjs|cjs|mts|cts)$/;
+const SCRIPTED = /\.(js|jsx|mjs|cjs)$/;
+// TypeScript module files are refused too: the lint and the type check read only .ts and .tsx here.
+const MODULE_TS = /\.(mts|cts)$/;
 // Files that editors and git leave behind. They are not source and do not count as a file in src/.
 const JUNK = new Set([".DS_Store", ".gitkeep"]);
 
@@ -31,7 +33,7 @@ function listFiles(dir) {
 }
 
 const files = existsSync(srcDir) ? listFiles(srcDir) : [];
-if (!files.some((file) => TYPED.test(file)) && !files.some((file) => SCRIPTED.test(file))) {
+if (!files.some((file) => TYPED.test(file) || SCRIPTED.test(file) || MODULE_TS.test(file))) {
   console.log("ok: no dashboard source to check yet (src/ has no .ts or .tsx file)");
   process.exit(0);
 }
@@ -40,7 +42,8 @@ const problems = [];
 const rel = (file) => path.relative(projectDir, file);
 
 for (const file of files) {
-  if (SCRIPTED.test(file)) problems.push(`${rel(file)}: JavaScript is not allowed in src/; use .ts or .tsx`);
+  if (MODULE_TS.test(file)) problems.push(`${rel(file)}: .mts and .cts files are not checked; use .ts or .tsx`);
+  else if (SCRIPTED.test(file)) problems.push(`${rel(file)}: JavaScript is not allowed in src/; use .ts or .tsx`);
 }
 for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
   if (JUNK.has(entry.name)) continue;

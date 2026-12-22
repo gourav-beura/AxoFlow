@@ -51,7 +51,7 @@ These rules also apply to `apps/worker`, whose tool setup belongs to its first c
 
 Each item can be checked from the diff.
 
-1. A workspace crate depends on another in a direction the table in the Rust section does not allow, including through a dev, build, optional, platform-specific or renamed dependency.
+1. A workspace crate depends on another in a direction the "Three kinds of crate" bullet in the Rust section does not allow, including through a dev, build, optional, platform-specific or renamed dependency.
 2. A crate has no valid `layer`, or lacks `[lints] workspace = true`.
 3. Code contains `unsafe`.
 4. Library code uses `unwrap`, `expect`, `panic!`, `todo!` or `unimplemented!` without an item-level `#[expect]` and a reason.
@@ -87,8 +87,8 @@ Each item can be checked from the diff.
 | Reasons on exceptions in TypeScript | Reviewer | first dashboard code |
 | Strict types, no `any`, no floating promises, checked indexes | `tsc` and typescript-eslint `strictTypeChecked`, in the dashboard check | first dashboard code |
 | Folders and import directions | `eslint-plugin-boundaries`, in the dashboard check | first dashboard code |
-| Network calls only in `src/api` | ESLint `no-restricted-globals` | first dashboard code |
-| No `.js` or `.jsx` in `src/`; no files outside the four folders | `apps/dashboard/scripts/check.mjs` | first dashboard code |
+| Network calls only in `src/api` | ESLint `no-restricted-globals` and `no-restricted-properties` (`window.fetch`, `globalThis.fetch`) | first dashboard code |
+| No `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` or `.cts` in `src/`; no file or folder outside the four folders; no import of a local file outside them | `apps/dashboard/scripts/check.mjs` for the files, `boundaries/no-unknown-files` and `boundaries/no-unknown-dependencies` for the imports | first dashboard code |
 | Unused lint exceptions fail | ESLint `reportUnusedDisableDirectives` | first dashboard code |
 | Types come from `openapi.json` | Reviewer until the generation job exists | first dashboard code |
 | Outside data parsed at the edge (Rust) | Reviewer, with the one named exception | now |

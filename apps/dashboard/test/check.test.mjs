@@ -168,9 +168,29 @@ test("an api file that imports a component fails", () => {
   expectFailure({ "src/api/bad.ts": 'import { label } from "../components/label";\n\nexport const l = label;\n' }, /boundaries\/dependencies/);
 });
 
-test("a .mts or .cts file in src fails, even with an explicit any", () => {
-  expectFailure({ "src/components/b.mts": "export function read(value: any): string {\n  return value;\n}\n" }, /JavaScript is not allowed in src/);
-  expectFailure({ "src/components/b.cts": "export const c = 1;\n" }, /JavaScript is not allowed in src/);
+test("a .mts or .cts file in src fails, even with an explicit any, and the message does not call it JavaScript", () => {
+  expectFailure({ "src/components/b.mts": "export function read(value: any): string {\n  return value;\n}\n" }, /\.mts and \.cts files are not checked/);
+  expectFailure({ "src/components/b.cts": "export const c = 1;\n" }, /\.mts and \.cts files are not checked/);
+  withProject({ ...GOOD, "src/components/b.mts": "export const c = 1;\n" }, (dir) => {
+    const result = runCheck(dir);
+    assert.notEqual(result.status, 0, result.output);
+    assert.doesNotMatch(result.output, /JavaScript/);
+  });
+});
+
+test("a file in src that imports a file outside src fails, so the outside file cannot hold a network call or an any", () => {
+  expectFailure(
+    { "lib/o.ts": "export const o = 1;\n", "src/components/b.ts": 'import { o } from "../../lib/o";\n\nexport const b = o;\n' },
+    /no-unknown-dependencies/,
+  );
+  expectFailure(
+    { "lib/net.ts": "export const load = (): Promise<Response> => fetch(\"/api/jobs\");\n", "src/components/b.ts": 'import { load } from "../../lib/net";\n\nexport const b = load;\n' },
+    /no-unknown-dependencies/,
+  );
+});
+
+test("a file in src that imports a file of the app, outside the four folders, fails", () => {
+  expectFailure({ "lib/o.ts": "export const o = 1;\n", "src/app/main.ts": 'import { o } from "../../lib/o";\n\nvoid o;\n' }, /no-unknown-dependencies/);
 });
 
 test("a dist folder inside src is linted like any other folder", () => {

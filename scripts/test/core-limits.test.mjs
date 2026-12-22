@@ -97,3 +97,59 @@ test("a crate without a clippy.toml may read files, so the core's limit does not
     assert.equal(result.ok, true, result.output);
   });
 });
+
+// Calls the core must not make that the lists above do not name: other file system calls and file metadata,
+// the sockets' timed and Unix forms, name lookup, the process's arguments, paths and executable, the elapsed
+// time of a system clock value, and process abort.
+const LAST_IO_SOURCE = `
+pub fn metadata_of() -> bool { std::fs::metadata("x").is_ok() }
+pub fn rename_file() -> bool { std::fs::rename("a", "b").is_ok() }
+pub fn create_dir() -> bool { std::fs::create_dir("x").is_ok() }
+pub fn remove_dir() -> bool { std::fs::remove_dir("x").is_ok() }
+pub fn canonical() -> bool { std::fs::canonicalize("x").is_ok() }
+pub fn create_new_file() -> bool { std::fs::File::create_new("x").is_ok() }
+pub fn path_is_file() -> bool { std::path::Path::new("x").is_file() }
+pub fn path_is_dir() -> bool { std::path::Path::new("x").is_dir() }
+pub fn path_read_dir() -> bool { std::path::Path::new("x").read_dir().is_ok() }
+pub fn path_metadata() -> bool { std::path::Path::new("x").metadata().is_ok() }
+pub fn timed_connect(addr: std::net::SocketAddr) -> bool { std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(1)).is_ok() }
+pub fn unix_connect(path: &std::path::Path) -> bool { std::os::unix::net::UnixStream::connect(path).is_ok() }
+pub fn name_lookup(host: &str) -> bool { use std::net::ToSocketAddrs; (host, 80).to_socket_addrs().is_ok() }
+pub fn args_raw() -> bool { std::env::args_os().next().is_some() }
+pub fn vars_raw() -> bool { std::env::vars_os().next().is_some() }
+pub fn working_dir() -> bool { std::env::current_dir().is_ok() }
+pub fn executable() -> bool { std::env::current_exe().is_ok() }
+pub fn elapsed_since_epoch() -> bool { std::time::SystemTime::UNIX_EPOCH.elapsed().is_ok() }
+pub fn abort_process() -> ! { std::process::abort() }
+`;
+
+const LAST_CALLS = [
+  "std::fs::metadata",
+  "std::fs::rename",
+  "std::fs::create_dir",
+  "std::fs::remove_dir",
+  "std::fs::canonicalize",
+  "std::fs::File::create_new",
+  "std::path::Path::is_file",
+  "std::path::Path::is_dir",
+  "std::path::Path::read_dir",
+  "std::path::Path::metadata",
+  "std::net::TcpStream::connect_timeout",
+  "std::os::unix::net::UnixStream::connect",
+  "std::net::ToSocketAddrs::to_socket_addrs",
+  "std::env::args_os",
+  "std::env::vars_os",
+  "std::env::current_dir",
+  "std::env::current_exe",
+  "std::time::SystemTime::elapsed",
+  "std::process::abort",
+];
+
+test("the core fails clippy on the metadata, rename, name lookup, timed connect and process abort calls too", () => {
+  withTempDir((dir) => {
+    const manifest = writeProbe(dir, { source: LAST_IO_SOURCE, clippyToml: realClippyToml() });
+    const result = runCargo(["clippy"], manifest, ["-D", "warnings"]);
+    assert.equal(result.ok, false);
+    for (const call of LAST_CALLS) assert.ok(result.output.includes(call), `expected ${call} to be reported`);
+  });
+});

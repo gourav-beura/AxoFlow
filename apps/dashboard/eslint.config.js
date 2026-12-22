@@ -22,7 +22,9 @@ export default tseslint.config(
     plugins: { "react-hooks": reactHooks, boundaries },
     settings: {
       "boundaries/root-path": import.meta.dirname,
-      "boundaries/include": ["src/**/*.{ts,tsx}"],
+      // Every TypeScript file in the app counts, so an import of a file outside src/ is checked too (the plugin
+      // skips targets it does not include). Only src/ is linted.
+      "boundaries/include": ["**/*.{ts,tsx}"],
       "import/resolver": { typescript: { project: path.join(import.meta.dirname, "tsconfig.json") } },
       "boundaries/elements": [
         { type: "app", pattern: "src/app" },
@@ -38,6 +40,9 @@ export default tseslint.config(
       // window.fetch, globalThis.fetch, new window.WebSocket and so on: any property with a network name.
       "no-restricted-properties": ["error", ...NETWORK_GLOBALS.map((property) => ({ property, message: NETWORK_MESSAGE }))],
       "boundaries/no-unknown-files": "error",
+      // An import of a local file that no element covers, such as ../../lib/x, is an error: that file is outside
+      // the four folders and is not linted. Packages from node_modules are not local and are not checked here.
+      "boundaries/no-unknown-dependencies": ["error", { require: "element" }],
       "boundaries/dependencies": [
         "error",
         {

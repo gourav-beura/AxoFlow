@@ -183,7 +183,11 @@ async function runChecks(dir, errors) {
         continue;
       }
       sampleJson.set(external, value);
-      if (mediaType !== "application/json" || !schema) continue;
+      if (mediaType !== "application/json") continue;
+      if (!schema) {
+        fail("openapi.json", `${label} ${slot} has no schema, so its samples are not checked`);
+        continue;
+      }
       const validate = validatorFor(schema);
       if (!validate(value)) {
         for (const error of validate.errors) {
@@ -280,24 +284,31 @@ async function runChecks(dir, errors) {
       return false;
     }
   };
-  const needs = (ok, message) => {
-    if (!ok) fail(applicationFiles[0] ?? "openapi.json", message);
+  // Each rule is met by an application in its stage. When none meets it, the failure names each sample in that stage,
+  // so the file that needs the fix is the one reported. With no sample in the stage, the failure names the description.
+  const needs = (stage, predicate, message) => {
+    const inStage = applications.filter(([, app]) => met(() => app.job.stage === stage));
+    if (inStage.length === 0) {
+      fail("openapi.json", `${message}: no application sample is in stage ${stage}`);
+      return;
+    }
+    if (inStage.some(([, app]) => met(() => predicate(app)))) return;
+    for (const [file] of inStage) fail(file, message);
   };
-  needs(apps.some((a) => met(() => a.job.stage === "found" && a.brief === null)), "no found application without a brief");
+  needs("found", (a) => a.brief === null, "no found application without a brief");
   needs(
-    apps.some((a) => met(() => a.job.stage === "awaiting_approval" && a.brief && a.job.flags.length === 0 &&
-      a.brief.resume.sections.some((s) => JSON.stringify(s.tailored) !== JSON.stringify(s.original)))),
+    "awaiting_approval",
+    (a) => a.brief && a.job.flags.length === 0 &&
+      a.brief.resume.sections.some((s) => JSON.stringify(s.tailored) !== JSON.stringify(s.original)),
     "no awaiting-approval application with a clean brief and a reordered résumé",
   );
   needs(
-    apps.some((a) => met(() => a.job.stage === "needs_you" && a.brief.answers.some((x) => x.required && x.value === null))),
+    "needs_you",
+    (a) => a.brief.answers.some((x) => x.required && x.value === null),
     "no needs_you application with an unanswered required question",
   );
-  needs(apps.some((a) => met(() => a.job.stage === "with_you" && a.job.guided === true)), "no with_you application for a guided job");
-  needs(
-    apps.some((a) => met(() => a.job.stage === "submitted" && a.proof && a.replies.length > 0)),
-    "no submitted application with proof and a reply",
-  );
+  needs("with_you", (a) => a.job.guided === true, "no with_you application for a guided job");
+  needs("submitted", (a) => a.proof && a.replies.length > 0, "no submitted application with proof and a reply");
   if (apps.length < 5) fail("openapi.json", "needs at least five application samples");
 
   // 5. The event stream: every event is a job event whose data matches JobChanged.
@@ -337,25 +348,38 @@ async function runChecks(dir, errors) {
   }
 }
 
-// Calls visit(where) for every object schema (one with a type of object or with properties) that does not set
-// additionalProperties to false. Examples are skipped: they are samples, checked against the schemas above.
+// Calls report(where) for every object schema that does not set additionalProperties to false. A schema is an
+// object schema when it says so, has properties, or is empty (an empty schema accepts any object, stage included).
+// Only schema positions are walked: a response's description or a parameter is not a schema.
+const SCHEMA_ANNOTATIONS = ["description", "title", "examples", "$comment", "default", "deprecated"];
 function checkClosedObjects(spec, report) {
+  const visitSchema = (schema, where) => {
+    if (!isPlainObject(schema)) return;
+    const types = [].concat(schema.type ?? []);
+    const isEmpty = Object.keys(schema).every((key) => SCHEMA_ANNOTATIONS.includes(key));
+    const isObjectSchema = types.includes("object") || isPlainObject(schema.properties) || isEmpty;
+    if (isObjectSchema && schema.additionalProperties !== false) report(where);
+    if (isPlainObject(schema.properties)) {
+      for (const [name, child] of Object.entries(schema.properties)) visitSchema(child, `${where}/properties/${name}`);
+    }
+    if (isPlainObject(schema.additionalProperties)) visitSchema(schema.additionalProperties, `${where}/additionalProperties`);
+    if (isPlainObject(schema.items)) visitSchema(schema.items, `${where}/items`);
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      (Array.isArray(schema[key]) ? schema[key] : []).forEach((child, index) => visitSchema(child, `${where}/${key}/${index}`));
+    }
+  };
   const visit = (value, where) => {
     if (Array.isArray(value)) {
       value.forEach((child, index) => visit(child, `${where}/${index}`));
       return;
     }
-    if (value === null || typeof value !== "object") return;
-    const types = [].concat(value.type ?? []);
-    const isObjectSchema = types.includes("object") || (isPlainObject(value.properties));
-    if (isObjectSchema && value.additionalProperties !== false) report(where);
+    if (!isPlainObject(value)) return;
     for (const [key, child] of Object.entries(value)) {
       if (key === "examples") continue;
-      if (key === "properties" && isPlainObject(child)) {
-        for (const [name, schema] of Object.entries(child)) visit(schema, `${where}/properties/${name}`);
-      } else {
-        visit(child, `${where}/${key}`);
-      }
+      if (key === "schema") visitSchema(child, `${where}/schema`);
+      else if (key === "schemas" && where === "/components") {
+        for (const [name, schema] of Object.entries(child ?? {})) visitSchema(schema, `/components/schemas/${name}`);
+      } else visit(child, `${where}/${key}`);
     }
   };
   visit(spec, "");

@@ -174,3 +174,43 @@ test("a missing GET /api/events operation fails with a message that names the fi
     writeJson(path.join(dir, "openapi.json"), spec);
     assertFails(await checkPackage(dir), "openapi.json");
   }));
+
+test("an answered required question fails on the needs_you sample, not the first application", () =>
+  withCopy(async (dir) => {
+    const file = path.join(dir, "samples", "application-needs-you.json");
+    const application = readJson(file);
+    for (const answer of application.brief.answers) {
+      if (answer.required && answer.value === null) answer.value = "Yes";
+    }
+    writeJson(file, application);
+    const errors = await checkPackage(dir);
+    assertFails(errors, "application-needs-you.json");
+    assert.ok(!errors.some((error) => error.includes("application-found.json")), errors.join("\n"));
+  }));
+
+test("a submitted application without replies fails on the submitted sample, not the first application", () =>
+  withCopy(async (dir) => {
+    const file = path.join(dir, "samples", "application-submitted.json");
+    const application = readJson(file);
+    application.replies = [];
+    writeJson(file, application);
+    const errors = await checkPackage(dir);
+    assertFails(errors, "application-submitted.json");
+    assert.ok(!errors.some((error) => error.includes("application-found.json")), errors.join("\n"));
+  }));
+
+test("a POST request without a schema fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    delete spec.paths["/api/jobs"].post.requestBody.content["application/json"].schema;
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));
+
+test("an empty schema that accepts a stage fails", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    spec.components.schemas.EmptyRequest = {};
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));

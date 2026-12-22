@@ -1,0 +1,185 @@
+//! AC9 and AC10, and the plain messages for a file that is missing or not JSON.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::disallowed_methods,
+    clippy::panic,
+    reason = "a test writes a temporary criteria file and fails by unwrapping, or panicking when the file is not refused"
+)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use axoflow_feeds::{CriteriaError, load_criteria, parse_criteria};
+
+const FILE: &str = "private/criteria.json";
+
+/// A criteria file with the two sections, one setting per line so the line numbers are easy to read.
+fn valid() -> String {
+    r#"{
+  "criteria": {
+    "titles": {
+      "include": ["engineer*"],
+      "targets": ["software engineer"]
+    },
+    "maxAgeDays": 90,
+    "minSalary": { "amount": 130000, "currency": "USD" }
+  },
+  "profile": {
+    "skills": ["typescript", "react", "node.js"],
+    "years": 4
+  }
+}"#
+    .to_string()
+}
+
+fn message(text: &str) -> String {
+    match parse_criteria(text, FILE) {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("the file should be refused"),
+    }
+}
+
+#[test]
+fn a_wrong_number_names_the_setting_and_its_line() {
+    let text = valid().replace("\"maxAgeDays\": 90", "\"maxAgeDays\": \"30\"");
+    assert_eq!(
+        message(&text),
+        r#"private/criteria.json: criteria.maxAgeDays must be a number, but it is the text "30" (line 7)."#
+    );
+}
+
+#[test]
+fn a_wrong_value_deeper_in_the_file_is_named_the_same_way() {
+    let text = valid().replace(r#""amount": 130000"#, r#""amount": "130000""#);
+    assert_eq!(
+        message(&text),
+        r#"private/criteria.json: criteria.minSalary.amount must be a number, but it is the text "130000" (line 8)."#
+    );
+}
+
+#[test]
+fn a_wrong_list_item_names_its_index() {
+    let text = valid().replace(r#""typescript", "react""#, r#""typescript", 5"#);
+    let found = message(&text);
+    assert!(
+        found.starts_with(
+            "private/criteria.json: profile.skills[1] must be text, but it is the number 5"
+        ),
+        "{found}"
+    );
+    assert!(found.ends_with("(line 11)."), "{found}");
+}
+
+#[test]
+fn a_wrong_list_names_a_list() {
+    let text = valid().replace(r#""include": ["engineer*"]"#, r#""include": "engineer*""#);
+    let found = message(&text);
+    assert!(
+        found.contains("criteria.titles.include must be a list, but it is the text \"engineer*\""),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_missing_setting_is_named_with_its_section() {
+    let text = valid().replace(r#", "currency": "USD""#, "");
+    assert_eq!(
+        message(&text),
+        r#"private/criteria.json: criteria.minSalary is missing the setting "currency" (line 8)."#
+    );
+}
+
+#[test]
+fn no_message_has_a_rust_type_name_or_an_escaped_quote() {
+    let texts = [
+        valid().replace("\"maxAgeDays\": 90", "\"maxAgeDays\": \"30\""),
+        valid().replace(r#""amount": 130000"#, r#""amount": true"#),
+        valid().replace(r#""years": 4"#, r#""years": {}"#),
+    ];
+    for text in texts {
+        let found = message(&text);
+        for banned in [
+            "f64",
+            "struct",
+            "invalid type",
+            "Error:",
+            "\\\"",
+            "Criteria",
+            "Profile",
+        ] {
+            assert!(!found.contains(banned), "{found} contains {banned}");
+        }
+    }
+}
+
+#[test]
+fn a_missing_section_is_called_missing_and_the_example_is_named() {
+    let without = valid().replace(r#""criteria": {"#, r#""other": {"#);
+    let null = valid().replace(r#""profile": {"#, r#""profile": null, "old": {"#);
+    for text in [without, null] {
+        let found = message(&text);
+        assert!(
+            found.contains("missing") || found.contains("has no"),
+            "{found}"
+        );
+    }
+    let profile_missing = valid().replace(r#""profile": {"#, r#""extra": {"#);
+    assert_eq!(
+        message(&profile_missing),
+        "private/criteria.json has no \"profile\" section, which is missing. Add it. packages/pipeline/criteria.example.json is an example."
+    );
+}
+
+#[test]
+fn a_file_that_is_not_json_gives_the_line_and_column() {
+    let text = "{\n  \"criteria\": {\n    \"maxAgeDays\" 90\n  }\n}";
+    assert_eq!(
+        message(text),
+        "private/criteria.json is not valid JSON at line 3, column 18. Check for a missing comma, bracket or quote there."
+    );
+}
+
+#[test]
+fn a_file_that_is_not_an_object_is_refused_plainly() {
+    assert_eq!(
+        message("[1, 2]"),
+        "private/criteria.json must hold one JSON object with a \"criteria\" section and a \"profile\" section."
+    );
+}
+
+#[test]
+fn the_example_criteria_file_is_valid() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pipeline/criteria.example.json");
+    let text = fs::read_to_string(path).expect("example criteria file");
+    let input = parse_criteria(&text, "criteria.example.json").expect("the example is valid");
+    assert!(input.criteria.max_age_days.is_some());
+    assert!(input.profile.skills.is_some());
+}
+
+/// A scratch folder under the system temp folder, with a name that has a space in it.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("axoflow feeds {}", std::process::id()))
+        .join(name);
+    fs::create_dir_all(&dir).expect("create scratch folder");
+    dir
+}
+
+#[test]
+fn a_path_with_a_space_loads_and_a_missing_file_is_named() {
+    let dir = scratch("space");
+    let file = dir.join("criteria.json");
+    fs::write(&file, valid()).expect("write criteria");
+    load_criteria(&file).expect("a path with a space works");
+
+    let missing = dir.join("absent.json");
+    let error = load_criteria(&missing).expect_err("the file does not exist");
+    assert!(matches!(error, CriteriaError::NotFound { .. }), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .starts_with(&format!("{} does not exist.", missing.display()))
+    );
+    fs::remove_dir_all(dir.parent().expect("parent")).expect("clean up");
+}

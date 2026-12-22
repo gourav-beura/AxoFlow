@@ -70,6 +70,9 @@ function validate(value: unknown, schema: unknown, document: OpenApiDocument, pa
     if (typeof schema.minLength === "number" && value.length < schema.minLength) {
       errors.push(`${path}: shorter than minLength ${String(schema.minLength)}`);
     }
+    if (typeof schema.maxLength === "number" && value.length > schema.maxLength) {
+      errors.push(`${path}: longer than maxLength ${String(schema.maxLength)}`);
+    }
     if (typeof schema.pattern === "string") checkPattern(value, schema.pattern, path, errors);
     return;
   }

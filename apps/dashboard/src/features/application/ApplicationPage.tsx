@@ -62,8 +62,21 @@ function ApplicationBody({ application }: { application: Application }) {
         </section>
         {brief !== null ? (
           <section className="card stack">
-            <div className="cardp">
+            <div className="cardp stack">
               <h2 className="h">{job.guided ? "Answer sheet" : "Brief"}</h2>
+              {brief.factCheck !== null ? (
+                <p className="small">Fact check {brief.factCheck.passed ? "passed" : "failed"}</p>
+              ) : null}
+              {brief.review !== null ? (
+                <div className="stack">
+                  <p className="small">Review {brief.review.verdict}</p>
+                  {brief.review.findings.map((finding) => (
+                    <p key={finding} className="small">
+                      {finding}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
             </div>
             <div className="sheet">
               {brief.answers.map((answer) => {
@@ -86,6 +99,28 @@ function ApplicationBody({ application }: { application: Application }) {
                 );
               })}
             </div>
+          </section>
+        ) : null}
+        {brief !== null && brief.resume !== null ? (
+          <section className="card cardp stack">
+            <h2 className="h">Résumé</h2>
+            {brief.resume.sections.map((section) => (
+              <div key={section.name} className="stack">
+                <div className="h">{section.name}</div>
+                <div className="small">Original</div>
+                <ol className="rlist">
+                  {section.original.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ol>
+                <div className="small">Tailored</div>
+                <ol className="rlist">
+                  {section.tailored.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ol>
+              </div>
+            ))}
           </section>
         ) : null}
         <section className="card cardp stack">

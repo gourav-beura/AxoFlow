@@ -9,3 +9,5 @@ Thin client for watching and steering the pipeline. The main page is a Kanban bo
 - Opening a card shows the live form, the brief, the answer sheet for a guided job, the replies and the history.
 - Taking over the live form needs the browser lease, so the worker pauses its own steps meanwhile.
 - It shows personal data and can trigger applications, so never expose it publicly.
+
+Design material (prototype and brand assets) is in [design/](design/README.md).

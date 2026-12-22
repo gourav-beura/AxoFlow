@@ -10,5 +10,6 @@
 extern crate alloc;
 
 pub mod screen;
+pub mod stage;
 
 pub use screen::*;

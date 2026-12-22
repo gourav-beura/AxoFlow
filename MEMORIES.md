@@ -4,6 +4,17 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-22
 
+**Database and stage rules**
+- A `CHECK` constraint passes when it evaluates to NULL. `left_for_saved = 'needs_you'` is NULL when the column is NULL, so a check written that way passes a bad row. The migration writes these with `IS NOT DISTINCT FROM`.
+- `sqlx` 0.9 takes a query string only as a `'static` literal, or wrapped in `AssertSqlSafe` for a built string. The one dynamic statement is `CREATE DATABASE` in the test support.
+- The stage tests use the actor name `you` only as `Actor::You`: `Actor::station("you")` returns None, so a test that wrote it panicked.
+- `docker run --publish 127.0.0.1::5432` gives a random host port, and `docker port` reads it. The first `pg_isready` over TCP succeeds only once the real server is up, because the start-up server listens on the socket alone.
+- Context7 hit its monthly quota during the database job, so the `sqlx` API was read from the crate source in `~/.cargo/registry`.
+- Every `PgConnectOptions` constructor (`new`, `new_without_pgpass`, `from_str`, `default`) reads the `PG*` variables, `PGHOSTADDR` included, and sqlx dials `hostaddr` ahead of the host. A URL that leaves out a part takes it from the environment, so `Store::connect_options` requires the host (an IP), port, user, password and database, and sets `hostaddr` from the host. sqlx 0.9 does not re-export `Url`, so the URL shape is read by hand.
+- Postgres refuses `chr(0)` (error 54000), so a `CHECK` cannot test for NUL. A NUL cannot be stored in text at all, and the adapter removes it before the save.
+- A btree index on text is limited to 2,704 bytes. Percent-encoding makes a 2,040-byte non-ASCII URL a key of about 6,000 bytes, so the key is checked, not only the URL.
+- Test-only tokio needs no `time` feature for the lock test: it uses `std::thread::sleep` in a multi-thread test, so the approved dependency set stays as it is.
+
 **Core without the standard library**
 - Cargo builds a dev-dependency's features into the library when one run builds the tests with the library (`cargo clippy --all-targets`). `serde_json` with `std` on, as a dev-dependency, made `serde_json::from_reader` pass that run and fail when the library was built alone. The gate runs the core's library alone too.
 - `spin` 0.10 provides `Lazy` for the fixed regular expressions. Its `lazy` feature is the only one on.

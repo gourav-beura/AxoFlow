@@ -10,7 +10,7 @@ An agent-driven job application pipeline.
 | [docs/](docs/README.md) | Product, roadmap, decisions |
 | [AGENTS.md](AGENTS.md) | Working in this repo with a coding agent |
 
-Needs Node 22.18 or later and Cargo (Rust), because the gate runs the Rust checks.
+Needs Node 22.18 or later, Cargo (Rust) and Docker, because the gate runs the Rust checks and the database tests. On macOS, start Docker Desktop first: the tests start a throwaway Postgres container, and the gate fails with a message if Docker is not running. The first run downloads the Postgres image.
 
 `npm run advisories` also needs `cargo-deny` (`brew install cargo-deny`) and the network. Nothing else needs it.
 

@@ -9,7 +9,8 @@ Target: a working first version in 2 to 3 days.
 - [x] **Day 1, done:** the dashboard API description and its samples ([packages/api](../packages/api/AGENTS.md)).
 - [x] **Day 1, done:** engineering rules for the Rust and TypeScript code, with the checks that enforce them ([rules](engineering-rules.md), [ADR-0027](adr/0027-engineering-rules.md)).
 - [x] **Day 1, done:** the four company feeds read in Rust, in an adapter crate ([feeds](../packages/feeds/AGENTS.md), [ADR-0031](adr/0031-feed-reader.md)).
-- [ ] **Day 1, still open:** database, stage rules, the tools server and a job list. Run the loops with stand-in stations. The Kanban board, reading from Postgres.
+- [x] **Day 1, done:** the Postgres adapter and the stage rules, with restore of skipped and failed jobs ([ADR-0033](adr/0033-postgres-adapter-and-stage-rules.md), [ADR-0032](adr/0032-restoring-jobs.md)).
+- [ ] **Day 1, still open:** the tools server and a job list. Run the loops with stand-in stations. The Kanban board, reading from Postgres.
 - [ ] **Day 2:** the writing, answering and review [skills](skills.md), web search, Scout, Writer and Reviewer on real providers, brief approval in the dashboard, link intake with guided mode, cold-email drafts, Sheet sync.
 - [ ] **Day 3:** filler and gate for Greenhouse in dry run, the live card, then the first real submissions.
 - [ ] **After:** career-ops source adapters as a separate process, Ashby, reply watch and the daily digest, take-over in the live view, saving your profile from LinkedIn's PDF.

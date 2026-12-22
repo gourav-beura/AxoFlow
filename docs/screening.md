@@ -21,6 +21,8 @@ Each returns the reason it dropped a job.
 
 Words match whole words only, so "AI" does not match "maintain", and `engineer*` also matches "engineering". A missing or placeholder location, date, salary or description never drops a job.
 
+Each stop names its rule (company, title, location, age, sponsorship, experience, pre-score or Scout), and the job keeps that rule until it is restored. A restored job is screened with the rules it was restored past left out, so the same rule does not stop it again; the other rules still apply ([ADR-0033](adr/0033-postgres-adapter-and-stage-rules.md)).
+
 ## 2. Pre-score
 
 Four signals from 1 to 5, weighted: title 35%, skills 35%, experience 10%, pay 20%. A signal with no evidence scores 4, so a posting is never dropped for what it leaves out. The default threshold is 3.0.

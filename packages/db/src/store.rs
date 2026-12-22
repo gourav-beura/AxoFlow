@@ -1,0 +1,315 @@
+use axoflow_pipeline::stage::{Action, Actor, Change, decide, open};
+use axoflow_pipeline::url_key;
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
+use sqlx::{Postgres, Row, Transaction};
+use std::net::IpAddr;
+use std::str::FromStr;
+use std::time::Duration;
+
+use crate::error::{Error, InvalidJob};
+use crate::job::{Job, MAX_URL_BYTES, Posting, checked_reason, date_ms};
+use crate::row::{SELECT_JOB, bind_state, job_from_row};
+
+/// The migrations in `migrations/`, embedded in the crate. Postgres checks each applied one by its checksum.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// Connections the store keeps open. Two adds or two moves can run at once.
+const POOL_SIZE: u32 = 8;
+
+/// How long a connection is waited for before the store reports `Error::Connect`.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The database clock in epoch milliseconds, so every change is timed by one clock.
+const NOW_MS: &str = "SELECT floor(extract(epoch from clock_timestamp()) * 1000)::bigint";
+
+/// A job to add: its posting, the two flags the rules need, and the first change's who and why.
+#[derive(Debug, Clone)]
+pub struct NewJob {
+    pub posting: Posting,
+    pub guided: bool,
+    pub sent_by_you: bool,
+    pub by: Actor,
+    pub reason: String,
+}
+
+/// Stores jobs. Each move is decided by the stage rules and written with its history row in one transaction.
+#[derive(Debug, Clone)]
+pub struct Store {
+    pool: PgPool,
+}
+
+/// The row of a new job: 13 posting columns, then the reason and the state (the same order as `bind_state`).
+const INSERT_JOB: &str = "INSERT INTO jobs (platform, source, requisition_id, company, title, url, url_key, location, \
+    description, posted_at_ms, salary_min, salary_max, salary_currency, reason, stage, guided, sent_by_you, \
+    left_for_needs_you, left_for_saved, left_for_skipped, maybe_submitted, review_rounds, stopped_by, overruled, \
+    approved, entered_at_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, \
+    $19, $20, $21, $22, $23, $24, $25, $26) ON CONFLICT DO NOTHING RETURNING id";
+
+/// The one statement that writes a job's stage. Its values come from the core's change, bound after the ID.
+const UPDATE_STAGE: &str = "UPDATE jobs SET reason = $2, stage = $3, guided = $4, sent_by_you = $5, \
+    left_for_needs_you = $6, left_for_saved = $7, left_for_skipped = $8, maybe_submitted = $9, review_rounds = $10, \
+    stopped_by = $11, overruled = $12, approved = $13, entered_at_ms = $14, updated_at = clock_timestamp() WHERE id = $1";
+
+const INSERT_HISTORY: &str = "INSERT INTO job_history (job_id, at_ms, from_stage, to_stage, action, who, reason) \
+    VALUES ($1, $2, $3, $4, $5, $6, $7)";
+
+const FIND_BY_KEY: &str = "SELECT id FROM jobs WHERE url_key = $1";
+
+const FIND_BY_REQUISITION: &str = "SELECT id FROM jobs WHERE platform = $1 AND lower(company) = lower($2) \
+    AND requisition_id = $3";
+
+/// The job row, locked until the transaction ends.
+const SELECT_JOB_FOR_UPDATE: &str = "SELECT id, platform, source, requisition_id, company, title, url, url_key, \
+    location, description, posted_at_ms, salary_min, salary_max, salary_currency, reason, stage, guided, sent_by_you, \
+    left_for_needs_you, left_for_saved, left_for_skipped, maybe_submitted, review_rounds, stopped_by, overruled, \
+    approved, entered_at_ms FROM jobs WHERE id = $1 FOR UPDATE";
+
+impl Store {
+    /// Connects to the database at `url`. A URL that does not parse, or a server that cannot be reached, is
+    /// `Error::Connect` with no detail, so the password never reaches a message.
+    pub async fn connect(url: &str) -> Result<Store, Error> {
+        let options = Store::connect_options(url)?;
+        Store::connect_with(options).await
+    }
+
+    /// The options for `url`, which must be `postgres://user:password@address:port/database` with an IP address for the
+    /// host and no query or fragment. The URL is read by sqlx's parser, the one that connects, and the shape it must
+    /// have is checked against the same text, so the two cannot read it differently. The address dialled is the host
+    /// the options name, so `PGHOSTADDR` cannot change it.
+    ///
+    /// sqlx reads the `PG*` variables for anything the options do not hold. The URL gives the host, port, user,
+    /// password and database, so the variables that still reach the connection are the TLS files (`PGSSLROOTCERT`,
+    /// `PGSSLCERT`, `PGSSLKEY`, which matter only with a TLS feature this crate does not enable). Two settings are
+    /// set here, so the environment cannot change them: the TLS mode and the application name. Session options
+    /// (`PGOPTIONS`) cannot come from a URL, so they are refused.
+    pub fn connect_options(url: &str) -> Result<PgConnectOptions, Error> {
+        let (ip, port) = shape_of(url).ok_or(Error::Connect)?;
+        let options = PgConnectOptions::from_str(url).map_err(|_| Error::Connect)?;
+        let parsed_ip = options
+            .get_host()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>();
+        if parsed_ip != Ok(ip) || options.get_port() != port || options.get_socket().is_some() {
+            return Err(Error::Connect);
+        }
+        if options.get_options().is_some() {
+            return Err(Error::Connect);
+        }
+        Ok(options
+            .hostaddr(ip)
+            .ssl_mode(PgSslMode::Prefer)
+            .application_name("axoflow"))
+    }
+
+    /// Connects with options the caller built.
+    pub async fn connect_with(options: PgConnectOptions) -> Result<Store, Error> {
+        let pool = PgPoolOptions::new()
+            .max_connections(POOL_SIZE)
+            .acquire_timeout(CONNECT_TIMEOUT)
+            .connect_with(options)
+            .await
+            .map_err(|_| Error::Connect)?;
+        Ok(Store { pool })
+    }
+
+    /// Applies the migrations that have not run. Running them again changes nothing.
+    pub async fn migrate(&self) -> Result<(), Error> {
+        MIGRATOR.run(&self.pool).await.map_err(Error::Migration)
+    }
+
+    /// Adds a job. Returns the new job, or the one already on record when its posting key, or its platform, company
+    /// and requisition ID, matches one. A match adds no row and changes no stage.
+    pub async fn add(&self, new: NewJob) -> Result<Job, Error> {
+        let posting = new.posting.checked().map_err(Error::InvalidJob)?;
+        let key = posting_key(&posting.url).map_err(Error::InvalidJob)?;
+        let reason = checked_reason(&new.reason).map_err(Error::InvalidJob)?;
+        let mut tx = self.pool.begin().await?;
+        let now = db_now(&mut tx).await?;
+        let change = open(new.guided, new.sent_by_you, now, new.by, reason);
+        let inserted = insert_job(&mut tx, &posting, &key, &change).await?;
+        let id = match inserted {
+            Some(id) => {
+                insert_history(&mut tx, id, &change).await?;
+                id
+            }
+            None => existing_id(&mut tx, &key, &posting).await?,
+        };
+        let job = read_job(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(job)
+    }
+
+    /// Reads one job by its ID.
+    pub async fn job(&self, id: i64) -> Result<Job, Error> {
+        let row = sqlx::query(SELECT_JOB)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(Error::NotFound { id })?;
+        job_from_row(&row)
+    }
+
+    /// Applies one action to a job. The row is locked while the rules decide, so two actions at once run one after
+    /// the other, each on the stage the one before it left. A refused action writes nothing.
+    pub async fn act(&self, id: i64, action: &Action) -> Result<Job, Error> {
+        let reason = checked_reason(action.reason()).map_err(Error::InvalidJob)?;
+        let action = &Action::new(action.step(), action.by().clone(), reason);
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(SELECT_JOB_FOR_UPDATE)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(Error::NotFound { id })?;
+        let job = job_from_row(&row)?;
+        let now = db_now(&mut tx).await?;
+        let change =
+            decide(&job.state, action, now).map_err(|refusal| Error::Refused { id, refusal })?;
+        update_job(&mut tx, id, &change).await?;
+        insert_history(&mut tx, id, &change).await?;
+        let updated = read_job(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(updated)
+    }
+}
+
+/// The address and port that `url` names, when it has the strict shape `connect_options` requires: a `postgres` or
+/// `postgresql` scheme, a user and a password, an IP address (IPv6 in brackets), a port, and a database, with no query
+/// or fragment. The authority ends at the first `/` and the user information at the last `@` before it, as a URL
+/// parser reads them. Anything else is None, so an ambiguous URL is refused rather than read two ways.
+fn shape_of(url: &str) -> Option<(IpAddr, u16)> {
+    let rest = url
+        .strip_prefix("postgres://")
+        .or_else(|| url.strip_prefix("postgresql://"))?;
+    let (authority, database) = rest.split_once('/')?;
+    if database.is_empty() || database.contains(['/', '?', '#']) {
+        return None;
+    }
+    let (userinfo, hostport) = authority.rsplit_once('@')?;
+    let (user, password) = userinfo.split_once(':')?;
+    if user.is_empty() || password.is_empty() {
+        return None;
+    }
+    let (host, port) = match hostport.strip_prefix('[') {
+        Some(bracketed) => {
+            let (host, tail) = bracketed.split_once(']')?;
+            (host, tail.strip_prefix(':')?)
+        }
+        None => hostport.rsplit_once(':')?,
+    };
+    Some((host.parse::<IpAddr>().ok()?, port.parse::<u16>().ok()?))
+}
+
+/// The posting key, checked against what the unique index and the text type can hold. A key that is too long, or
+/// that holds a NUL (a percent-encoded `%00` decodes to one), is an invalid job, not a database fault.
+fn posting_key(url: &str) -> Result<String, InvalidJob> {
+    let key = url_key(url);
+    if key.len() > MAX_URL_BYTES || key.contains('\0') {
+        return Err(InvalidJob {
+            field: "url",
+            reason: "its posting key must be at most 2048 bytes and hold no NUL",
+        });
+    }
+    Ok(key)
+}
+
+async fn db_now(tx: &mut Transaction<'_, Postgres>) -> Result<i64, Error> {
+    Ok(sqlx::query_scalar::<_, i64>(NOW_MS)
+        .fetch_one(&mut **tx)
+        .await?)
+}
+
+/// Inserts the row of a new job. Returns its ID, or None when a unique key already holds a job.
+async fn insert_job(
+    tx: &mut Transaction<'_, Postgres>,
+    posting: &Posting,
+    key: &str,
+    change: &Change,
+) -> Result<Option<i64>, Error> {
+    let salary = posting.salary.as_ref();
+    let query = sqlx::query(INSERT_JOB)
+        .bind(posting.platform.clone())
+        .bind(posting.source.clone())
+        .bind(posting.requisition_id.clone())
+        .bind(posting.company.clone())
+        .bind(posting.title.clone())
+        .bind(posting.url.clone())
+        .bind(key.to_string())
+        .bind(posting.location.clone())
+        .bind(posting.description.clone())
+        .bind(date_ms(posting.posted_at))
+        .bind(salary.and_then(|salary| salary.min))
+        .bind(salary.and_then(|salary| salary.max))
+        .bind(salary.and_then(|salary| salary.currency.clone()));
+    let query = bind_state(query, change.state(), change.reason());
+    Ok(query
+        .fetch_optional(&mut **tx)
+        .await?
+        .map(|row| row.get::<i64, _>("id")))
+}
+
+/// The ID of the job that a posting matches: the posting key first, then the platform, company and requisition ID.
+async fn existing_id(
+    tx: &mut Transaction<'_, Postgres>,
+    key: &str,
+    posting: &Posting,
+) -> Result<i64, Error> {
+    if let Some(id) = sqlx::query_scalar::<_, i64>(FIND_BY_KEY)
+        .bind(key.to_string())
+        .fetch_optional(&mut **tx)
+        .await?
+    {
+        return Ok(id);
+    }
+    if let (Some(company), Some(requisition)) = (&posting.company, &posting.requisition_id) {
+        let found = sqlx::query_scalar::<_, i64>(FIND_BY_REQUISITION)
+            .bind(posting.platform.clone())
+            .bind(company.clone())
+            .bind(requisition.clone())
+            .fetch_optional(&mut **tx)
+            .await?;
+        if let Some(id) = found {
+            return Ok(id);
+        }
+    }
+    Err(Error::Database(sqlx::Error::RowNotFound))
+}
+
+/// Writes the stage state of a change. The only statement that updates a stage.
+async fn update_job(
+    tx: &mut Transaction<'_, Postgres>,
+    id: i64,
+    change: &Change,
+) -> Result<(), Error> {
+    let query = sqlx::query(UPDATE_STAGE).bind(id);
+    let query = bind_state(query, change.state(), change.reason());
+    query.execute(&mut **tx).await?;
+    Ok(())
+}
+
+async fn insert_history(
+    tx: &mut Transaction<'_, Postgres>,
+    id: i64,
+    change: &Change,
+) -> Result<(), Error> {
+    sqlx::query(INSERT_HISTORY)
+        .bind(id)
+        .bind(change.at())
+        .bind(change.from().map(|stage| stage.as_str()))
+        .bind(change.to().as_str())
+        .bind(change.action_name())
+        .bind(change.by().as_str().to_string())
+        .bind(change.reason().to_string())
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+async fn read_job(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<Job, Error> {
+    let row = sqlx::query(SELECT_JOB)
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(Error::NotFound { id })?;
+    job_from_row(&row)
+}

@@ -14,11 +14,13 @@ Each package has its own `AGENTS.md` with local rules. Read it before editing th
 ## Commands
 
 ```bash
-npm run check    # markdown links, skill files, crate layers and the core's no_std rules, the rules tests, each package's checks, then cargo fmt, clippy (the workspace, and the core's library alone) and test
+npm run check    # markdown links, skill files, crate layers and the core's no_std rules, the rules tests, each package's checks, then cargo fmt, clippy (the workspace, and the core's library alone) and test on a throwaway Postgres container (Docker must be running)
 npm run advisories  # known-vulnerable crates in Cargo.lock; run it when Cargo.lock changes
 ```
 
-Run it before saying a change is done. It needs Node 22.18 or later and Cargo. On a new checkout, run `npm ci` first, because the gate uses the packages' dependencies. `npm run advisories` also needs `cargo-deny` (`brew install cargo-deny`) and the network, so it is not part of `npm run check`. Packages with code: `packages/pipeline` (screening in Rust, covered by the Cargo workspace at the root, and the try-feed script in TypeScript), `packages/feeds` (the four company feeds in Rust, an adapter, see [packages/feeds/AGENTS.md](packages/feeds/AGENTS.md)), `packages/api` (the dashboard API description and its samples, see [packages/api/AGENTS.md](packages/api/AGENTS.md)) and `apps/dashboard` (its check reads the source under `src/` once there is some, see [apps/dashboard/AGENTS.md](apps/dashboard/AGENTS.md)). Add a `check` script to a package when you add code to it.
+A gate that is killed can leave its test container behind. List the test containers with `docker ps -a --filter label=axoflow-test`, check that no gate is still running, and remove the leftover by name with `docker rm -f <name>`. Do not remove the others by label: another checkout's gate may be using one.
+
+Run it before saying a change is done. It needs Node 22.18 or later, Cargo and a running Docker (Docker Desktop on macOS): the database tests run on a container that `scripts/with-test-db.mjs` starts and removes. On a new checkout, run `npm ci` first, because the gate uses the packages' dependencies. `npm run advisories` also needs `cargo-deny` (`brew install cargo-deny`) and the network, so it is not part of `npm run check`. Packages with code: `packages/pipeline` (screening in Rust, covered by the Cargo workspace at the root, and the try-feed script in TypeScript), `packages/feeds` (the four company feeds in Rust, an adapter, see [packages/feeds/AGENTS.md](packages/feeds/AGENTS.md)), `packages/db` (the Postgres adapter, see [packages/db/AGENTS.md](packages/db/AGENTS.md)), `packages/api` (the dashboard API description and its samples, see [packages/api/AGENTS.md](packages/api/AGENTS.md)) and `apps/dashboard` (its check reads the source under `src/` once there is some, see [apps/dashboard/AGENTS.md](apps/dashboard/AGENTS.md)). Add a `check` script to a package when you add code to it.
 
 ## Software factory
 

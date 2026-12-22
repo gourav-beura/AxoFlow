@@ -10,8 +10,9 @@
 use std::fs;
 
 use axoflow_pipeline::{
-    Criteria, Job, Profile, confidence, decide, hard_filter, html_to_text, keyword,
-    parse_scout_verdict, prescore, refuses_sponsorship, required_years, screen, url_key,
+    Criteria, Job, Profile, Rule, Titles, confidence, decide, hard_filter, html_to_text, keyword,
+    parse_scout_verdict, prescore, refuses_sponsorship, required_years, screen, screen_except,
+    url_key,
 };
 use serde::Deserialize;
 
@@ -289,4 +290,105 @@ fn a_malformed_verdict_is_refused() {
         "{error}"
     );
     assert!(parse_scout_verdict("Looks great!").is_err());
+}
+
+/// One day in epoch milliseconds, as the screen's age rule counts it.
+const DAY: f64 = 86_400_000.0;
+
+#[test]
+fn each_rule_names_itself_and_an_overruled_rule_does_not_stop_the_job() {
+    let example = example();
+    let prescore_job = Job {
+        title: "Software Engineer".into(),
+        company: "Globex".into(),
+        description: Some("Pastry chef for a bakery kitchen, baking bread every morning".into()),
+        ..job()
+    };
+    // Above every score the pre-score can reach, so only a signal that counts against the job is left to decide.
+    let strict = Criteria {
+        prescore_threshold: Some(5.0),
+        ..example.criteria.clone()
+    };
+    let cases = vec![
+        (
+            Rule::Company,
+            Job {
+                company: "Acme".into(),
+                ..job()
+            },
+            Criteria {
+                exclude_companies: Some(vec!["acme".into()]),
+                ..Default::default()
+            },
+            Profile::default(),
+        ),
+        (
+            Rule::Age,
+            Job {
+                posted_at: Some(TODAY - 60.0 * DAY),
+                ..job()
+            },
+            Criteria {
+                max_age_days: Some(30.0),
+                ..Default::default()
+            },
+            Profile::default(),
+        ),
+        (
+            Rule::Sponsorship,
+            Job {
+                description: Some("We will not sponsor visas.".into()),
+                ..job()
+            },
+            Criteria::default(),
+            Profile {
+                needs_sponsorship: Some(true),
+                ..Default::default()
+            },
+        ),
+        (
+            Rule::Title,
+            Job {
+                title: "Sales Manager".into(),
+                ..job()
+            },
+            Criteria {
+                titles: Some(Titles {
+                    exclude: Some(vec!["manager".into()]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            Profile::default(),
+        ),
+        (
+            Rule::Experience,
+            Job {
+                description: Some("5+ years of experience building APIs".into()),
+                ..job()
+            },
+            Criteria {
+                max_required_years: Some(3.0),
+                ..Default::default()
+            },
+            Profile::default(),
+        ),
+        (
+            Rule::PreScore,
+            prescore_job,
+            strict,
+            example.profile.clone(),
+        ),
+    ];
+    for (rule, posting, criteria, profile) in cases {
+        let stopped = screen(&posting, &criteria, &profile, TODAY);
+        assert_eq!(stopped.rule, Some(rule), "{rule:?} names itself");
+        assert!(!stopped.pass, "{rule:?} stops the job");
+        let left_out = screen_except(&posting, &criteria, &profile, TODAY, &[rule]);
+        assert_ne!(
+            left_out.rule,
+            Some(rule),
+            "{rule:?} is left out when overruled"
+        );
+    }
 }

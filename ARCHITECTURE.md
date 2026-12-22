@@ -1,6 +1,6 @@
 # Architecture
 
-Status: design. Job screening and the four company feeds are built, in `packages/pipeline` and `packages/feeds`.
+Status: design. Job screening, the four company feeds, the stage rules and the Postgres adapter are built, in `packages/pipeline`, `packages/feeds` and `packages/db` ([ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md)).
 
 AxoFlow finds jobs and applies to them, on a schedule or when given a link. It is run like a software factory: Hermes drives the loops, each station does one job, and Postgres holds every application's stage.
 
@@ -78,7 +78,7 @@ A [link you send](hermes/skills/intake-link/SKILL.md) does not wait for a tick. 
 
 ## Stages
 
-Proposed, except what [ADR-0020](docs/adr/0020-submitting-stage.md), [ADR-0021](docs/adr/0021-scout-and-writer.md) and [ADR-0024](docs/adr/0024-approval-and-hermes.md) settle. Only code writes a stage. Agents return results and cannot approve.
+Proposed, except what [ADR-0020](docs/adr/0020-submitting-stage.md), [ADR-0021](docs/adr/0021-scout-and-writer.md), [ADR-0024](docs/adr/0024-approval-and-hermes.md) and [ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md) settle. Only code writes a stage. Agents return results and cannot approve. The moves are decided by `decide` in `packages/pipeline/src/stage/`, and the adapter in `packages/db` is the only code that stores one. The full table of moves, with who may make each, is in [ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md#the-table-of-moves). The table below lists the usual path, and the ADR lists every move the code allows.
 
 ```mermaid
 stateDiagram-v2
@@ -113,10 +113,11 @@ stateDiagram-v2
 | `filled` | Nobody. Dry run ends here | `awaiting_approval` when dry run is turned off |
 | `with_you` | You, on a guided job | `submitted` when you confirm, or `skipped` |
 | `submitted` | Reply watch | `confirmed` when the email arrives |
+| `failed` | Nobody. A failure ends the job | Nothing moves it on. Restore returns it to the stage it left, or to `awaiting_approval` if it had been approved |
 
-- **`needs_you`** can come from any stage, and your reply puts the job back. From `submitting`, it goes back to `ready` only after you confirm the application did not go.
+- **`needs_you`** comes from `found`, `shortlisted`, `drafted`, `awaiting_approval`, `ready`, `submitting`, `waiting_code` or `with_you` ([ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md)), and your reply puts the job back. A job that may have been submitted cannot be put back, saved or restored, but you can still skip it. What you confirm is that the application was not sent: only that confirmation returns a job that may have been submitted to `ready`.
 - **`saved`** holds a job you set aside, from any stage before `submitting`. Bringing it back returns it, except that an approved job asks for approval again.
-- **`skipped` and `failed`** end a job, but you can restore it to the stage it left, except a job that may already have been submitted ([ADR-0032](docs/adr/0032-restoring-jobs.md)).
+- **`skipped` and `failed`** end a job, but you can restore it to the stage it left, except a job that may already have been submitted ([ADR-0032](docs/adr/0032-restoring-jobs.md)). A failure comes from `found`, `shortlisted`, `drafted` or `ready` only.
 - **Pause** is a flag on the job, not a stage. It works until the Submit click; resuming fills the form again from the start.
 - **Outcome** (pending, callback, interview, offer, rejected) is a separate field on a submitted job. Tracker sets it from email and you can change it.
 
@@ -270,9 +271,9 @@ The mailbox is Outlook, reached through Microsoft Graph ([ADR-0014](docs/adr/001
 apps/dashboard      React client
 apps/worker         TypeScript browser worker
 apps/backend        (to add) Rust: tools server, API, station adapter; calls the stage rules in the core crate
-packages/pipeline   core crate: stage rules and screening (Rust crate), and Scout prompt
+packages/pipeline   core crate: stage rules (`src/stage`) and screening (Rust crate), and Scout prompt
 packages/feeds      adapter crate: the four company job feeds, read into the core's Job type
-packages/db         Postgres schema and seed data
+packages/db         adapter crate: Postgres jobs and stage history, migrations, and the test database support
 packages/api        dashboard API description (OpenAPI) and its samples
 hermes/             runtime skills and cron jobs
 docs/               product, roadmap, decisions

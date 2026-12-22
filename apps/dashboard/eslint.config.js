@@ -7,9 +7,11 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 const NETWORK_GLOBALS = ["fetch", "EventSource", "XMLHttpRequest", "WebSocket"];
+const NETWORK_MESSAGE = "The network is reached only from src/api (docs/engineering-rules.md).";
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/node_modules/**"] },
+  // Build output and installed packages at the app root only; a folder named dist inside src/ is linted.
+  { ignores: ["dist/**", "node_modules/**"] },
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
   {
     files: ["src/**/*.{ts,tsx}"],
@@ -24,7 +26,8 @@ export default tseslint.config(
       "import/resolver": { typescript: { project: path.join(import.meta.dirname, "tsconfig.json") } },
       "boundaries/elements": [
         { type: "app", pattern: "src/app" },
-        { type: "feature", pattern: "src/features/*", capture: ["featureName"] },
+        // A feature is a folder under src/features. A file placed directly there matches no element.
+        { type: "feature", pattern: "src/features/*/**", capture: ["featureName"] },
         { type: "components", pattern: "src/components" },
         { type: "api", pattern: "src/api" },
       ],
@@ -32,6 +35,9 @@ export default tseslint.config(
     rules: {
       ...reactHooks.configs["recommended-latest"].rules,
       "no-restricted-globals": ["error", ...NETWORK_GLOBALS],
+      // window.fetch, globalThis.fetch, new window.WebSocket and so on: any property with a network name.
+      "no-restricted-properties": ["error", ...NETWORK_GLOBALS.map((property) => ({ property, message: NETWORK_MESSAGE }))],
+      "boundaries/no-unknown-files": "error",
       "boundaries/dependencies": [
         "error",
         {
@@ -53,6 +59,6 @@ export default tseslint.config(
   {
     // The network is reached only from src/api (docs/engineering-rules.md).
     files: ["src/api/**/*.{ts,tsx}"],
-    rules: { "no-restricted-globals": "off" },
+    rules: { "no-restricted-globals": "off", "no-restricted-properties": "off" },
   },
 );

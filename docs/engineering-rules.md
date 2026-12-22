@@ -1,6 +1,6 @@
 # Engineering rules
 
-These are the design rules for the Rust backend and the dashboard. [AGENTS.md](../AGENTS.md) makes them mandatory for every code change, and a reviewer fails a change that breaks one. The decision is in [ADR-0027](adr/0027-engineering-rules.md). Each rule ends at the table at the bottom, which says what checks it.
+These are the design rules for the Rust backend and the dashboard. [AGENTS.md](../AGENTS.md) makes them mandatory for every code change, and a reviewer fails a change that breaks one. The decision is in [ADR-0027](adr/0027-engineering-rules.md). The table at the bottom lists each rule, the tool or the reviewer that checks it, and whether that check is active now.
 
 ## SOLID in practice
 
@@ -19,6 +19,7 @@ These are the design rules for the Rust backend and the dashboard. [AGENTS.md](.
 - **Typed errors.** The core and adapters return errors as typed values, never as strings or panics.
 - **No panics in library code.** No `unwrap`, `expect`, `panic!`, `todo!` or `unimplemented!` outside tests. The one exception is where a written reason shows the call cannot fail, put on that item as `#[expect(..., reason = "...")]`.
 - **Outside data is parsed at the edge.** Feed text, API bodies and model replies become types in an adapter. The core takes types, not raw JSON.
+  The one exception today is `parse_scout_verdict` in `packages/pipeline/src/screen/score.rs`, which takes the Scout's raw reply. Its reply format is fixed by the screening prompt, and it is the only reader of that format. It moves to an adapter when a second caller needs the reply.
 - **The core does no input or output.** Files, network, processes, environment variables, standard input and output, and the system clock are banned in `packages/pipeline` by `clippy.toml`. Its tests and examples, which need them, carry a file-level exception with a reason.
 - **No `unsafe`.** The workspace forbids it.
 
@@ -56,7 +57,7 @@ Each item can be checked from the diff.
 4. Library code uses `unwrap`, `expect`, `panic!`, `todo!` or `unimplemented!` without an item-level `#[expect]` and a reason.
 5. The core reads or writes a file, opens a network connection, starts a process, reads an environment variable or the clock, or uses standard input or output.
 6. A trait is added to the core for something no outside source needs, or an adapter implements a trait that no core code uses.
-7. Outside data reaches the core as raw JSON or text instead of a type parsed at the edge.
+7. Outside data reaches the core as raw JSON or text instead of a type parsed at the edge. The exception named in the Rust section is not a new case.
 8. A new crate is added for a job that does not need it.
 9. The TypeScript uses `any`, adds `@ts-ignore`, or adds a `.js` or `.jsx` file under `src/`.
 10. A file calls `fetch`, `EventSource`, `XMLHttpRequest` or `WebSocket` outside `src/api`.
@@ -90,4 +91,5 @@ Each item can be checked from the diff.
 | No `.js` or `.jsx` in `src/`; no files outside the four folders | `apps/dashboard/scripts/check.mjs` | first dashboard code |
 | Unused lint exceptions fail | ESLint `reportUnusedDisableDirectives` | first dashboard code |
 | Types come from `openapi.json` | Reviewer until the generation job exists | first dashboard code |
+| Outside data parsed at the edge (Rust) | Reviewer, with the one named exception | now |
 | Outside data checked before use (TypeScript) | Reviewer | first dashboard code |

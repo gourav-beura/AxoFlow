@@ -140,3 +140,64 @@ test("a lint exception that is no longer needed fails", () => {
     /Unused eslint-disable directive/,
   );
 });
+
+test("window, globalThis and self reached network calls outside src/api fail", () => {
+  expectFailure({ "src/components/bad.ts": 'export const load = (): Promise<Response> => window.fetch("/api/jobs");\n' }, /no-restricted-properties/);
+  expectFailure({ "src/components/bad.ts": 'export const load = (): Promise<Response> => globalThis.fetch("/api/jobs");\n' }, /no-restricted-properties/);
+  expectFailure({ "src/components/bad.ts": 'export const load = (): Promise<Response> => self["fetch"]("/api/jobs");\n' }, /no-restricted-properties/);
+  expectFailure({ "src/features/jobs/bad.ts": 'export const socket = new window.WebSocket("wss://example.test");\n' }, /no-restricted-properties/);
+});
+
+test("a file directly in src/features, outside any feature folder, fails", () => {
+  expectFailure({ "src/features/x.ts": "export const x = 1;\n" }, /boundaries\/no-unknown-files/);
+});
+
+test("a component that imports the app folder fails", () => {
+  expectFailure({ "src/components/bad.ts": 'import { main } from "../app/main";\n\nexport const m = main;\n' }, /boundaries\/dependencies/);
+});
+
+test("a component that imports a feature fails", () => {
+  expectFailure({ "src/components/bad.ts": 'import { boardTitle } from "../features/board/board";\n\nexport const t = boardTitle;\n' }, /boundaries\/dependencies/);
+});
+
+test("an api file that imports the app folder fails", () => {
+  expectFailure({ "src/api/bad.ts": 'import { main } from "../app/main";\n\nexport const m = main;\n' }, /boundaries\/dependencies/);
+});
+
+test("an api file that imports a component fails", () => {
+  expectFailure({ "src/api/bad.ts": 'import { label } from "../components/label";\n\nexport const l = label;\n' }, /boundaries\/dependencies/);
+});
+
+test("a .mts or .cts file in src fails, even with an explicit any", () => {
+  expectFailure({ "src/components/b.mts": "export function read(value: any): string {\n  return value;\n}\n" }, /JavaScript is not allowed in src/);
+  expectFailure({ "src/components/b.cts": "export const c = 1;\n" }, /JavaScript is not allowed in src/);
+});
+
+test("a dist folder inside src is linted like any other folder", () => {
+  expectFailure({ "src/components/dist/x.ts": "export const load = () => fetch(\"/api/jobs\");\n" }, /no-restricted-globals/);
+});
+
+test("src with only a stylesheet says there is no source and exits 0", () => {
+  withProject({ "src/app/app.css": "body { margin: 0; }\n" }, (dir) => {
+    const result = runCheck(dir);
+    assert.equal(result.status, 0, result.output);
+    assert.doesNotMatch(result.output, /AllFilesIgnoredError|node_modules/);
+    assert.match(result.output, /no dashboard source to check/);
+  });
+});
+
+test("a .DS_Store left by Finder in an otherwise empty src exits 0", () => {
+  withProject({ "src/.DS_Store": "" }, (dir) => {
+    const result = runCheck(dir);
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /no dashboard source to check/);
+  });
+});
+
+test("a .DS_Store or .gitkeep beside a correct set of files does not fail the check", () => {
+  withProject({ ...GOOD, "src/.DS_Store": "", "src/app/.gitkeep": "" }, (dir) => {
+    const result = runCheck(dir);
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /dashboard source checks pass/);
+  });
+});

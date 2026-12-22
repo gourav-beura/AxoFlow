@@ -17,18 +17,22 @@ process.chdir(projectDir);
 const srcDir = path.join(projectDir, "src");
 const FOLDERS = new Set(["app", "features", "components", "api"]);
 const TYPED = /\.(ts|tsx)$/;
-const SCRIPTED = /\.(js|jsx|mjs|cjs)$/;
+// Every other script type is refused in src/, so none slips past tsc and ESLint unchecked.
+const SCRIPTED = /\.(js|jsx|mjs|cjs|mts|cts)$/;
+// Files that editors and git leave behind. They are not source and do not count as a file in src/.
+const JUNK = new Set([".DS_Store", ".gitkeep"]);
 
 function listFiles(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    return entry.isDirectory() ? listFiles(full) : [full];
+    if (entry.isDirectory()) return listFiles(full);
+    return JUNK.has(entry.name) ? [] : [full];
   });
 }
 
 const files = existsSync(srcDir) ? listFiles(srcDir) : [];
-if (files.length === 0) {
-  console.log("ok: no dashboard source to check yet (src/ is missing or empty)");
+if (!files.some((file) => TYPED.test(file)) && !files.some((file) => SCRIPTED.test(file))) {
+  console.log("ok: no dashboard source to check yet (src/ has no .ts or .tsx file)");
   process.exit(0);
 }
 
@@ -39,6 +43,7 @@ for (const file of files) {
   if (SCRIPTED.test(file)) problems.push(`${rel(file)}: JavaScript is not allowed in src/; use .ts or .tsx`);
 }
 for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+  if (JUNK.has(entry.name)) continue;
   if (entry.isFile()) {
     problems.push(`src/${entry.name}: files may not sit directly in src/; use the folders app, features, components or api`);
   } else if (!FOLDERS.has(entry.name)) {
@@ -52,16 +57,12 @@ if (problems.length) {
 }
 
 let failed = false;
-const hasTyped = files.some((file) => TYPED.test(file));
-
-if (hasTyped) {
-  const tsc = require.resolve("typescript/lib/tsc.js");
-  const result = spawnSync(process.execPath, [tsc, "-p", path.join(projectDir, "tsconfig.json")], {
-    cwd: projectDir,
-    stdio: "inherit",
-  });
-  if (result.status !== 0) failed = true;
-}
+const tsc = require.resolve("typescript/lib/tsc.js");
+const typeResult = spawnSync(process.execPath, [tsc, "-p", path.join(projectDir, "tsconfig.json")], {
+  cwd: projectDir,
+  stdio: "inherit",
+});
+if (typeResult.status !== 0) failed = true;
 
 const eslint = new ESLint({ cwd: projectDir });
 const results = await eslint.lintFiles(["src"]);

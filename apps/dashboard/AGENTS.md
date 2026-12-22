@@ -30,4 +30,4 @@ No `.js` or `.jsx` file in `src/`, and no file directly in `src/` outside those 
 npm run check --workspace @axoflow/dashboard   # tests, then type check and lint of src/
 ```
 
-With no source under `src/`, the check runs its tests and exits 0. The check, `scripts/check.mjs`, and its tests are in `scripts/` and `test/`. Run the check after a change in `src/`, not only the root gate.
+With no `.ts` or `.tsx` file under `src/`, the check runs its tests and exits 0. The check, `scripts/check.mjs`, and its tests are in `scripts/` and `test/`. The root `npm run check` runs this check too. For a quick loop while you edit `src/`, run the command above alone.

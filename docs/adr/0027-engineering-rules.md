@@ -19,5 +19,5 @@ The repo had no written rules for how code is structured, and the next jobs (dat
 
 - `npm run check` checks crate layers, crate dependencies, and, from the first dashboard file, types, lint and folder imports.
 - An advisory found between dependency changes is noticed only when someone runs `npm run advisories`.
-- Adding a crate or a dashboard folder is a change to the rules and this ADR, not only to the code.
+- A new crate is added when a job needs it ([ARCHITECTURE.md](../../ARCHITECTURE.md)). A new dashboard folder changes the folder table in [engineering-rules.md](../engineering-rules.md) and the boundaries config in `apps/dashboard/eslint.config.js`.
 - The rules and the table that says what checks each one are in [engineering-rules.md](../engineering-rules.md); this ADR does not repeat them.

@@ -95,21 +95,43 @@ test("a wrong direction that is only a dev dependency fails", () => {
   assert.match(errors[0], /adapter crate "store" has a dev dependency on app crate "main"/);
 });
 
-test("an optional or platform-specific wrong direction fails", () => {
+test("an optional wrong-direction dependency fails, even though it is off by default", () => {
   const errors = errorsFor({
     core: { layer: "core" },
     store: {
       layer: "adapter",
-      deps: `${path_("core")}\n${path_("main")}`,
+      deps: `${path_("core")}\nmain = { path = "../main", optional = true }`,
     },
-    main: {
-      layer: "app",
-      deps: path_("core"),
-      extra: `\n[target.'cfg(unix)'.dependencies]\nstore = { path = "../store", optional = true }\n`,
-    },
+    main: { layer: "app", deps: `${path_("core")}\n${path_("store")}` },
   });
   assert.equal(errors.length, 1);
   assert.match(errors[0], /adapter crate "store" has a dependency on app crate "main"/);
+});
+
+test("a platform-specific wrong-direction dependency fails, naming it as a dependency", () => {
+  const errors = errorsFor({
+    core: { layer: "core" },
+    store: {
+      layer: "adapter",
+      deps: path_("core"),
+      extra: `\n[target.'cfg(unix)'.dependencies]\nmain = { path = "../main" }\n`,
+    },
+    main: { layer: "app", deps: `${path_("core")}\n${path_("store")}` },
+  });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /adapter crate "store" has a dependency on app crate "main"/);
+});
+
+test("an app that depends on an adapter through an optional dependency passes", () => {
+  const errors = errorsFor({
+    core: { layer: "core" },
+    store: { layer: "adapter", deps: path_("core") },
+    main: {
+      layer: "app",
+      deps: `${path_("core")}\nstore = { path = "../store", optional = true }`,
+    },
+  });
+  assert.deepEqual(errors, []);
 });
 
 test("a renamed wrong-direction dependency is still caught by its real crate name", () => {

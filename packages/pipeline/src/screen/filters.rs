@@ -1,4 +1,9 @@
-use std::sync::LazyLock;
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use spin::Lazy;
 
 use regex::Regex;
 
@@ -8,7 +13,7 @@ use super::experience::required_years;
 use super::text::{first_match, fold, html_to_text, js_trim};
 use super::types::{Criteria, Job, Profile};
 
-static SPONSORSHIP_REFUSALS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+static SPONSORSHIP_REFUSALS: Lazy<Vec<Regex>> = Lazy::new(|| {
     [
         r"(?-u:\b)(?:not|unable to|cannot|can ?not|won't|will not|don't|do not|doesn't|does not)(?-u:\b)(?: (?:currently|be able to|able to|in a position to))*\s+(?:sponsor(?-u:\b)|(?:offer|provide|support|include)(?-u:\b)[^.]{0,30}(?-u:\b)sponsorship)",
         r"(?-u:\b)sponsorship (?:is |will )?(?:not (?:be )?(?:available|offered|provided)|unavailable)",
@@ -29,7 +34,7 @@ pub fn refuses_sponsorship(description: &str) -> bool {
 }
 
 /// Feeds put these where a location should be. They say nothing, so they count as no location.
-static NO_LOCATION: LazyLock<Regex> = LazyLock::new(|| {
+static NO_LOCATION: Lazy<Regex> = Lazy::new(|| {
     compile(r"(?i)^(n/?a|none|tbd|tba|unknown|various|multiple( locations)?|anywhere|-+|\.+)$")
 });
 

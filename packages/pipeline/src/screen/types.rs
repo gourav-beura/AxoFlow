@@ -1,3 +1,4 @@
+use alloc::{string::String, vec::Vec};
 use serde::Deserialize;
 
 /// A posting. Field names follow the JSON the scripts send (camelCase).

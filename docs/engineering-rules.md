@@ -20,7 +20,7 @@ These are the design rules for the Rust backend and the dashboard. [AGENTS.md](.
 - **No panics in library code.** No `unwrap`, `expect`, `panic!`, `todo!` or `unimplemented!` outside tests. The one exception is where a written reason shows the call cannot fail, put on that item as `#[expect(..., reason = "...")]`.
 - **Outside data is parsed at the edge.** Feed text, API bodies and model replies become types in an adapter. The core takes types, not raw JSON.
   The one exception today is `parse_scout_verdict` in `packages/pipeline/src/screen/score.rs`, which takes the Scout's raw reply. Its reply format is fixed by the screening prompt, and it is the only reader of that format. It moves to an adapter when a second caller needs the reply.
-- **The core does no input or output.** Files, network, processes, environment variables, standard input and output, and the system clock are banned in `packages/pipeline` by `clippy.toml`. Its tests and examples, which need them, carry a file-level exception with a reason.
+- **The core does no input or output, and is built without the standard library.** `packages/pipeline` is `#![no_std]`, so a file, network, process, environment, standard input or output, or clock call does not compile, whether or not anyone listed it. `scripts/crates.mjs` keeps it that way: the crate root must have `#![no_std]` with no condition, the library source may name only `extern crate alloc` (outside `#[cfg(test)]`), and it may not use `include!`, `#[path]`, `env!` or `option_env!`. The core takes `String`, `Vec` and `format!` from `alloc`. `packages/pipeline/clippy.toml` bans a list of named calls, as a second check and not the main one: the list does not name every call, and the missing standard library is what blocks the rest. The checks refuse `macro_rules!`, symbolic links in the core's source, and default features or unlisted features on the core's normal dependencies, in their dependency lines and in the core's own `[features]` table. They do not cover the tests and examples (they use the standard library, with a file-level exception and a reason), what an allowed dependency does inside itself, or files read at compile time with `include_str!` or `include_bytes!`; the reviewer checks those. The decision is in [ADR-0028](adr/0028-core-without-std.md).
 - **No `unsafe`.** The workspace forbids it.
 
 ## TypeScript
@@ -77,10 +77,12 @@ Each item can be checked from the diff.
 |---|---|---|
 | Crate has a `layer` and shared lints | `scripts/crates.mjs`, run by `npm run check` | now |
 | Crate dependency directions; core allow-list | `scripts/crates.mjs` | now |
+| Core built without the standard library: `#![no_std]` at the crate root, only `extern crate alloc`, no `include!`, `#[path]`, `macro_rules!`, `env!`, `option_env!` or symbolic link, default and unlisted features refused on normal dependencies and in the core's `[features]` table | `scripts/crates.mjs`, run by `npm run check` | now |
 | No `unsafe` | `unsafe_code = "forbid"` in the root `Cargo.toml` | now |
 | No `unwrap`, `expect`, `panic`, `todo`, `unimplemented`, `dbg!` | Clippy lints in `[workspace.lints.clippy]` | now |
 | Lint exceptions in Rust have a reason | Clippy `allow_attributes_without_reason` | now |
-| Core does no input or output | `packages/pipeline/clippy.toml` (Clippy `disallowed` lists) | now |
+| Core does no input or output | `#![no_std]` in `packages/pipeline/src/lib.rs`, kept by `scripts/crates.mjs`; `packages/pipeline/clippy.toml` (Clippy `disallowed` lists) as a second check | now |
+| Core's library alone passes Clippy, so no test feature reaches it | `npm run check`, which runs Clippy on `axoflow-pipeline --lib` | now |
 | Advisories, yanked and unmaintained crates | `npm run advisories` (`cargo-deny`, with `deny.toml`) | now, as its own command |
 | Typed errors, traits only at edges, one-use abstractions, new crates | Reviewer | now |
 | Tests for each behavior; no weakened tests | Reviewer, and the gate's own tests | now |
@@ -88,7 +90,7 @@ Each item can be checked from the diff.
 | Strict types, no `any`, no floating promises, checked indexes | `tsc` and typescript-eslint `strictTypeChecked`, in the dashboard check | first dashboard code |
 | Folders and import directions | `eslint-plugin-boundaries`, in the dashboard check | first dashboard code |
 | Network calls only in `src/api` | ESLint `no-restricted-globals` and `no-restricted-properties` (`window.fetch`, `globalThis.fetch`) | first dashboard code |
-| No `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` or `.cts` in `src/`; no file or folder outside the four folders; no import of a local file outside them | `apps/dashboard/scripts/check.mjs` for the files, `boundaries/no-unknown-files` and `boundaries/no-unknown-dependencies` for the imports | first dashboard code |
+| No `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` or `.cts` in `src/`; no file or folder outside the four folders; no import of a local file outside them, of any script extension | `apps/dashboard/scripts/check.mjs` for the files, `boundaries/no-unknown-files` and `boundaries/no-unknown-dependencies` for the imports (`boundaries/include` covers every script extension) | first dashboard code |
 | Unused lint exceptions fail | ESLint `reportUnusedDisableDirectives` | first dashboard code |
 | Types come from `openapi.json` | Reviewer until the generation job exists | first dashboard code |
 | Outside data parsed at the edge (Rust) | Reviewer, with the one named exception | now |

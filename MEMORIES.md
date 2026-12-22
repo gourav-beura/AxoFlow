@@ -2,6 +2,16 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-22
+
+**Core without the standard library**
+- Cargo builds a dev-dependency's features into the library when one run builds the tests with the library (`cargo clippy --all-targets`). `serde_json` with `std` on, as a dev-dependency, made `serde_json::from_reader` pass that run and fail when the library was built alone. The gate runs the core's library alone too.
+- `spin` 0.10 provides `Lazy` for the fixed regular expressions. Its `lazy` feature is the only one on.
+- `f64::floor` and the other rounding methods are not in `core`. The pre-score threshold rounds down with an integer cast and one step back (`floor_to_i64` in `prescore.rs`).
+- Cargo's `--no-deps` metadata lists each dependency's features and default-features flag, which is how `scripts/crates.mjs` checks the core's dependencies. A symbolic link or a `macro_rules!` could bring source the check does not read, so the check refuses both in the core.
+- `env!` and `option_env!` compile under `#![no_std]`, so `no_std` alone does not stop a compile-time read of the build machine's environment. The checker refuses them in the core.
+- A `[features]` value such as `default = ["url/std"]` on the core turns on a dependency's feature without appearing on any dependency line. `cargo metadata` lists it under the package's `features`, which the checker reads.
+
 ## 2026-12-21
 
 **Dashboard tooling**

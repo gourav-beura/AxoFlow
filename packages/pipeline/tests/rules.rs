@@ -578,3 +578,50 @@ fn edge_hostile_text_does_not_panic() {
     let _ = html_to_text("");
     assert!(keyword("é")("é"));
 }
+
+// The pre-score threshold rounds as Math.round did, without f64::floor (the library has no standard library).
+
+#[test]
+fn edge_fractional_threshold_rounds_down_as_before() {
+    let example = example();
+    let mut criteria = example.criteria.clone();
+    // 4.352 * 100 + 0.5 = 435.7, which rounds down to 435: the job's 4.35 meets it.
+    criteria.prescore_threshold = Some(4.352);
+    let result = prescore(&job(), &criteria, &example.profile);
+    assert_eq!(result.score, 4.35);
+    assert_eq!(result.reason, "score meets the threshold");
+    // 4.363 * 100 + 0.5 = 436.8, which rounds down to 436: the job's 435 does not meet it.
+    criteria.prescore_threshold = Some(4.363);
+    let result = prescore(&job(), &criteria, &example.profile);
+    assert_ne!(result.reason, "score meets the threshold");
+}
+
+#[test]
+fn edge_negative_threshold_never_rejects_on_its_own() {
+    let example = example();
+    let mut criteria = example.criteria.clone();
+    // A negative threshold is always met, since a score is never below zero. The step down itself is proven on
+    // floor_to_i64 in src/screen/prescore.rs, where -100.2 becomes -101.
+    criteria.prescore_threshold = Some(-1.007);
+    let result = prescore(&job(), &criteria, &example.profile);
+    assert_eq!(result.reason, "score meets the threshold");
+}
+
+#[test]
+fn edge_very_large_negative_threshold_does_not_overflow() {
+    let example = example();
+    let mut criteria = example.criteria.clone();
+    // Rounds down past the lowest i64, where a plain subtraction would overflow and panic.
+    criteria.prescore_threshold = Some(-1e300);
+    let result = prescore(&job(), &criteria, &example.profile);
+    assert_eq!(result.reason, "score meets the threshold");
+}
+
+#[test]
+fn edge_very_large_positive_threshold_does_not_meet() {
+    let example = example();
+    let mut criteria = example.criteria.clone();
+    criteria.prescore_threshold = Some(1e300);
+    let result = prescore(&job(), &criteria, &example.profile);
+    assert_ne!(result.reason, "score meets the threshold");
+}

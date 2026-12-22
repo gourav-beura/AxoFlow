@@ -1,3 +1,8 @@
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -45,13 +50,13 @@ pub struct ScoutVerdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerdictError(String);
 
-impl std::fmt::Display for VerdictError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for VerdictError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "invalid Scout verdict: {}", self.0)
     }
 }
 
-impl std::error::Error for VerdictError {}
+impl core::error::Error for VerdictError {}
 
 fn fail<T>(what: impl Into<String>) -> Result<T, VerdictError> {
     Err(VerdictError(what.into()))

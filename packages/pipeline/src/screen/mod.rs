@@ -1,5 +1,6 @@
 //! The model-free screen and the checks on the Scout's verdict. Ported from the TypeScript rules.
 
+use alloc::string::String;
 mod experience;
 mod filters;
 mod pattern;

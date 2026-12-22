@@ -14,7 +14,7 @@ Each package has its own `AGENTS.md` with local rules. Read it before editing th
 ## Commands
 
 ```bash
-npm run check    # markdown links, skill files, crate layers, the rules tests, each package's checks, then cargo fmt, clippy and test
+npm run check    # markdown links, skill files, crate layers and the core's no_std rules, the rules tests, each package's checks, then cargo fmt, clippy (the workspace, and the core's library alone) and test
 npm run advisories  # known-vulnerable crates in Cargo.lock; run it when Cargo.lock changes
 ```
 

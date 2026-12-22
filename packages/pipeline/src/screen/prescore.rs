@@ -1,6 +1,11 @@
 use super::experience::required_years;
 use super::text::{first_match, fold, html_to_text, keyword};
 use super::types::{Criteria, Job, Profile};
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 
 /// Whole percentages, so a score is an exact number of hundredths and never a rounding accident.
 pub const WEIGHTS: Weights = Weights {
@@ -77,6 +82,18 @@ const GENERIC: [&str; 13] = [
     "and",
     "the",
 ];
+
+/// Rounds down to a whole number without the standard library's `f64::floor`. The cast truncates toward zero and
+/// saturates at the limits of `i64` (NaN gives 0), so a value below its truncated whole part steps down one.
+/// The step uses a saturating subtraction: a very large negative value already sits at the lowest `i64`.
+fn floor_to_i64(value: f64) -> i64 {
+    let whole = value as i64;
+    if (whole as f64) > value {
+        whole.saturating_sub(1)
+    } else {
+        whole
+    }
+}
 
 /// Words of a title or role, lowercased. Generic words such as "engineer" do not count.
 fn words(text: &str) -> Vec<String> {
@@ -217,7 +234,7 @@ pub fn prescore(job: &Job, criteria: &Criteria, profile: &Profile) -> Prescore {
 
     // Math.round, so a threshold such as 3.005 rounds the same way as before.
     let threshold =
-        ((criteria.prescore_threshold.unwrap_or(DEFAULT_THRESHOLD) * 100.0) + 0.5).floor() as i64;
+        floor_to_i64((criteria.prescore_threshold.unwrap_or(DEFAULT_THRESHOLD) * 100.0) + 0.5);
     if hundredths >= threshold {
         return result(true, "score meets the threshold".into());
     }
@@ -227,7 +244,7 @@ pub fn prescore(job: &Job, criteria: &Criteria, profile: &Profile) -> Prescore {
         .filter(|(_, _, signal)| signal.known && signal.score < UNKNOWN_SCORE)
         .collect();
     // Largest weighted shortfall first. The sort is stable, so ties keep title, skills, experience, pay.
-    against.sort_by_key(|(weight, _, signal)| std::cmp::Reverse(weight * (5 - signal.score)));
+    against.sort_by_key(|(weight, _, signal)| core::cmp::Reverse(weight * (5 - signal.score)));
     let Some((_, name, worst)) = against.first() else {
         return result(true, "nothing counts against it".into());
     };
@@ -240,4 +257,19 @@ pub fn prescore(job: &Job, criteria: &Criteria, profile: &Profile) -> Prescore {
 /// Whole numbers print without a decimal point, as JavaScript printed them.
 pub(crate) fn fmt_num(value: f64) -> String {
     format!("{value}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::floor_to_i64;
+
+    #[test]
+    fn floors_toward_negative_infinity_and_saturates() {
+        assert_eq!(floor_to_i64(435.7), 435);
+        assert_eq!(floor_to_i64(-0.5), -1);
+        assert_eq!(floor_to_i64(-100.2), -101);
+        assert_eq!(floor_to_i64(-100.0), -100);
+        assert_eq!(floor_to_i64(-1e300), i64::MIN);
+        assert_eq!(floor_to_i64(1e300), i64::MAX);
+    }
 }

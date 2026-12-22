@@ -1,4 +1,5 @@
-use std::sync::LazyLock;
+use alloc::vec::Vec;
+use spin::Lazy;
 
 use regex::Regex;
 
@@ -6,20 +7,20 @@ use super::pattern::compile;
 
 use super::text::html_to_text;
 
-static YEARS: LazyLock<Regex> = LazyLock::new(|| {
+static YEARS: Lazy<Regex> = Lazy::new(|| {
     compile(
         r"(?i)(?-u:\b)([0-9]{1,2})\s*(?:\+|plus)?\s*(?:(?:-|–|to)\s*[0-9]{1,2}\s*\+?\s*)?(?:years?|yrs?)(?-u:\b)",
     )
 });
-static OPTIONAL: LazyLock<Regex> = LazyLock::new(|| {
+static OPTIONAL: Lazy<Regex> = Lazy::new(|| {
     compile(r"(?i)(?-u:\b)(preferred|nice[- ]to[- ]have|a plus|bonus|ideally|desired)(?-u:\b)")
 });
-static REQUIRED_HEADING: LazyLock<Regex> = LazyLock::new(|| {
+static REQUIRED_HEADING: Lazy<Regex> = Lazy::new(|| {
     compile(
         r"(?i)(?-u:\b)(requirements?|qualifications|must[- ]have|minimum|what you|you have|responsibilities|about)(?-u:\b)",
     )
 });
-static EXPERIENCE: LazyLock<Regex> = LazyLock::new(|| compile(r"(?i)(?-u:\b)experience(?-u:\b)"));
+static EXPERIENCE: Lazy<Regex> = Lazy::new(|| compile(r"(?i)(?-u:\b)experience(?-u:\b)"));
 
 /// Splits after each run of whitespace that follows `.`, `;`, `!` or `?`. Stands in for a lookbehind split.
 fn sentences(line: &str) -> Vec<&str> {

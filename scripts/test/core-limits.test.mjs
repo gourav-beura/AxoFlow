@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { realClippyToml, runCargo, writeProbe } from "./cargo.mjs";
-import { withTempDir } from "./temp.mjs";
+import path from "node:path";
+import { realClippyToml, realRootManifest, runCargo, writeProbe } from "./cargo.mjs";
+import { withTempDir, writeFiles } from "./temp.mjs";
 
 // One function per kind of input or output the core must not do.
 const IO_SOURCE = `
@@ -151,5 +152,66 @@ test("the core fails clippy on the metadata, rename, name lookup, timed connect 
     const result = runCargo(["clippy"], manifest, ["-D", "warnings"]);
     assert.equal(result.ok, false);
     for (const call of LAST_CALLS) assert.ok(result.output.includes(call), `expected ${call} to be reported`);
+  });
+});
+
+// The core is built without the standard library, so a call the ban list does not name still fails to compile.
+// Each probe below holds one call the lists above do not name: a file, a socket and an environment read. Each is built
+// alone, so a failure is shown for that call and not for the others.
+const UNLISTED_CALLS = {
+  "a file call": 'pub fn file_exists() -> bool { std::fs::exists("x").is_ok() }',
+  "a socket call": "pub fn socket(stream: &std::net::TcpStream) -> bool { stream.peer_addr().is_ok() }",
+  "an environment call": "pub fn temp() -> bool { std::env::temp_dir().as_os_str().is_empty() }",
+};
+
+for (const [label, call] of Object.entries(UNLISTED_CALLS)) {
+  test(`the core fails to build with ${label} the ban list does not name, because std is not available`, () => {
+    withTempDir((dir) => {
+      const source = `#![no_std]\nextern crate alloc;\n\n${call}\n`;
+      const manifest = writeProbe(dir, { source, clippyToml: realClippyToml() });
+      const result = runCargo(["build"], manifest);
+      assert.equal(result.ok, false, result.output);
+      assert.match(result.output, /cannot find module or crate `std` in this scope/);
+      assert.doesNotMatch(result.output, /the core does no input or output/);
+    });
+  });
+}
+
+test("the core's library source is built with no_std, so a plain call to std fails even without the ban list", () => {
+  withTempDir((dir) => {
+    const manifest = writeProbe(dir, { source: "#![no_std]\npub fn file_exists() -> bool { std::fs::exists(\"x\").is_ok() }\n" });
+    const result = runCargo(["build"], manifest);
+    assert.equal(result.ok, false, result.output);
+    assert.match(result.output, /cannot find module or crate `std` in this scope/);
+  });
+
+// An unrelated build error must not pass the test above: the failure has to be the missing standard library.
+test("a build error that is not about std does not count as the std check failing", () => {
+  withTempDir((dir) => {
+    const manifest = writeProbe(dir, { source: "#![no_std]\npub fn wrong() -> u8 {\n    \"not a number\"\n}\n" });
+    const result = runCargo(["build"], manifest);
+    assert.equal(result.ok, false, result.output);
+    assert.doesNotMatch(result.output, /cannot find module or crate `std`/);
+  });
+});
+});
+
+// The url crate has no socket_addrs without its std feature. A local crate named url gives the method, and the ban
+// must then stop a call to it. Clippy matches the method by its path, so no network is needed.
+test("the ban on url::Url::socket_addrs stops a call to it when the method exists", () => {
+  withTempDir((dir) => {
+    const root = realRootManifest().replace(/members = \[[^\]]*\]/, 'members = ["probe", "url"]');
+    writeFiles(dir, {
+      "Cargo.toml": root,
+      "url/Cargo.toml": '[package]\nname = "url"\nversion = "0.0.0"\nedition = "2024"\n\n[lints]\nworkspace = true\n',
+      "url/src/lib.rs": "pub struct Url;\n\nimpl Url {\n    pub fn socket_addrs(&self) -> bool {\n        true\n    }\n}\n",
+      "probe/Cargo.toml":
+        '[package]\nname = "probe"\nversion = "0.0.0"\nedition = "2024"\n\n[lints]\nworkspace = true\n\n[dependencies]\nurl = { path = "../url" }\n',
+      "probe/src/lib.rs": "pub fn lookup() -> bool {\n    url::Url.socket_addrs()\n}\n",
+      "probe/clippy.toml": realClippyToml(),
+    });
+    const result = runCargo(["clippy"], path.join(dir, "Cargo.toml"), ["-D", "warnings"]);
+    assert.equal(result.ok, false);
+    assert.match(result.output, /url::Url::socket_addrs/);
   });
 });

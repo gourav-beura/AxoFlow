@@ -18,12 +18,11 @@ export function JobCard({
   paused: boolean;
   guided: boolean;
 }) {
-  const heading = company ?? platform;
   return (
     <Link to={to} className="kc">
       <span className="t">
-        <span>{heading}</span>
-        <span>{platform}</span>
+        <span className="co">{company ?? platform}</span>
+        {company !== null ? <span className="pl">{platform}</span> : null}
       </span>
       {title !== null ? <span className="r">{title}</span> : null}
       {activity !== null ? <span className="m">{activity}</span> : null}

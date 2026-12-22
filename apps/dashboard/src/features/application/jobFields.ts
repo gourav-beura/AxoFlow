@@ -23,14 +23,10 @@ export function jobFields(job: Job): readonly Field[] {
     { label: "Activity", value: text(job.activity) },
     { label: "Reason", value: text(job.reason) },
     { label: "Flags", value: job.flags.length === 0 ? "—" : job.flags.join(", ") },
+    { label: "Brief version", value: text(job.briefVersion) },
     { label: "Outcome", value: text(job.outcome) },
     { label: "Found", value: job.foundAt },
     { label: "Updated", value: job.updatedAt },
     { label: "Submitted", value: text(job.submittedAt) },
   ];
-}
-
-export function heading(job: Job): string {
-  const parts = [job.company, job.title].filter((part): part is string => part !== null);
-  return parts.length > 0 ? parts.join(" · ") : job.platform;
 }

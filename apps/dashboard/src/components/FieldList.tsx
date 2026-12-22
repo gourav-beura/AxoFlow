@@ -5,8 +5,8 @@ export function FieldList({ fields }: { fields: readonly Field[] }) {
     <dl className="dl">
       {fields.map((field) => (
         <div key={field.label}>
-          <span>{field.label}</span>
-          <span>{field.value}</span>
+          <dt>{field.label}</dt>
+          <dd>{field.value}</dd>
         </div>
       ))}
     </dl>

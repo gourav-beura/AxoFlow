@@ -13,8 +13,15 @@ export function jobsPath(pathname: string): boolean {
   return pathname === "/" || pathname.startsWith("/jobs/");
 }
 
-export function pageTitle(pathname: string): string {
-  if (jobsPath(pathname)) return "Jobs";
+export function pageTitle(pathname: string, jobHeading: string | undefined): string {
+  if (pathname.startsWith("/jobs/")) {
+    return jobHeading !== undefined && jobHeading !== "" ? jobHeading : "Job";
+  }
+  if (pathname === "/") return "Jobs";
   const item = NAV.find((entry) => entry.to !== "/" && pathname === entry.to);
   return item?.label ?? "AxoFlow";
+}
+
+export function documentTitle(pathname: string, jobHeading: string | undefined): string {
+  return `${pageTitle(pathname, jobHeading)} · AxoFlow`;
 }

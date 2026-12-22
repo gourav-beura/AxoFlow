@@ -7,7 +7,7 @@ import applicationSubmitted from "../../../../packages/api/samples/application-s
 import applicationWithYou from "../../../../packages/api/samples/application-with-you.json" with { type: "json" };
 import jobsSample from "../../../../packages/api/samples/jobs.json" with { type: "json" };
 import { parseAgainstSchema } from "./schema.ts";
-import type { Application, Job, OpenApiDocument } from "./types.ts";
+import type { Application, Job, JobsResponse, OpenApiDocument } from "./types.ts";
 
 export type { Application, Job } from "./types.ts";
 export { parseAgainstSchema } from "./schema.ts";
@@ -34,14 +34,22 @@ export type ApplicationView =
 
 const document: OpenApiDocument = openapi;
 
-function load(): DashboardData {
-  parseAgainstSchema(jobsSample, "JobsResponse", document);
+export function loadFromSamples(
+  jobsValue: unknown,
+  applicationValues: readonly unknown[],
+  contract: OpenApiDocument,
+): DashboardData {
+  const jobsResponse = parseAgainstSchema(jobsValue, "JobsResponse", contract) as JobsResponse;
   const applications: { [id: string]: Application } = {};
-  for (const sample of APPLICATION_SAMPLES) {
-    parseAgainstSchema(sample, "Application", document);
-    applications[sample.job.id] = sample;
+  for (const sample of applicationValues) {
+    const application = parseAgainstSchema(sample, "Application", contract) as Application;
+    applications[application.job.id] = application;
   }
-  return { jobs: jobsSample.jobs, applications };
+  return { jobs: jobsResponse.jobs, applications };
+}
+
+function load(): DashboardData {
+  return loadFromSamples(jobsSample, APPLICATION_SAMPLES, document);
 }
 
 const dashboard: DashboardData = load();

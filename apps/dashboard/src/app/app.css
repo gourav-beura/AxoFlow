@@ -165,7 +165,7 @@ a {
   border-radius: 23%;
   display: block;
   flex: none;
-  background: url("../../../design/brand/icons/axoflow-icon-64.png") center / cover;
+  background: url("../../design/brand/icons/axoflow-icon-64.png") center / cover;
 }
 .nav {
   display: flex;
@@ -216,6 +216,13 @@ a {
   line-height: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
+}
+.ttl:focus {
+  outline: none;
+}
+.ttl:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 #content {
   flex: 1;
@@ -439,15 +446,22 @@ a {
 }
 .kc .t {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
+  align-items: flex-start;
   gap: 6px;
   font-weight: 600;
+  min-width: 0;
 }
-.kc .t span:last-child {
+.kc .t .co {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kc .t .pl {
   font-size: 12px;
   color: var(--sec);
   font-weight: 400;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .kc .r {
   color: var(--sec);
@@ -495,6 +509,7 @@ a {
 .jmain {
   flex: 1 1 520px;
   min-width: 0;
+  max-width: 40rem;
 }
 .dl > div {
   display: flex;
@@ -506,7 +521,11 @@ a {
 .dl > div:last-child {
   border-bottom: 0;
 }
-.dl > div > span:last-child {
+.dl dt {
+  flex: none;
+}
+.dl dd {
+  margin: 0;
   text-align: right;
   overflow-wrap: anywhere;
 }

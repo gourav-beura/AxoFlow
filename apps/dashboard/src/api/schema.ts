@@ -118,7 +118,7 @@ function validate(value: unknown, schema: unknown, document: OpenApiDocument, pa
   }
 }
 
-export function parseAgainstSchema(value: unknown, schemaName: string, document: OpenApiDocument): void {
+export function parseAgainstSchema(value: unknown, schemaName: string, document: OpenApiDocument): unknown {
   const schema = document.components.schemas[schemaName];
   if (schema === undefined) {
     throw new Error(`unknown schema ${schemaName}`);
@@ -128,4 +128,5 @@ export function parseAgainstSchema(value: unknown, schemaName: string, document:
   if (errors.length > 0) {
     throw new Error(errors.join("\n"));
   }
+  return value;
 }

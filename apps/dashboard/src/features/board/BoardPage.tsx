@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useSearchParams } from "react-router";
 import { loadDashboard } from "../../api/load.ts";
+import { applicationHref, includeHidden } from "../../components/hiddenFilter.ts";
 import { JobCard } from "../../components/JobCard.tsx";
 import { columnForJob, columnsToShow, onDefaultBoard } from "./columns.ts";
 
 export function BoardPage() {
   const { jobs } = loadDashboard();
-  const [showHidden, setShowHidden] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const showHidden = includeHidden(searchParams.toString());
   const columns = columnsToShow(showHidden);
   const visible = showHidden ? jobs : jobs.filter(onDefaultBoard);
 
@@ -23,7 +25,8 @@ export function BoardPage() {
             aria-checked={showHidden}
             aria-label="Show saved, skipped, and failed"
             onClick={() => {
-              setShowHidden((on) => !on);
+              if (showHidden) setSearchParams({}, { replace: true });
+              else setSearchParams({ hidden: "1" }, { replace: true });
             }}
           />
           <span className="small">Saved, skipped, and failed</span>
@@ -43,7 +46,7 @@ export function BoardPage() {
                 {cards.map((job) => (
                   <JobCard
                     key={job.id}
-                    to={`/jobs/${job.id}`}
+                    to={applicationHref(job.id, searchParams.toString())}
                     company={job.company}
                     title={job.title}
                     platform={job.platform}

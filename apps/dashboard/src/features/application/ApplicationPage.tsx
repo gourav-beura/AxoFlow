@@ -1,18 +1,25 @@
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { applicationView } from "../../api/load.ts";
 import type { Application, Job } from "../../api/load.ts";
 import { Chip } from "../../components/Chip.tsx";
 import { FieldList } from "../../components/FieldList.tsx";
+import { jobsHref } from "../../components/hiddenFilter.ts";
 import { PlainText } from "../../components/PlainText.tsx";
-import { heading, jobFields, text } from "./jobFields.ts";
+import { jobFields, text } from "./jobFields.ts";
+
+function JobsBack() {
+  const { search } = useLocation();
+  return (
+    <Link to={jobsHref(search)} className="btn ghost">
+      Jobs
+    </Link>
+  );
+}
 
 function JobHeader({ job }: { job: Job }) {
   return (
     <div className="row wrap">
-      <Link to="/" className="btn ghost">
-        Jobs
-      </Link>
-      <h1 className="ttl">{heading(job)}</h1>
+      <JobsBack />
       {job.paused ? <Chip label="Paused" tone="orange" /> : null}
       {job.guided ? <Chip label="Guided" tone="gray" /> : null}
       {job.stage === "needs_you" ? <Chip label="Needs you" tone="orange" /> : null}
@@ -46,7 +53,7 @@ function ApplicationBody({ application }: { application: Application }) {
           <p>
             <a href={posting.url}>{posting.url}</a>
           </p>
-          <PlainText value={posting.description} />
+          {posting.description !== null ? <PlainText value={posting.description} /> : null}
           {posting.salary !== null ? (
             <p className="small">
               Salary {text(posting.salary.min)}–{text(posting.salary.max)} {posting.salary.currency}
@@ -155,19 +162,19 @@ export function ApplicationPage() {
   if (view.kind === "unknown") {
     return (
       <div className="pad stack">
-        <Link to="/" className="btn ghost">
-          Jobs
-        </Link>
+        <JobsBack />
         <p>This job is not in the sample board.</p>
       </div>
     );
   }
   if (view.kind === "list-only") {
     return (
-      <div className="pad stack">
-        <JobHeader job={view.job} />
-        <p className="note">{view.message}</p>
-        <JobSection job={view.job} />
+      <div className="jgrid pad">
+        <div className="jmain stack">
+          <JobHeader job={view.job} />
+          <p className="note">{view.message}</p>
+          <JobSection job={view.job} />
+        </div>
       </div>
     );
   }

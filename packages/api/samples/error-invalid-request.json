@@ -1,0 +1,4 @@
+{
+  "code": "invalid_request",
+  "message": "The url must be an http or https link of at most 2048 characters."
+}

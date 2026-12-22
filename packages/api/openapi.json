@@ -1,0 +1,802 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AxoFlow dashboard API",
+    "version": "1.0.0",
+    "summary": "What the dashboard reads and the actions it sends to the backend.",
+    "description": "The contract from ADR-0026. The dashboard and the backend both build and test against this file, and a change here updates the samples in samples/ in the same commit.\n\nThe API sends the board column and never a stage. The dashboard sends what the user did, and the stage rules in ARCHITECTURE.md decide the result, and may refuse. No operation submits an application.\n\nRules that both sides follow:\n\n- Unknown fields: request and response objects reject any field this description does not define.\n- Untrusted text: the posting description, form questions, reply bodies and every other text taken from a page or an email are plain text. The dashboard never renders them as HTML.\n- Links: `url` accepts only http and https, in requests and responses, at most 2048 characters.\n- Comment: 1 to 2000 characters, and not only spaces.\n- Every POST needs a JSON body, even `{}`. Requests without `Content-Type: application/json` get 415. This stops a plain form post from another site from acting for you.\n- Same job twice in one approval request: 400, and nothing is approved.\n- Repeats: pausing a paused job, or resuming one that is not paused, returns 200 with the job unchanged. `resume` lifts a pause only. It does not bring back a saved job.\n- A job that has gone: a job named by an event can return 404 when it is fetched, for example a link that turned out to be a job already on record. The dashboard drops the card.\n- Times are RFC 3339 in UTC, ending in `Z`.\n- Which stages allow which action is not repeated here. ARCHITECTURE.md holds the stage rules, and the backend applies them.\n- Approvals are per job: each job is approved or refused on its own."
+  },
+  "paths": {
+    "/api/jobs": {
+      "get": {
+        "operationId": "listJobs",
+        "summary": "List every job, for the board.",
+        "description": "Returns every job. The dashboard filters the list itself. The API does not page it.",
+        "responses": {
+          "200": {
+            "description": "Every job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/JobsResponse" },
+                "examples": {
+                  "board": { "externalValue": "samples/jobs.json" }
+                }
+              }
+            }
+          },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "operationId": "createJob",
+        "summary": "Add a link you pasted.",
+        "description": "Adds a job from a link. A link already on record returns that job with 200. A new link returns the new job with 201, in stage found, with its company and title null until the link has been read.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateJobRequest" },
+              "examples": {
+                "link": { "externalValue": "samples/request-create-job.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The link is already known. This is the existing job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "existing": { "externalValue": "samples/job-existing.json" }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The link is new. This is the new job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "created": { "externalValue": "samples/job-created.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}": {
+      "get": {
+        "operationId": "getApplication",
+        "summary": "Read one application for the job page.",
+        "description": "Returns the job with its posting, brief, replies, history and pre-submit proof. A guided job's answer sheet is its brief.",
+        "parameters": [
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "The application.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Application" },
+                "examples": {
+                  "found": { "externalValue": "samples/application-found.json" },
+                  "awaitingApproval": { "externalValue": "samples/application-awaiting-approval.json" },
+                  "needsYou": { "externalValue": "samples/application-needs-you.json" },
+                  "withYou": { "externalValue": "samples/application-with-you.json" },
+                  "submitted": { "externalValue": "samples/application-submitted.json" }
+                }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/approvals": {
+      "post": {
+        "operationId": "approveJobs",
+        "summary": "Approve briefs the user read, one or a batch.",
+        "description": "Each job names the brief version the user read. If the brief has changed since, the job is refused with `brief_changed`. A flagged brief is refused with `flagged` unless it is the only job in the request. Each job is approved or refused on its own, and the results come back in the same order as the request.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ApprovalRequest" },
+              "examples": {
+                "batch": { "externalValue": "samples/request-approvals.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One result per job, in order.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ApprovalResponse" },
+                "examples": {
+                  "approvedAndChanged": { "externalValue": "samples/approvals-response.json" },
+                  "refusals": { "externalValue": "samples/approvals-refusals.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/send-back": {
+      "post": {
+        "operationId": "sendBackJob",
+        "summary": "Send a job back to be redrafted, with a comment.",
+        "description": "Sends the job back with your comment. The stage rules decide whether it can go back from its current stage.",
+        "parameters": [
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CommentRequest" },
+              "examples": {
+                "comment": { "externalValue": "samples/request-send-back.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The job after it was sent back.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "sentBack": { "externalValue": "samples/job-sent-back.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/skip": {
+      "post": {
+        "operationId": "skipJob",
+        "summary": "Skip a job you do not want.",
+        "description": "Moves the job to skipped, if the stage rules allow it. Send `{}`.",
+        "parameters": [
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The skipped job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "skipped": { "externalValue": "samples/job-skipped.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/save": {
+      "post": {
+        "operationId": "saveJob",
+        "summary": "Save a job to look at later.",
+        "description": "Moves the job to saved, if the stage rules allow it. Send `{}`.",
+        "parameters": [
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "saved": { "externalValue": "samples/job-saved.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/pause": {
+      "post": {
+        "operationId": "pauseJob",
+        "summary": "Pause a job without changing its stage.",
+        "description": "Sets the pause flag. Pausing a paused job returns it unchanged. Send `{}`.",
+        "parameters": [
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The paused job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "paused": { "externalValue": "samples/job-paused.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/resume": {
+      "post": {
+        "operationId": "resumeJob",
+        "summary": "Lift the pause on a job.",
+        "description": "Clears the pause flag only. It does not bring back a saved job. Resuming a job that is not paused returns it unchanged. Send `{}`.",
+        "parameters": [
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The resumed job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "resumed": { "externalValue": "samples/job-resumed.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/events": {
+      "get": {
+        "operationId": "streamEvents",
+        "summary": "Stream job changes as Server-Sent Events.",
+        "description": "Each change is an event named `job`. Its data is JSON matching JobChanged, `{ jobId }`, with no other content. The dashboard then fetches that job again. Missed events are not replayed. After a dropped connection, the dashboard reconnects first and then reloads the board. Comment lines (starting with `:`) may be sent to keep the connection open, and clients ignore them.",
+        "responses": {
+          "200": {
+            "description": "A stream of job events.",
+            "content": {
+              "text/event-stream": {
+                "schema": { "type": "string" },
+                "examples": {
+                  "stream": { "externalValue": "samples/events.txt" }
+                }
+              }
+            }
+          },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "JobId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The job id, as the board gives it.",
+        "schema": { "type": "string", "minLength": 1 }
+      }
+    },
+    "schemas": {
+      "Stage": {
+        "type": "string",
+        "description": "One of the 15 stages in ARCHITECTURE.md.",
+        "enum": [
+          "found",
+          "shortlisted",
+          "drafted",
+          "awaiting_approval",
+          "ready",
+          "submitting",
+          "waiting_code",
+          "filled",
+          "with_you",
+          "submitted",
+          "confirmed",
+          "needs_you",
+          "saved",
+          "skipped",
+          "failed"
+        ]
+      },
+      "Outcome": {
+        "description": "The result after a job is submitted. Null before that.",
+        "type": ["string", "null"],
+        "enum": ["pending", "callback", "interview", "offer", "rejected", null]
+      },
+      "Flag": {
+        "type": "string",
+        "enum": ["question", "new_answer", "review_finding", "low_score"]
+      },
+      "Time": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$",
+        "description": "RFC 3339 in UTC, ending in Z."
+      },
+      "Url": {
+        "type": "string",
+        "maxLength": 2048,
+        "pattern": "^https?://\\S+$",
+        "description": "An http or https link, at most 2048 characters."
+      },
+      "Job": {
+        "type": "object",
+        "description": "A card on the board. The board column comes from stage and outcome by the table in ARCHITECTURE.md. The API sends no column.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "company",
+          "title",
+          "platform",
+          "source",
+          "location",
+          "remote",
+          "score",
+          "stage",
+          "paused",
+          "guided",
+          "activity",
+          "reason",
+          "flags",
+          "briefVersion",
+          "outcome",
+          "foundAt",
+          "updatedAt",
+          "submittedAt"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "description": "Opaque." },
+          "company": { "type": ["string", "null"], "description": "Null until a link you added has been read." },
+          "title": { "type": ["string", "null"], "description": "Null until a link you added has been read." },
+          "platform": { "type": "string", "description": "Such as Greenhouse." },
+          "source": { "type": "string", "description": "Where it was found, or that you sent the link." },
+          "location": { "type": ["string", "null"] },
+          "remote": { "type": ["boolean", "null"], "description": "Null when the posting does not say." },
+          "score": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "Null before the Scout has scored it." },
+          "stage": { "$ref": "#/components/schemas/Stage" },
+          "paused": { "type": "boolean", "description": "A flag, not a stage." },
+          "guided": { "type": "boolean", "description": "True when you fill the form yourself." },
+          "activity": { "type": ["string", "null"], "description": "The short line on the card." },
+          "reason": { "type": ["string", "null"], "description": "Why it was skipped, failed or needs you." },
+          "flags": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/components/schemas/Flag" },
+            "description": "Empty for a clean brief."
+          },
+          "briefVersion": { "type": ["integer", "null"], "minimum": 1 },
+          "outcome": { "$ref": "#/components/schemas/Outcome" },
+          "foundAt": { "$ref": "#/components/schemas/Time" },
+          "updatedAt": { "$ref": "#/components/schemas/Time" },
+          "submittedAt": { "anyOf": [{ "$ref": "#/components/schemas/Time" }, { "type": "null" }] }
+        }
+      },
+      "JobsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobs"],
+        "properties": {
+          "jobs": { "type": "array", "items": { "$ref": "#/components/schemas/Job" } }
+        }
+      },
+      "Application": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["job", "posting", "brief", "replies", "history", "proof"],
+        "properties": {
+          "job": { "$ref": "#/components/schemas/Job" },
+          "posting": { "$ref": "#/components/schemas/Posting" },
+          "brief": { "anyOf": [{ "$ref": "#/components/schemas/Brief" }, { "type": "null" }] },
+          "replies": { "type": "array", "items": { "$ref": "#/components/schemas/Reply" } },
+          "history": {
+            "type": "array",
+            "description": "Every step, oldest first.",
+            "items": { "$ref": "#/components/schemas/HistoryEntry" }
+          },
+          "proof": { "anyOf": [{ "$ref": "#/components/schemas/Proof" }, { "type": "null" }] }
+        }
+      },
+      "Posting": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "description", "postedAt", "salary"],
+        "properties": {
+          "url": { "$ref": "#/components/schemas/Url" },
+          "description": { "type": ["string", "null"], "description": "Plain text. Never HTML." },
+          "postedAt": { "anyOf": [{ "$ref": "#/components/schemas/Time" }, { "type": "null" }] },
+          "salary": { "anyOf": [{ "$ref": "#/components/schemas/Salary" }, { "type": "null" }] }
+        }
+      },
+      "Salary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["min", "max", "currency"],
+        "properties": {
+          "min": { "type": ["integer", "null"], "minimum": 0 },
+          "max": { "type": ["integer", "null"], "minimum": 0 },
+          "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+        }
+      },
+      "Brief": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "answers", "factCheck", "review", "resume"],
+        "description": "The answer sheet for a guided job is this brief, with no second copy.",
+        "properties": {
+          "version": { "type": "integer", "minimum": 1 },
+          "answers": { "type": "array", "items": { "$ref": "#/components/schemas/Answer" } },
+          "factCheck": { "anyOf": [{ "$ref": "#/components/schemas/FactCheck" }, { "type": "null" }] },
+          "review": { "anyOf": [{ "$ref": "#/components/schemas/Review" }, { "type": "null" }] },
+          "resume": { "anyOf": [{ "$ref": "#/components/schemas/Resume" }, { "type": "null" }] }
+        }
+      },
+      "Answer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "required", "value", "source", "isNew"],
+        "properties": {
+          "question": { "type": "string", "minLength": 1 },
+          "required": { "type": "boolean" },
+          "value": { "type": ["string", "null"], "description": "Null when no answer is known yet." },
+          "source": {
+            "type": ["string", "null"],
+            "enum": ["profile", "answer_bank", "drafted", null],
+            "description": "Null when unknown."
+          },
+          "isNew": { "type": "boolean", "description": "True for a question the form asked that the answer bank does not hold." }
+        }
+      },
+      "FactCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["passed", "unsupportedClaims"],
+        "properties": {
+          "passed": { "type": "boolean" },
+          "unsupportedClaims": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "Review": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["verdict", "findings"],
+        "properties": {
+          "verdict": { "type": "string", "enum": ["PASS", "CHANGES"] },
+          "findings": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "Resume": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sections"],
+        "description": "A tailored résumé reorders lines only. Each section holds the same lines in the original and the tailored order.",
+        "properties": {
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "original", "tailored"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "original": { "type": "array", "items": { "type": "string" } },
+                "tailored": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      },
+      "Reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "senderName", "senderAddress", "subject", "receivedAt", "body"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "senderName": { "type": ["string", "null"] },
+          "senderAddress": { "type": "string", "minLength": 1 },
+          "subject": { "type": "string" },
+          "receivedAt": { "$ref": "#/components/schemas/Time" },
+          "body": { "type": "string", "description": "Plain text. Never HTML." }
+        }
+      },
+      "HistoryEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "by", "text", "verdict"],
+        "properties": {
+          "at": { "$ref": "#/components/schemas/Time" },
+          "by": { "type": "string", "enum": ["you", "station"] },
+          "text": { "type": "string" },
+          "verdict": { "type": ["string", "null"] }
+        }
+      },
+      "Proof": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["checkedAt", "fields"],
+        "description": "The pre-submit check: each approved value against the value read back from the form.",
+        "properties": {
+          "checkedAt": { "$ref": "#/components/schemas/Time" },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["label", "approved", "readBack", "matches"],
+              "properties": {
+                "label": { "type": "string", "minLength": 1 },
+                "approved": { "type": ["string", "null"] },
+                "readBack": { "type": ["string", "null"] },
+                "matches": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "message"],
+        "description": "Every refusal has this shape. The message is a plain sentence that can be shown to the user.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "internal"]
+          },
+          "message": { "type": "string", "minLength": 1 }
+        }
+      },
+      "ApprovalError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "message"],
+        "description": "The reason one job in an approval was refused.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": ["brief_changed", "flagged", "not_found", "wrong_stage"]
+          },
+          "message": { "type": "string", "minLength": 1 }
+        }
+      },
+      "CreateJobRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url"],
+        "properties": {
+          "url": { "$ref": "#/components/schemas/Url" }
+        }
+      },
+      "CommentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["comment"],
+        "properties": {
+          "comment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "\\S",
+            "description": "Not only spaces."
+          }
+        }
+      },
+      "EmptyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Send {}. The body must still be a JSON object."
+      },
+      "ApprovalItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobId", "briefVersion"],
+        "properties": {
+          "jobId": { "type": "string", "minLength": 1 },
+          "briefVersion": { "type": "integer", "minimum": 1, "description": "The brief version the user read." }
+        }
+      },
+      "ApprovalRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["approvals"],
+        "properties": {
+          "approvals": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": { "$ref": "#/components/schemas/ApprovalItem" }
+          }
+        }
+      },
+      "ApprovedResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobId", "result", "job"],
+        "properties": {
+          "jobId": { "type": "string", "minLength": 1 },
+          "result": { "const": "approved" },
+          "job": { "$ref": "#/components/schemas/Job" }
+        }
+      },
+      "RefusedResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobId", "result", "error"],
+        "properties": {
+          "jobId": { "type": "string", "minLength": 1 },
+          "result": { "const": "refused" },
+          "error": { "$ref": "#/components/schemas/ApprovalError" }
+        }
+      },
+      "ApprovalResult": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/ApprovedResult" },
+          { "$ref": "#/components/schemas/RefusedResult" }
+        ]
+      },
+      "ApprovalResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["results"],
+        "properties": {
+          "results": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/components/schemas/ApprovalResult" }
+          }
+        }
+      },
+      "JobChanged": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobId"],
+        "description": "The data of a job event.",
+        "properties": {
+          "jobId": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "The request is not valid.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "invalidRequest": { "externalValue": "samples/error-invalid-request.json" }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No job has this id.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "notFound": { "externalValue": "samples/error-not-found.json" }
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "The stage rules do not allow this action from the job's stage.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "wrongStage": { "externalValue": "samples/error-wrong-stage.json" }
+            }
+          }
+        }
+      },
+      "UnsupportedMediaType": {
+        "description": "The body is not application/json.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "unsupportedMediaType": { "externalValue": "samples/error-unsupported-media-type.json" }
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Something went wrong on the server.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "internal": { "externalValue": "samples/error-internal.json" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

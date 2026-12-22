@@ -1,0 +1,24 @@
+# AGENTS.md
+
+`@axoflow/api` is the contract between the dashboard and the backend ([ADR-0026](../../docs/adr/0026-dashboard-api.md)). It holds one OpenAPI 3.1 description, [openapi.json](openapi.json), and sample files in [samples/](samples/) that the description names.
+
+## Rules
+
+- A contract change updates `openapi.json` and its samples in the same change. Both sides build and test against this file, so do not change one without the other.
+- Every request and response object rejects fields the description does not define. Add a field here before any side sends it.
+- The API sends the board column and never a stage. No request body may have a stage, a column or an outcome. The check fails on one.
+- Every sample is named by an `examples` entry with a relative `externalValue`. A sample nothing names fails the check.
+- Samples are made up. Invent people, companies and answers. Use `example.com` or `.example` for links and addresses, and 555-01xx numbers for phones. Never copy from `private/` or a real posting.
+
+## Commands
+
+```bash
+npm ci                              # once per checkout, from the repo root
+npm run check --workspace @axoflow/api
+```
+
+The check validates `openapi.json` as OpenAPI 3.1, validates every sample against the schema it is named under, and checks the samples against the rules above. Its tests break a copy of the package in each way the check must catch. It needs no network access once `npm ci` has run.
+
+## Dependencies
+
+`ajv`, `ajv-formats` and `@seriousme/openapi-schema-validator`, all MIT. They are pinned exactly in `package.json`.

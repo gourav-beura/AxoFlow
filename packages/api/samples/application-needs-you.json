@@ -1,0 +1,73 @@
+{
+  "job": {
+    "company": "Ironbridge Health",
+    "title": "Platform Engineer",
+    "platform": "Greenhouse",
+    "source": "Greenhouse feed",
+    "location": null,
+    "remote": null,
+    "score": 4,
+    "paused": false,
+    "guided": false,
+    "activity": "waiting for your answer",
+    "reason": "A required question has no answer",
+    "flags": [
+      "question",
+      "new_answer"
+    ],
+    "briefVersion": 2,
+    "outcome": null,
+    "submittedAt": null,
+    "id": "j_014",
+    "stage": "needs_you",
+    "foundAt": "2026-12-17T16:00:00Z",
+    "updatedAt": "2026-12-21T04:30:00Z"
+  },
+  "posting": {
+    "url": "https://boards.example.com/ironbridge-health/jobs/5530",
+    "description": "Ironbridge Health is hiring a platform engineer for its clinical scheduling product.",
+    "postedAt": null,
+    "salary": null
+  },
+  "brief": {
+    "version": 2,
+    "answers": [
+      {
+        "question": "Years of experience with Terraform",
+        "required": true,
+        "value": null,
+        "source": null,
+        "isNew": true
+      },
+      {
+        "question": "Preferred start date",
+        "required": false,
+        "value": "1 February 2027",
+        "source": "profile",
+        "isNew": false
+      }
+    ],
+    "factCheck": {
+      "passed": true,
+      "unsupportedClaims": []
+    },
+    "review": null,
+    "resume": null
+  },
+  "replies": [],
+  "history": [
+    {
+      "at": "2026-12-17T16:05:00Z",
+      "by": "station",
+      "text": "Scored 4 of 5",
+      "verdict": null
+    },
+    {
+      "at": "2026-12-21T04:30:00Z",
+      "by": "station",
+      "text": "New question sent to you",
+      "verdict": null
+    }
+  ],
+  "proof": null
+}

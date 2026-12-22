@@ -1,0 +1,70 @@
+{
+  "job": {
+    "company": "Orchard Credit",
+    "title": "Senior Backend Engineer",
+    "platform": "LinkedIn",
+    "source": "LinkedIn search",
+    "location": "Remote",
+    "remote": true,
+    "score": 5,
+    "paused": false,
+    "guided": true,
+    "activity": "waiting for you to submit",
+    "reason": null,
+    "flags": [],
+    "briefVersion": 1,
+    "outcome": null,
+    "submittedAt": null,
+    "id": "j_011",
+    "stage": "with_you",
+    "foundAt": "2026-12-14T15:25:00Z",
+    "updatedAt": "2026-12-20T18:05:00Z"
+  },
+  "posting": {
+    "url": "https://jobs.example.com/orchard-credit/senior-backend",
+    "description": "Orchard Credit is hiring a senior backend engineer. Apply on the company page; this job is guided.",
+    "postedAt": "2026-12-12T00:00:00Z",
+    "salary": null
+  },
+  "brief": {
+    "version": 1,
+    "answers": [
+      {
+        "question": "Are you legally able to work in the UK?",
+        "required": true,
+        "value": "Yes",
+        "source": "profile",
+        "isNew": false
+      },
+      {
+        "question": "Describe a system you scaled",
+        "required": true,
+        "value": "Moved a ledger service from batch to streaming, handling 5x the volume.",
+        "source": "drafted",
+        "isNew": false
+      }
+    ],
+    "factCheck": {
+      "passed": true,
+      "unsupportedClaims": []
+    },
+    "review": null,
+    "resume": null
+  },
+  "replies": [],
+  "history": [
+    {
+      "at": "2026-12-14T15:30:00Z",
+      "by": "station",
+      "text": "Found on LinkedIn search",
+      "verdict": null
+    },
+    {
+      "at": "2026-12-20T18:00:00Z",
+      "by": "you",
+      "text": "Chose guided mode",
+      "verdict": null
+    }
+  ],
+  "proof": null
+}

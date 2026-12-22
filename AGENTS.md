@@ -16,7 +16,7 @@ Each package has its own `AGENTS.md` with local rules. Read it before editing th
 npm run check    # markdown links, skill files, each package's checks, then cargo fmt, clippy and test
 ```
 
-Run it before saying a change is done. It needs Node and Cargo. Only `packages/pipeline` has code so far: screening in Rust (the Cargo workspace at the root covers it) and the try-feed script in TypeScript. Add a `check` script to a package when you add code to it.
+Run it before saying a change is done. It needs Node 22.18 or later and Cargo. On a new checkout, run `npm ci` first, because the gate uses the packages' dependencies. Packages with code: `packages/pipeline` (screening in Rust, covered by the Cargo workspace at the root, and the try-feed script in TypeScript) and `packages/api` (the dashboard API description and its samples, see [packages/api/AGENTS.md](packages/api/AGENTS.md)). Add a `check` script to a package when you add code to it.
 
 ## Software factory
 

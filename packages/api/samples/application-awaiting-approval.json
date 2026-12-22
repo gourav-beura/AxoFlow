@@ -1,0 +1,106 @@
+{
+  "job": {
+    "company": "Lumen Pay",
+    "title": "Platform Engineer",
+    "platform": "Greenhouse",
+    "source": "Greenhouse feed",
+    "location": "Hybrid, London",
+    "remote": false,
+    "score": 5,
+    "paused": false,
+    "guided": false,
+    "activity": "waiting for your approval",
+    "reason": null,
+    "flags": [],
+    "briefVersion": 3,
+    "outcome": null,
+    "submittedAt": null,
+    "id": "j_005",
+    "stage": "awaiting_approval",
+    "foundAt": "2026-12-17T13:20:00Z",
+    "updatedAt": "2026-12-21T06:45:00Z"
+  },
+  "posting": {
+    "url": "https://boards.example.com/lumen-pay/jobs/1182",
+    "description": "Lumen Pay is hiring a platform engineer for its payments infrastructure team in London.",
+    "postedAt": "2026-12-15T00:00:00Z",
+    "salary": {
+      "min": 85000,
+      "max": 105000,
+      "currency": "GBP"
+    }
+  },
+  "brief": {
+    "version": 3,
+    "answers": [
+      {
+        "question": "Years of experience with Kubernetes",
+        "required": true,
+        "value": "Four years, running production clusters",
+        "source": "profile",
+        "isNew": false
+      },
+      {
+        "question": "Why this company?",
+        "required": false,
+        "value": "The payments team is rebuilding its ledger on event streams.",
+        "source": "drafted",
+        "isNew": false
+      },
+      {
+        "question": "Notice period",
+        "required": true,
+        "value": "Four weeks",
+        "source": "answer_bank",
+        "isNew": false
+      }
+    ],
+    "factCheck": {
+      "passed": true,
+      "unsupportedClaims": []
+    },
+    "review": {
+      "verdict": "PASS",
+      "findings": []
+    },
+    "resume": {
+      "sections": [
+        {
+          "name": "Experience",
+          "original": [
+            "Built the ingestion service in Rust",
+            "Ran the on-call rota for a payments team",
+            "Migrated 40 services to Kubernetes"
+          ],
+          "tailored": [
+            "Migrated 40 services to Kubernetes",
+            "Built the ingestion service in Rust",
+            "Ran the on-call rota for a payments team"
+          ]
+        }
+      ]
+    }
+  },
+  "replies": [],
+  "history": [
+    {
+      "at": "2026-12-17T13:25:00Z",
+      "by": "station",
+      "text": "Scored 5 of 5",
+      "verdict": null
+    },
+    {
+      "at": "2026-12-19T10:00:00Z",
+      "by": "station",
+      "text": "Brief drafted",
+      "verdict": "PASS"
+    },
+    {
+      "at": "2026-12-21T06:45:00Z",
+      "by": "station",
+      "text": "Brief ready for approval",
+      "verdict": "PASS"
+    }
+  ],
+  "proof": null
+}

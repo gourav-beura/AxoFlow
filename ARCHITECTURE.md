@@ -47,7 +47,7 @@ Each loop is a Hermes cron job with its own skill. A pre-check script prints `{"
 
 | Loop | Starting schedule | Takes | Does |
 |---|---|---|---|
-| Ingest | 3 times a day | [Job sources](docs/job-sources.md) | Script only: adds `found` jobs |
+| Ingest | 3 times a day; web search once a day | [Job sources](docs/job-sources.md) | Script only: adds `found` jobs |
 | [Prepare](hermes/skills/prepare-applications/SKILL.md) | Every 10 minutes | `found`, `shortlisted`, `drafted` | Scout, write, review |
 | [Apply](hermes/skills/apply-job/SKILL.md) | Checked every 5 minutes; runs at your start time, or for a job you sent | `ready`, `waiting_code` | Fill, gate, submit, one at a time, until the cap or the queue is empty |
 | [Follow-up](hermes/skills/track-applications/SKILL.md) | Hourly | Replies found by Reply watch, follow-ups due | Update status, draft follow-ups |
@@ -139,7 +139,7 @@ One record per job, keyed on platform, company and requisition ID.
 | Outreach writer | Agent | Profile text you pasted, a short profile of you, optionally a job | A cold email's subject and body. Fact check runs on it |
 | Tracker | Agent | One reply, that application | Status and a draft follow-up |
 
-The job source adapters and the code checks can come from [career-ops](docs/reference-career-ops.md).
+Ingest reads the four company feeds and runs web search itself. More sources come later from the [career-ops](docs/reference-career-ops.md) adapters, run as a separate process that only returns jobs ([ADR-0022](docs/adr/0022-job-source-ingest.md)). The code checks can also come from career-ops.
 
 Greenhouse's public job API lists each job's questions (checked 2026-12-21), so the brief can cover the whole form before a browser opens. Where a platform does not, the worker reads the form first without filling it.
 

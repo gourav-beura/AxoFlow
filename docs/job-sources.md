@@ -26,6 +26,8 @@ Apart from the four examples above, these boards have not been re-checked, so so
 
 The old web app runs one Google query per platform through [Serper.dev](https://serper.dev) (needs `SERPER_API_KEY`; the old README lists 2,500 free searches, then paid). This is how new companies get found.
 
+AxoFlow searches only the application-system platforms, the rows from Greenhouse to CareerPuck, once a day ([ADR-0022](adr/0022-job-source-ingest.md)). The other rows are kept for reference.
+
 | Platform | Query fragment |
 |---|---|
 | Greenhouse | `site:greenhouse.io` |
@@ -92,7 +94,7 @@ In `ai-job-agent/discovery/data/`:
 
 ## career-ops
 
-[career-ops](reference-career-ops.md) has 208 source adapters and a registry of 60,181 company boards, far wider than the list here. Start with the boards already seen in `job-boards.csv`, and use the registry to widen it.
+[career-ops](reference-career-ops.md) has 208 source adapters and a registry of 60,181 company boards, far wider than the list here. Start with the boards already seen in `job-boards.csv`, and use the registry to widen it. The adapters come later, as a separate process that returns jobs for the backend to save ([ADR-0022](adr/0022-job-source-ingest.md)).
 
 ## LinkedIn
 

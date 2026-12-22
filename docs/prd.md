@@ -40,7 +40,7 @@ The numbers here are estimates until measured.
 
 ### Finding jobs
 
-- **R1** Search the [job sources](job-sources.md) at least 3 times a day.
+- **R1** Search the [job sources](job-sources.md) at least 3 times a day. Web search runs once a day, on application-system platforms only.
 - **R2** Screen every posting against your criteria before a model reads it.
 - **R3** Keep one record per job and never apply twice.
 - **R4** Show, per source and day, how many openings were found, kept and submitted, and warn when the queue cannot meet the day's target.

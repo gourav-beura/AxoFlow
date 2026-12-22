@@ -31,6 +31,8 @@ Its Hermes guide puts one evaluation at about 25,000 tokens of instructions, plu
 
 The filters, pre-score and Scout rubric are adapted into `packages/pipeline` ([ADR-0009](adr/0009-screening-from-career-ops.md)).
 
+The source adapters run later as a separate process that only returns jobs; the backend saves them ([ADR-0022](adr/0022-job-source-ingest.md)).
+
 For the rest (proposed), the scripts import the project's own helpers and it is not set up as a library, so keep a pinned copy as a git submodule and call into it instead of copying single files. It needs Node 22.19 or later. The fact check reads Markdown, so export the profile to Markdown for it.
 
 ## Licenses

@@ -30,6 +30,13 @@ Feature: Finding jobs
     When a scheduled search time arrives
     Then each source that is on is searched
 
+  @R1
+  Scenario: Web search is limited
+    Given web search already ran today
+    When a later search time arrives
+    Then the company feeds are searched
+    And no web search is made
+
   @R37
   Scenario: I turn a source off
     Given a source is off

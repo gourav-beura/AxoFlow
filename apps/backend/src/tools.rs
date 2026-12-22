@@ -2,6 +2,7 @@
 //! Company, title and reason are untrusted text, so they are returned as JSON strings with control characters removed
 //! and a length limit. The description of a job is never returned.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axoflow_db::{Board, Claim, Error as DbError, Pickup, Store};
@@ -11,6 +12,7 @@ use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::ErrorData;
 use rmcp::{ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::runner::{HOLDER, RunOutcome, run_claim};
 use crate::stations::Stations;
@@ -83,12 +85,44 @@ pub struct BoardReply {
     pub first_waiting: Vec<WaitingJob>,
 }
 
+/// The steps that are running. A step counts from the moment `step` is called until its result is saved, so the server
+/// can wait for a step whose client has already left.
+#[derive(Clone)]
+pub struct InFlight(Arc<watch::Sender<usize>>);
+
+impl InFlight {
+    fn new() -> Self {
+        Self(Arc::new(watch::channel(0).0))
+    }
+
+    fn enter(&self) -> Entered {
+        self.0.send_modify(|count| *count += 1);
+        Entered(self.0.clone())
+    }
+
+    /// Completes when no step is running.
+    pub async fn idle(&self) {
+        let mut count = self.0.subscribe();
+        let _ = count.wait_for(|running| *running == 0).await;
+    }
+}
+
+/// One running step. Dropping it, when the step ends, takes it out of the count.
+struct Entered(Arc<watch::Sender<usize>>);
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count = count.saturating_sub(1));
+    }
+}
+
 /// The MCP tools over one store and one set of stations.
 #[derive(Clone)]
 pub struct Tools<S: Stations> {
     store: Store,
     stations: S,
     limit: Duration,
+    in_flight: InFlight,
     tool_router: ToolRouter<Self>,
 }
 
@@ -99,8 +133,14 @@ impl<S: Stations> Tools<S> {
             store,
             stations,
             limit,
+            in_flight: InFlight::new(),
             tool_router: Self::tool_router(),
         }
+    }
+
+    /// The count of running steps, shared by every copy of these tools.
+    pub fn in_flight(&self) -> InFlight {
+        self.in_flight.clone()
     }
 }
 
@@ -125,11 +165,16 @@ impl<S: Stations> Tools<S> {
         &self,
         Parameters(params): Parameters<StepParams>,
     ) -> Result<Json<StepReply>, ErrorData> {
-        // The whole step runs on its own task, the claim included, so a client that disconnects does not stop it.
+        // The whole step runs on its own task, the claim included, so a client that disconnects does not stop it. It is
+        // counted as running until it ends, so the server waits for it on stop.
+        let entered = self.in_flight.enter();
         let tools = self.clone();
-        let reply = tokio::spawn(async move { tools.dispatch_step(params).await })
-            .await
-            .map_err(|_| ErrorData::internal_error("the step stopped unexpectedly", None))??;
+        let reply = tokio::spawn(async move {
+            let _entered = entered;
+            tools.dispatch_step(params).await
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("the step stopped unexpectedly", None))??;
         Ok(Json(reply))
     }
 }

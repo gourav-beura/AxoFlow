@@ -632,3 +632,83 @@ async fn ac14_you_cannot_move_a_claimed_job_into_submitting_with_code_found() {
         Stage::Submitting
     );
 }
+
+/// AC10: a start needs a current claim. A claim whose lease has run out, before any sweep has processed it, is refused,
+/// and so is the number of a claim that another loop has since taken. The job stays `ready` each time.
+#[tokio::test]
+async fn ac10_a_start_with_an_expired_or_an_old_claim_is_refused_and_the_job_stays_ready() {
+    let (store, options) = fresh("ac10 stale").await;
+    let id = to_awaiting(&store, "https://example.com/ac10-stale").await;
+    store.act(id, &act(Step::Approve, you())).await.unwrap();
+
+    let first = store.claim_job(id, "apply").await.unwrap();
+    let pool = server_pool(options.clone()).await;
+    sqlx::query(
+        "UPDATE job_work SET lease_until = clock_timestamp() - interval '1 second' WHERE job_id = $1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let expired = store
+        .start_submitting(id, first.number, station("filler"), "late")
+        .await;
+    assert!(
+        matches!(expired, Err(Error::ClaimLost { .. })),
+        "a claim whose lease has run out cannot start: {expired:?}"
+    );
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Ready);
+
+    // The next pickup processes the lease and hands the job to another loop under a higher number.
+    let second = store.claim_job(id, "apply").await.unwrap();
+    assert!(second.number > first.number, "the numbers only go up");
+    let old = store
+        .start_submitting(id, first.number, station("filler"), "old")
+        .await;
+    assert!(
+        matches!(old, Err(Error::ClaimLost { .. })),
+        "an old claim number cannot start: {old:?}"
+    );
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Ready);
+    store
+        .start_submitting(id, second.number, station("filler"), "current")
+        .await
+        .expect("the current claim starts the job");
+}
+
+/// AC14, the other submit stage: your own `CodeNeeded` cannot move a submitting job into `waiting_code`, which would end
+/// its claim and leave it with no holder. The job stays in `submitting` under its claim, and the holder's report moves it.
+#[tokio::test]
+async fn ac14_you_cannot_move_a_submitting_job_into_waiting_code_and_its_claim_holds() {
+    let (store, _options) = fresh("code needed by you").await;
+    let id = to_awaiting(&store, "https://example.com/code-needed").await;
+    store.act(id, &act(Step::Approve, you())).await.unwrap();
+    let claim = store.claim_job(id, "filler").await.unwrap();
+    store
+        .start_submitting(id, claim.number, station("filler"), "start")
+        .await
+        .unwrap();
+
+    let refused = store.act(id, &act(Step::CodeNeeded, you())).await;
+    assert!(
+        matches!(refused, Err(Error::SubmitStageNeedsClaim { .. })),
+        "the move is refused: {refused:?}"
+    );
+    assert_eq!(
+        store.job(id).await.unwrap().state.stage(),
+        Stage::Submitting
+    );
+    assert!(
+        store.job_work(id).await.unwrap().claimed,
+        "the claim is still held"
+    );
+
+    store
+        .report(id, claim.number, &act(Step::CodeNeeded, station("filler")))
+        .await
+        .expect("the holder's own report moves it to waiting_code");
+    assert_eq!(
+        store.job(id).await.unwrap().state.stage(),
+        Stage::WaitingCode
+    );
+}

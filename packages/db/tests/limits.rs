@@ -9,6 +9,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use axoflow_db::{Error, Pickup, Store};
 use axoflow_pipeline::claim::Queue;
 use axoflow_pipeline::stage::{Stage, Step};
@@ -22,9 +24,30 @@ async fn ready_and_claimed(store: &Store, url: &str) -> (i64, i64) {
     (id, claim.number)
 }
 
+/// Holds every start of submitting inside its transaction for two seconds, after the start has read today's count and
+/// before it commits. A second start that does not wait for the settings lock reads the same count in that window, so
+/// both would be let through. The trigger lives in this test's database only.
+async fn hold_starts_inside_their_transaction(options: &sqlx::postgres::PgConnectOptions) {
+    let pool = server_pool(options.clone()).await;
+    sqlx::query(
+        "CREATE FUNCTION axoflow_test_hold_start() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN IF NEW.action = 'start_submitting' THEN PERFORM pg_sleep(2); END IF; RETURN NEW; END $$",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER axoflow_test_hold_start BEFORE INSERT ON job_history \
+         FOR EACH ROW EXECUTE FUNCTION axoflow_test_hold_start()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn ac11_two_starts_at_once_with_one_place_left_let_one_through() {
-    let (store, _options) = fresh("ac11 race").await;
+    let (store, options) = fresh("ac11 race").await;
     store.set_daily_cap(2).await.unwrap();
     let (c, number_c) = ready_and_claimed(&store, "https://example.com/cap-c").await;
     store
@@ -33,9 +56,16 @@ async fn ac11_two_starts_at_once_with_one_place_left_let_one_through() {
         .unwrap();
     let (a, number_a) = ready_and_claimed(&store, "https://example.com/cap-a").await;
     let (b, number_b) = ready_and_claimed(&store, "https://example.com/cap-b").await;
+    hold_starts_inside_their_transaction(&options).await;
+    // The second start begins while the first is held inside its transaction, so the two really overlap.
     let (ra, rb) = tokio::join!(
         store.start_submitting(a, number_a, station("filler"), "start a"),
-        store.start_submitting(b, number_b, station("filler"), "start b"),
+        async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            store
+                .start_submitting(b, number_b, station("filler"), "start b")
+                .await
+        },
     );
     let outcomes = [ra, rb];
     let accepted = outcomes.iter().filter(|result| result.is_ok()).count();
@@ -121,6 +151,28 @@ async fn ac12_a_paused_job_is_not_handed_out_until_resumed() {
         store.claim_next(Queue::Prepare, "loop").await.unwrap(),
         Pickup::Claimed { .. }
     ));
+}
+
+/// AC12: a paused job that comes first in pickup order is passed over, and the next job in the queue is taken.
+#[tokio::test]
+async fn ac12_the_next_job_is_taken_when_the_first_in_order_is_paused() {
+    let (store, _options) = fresh("ac12 next").await;
+    let paused = store
+        .add(new_job("https://example.com/next-paused"))
+        .await
+        .unwrap();
+    let next = store
+        .add(new_job("https://example.com/next-waiting"))
+        .await
+        .unwrap();
+    store.set_job_paused(paused.id, true).await.unwrap();
+    match store.claim_next(Queue::Prepare, "loop").await.unwrap() {
+        Pickup::Claimed { claim, .. } => assert_eq!(
+            claim.job.id, next.id,
+            "the paused job first in order is skipped"
+        ),
+        other => panic!("expected the next job to be claimed, got {other:?}"),
+    }
 }
 
 #[tokio::test]

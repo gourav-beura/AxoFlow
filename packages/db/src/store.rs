@@ -161,7 +161,8 @@ impl Store {
     ///
     /// Your accepted action ends any claim on the job and sets its expiry count back to 0. A station's action is
     /// refused while the job is claimed, because the claim holder reports through `report`. `start submitting` is
-    /// refused here always: it needs a claim and goes through `start_submitting`, and so does any move into `submitting`.
+    /// refused here always: it needs a claim and goes through `start_submitting`. Any move into `submitting` or `waiting_code`
+    /// is refused here too, because only the claim holder's report makes it.
     pub async fn act(&self, id: i64, action: &Action) -> Result<Job, Error> {
         if action.step() == Step::StartSubmitting {
             return Err(Error::StartNeedsClaim { id });
@@ -183,10 +184,14 @@ impl Store {
         let now = db_now(&mut tx).await?;
         let change =
             decide(&job.state, action, now).map_err(|refusal| Error::Refused { id, refusal })?;
-        // Nothing moves into a submit stage here: `CodeFound` would leave the job in `submitting` with no claim, and no
-        // lease would ever end it. Only `start_submitting` starts submitting, under a claim.
-        if change.to() == Stage::Submitting {
-            return Err(Error::StartNeedsClaim { id });
+        // Nothing moves into a submit stage here: `CodeFound` would leave the job in `submitting` with no claim, and
+        // `CodeNeeded` would move a claimed submit to `waiting_code` and end its claim, so no lease would ever end the
+        // job. Only `start_submitting`, and the claim holder's report, move a job into a submit stage.
+        if matches!(change.to(), Stage::Submitting | Stage::WaitingCode) {
+            return Err(Error::SubmitStageNeedsClaim {
+                id,
+                stage: change.to(),
+            });
         }
         update_job(&mut tx, id, &change).await?;
         insert_history(&mut tx, id, &change).await?;

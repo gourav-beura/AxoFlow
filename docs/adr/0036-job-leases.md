@@ -24,7 +24,7 @@ The details below are Claude's proposals, accepted with the spec.
 1. One `step` call is one pickup. The server holds the claim and renews it. Hermes never sees a claim number, because a model could mix them up.
 2. A claim ends when a report moves the job out of the stage it was picked up in. The exception is `submitting` and `waiting_code`, where the same worker keeps the job, because the browser tab must stay open.
 3. Expiries count over the job's life, not in a row. The count returns to 0 when an action of yours is accepted, such as Put back.
-4. Any accepted action of yours ends the current claim, so the station's late report is refused.
+4. Any accepted action of yours ends the current claim, so the station's late report is refused. Your action cannot move a job into `submitting` or `waiting_code`: only the start of submitting, under a claim, and the claim holder's report do that. Otherwise a claimed submit could drop its claim with no lease to end it.
 5. The cap counts the starts of submitting today, in the time zone set for the run (`America/Chicago` to begin with). A job you later confirm was not sent still counts that day. A guided job you submit yourself does not count.
 6. Pausing a job does not discard a prepare step already running. Its result is saved. Pausing stops the next pickup and the start of submitting. A job in `submitting` or `waiting_code` cannot be paused.
 7. A station that fails, or runs longer than 4 minutes, moves the job to `failed`, which you can restore. Four minutes stays under Hermes' 300-second default for an MCP call.

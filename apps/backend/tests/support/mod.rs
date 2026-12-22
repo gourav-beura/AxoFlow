@@ -150,3 +150,47 @@ pub async fn call(
     }
     Ok(body["result"]["structuredContent"].clone())
 }
+
+/// Sends a `step` for one job over a raw socket and returns the socket, still open. The caller drops it to make the client
+/// leave. The request is written in full before this returns.
+pub async fn send_step_and_keep_socket(url: &str, id: i64) -> std::net::TcpStream {
+    let address = url
+        .trim_start_matches("http://")
+        .trim_end_matches("/mcp")
+        .to_string();
+    let body = serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"step","arguments":{"job_id": id}}})
+        .to_string();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    tokio::task::spawn_blocking(move || {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        std::io::Write::write_all(&mut stream, request.as_bytes()).unwrap();
+        stream
+    })
+    .await
+    .unwrap()
+}
+
+/// Waits until a loop holds the job. A held job shows the server read the request and began the step.
+pub async fn wait_until_claimed(store: &Store, id: i64) {
+    for _ in 0..500 {
+        if store.job_work(id).await.unwrap().claimed {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the step did not start: no loop claimed job {id}");
+}
+
+/// Waits up to ten seconds for the job to reach the stage given.
+pub async fn wait_for_stage(store: &Store, id: i64, stage: Stage) {
+    for _ in 0..1000 {
+        if store.job(id).await.unwrap().state.stage() == stage {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("job {id} did not reach {stage:?}");
+}

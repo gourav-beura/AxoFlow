@@ -270,6 +270,7 @@ async fn ac14_a_claim_lost_during_a_station_stops_it_and_its_result_is_not_saved
     let claim = store.claim_job(id, "test-loop").await.unwrap();
     let worker_store = store.clone();
     let worker_script = script.clone();
+    let started = std::time::Instant::now();
     let worker = tokio::spawn(async move {
         run_claim(
             &worker_store,
@@ -284,5 +285,10 @@ async fn ac14_a_claim_lost_during_a_station_stops_it_and_its_result_is_not_saved
     store.act(id, &act(Step::Skip, you())).await.unwrap();
     let outcome = worker.await.unwrap();
     assert_eq!(outcome, RunOutcome::ClaimLost);
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the station stops at the first refused renewal, not when it would have finished: {:?}",
+        started.elapsed()
+    );
     assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Skipped);
 }

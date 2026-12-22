@@ -14,12 +14,10 @@ use axoflow_backend::stations::Reply;
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_pipeline::stage::{Stage, Step};
 use serde_json::json;
-use std::io::Write;
-use std::net::Shutdown;
 use std::time::Duration;
 use support::{
-    Script, TOKEN, act, call, fresh, new_job, rpc, serve_with, server_pool, station, to_awaiting,
-    verdict, you,
+    Script, TOKEN, act, call, fresh, new_job, rpc, send_step_and_keep_socket, serve_with,
+    server_pool, station, to_awaiting, verdict, wait_for_stage, wait_until_claimed, you,
 };
 
 const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"#;
@@ -373,7 +371,8 @@ async fn returned_text_is_cut_at_its_limits() {
     );
 }
 
-/// A client that disconnects during a step: the step still finishes and its result is saved.
+/// A client that disconnects during a step: the step still finishes and its result is saved. The test waits until the
+/// step has started, so the client leaves after the server has the whole request.
 #[tokio::test]
 async fn a_client_that_disconnects_during_a_step_still_gets_its_result_saved() {
     let (store, _options) = fresh("disconnect").await;
@@ -384,27 +383,30 @@ async fn a_client_that_disconnects_during_a_step_still_gets_its_result_saved() {
         .id;
     let slow = Script::with(Stage::Found, Ok(verdict(4.5, &[]))).slow(Duration::from_millis(1500));
     let url = serve_with(store.clone(), slow, Duration::from_secs(10)).await;
-    let address = url
-        .trim_start_matches("http://")
-        .trim_end_matches("/mcp")
-        .to_string();
-    let body = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"step","arguments":{"job_id": id}}})
-        .to_string();
-    let request = format!(
-        "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    tokio::task::spawn_blocking(move || {
-        let mut stream = std::net::TcpStream::connect(address).unwrap();
-        stream.write_all(request.as_bytes()).unwrap();
-        stream.shutdown(Shutdown::Both).unwrap();
-    })
-    .await
-    .unwrap();
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    assert_eq!(
-        store.job(id).await.unwrap().state.stage(),
-        Stage::Shortlisted,
-        "the step finished after the client left, and its result is saved"
-    );
+    let socket = send_step_and_keep_socket(&url, id).await;
+    wait_until_claimed(&store, id).await;
+    drop(socket);
+    wait_for_stage(&store, id, Stage::Shortlisted).await;
+}
+
+/// The apply queue's own answers: an empty queue says `nothing_waiting`, and a ready job named by ID says `cap_reached`
+/// when the cap is reached, and `already_claimed` when another loop holds it.
+#[tokio::test]
+async fn the_apply_queue_says_nothing_waiting_and_a_ready_job_says_cap_reached_or_already_claimed()
+{
+    let (store, _options) = fresh("apply answers").await;
+    let url = serve_with(store.clone(), StandIns, Duration::from_secs(240)).await;
+    let empty = call(&url, "step", json!({"queue": "apply"})).await.unwrap();
+    assert_eq!(empty["result"], "nothing_waiting");
+
+    let id = to_awaiting(&store, "https://example.com/apply-answers").await;
+    store.act(id, &act(Step::Approve, you())).await.unwrap();
+    store.set_daily_cap(0).await.unwrap();
+    let capped = call(&url, "step", json!({"job_id": id})).await.unwrap();
+    assert_eq!(capped["result"], "cap_reached");
+
+    store.set_daily_cap(60).await.unwrap();
+    store.claim_job(id, "another-loop").await.unwrap();
+    let held = call(&url, "step", json!({"job_id": id})).await.unwrap();
+    assert_eq!(held["result"], "already_claimed");
 }

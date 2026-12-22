@@ -16,7 +16,10 @@ use axoflow_backend::server::{run, shutdown_signal};
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_pipeline::stage::{Stage, Step};
 use serde_json::json;
-use support::{Script, TOKEN, act, call, fresh, new_job, station, to_awaiting, verdict, you};
+use support::{
+    Script, TOKEN, act, call, fresh, new_job, send_step_and_keep_socket, station, to_awaiting,
+    verdict, wait_until_claimed, you,
+};
 use tokio::net::TcpListener;
 
 async fn listener() -> TcpListener {
@@ -109,6 +112,44 @@ async fn a_step_running_at_the_stop_signal_finishes_within_the_grace() {
     assert_eq!(
         store.job(id).await.unwrap().state.stage(),
         Stage::Shortlisted
+    );
+}
+
+/// The grace with a client gone: a step whose client left before the stop still finishes within the grace, and the server
+/// does not stop until its result is saved.
+#[tokio::test]
+async fn a_step_whose_client_left_before_the_stop_finishes_within_the_grace() {
+    let (store, _options) = fresh("grace client gone").await;
+    let id = store
+        .add(new_job("https://example.com/grace-client-gone"))
+        .await
+        .unwrap()
+        .id;
+    let slow = Script::with(Stage::Found, Ok(verdict(4.5, &[]))).slow(Duration::from_millis(2000));
+    let listener = listener().await;
+    let url = url_of(&listener);
+    let (stop, stopping) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(run(
+        store.clone(),
+        listener,
+        TOKEN.to_string(),
+        slow,
+        async move {
+            let _ = stopping.await;
+        },
+        Duration::from_secs(10),
+    ));
+    let socket = send_step_and_keep_socket(&url, id).await;
+    wait_until_claimed(&store, id).await;
+    drop(socket);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    stop.send(()).unwrap();
+
+    server.await.unwrap().unwrap();
+    assert_eq!(
+        store.job(id).await.unwrap().state.stage(),
+        Stage::Shortlisted,
+        "the server waited for the step that its client had left"
     );
 }
 

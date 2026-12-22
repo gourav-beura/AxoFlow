@@ -35,6 +35,9 @@ pub enum Error {
     CapReached { cap: i64, sent_today: i64 },
     /// A move to submitting needs a current claim and the start check. `act` and `report` refuse it.
     StartNeedsClaim { id: i64 },
+    /// Your action would move the job into a submit stage. Only the claim holder's report may do that, so `act` refuses
+    /// it and the job stays where it is.
+    SubmitStageNeedsClaim { id: i64, stage: Stage },
     /// A setting cannot take the value it was given.
     BadSetting {
         setting: &'static str,
@@ -115,6 +118,11 @@ impl core::fmt::Display for Error {
             Error::StartNeedsClaim { id } => write!(
                 f,
                 "job {id}: start submitting needs the current claim and goes through start_submitting"
+            ),
+            Error::SubmitStageNeedsClaim { id, stage } => write!(
+                f,
+                "job {id}: a move into {} is made only by the claim holder, not by an action of yours",
+                stage.as_str()
             ),
             Error::BadSetting { setting, reason } => write!(f, "{setting} {reason}"),
         }

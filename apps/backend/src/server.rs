@@ -65,6 +65,7 @@ where
         .local_addr()
         .map_err(|_| "the listener has no address".to_string())?;
     let tools = Tools::new(store.clone(), stations, STATION_LIMIT);
+    let in_flight = tools.in_flight();
     let app = router(tools, token);
     let sweep = tokio::spawn(sweep_leases(store));
 
@@ -83,11 +84,23 @@ where
         let _ = graced.wait_for(|stopping| *stopping).await;
         tokio::time::sleep(grace).await;
     };
+    tokio::pin!(grace_ends);
     println!("tools server listening on {addr}");
 
     let outcome = tokio::select! {
-        result = server.into_future() => result.map_err(|error| format!("the server stopped: {error}")),
-        () = grace_ends => Ok(()),
+        result = server.into_future() => match result {
+            Err(error) => Err(format!("the server stopped: {error}")),
+            Ok(()) => {
+                // The connections have closed, but a step whose client left is still running and its result is not
+                // saved yet. Wait for it until the grace ends.
+                tokio::select! {
+                    () = in_flight.idle() => {}
+                    () = &mut grace_ends => {}
+                }
+                Ok(())
+            }
+        },
+        () = &mut grace_ends => Ok(()),
     };
     sweep.abort();
     outcome

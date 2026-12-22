@@ -23,3 +23,31 @@ skills:
 ```
 
 The AxoFlow tools server is the MCP endpoint at `http://127.0.0.1:8787/mcp` (set `AXOFLOW_TOOLS_ADDR` if it differs). Add it under `mcp_servers`, send the token from `AXOFLOW_TOOLS_TOKEN` as a `Bearer` header, and raise its timeout above 240 seconds. Check the key names against Hermes' MCP documentation. Give the cron jobs no shell.
+
+## Running the tools server
+
+The program is `apps/backend` (`axoflow-backend`). Run it from the repo root on the host, with the settings in the shell. It does not read the `.env` file: `.env.example` is a template, and its values must be exported before the command runs, for example with `set -a; . ./.env; set +a` from a file you have filled in (never commit it).
+
+| Setting | Meaning |
+|---|---|
+| `DATABASE_URL` | Postgres at an IP address, such as `postgres://user:password@127.0.0.1:5432/axoflow` |
+| `AXOFLOW_TOOLS_TOKEN` | At least 32 characters. Hermes sends it as `Bearer` |
+| `AXOFLOW_TOOLS_ADDR` | Loopback only. Default `127.0.0.1:8787` |
+| `AXOFLOW_STATIONS` | Must be `stand-in` for now |
+
+```bash
+cargo run -p axoflow-backend -- serve
+```
+
+`serve` applies the migrations, then serves until Ctrl-C. It refuses to start, and names the setting, when one is missing or invalid.
+
+Until the dashboard exists, the same program sets up jobs and the controls. Each command needs `DATABASE_URL` and applies the migrations first:
+
+```bash
+cargo run -p axoflow-backend -- add --platform greenhouse --company "Acme" --title "Senior Engineer" --url https://boards.greenhouse.io/acme/jobs/1
+cargo run -p axoflow-backend -- pause 42        # or: pause --all
+cargo run -p axoflow-backend -- resume 42       # or: resume --all
+cargo run -p axoflow-backend -- cap 60
+```
+
+Quote values that have spaces. `board` on the endpoint shows the result.

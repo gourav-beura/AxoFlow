@@ -10,6 +10,8 @@ An agent-driven job application pipeline.
 | [docs/](docs/README.md) | Product, roadmap, decisions |
 | [AGENTS.md](AGENTS.md) | Working in this repo with a coding agent |
 
+Needs Node 22.18 or later and Cargo (Rust), because the gate runs the Rust checks.
+
 ```bash
 npm run check
 ```

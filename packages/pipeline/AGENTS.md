@@ -2,9 +2,9 @@
 
 Stage rules, screening and station prompts. Today only screening exists.
 
-- `src/screen/`: the model-free screen. Hard filters, a pre-score, and the checks on the Scout's verdict.
+- `src/screen/`: the model-free screen, in Rust (crate `axoflow-pipeline`). Hard filters, a pre-score, and the checks on the Scout's verdict. Tests are in `tests/`.
 - `prompts/`: the instructions for each agent station.
-- `scripts/try-feed.ts`: runs the screen over a public company feed to show what your criteria keep and drop.
+- `scripts/try-feed.ts`: runs the screen over a public company feed to show what your criteria keep and drop. It fetches the feed and calls `examples/screen-jobs.rs` through Cargo.
 - `criteria.example.json`: an example. Real criteria and profile go in `private/`, never here.
 
 ## Rules
@@ -13,6 +13,10 @@ Stage rules, screening and station prompts. Today only screening exists.
 - Every rule returns a reason a person can read.
 - A signal with no evidence counts in the job's favor. Pay alone never rejects.
 - When you add or change a rule, run `try-feed.ts` on two or three real feeds, read what it drops, and add a test for anything it got wrong. Note surprises in `MEMORIES.md`.
-- TypeScript runs directly in Node, with no build step: import with the `.ts` extension, use `import type` for types and avoid syntax Node cannot strip (enums, namespaces). Nothing type-checks it yet.
+- The screen is Rust, and `cargo fmt`, `cargo clippy -D warnings` and `cargo test` run in the gate. Keep each rule's test cases when you change it.
+- Scripts are TypeScript, run directly in Node with no build step: import with the `.ts` extension, use `import type` for types and avoid syntax Node cannot strip (enums, namespaces). Nothing type-checks them yet.
 - Do not add a dependency without asking.
+- The `regex` crate is not JavaScript. Its `\b`, `\d` and `\w` are Unicode, so write `(?-u:\b)` and `[0-9]` where the rule means ASCII. It has no look-around, so write those checks by hand.
+- Rust's `trim` keeps U+FEFF, but JavaScript's `trim` strips it. Use `js_trim` in `src/screen/text.rs` for every trim in the screen, so a byte-order mark in a feed counts as blank as it did in TypeScript.
+- In a `.ts` script, take a path from a file URL with `fileURLToPath`. `URL.pathname` keeps percent-encoding, so a checkout path with a space breaks.
 - Logic adapted from career-ops keeps its notice in `THIRD_PARTY_NOTICES.md`.

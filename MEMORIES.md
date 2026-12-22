@@ -4,6 +4,10 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-21
 
+**Screening in Rust**
+- Rust's `trim` keeps a byte-order mark (U+FEFF) that JavaScript's `trim` strips. A feed can put one in a location or company name, so the port trims with `js_trim` everywhere.
+- `URL.pathname` keeps percent-encoding. A default path built from it failed in a checkout whose path had a space, so `try-feed.ts` uses `fileURLToPath`.
+
 **Host**
 - The ZBook Fury that runs AxoFlow has Ubuntu.
 - The host has Docker and Hermes, but no Node or Cargo. The Postgres containers already on it belong to other projects.

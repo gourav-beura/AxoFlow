@@ -181,3 +181,37 @@ fn a_later_page_that_fails_fails_the_whole_read() {
         "{error:?}"
     );
 }
+
+#[test]
+fn the_first_pages_total_ends_the_read_and_no_further_page_is_asked_for() {
+    // The first page says there are 20 postings in all. A second page would hold 3 more, so asking for it would
+    // show as 23 postings and two requests.
+    let server = Server::start(|request| match offset_of(&request.body) {
+        0 => Reply::json(200, &page(0, 20, Some(20))),
+        _ => Reply::json(200, &page(20, 3, None)),
+    });
+    let feed = read_from(&server.origin, Platform::Workday, BOARD).expect("feed reads");
+    assert_eq!(
+        server.requests().len(),
+        1,
+        "the first page's total ends the read"
+    );
+    assert_eq!(feed.postings.len(), 20);
+    assert!(!feed.truncated);
+}
+
+#[test]
+fn a_zero_total_on_a_later_page_does_not_end_a_read_with_a_real_total() {
+    let server = Server::start(|request| match offset_of(&request.body) {
+        0 => Reply::json(200, &page(0, 20, Some(45))),
+        20 => Reply::json(200, &page(20, 20, Some(0))),
+        _ => Reply::json(200, &page(40, 5, Some(0))),
+    });
+    let feed = read_from(&server.origin, Platform::Workday, BOARD).expect("feed reads");
+    assert_eq!(
+        feed.postings.len(),
+        45,
+        "only the first page's total counts"
+    );
+    assert_eq!(server.requests().len(), 3);
+}

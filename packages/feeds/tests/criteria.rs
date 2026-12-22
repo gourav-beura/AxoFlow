@@ -178,7 +178,7 @@ fn a_path_with_a_space_loads_and_a_missing_file_is_named() {
             .to_string()
             .starts_with(&format!("{} does not exist.", missing.display()))
     );
-    fs::remove_dir_all(dir.parent().expect("parent")).expect("clean up");
+    fs::remove_dir_all(&dir).expect("clean up");
 }
 
 #[test]
@@ -263,4 +263,51 @@ fn a_wrong_setting_is_a_typed_error_with_its_path_and_line() {
         }
         other => panic!("expected a typed setting error, got {other:?}"),
     }
+}
+
+#[test]
+fn a_file_saved_as_utf16_says_it_is_not_utf8_and_how_to_fix_it() {
+    let dir = scratch("utf16");
+    let file = dir.join("criteria.json");
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(valid().encode_utf16().flat_map(u16::to_le_bytes));
+    fs::write(&file, bytes).expect("write UTF-16 criteria");
+    let message = load_criteria(&file)
+        .expect_err("UTF-16 is refused")
+        .to_string();
+    assert!(message.contains("not UTF-8"), "{message}");
+    assert!(message.contains("save it again as UTF-8"), "{message}");
+    assert!(!message.contains("could not be read."), "{message}");
+    fs::remove_dir_all(&dir).expect("clean up");
+}
+
+#[test]
+fn a_file_saved_as_latin1_says_it_is_not_utf8_and_how_to_fix_it() {
+    let dir = scratch("latin1");
+    let file = dir.join("criteria.json");
+    let text = valid().replace("typescript", "caf\u{e9}");
+    let bytes: Vec<u8> = text
+        .chars()
+        .map(|c| if c == '\u{e9}' { 0xE9 } else { c as u8 })
+        .collect();
+    fs::write(&file, bytes).expect("write Latin-1 criteria");
+    let message = load_criteria(&file)
+        .expect_err("Latin-1 is refused")
+        .to_string();
+    assert!(message.contains("not UTF-8"), "{message}");
+    assert!(message.contains("save it again as UTF-8"), "{message}");
+    fs::remove_dir_all(&dir).expect("clean up");
+}
+
+#[test]
+fn a_setting_written_twice_is_named_at_the_line_the_reader_used() {
+    // The reader keeps the last value, so the wrong one is on line 4, not the first one on line 3.
+    let text = valid().replace(
+        "\"maxAgeDays\": 90,",
+        "\"maxAgeDays\": 90,\n    \"maxAgeDays\": \"30\",",
+    );
+    assert_eq!(
+        message(&text),
+        r#"private/criteria.json: criteria.maxAgeDays must be a number, but it is the text "30" (line 8)."#
+    );
 }

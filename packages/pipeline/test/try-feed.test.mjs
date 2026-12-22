@@ -2,7 +2,7 @@
 // feed is read (a usage error, a bad criteria file, or no Cargo), and the report test uses fixed rows.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -12,8 +12,8 @@ import { reportLines } from "../scripts/report.ts";
 const SCRIPT = fileURLToPath(new URL("../scripts/try-feed.ts", import.meta.url));
 const EXAMPLE = fileURLToPath(new URL("../criteria.example.json", import.meta.url));
 
-function run(args, env = process.env) {
-  const result = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", env });
+function run(args, env = process.env, cwd = process.cwd()) {
+  const result = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", env, cwd });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -67,16 +67,77 @@ test("a criteria file without a criteria section says the section is missing and
   }
 });
 
-test("a missing file is named, with a relative path explained", () => {
+test("a missing file is named, and a relative path is read from the folder the command ran in", () => {
   const scratchDir = scratch();
   try {
     const file = path.join(scratchDir.dir, "absent", "criteria.json");
     mkdirSync(path.dirname(file));
-    const result = run(["lever", "acme", file]);
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, new RegExp(`^${escape(file)} does not exist\\.`));
+    const absent = run(["lever", "acme", file]);
+    assert.equal(absent.status, 1);
+    assert.match(absent.stderr, new RegExp(`^${escape(file)} does not exist\\.`));
+
+    const relative = run(["lever", "acme", path.join("absent", "criteria.json")], process.env, scratchDir.dir);
+    assert.equal(relative.status, 1);
+    assert.match(relative.stderr, /^absent\/criteria\.json does not exist\./);
   } finally {
     scratchDir.cleanup();
+  }
+});
+
+test("a relative criteria path is read from the folder the command ran in, with real Cargo", () => {
+  const scratchDir = scratch();
+  try {
+    // The file sits in the scratch folder, which is the working folder. A wrong setting in it is named, so the
+    // file was found and read, and no job board was contacted.
+    writeFileSync(
+      path.join(scratchDir.dir, "criteria.json"),
+      JSON.stringify({ criteria: { maxAgeDays: "30" }, profile: { skills: [] } }, null, 2),
+    );
+    const result = run(["greenhouse", "acme", "criteria.json"], process.env, scratchDir.dir);
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(
+      result.stderr.trim(),
+      'criteria.json: criteria.maxAgeDays must be a number, but it is the text "30" (line 3).',
+    );
+  } finally {
+    scratchDir.cleanup();
+  }
+});
+
+// A stand-in for Cargo, written as a shell script in a folder of its own. It runs in place of the real Cargo, so the
+// command's handling of a Cargo run can be tested without compiling or reading a feed.
+function fakeCargo(script) {
+  const scratchDir = scratch();
+  const bin = path.join(scratchDir.dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "cargo"), `#!/bin/sh\n${script}\n`);
+  chmodSync(path.join(bin, "cargo"), 0o755);
+  return { bin, cleanup: scratchDir.cleanup };
+}
+
+test("a Cargo run that succeeds prints the report from its results", () => {
+  const cargo = fakeCargo(
+    `echo '[{"title":"Backend Engineer","location":"Remote","urlKey":"a","pass":true,"by":"prescore","reason":"ok","score":4.5}]'`,
+  );
+  try {
+    const result = run(["greenhouse", "acme", EXAMPLE], { ...process.env, PATH: cargo.bin });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.split("\n")[0], "acme: 1 postings, 1 kept");
+  } finally {
+    cargo.cleanup();
+  }
+});
+
+test("a Cargo run that fails shows Cargo's own output on stderr and exits non-zero, with no report", () => {
+  const cargo = fakeCargo("echo 'error[E0425]: cannot find value `missing` in this scope' >&2\nexit 101");
+  try {
+    const result = run(["greenhouse", "acme", EXAMPLE], { ...process.env, PATH: cargo.bin });
+    assert.notEqual(result.status, 0);
+    assert.equal(result.status, 101);
+    assert.match(result.stderr, /error\[E0425\]: cannot find value `missing`/);
+    assert.equal(result.stdout, "");
+  } finally {
+    cargo.cleanup();
   }
 });
 

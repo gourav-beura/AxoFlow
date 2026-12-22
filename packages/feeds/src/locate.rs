@@ -24,10 +24,13 @@ fn descend(bytes: &[u8], pos: usize, step: &Step<'_>) -> Option<usize> {
             if bytes.get(pos) != Some(&b'{') {
                 return None;
             }
+            // A key written twice takes its last value, as the JSON reader does, so the scan goes to the end of
+            // the object and keeps the last match.
+            let mut found = None;
             let mut i = skip_ws(bytes, pos + 1);
             loop {
                 if bytes.get(i) == Some(&b'}') {
-                    return None;
+                    return found;
                 }
                 let (name, after_name) = read_string(bytes, i)?;
                 let colon = skip_ws(bytes, after_name);
@@ -36,14 +39,15 @@ fn descend(bytes: &[u8], pos: usize, step: &Step<'_>) -> Option<usize> {
                 }
                 let value = skip_ws(bytes, colon + 1);
                 if name == key.as_bytes() {
-                    return Some(value);
+                    found = Some(value);
                 }
                 let end = skip_value(bytes, value)?;
                 let next = skip_ws(bytes, end);
-                if bytes.get(next) != Some(&b',') {
-                    return None;
+                match bytes.get(next) {
+                    Some(b'}') => return found,
+                    Some(b',') => i = skip_ws(bytes, next + 1),
+                    _ => return None,
                 }
-                i = skip_ws(bytes, next + 1);
             }
         }
         Step::Index(index) => {

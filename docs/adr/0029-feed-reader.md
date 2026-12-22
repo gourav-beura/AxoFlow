@@ -22,7 +22,7 @@ Greenhouse and Ashby were read by TypeScript, which typed the feed as `any`. The
 ## Consequences
 
 - Building `axoflow-feeds` needs a C compiler and CMake, because of `aws-lc-sys` through rustls. A new checkout without them fails at the first build of the crate.
-- The criteria file's setting shapes are listed in `packages/feeds/src/criteria.rs` (`SHAPES`). A new setting in the core's `Criteria` or `Profile` needs a line there, or its wrong type is reported by the serde message instead of a plain one.
+- The criteria file's setting shapes are listed in `packages/feeds/src/criteria.rs` (`SHAPES`). A new setting in the core's `Criteria` or `Profile` needs a line there, or its wrong type is reported as a plain message that names the file and the example, instead of a setting and its line.
 - Workday's job list is not a documented public API. Its request is the one its own career sites make, so it may change. A read that stops at its page limit says so, and is never presented as the full list.
 - The adapter's own tests cover each platform's fields, paging, errors and the criteria messages. The command's tests cover its usage, its messages and the report, with no job board.
 - The criteria file's line numbers are found in the person's own text, so they match the file they open.

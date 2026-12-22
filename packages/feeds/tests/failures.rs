@@ -9,6 +9,10 @@ mod support;
 
 use std::time::Duration;
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread;
+
 use axoflow_feeds::{FeedError, Platform, read_feed_at};
 use support::{NOW, Reply, Server, closed_origin, read_from};
 
@@ -144,7 +148,8 @@ fn a_reply_that_is_not_utf8_is_unexpected_not_unreachable() {
 }
 
 #[test]
-fn a_redirect_to_plain_http_is_not_followed() {
+fn a_test_origin_returns_a_redirect_without_following_it() {
+    // Only a loopback test origin gets no redirects. The real feeds' HTTPS-only rule is tested in src/http.rs.
     let target = Server::start(|_| Reply::json(200, "[]"));
     let location = format!("{}/v0/postings/acme?mode=json", target.origin);
     let source = Server::start(move |_| Reply::redirect(&location));
@@ -191,5 +196,98 @@ fn an_http_address_that_is_not_loopback_is_refused_before_any_request() {
     assert!(
         matches!(plain, FeedError::InsecureAddress { .. }),
         "{plain:?}"
+    );
+}
+
+/// A server that reads one request, then sends `bytes` as its whole reply.
+fn raw_reply(bytes: Vec<u8>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let origin = format!("http://{}", listener.local_addr().expect("local address"));
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut seen = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !seen.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => seen.extend_from_slice(&chunk[..read]),
+                }
+            }
+            let _ = stream.write_all(&bytes);
+        }
+    });
+    origin
+}
+
+#[test]
+fn a_reply_that_is_not_http_is_unexpected_not_unreachable() {
+    let origin = raw_reply(b"this is not an HTTP reply\r\n\r\n".to_vec());
+    let error = read_from(&origin, Platform::Greenhouse, "acme").expect_err("not HTTP is an error");
+    assert!(matches!(error, FeedError::Unexpected { .. }), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .starts_with("greenhouse sent something other than the expected JSON"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_corrupt_gzip_body_is_unexpected_not_unreachable() {
+    let body = b"these bytes are not gzip data";
+    let mut reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    reply.extend_from_slice(body);
+    let origin = raw_reply(reply);
+    let error =
+        read_from(&origin, Platform::Ashby, "acme").expect_err("a corrupt body is an error");
+    assert!(matches!(error, FeedError::Unexpected { .. }), "{error:?}");
+}
+
+#[test]
+fn a_status_that_retrying_will_not_fix_does_not_say_try_again_later() {
+    for status in [400, 401, 403, 410, 422] {
+        let error = FeedError::Status {
+            platform: Platform::Lever,
+            board: "acme".to_string(),
+            status,
+        };
+        let message = error.to_string();
+        assert!(!message.contains("Try again later"), "{message}");
+        assert!(message.contains(&format!("HTTP {status}")), "{message}");
+        assert!(message.contains("\"acme\""), "{message}");
+    }
+}
+
+#[test]
+fn a_status_that_retrying_may_fix_still_says_try_again_later() {
+    for status in [429, 500, 503] {
+        let error = FeedError::Status {
+            platform: Platform::Lever,
+            board: "acme".to_string(),
+            status,
+        };
+        assert!(error.to_string().ends_with("Try again later."), "{error}");
+    }
+}
+
+#[test]
+fn an_unreachable_workday_host_says_to_check_the_host_in_the_board_name() {
+    let error = FeedError::Unreachable {
+        platform: Platform::Workday,
+        board: "acme.wd5.myworkdayjobs.com/Careers".to_string(),
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("Check the host and site in the board name"),
+        "{message}"
+    );
+    assert!(
+        message.contains("acme.wd5.myworkdayjobs.com/Careers"),
+        "{message}"
     );
 }

@@ -62,11 +62,34 @@ impl fmt::Display for FeedError {
                 platform,
                 board,
                 status,
-            } => write!(
-                f,
-                "{} returned HTTP {status} for board \"{board}\", not the feed. Try again later.",
-                platform.name()
-            ),
+            } => match status {
+                401 | 403 => write!(
+                    f,
+                    "{} refused access to board \"{board}\" (HTTP {status}). The board may be private or closed. Check its careers link.",
+                    platform.name()
+                ),
+                410 => write!(
+                    f,
+                    "{} no longer has board \"{board}\" (HTTP 410). Check the name in the board's careers link.",
+                    platform.name()
+                ),
+                400..=499 if *status != 429 => write!(
+                    f,
+                    "{} rejected the request for board \"{board}\" (HTTP {status}). Check the board name in its careers link.",
+                    platform.name()
+                ),
+                // A server error or a rate limit can pass, so trying again later can help.
+                429 | 500..=599 => write!(
+                    f,
+                    "{} returned HTTP {status} for board \"{board}\", not the feed. Try again later.",
+                    platform.name()
+                ),
+                _ => write!(
+                    f,
+                    "{} returned HTTP {status} for board \"{board}\", not the feed. Check the board name in its careers link.",
+                    platform.name()
+                ),
+            },
             Self::Unexpected { platform, board } => write!(
                 f,
                 "{} sent something other than the expected JSON for board \"{board}\". The feed's format may have changed.",
@@ -78,11 +101,18 @@ impl fmt::Display for FeedError {
                 platform.name(),
                 crate::feed::TIMEOUT.as_secs()
             ),
-            Self::Unreachable { platform, board } => write!(
-                f,
-                "could not reach {} for board \"{board}\". Check the network connection, then try again.",
-                platform.name()
-            ),
+            Self::Unreachable { platform, board } => match platform {
+                // A mistyped host is an unreachable host too, so the board name is checked as well as the network.
+                Platform::Workday => write!(
+                    f,
+                    "could not reach workday for board \"{board}\". Check the network connection, then try again. Check the host and site in the board name, such as acme.wd5.myworkdayjobs.com/Careers."
+                ),
+                _ => write!(
+                    f,
+                    "could not reach {} for board \"{board}\". Check the network connection, then try again.",
+                    platform.name()
+                ),
+            },
             Self::InsecureAddress { platform, board } => write!(
                 f,
                 "{} must be read over HTTPS, so the feed for board \"{board}\" was not read.",

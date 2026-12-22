@@ -40,6 +40,11 @@ pub enum CriteriaError {
     NotAnObject {
         file: String,
     },
+    /// The file holds a setting the reader cannot take, in a place `SHAPES` does not check. Each checked setting has
+    /// the right kind, so this is named plainly, with the example to compare with.
+    Mismatch {
+        file: String,
+    },
     MissingSection {
         file: String,
         section: &'static str,
@@ -103,6 +108,10 @@ impl fmt::Display for CriteriaError {
             Self::NotAnObject { file } => write!(
                 f,
                 "{file} must hold one JSON object with a \"criteria\" section and a \"profile\" section."
+            ),
+            Self::Mismatch { file } => write!(
+                f,
+                "{file} has a setting the reader cannot use, although the settings it checks have the right kind. Compare it with packages/pipeline/criteria.example.json."
             ),
             Self::MissingSection { file, section } => write!(
                 f,
@@ -197,6 +206,10 @@ pub fn load_criteria(path: &Path) -> Result<Input, CriteriaError> {
             std::io::ErrorKind::PermissionDenied => {
                 "could not be read, because its permissions do not allow it"
             }
+            // Read_to_string refuses bytes that are not UTF-8, which is how a UTF-16 or Latin-1 save shows up.
+            std::io::ErrorKind::InvalidData => {
+                "is not UTF-8 text, such as a UTF-16 or Latin-1 save: save it again as UTF-8, then run the command again"
+            }
             _ => "could not be read",
         };
         CriteriaError::Unreadable {
@@ -235,13 +248,19 @@ pub fn parse_criteria(text: &str, file: &str) -> Result<Input, CriteriaError> {
         }
     }
     check_shapes(&value, text, file)?;
-    let sections = Sections::deserialize(&value).map_err(|_| CriteriaError::NotAnObject {
-        file: file.to_string(),
-    })?;
+    let sections = Sections::deserialize(&value).map_err(|_| shape_mismatch(file))?;
     Ok(Input {
         criteria: sections.criteria,
         profile: sections.profile,
     })
+}
+
+/// The error when the core's types refuse a file that `check_shapes` accepted. It is not claimed to be a wrong kind
+/// of file, because the file is an object: the setting the reader cannot take is not one `SHAPES` names.
+fn shape_mismatch(file: &str) -> CriteriaError {
+    CriteriaError::Mismatch {
+        file: file.to_string(),
+    }
 }
 
 /// Checks each setting in `SHAPES` that the file holds. A list is not read as an object, and a missing key is named.
@@ -364,5 +383,26 @@ fn expected_words(expected: Expected) -> &'static str {
         Expected::Flag => "true or false",
         Expected::List => "a list",
         Expected::Object => "an object",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A value the reader cannot take, though every setting `SHAPES` checks has the right kind: the case the
+    /// fallback is for. The message must say what to compare, and must not claim the file is not an object.
+    #[test]
+    fn a_mismatch_the_checks_missed_is_named_plainly() {
+        let message = shape_mismatch("private/criteria.json").to_string();
+        assert!(
+            message.starts_with("private/criteria.json has a setting"),
+            "{message}"
+        );
+        assert!(
+            message.contains("packages/pipeline/criteria.example.json"),
+            "{message}"
+        );
+        assert!(!message.contains("one JSON object"), "{message}");
     }
 }

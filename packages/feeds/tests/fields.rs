@@ -9,7 +9,7 @@
 mod support;
 
 use axoflow_feeds::Platform;
-use support::{NOW, Reply, Server, read_from};
+use support::{Reply, Server, read_from};
 
 #[test]
 fn a_wrong_type_in_an_optional_greenhouse_field_drops_only_that_field() {
@@ -126,5 +126,4 @@ fn the_company_is_the_decoded_board_name() {
     let feed =
         read_from(&server.origin, Platform::Lever, "edison%20scientific").expect("feed reads");
     assert_eq!(feed.postings[0].company, "edison scientific");
-    let _ = NOW;
 }

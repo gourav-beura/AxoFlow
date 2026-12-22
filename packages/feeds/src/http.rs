@@ -119,27 +119,61 @@ fn read(
         .with_config()
         .limit(MAX_BODY)
         .read_to_string()
-        .map_err(|error| body_error(platform, board, &error))
+        .map_err(|error| transport(platform, board, &error))
 }
 
-/// A reply whose body cannot be read. A body that is not UTF-8 is a reply that is not the feed, not a network fault.
-fn body_error(platform: Platform, board: &str, error: &ureq::Error) -> FeedError {
-    match error {
-        ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::InvalidData => {
-            FeedError::Unexpected {
-                platform,
-                board: board.to_string(),
-            }
-        }
-        _ => transport(platform, board, error),
-    }
-}
-
+/// Turns a failed request or body read into the error a person can act on. A reply that arrived but is not HTTP,
+/// JSON text or a valid gzip body is `Unexpected`: the host answered, so it is not a network fault. A host that
+/// cannot be reached, or a connection that breaks, is `Unreachable`.
 fn transport(platform: Platform, board: &str, error: &ureq::Error) -> FeedError {
     let board = board.to_string();
     match error {
         ureq::Error::Timeout(_) => FeedError::Timeout { platform, board },
         ureq::Error::BodyExceedsLimit(_) => FeedError::TooLarge { platform, board },
+        // ureq refuses a plain HTTP address under HTTPS-only before it connects.
+        ureq::Error::RequireHttpsOnly(_) => FeedError::InsecureAddress { platform, board },
+        ureq::Error::Protocol(_)
+        | ureq::Error::Decompress(..)
+        | ureq::Error::LargeResponseHeader(..)
+        | ureq::Error::TooManyRedirects => FeedError::Unexpected { platform, board },
+        // A body that is not UTF-8 is a reply that is not the feed.
+        ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::InvalidData => {
+            FeedError::Unexpected { platform, board }
+        }
         _ => FeedError::Unreachable { platform, board },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+
+    /// The real feeds' client refuses plain HTTP without a request, and it is HTTPS-only.
+    #[test]
+    fn a_real_feed_client_is_https_only_and_never_connects_over_plain_http() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+        listener.set_nonblocking(true).expect("non-blocking");
+        let origin = format!("http://{}", listener.local_addr().expect("address"));
+        let client = Client::new(None, Duration::from_secs(5));
+        assert!(
+            client.agent.config().https_only(),
+            "real feeds are HTTPS only"
+        );
+        let result = client.get(
+            Platform::Lever,
+            "acme",
+            &origin,
+            "/v0/postings/acme?mode=json",
+        );
+        assert!(
+            matches!(result, Err(FeedError::InsecureAddress { .. })),
+            "{result:?}"
+        );
+        assert!(
+            listener.accept().is_err(),
+            "a connection reached the plain HTTP server"
+        );
     }
 }

@@ -107,3 +107,21 @@ Feature: Applying
     Given an application was submitted by the worker
     When I open its proof
     Then I see each field's approved value beside the value read from the form
+
+  Scenario: Submitting needs a claim and a place under the daily cap
+    Given a job is ready and nobody holds it
+    When a loop asks to start submitting without a current claim
+    Then nothing is submitted
+    And the job is still ready
+
+  Scenario: The daily cap is reached
+    Given today's starts have used every place under the daily cap
+    When a loop asks for the next job to apply
+    Then the answer says the cap is reached
+    And no job is started
+
+  Scenario: A worker that stops during a submit
+    Given a job is being submitted
+    When its lease runs out
+    Then the job waits for me, marked as maybe submitted
+    And no loop takes it again on its own

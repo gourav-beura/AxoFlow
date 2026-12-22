@@ -6,11 +6,17 @@
 //! so `Store::connect_options` checks the URL's shape, refuses session options and sets the TLS mode and the
 //! application name itself (see its documentation).
 
+mod board;
+mod claim;
 mod error;
 mod job;
 mod row;
+mod settings;
 mod store;
 
+pub use board::{BOARD_LIST_LIMIT, Board, WaitingJob};
+pub use claim::{Claim, Pickup};
 pub use error::{Error, InvalidJob, StoredProblem};
 pub use job::{Job, Posting};
-pub use store::{NewJob, Store};
+pub use settings::Settings;
+pub use store::{MIGRATOR, NewJob, Store};

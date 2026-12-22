@@ -15,7 +15,9 @@ use std::time::Duration;
 use axoflow_db::Error;
 use axoflow_pipeline::Rule;
 use axoflow_pipeline::stage::{Refusal, Stage, Step};
-use support::{act, fresh, new_job, server_pool, station, to_awaiting, you};
+use support::{
+    act, fresh, new_job, server_pool, started_then_lease_ran_out, station, to_awaiting, you,
+};
 
 #[tokio::test]
 async fn ac10_a_move_and_its_history_are_saved_together() {
@@ -208,14 +210,7 @@ async fn ac4_a_job_that_may_have_been_submitted_is_not_restored_and_its_history_
     let (store, options) = fresh("ac4").await;
     let id = to_awaiting(&store, "https://example.com/ac4").await;
     store.act(id, &act(Step::Approve, you())).await.unwrap();
-    store
-        .act(id, &act(Step::StartSubmitting, station("filler")))
-        .await
-        .unwrap();
-    store
-        .act(id, &act(Step::NeedsYou, station("filler")))
-        .await
-        .unwrap();
+    started_then_lease_ran_out(&store, &options, id).await;
     store.act(id, &act(Step::Skip, you())).await.unwrap();
 
     let pool = server_pool(options.clone()).await;
@@ -247,17 +242,10 @@ async fn ac4_a_job_that_may_have_been_submitted_is_not_restored_and_its_history_
 #[tokio::test]
 async fn ac5_a_plain_reply_cannot_put_back_a_maybe_submitted_job_until_you_confirm_it_was_not_sent()
 {
-    let (store, _options) = fresh("ac5").await;
+    let (store, options) = fresh("ac5").await;
     let id = to_awaiting(&store, "https://example.com/ac5").await;
     store.act(id, &act(Step::Approve, you())).await.unwrap();
-    store
-        .act(id, &act(Step::StartSubmitting, station("filler")))
-        .await
-        .unwrap();
-    store
-        .act(id, &act(Step::NeedsYou, station("filler")))
-        .await
-        .unwrap();
+    started_then_lease_ran_out(&store, &options, id).await;
 
     let refused = store.act(id, &act(Step::PutBack, you())).await;
     assert!(matches!(

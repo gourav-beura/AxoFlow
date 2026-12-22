@@ -36,7 +36,7 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .await
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
-    assert_eq!(after, 1, "the one migration file is recorded once");
+    assert_eq!(after, 2, "each of the two migration files is recorded once");
 }
 
 #[tokio::test]
@@ -51,4 +51,84 @@ async fn ac13_an_applied_migration_whose_checksum_differs_fails_with_a_typed_err
         Err(Error::Migration(MigrateError::VersionMismatch(1))) => {}
         other => panic!("expected a checksum mismatch for migration 1, got {other:?}"),
     }
+}
+
+/// AC17: a database at migration 0001 that holds jobs gets 0002 without changing them, and those jobs can be claimed.
+#[tokio::test]
+async fn ac17_a_database_at_0001_keeps_its_jobs_and_gains_the_work_rows() {
+    use axoflow_db::{MIGRATOR, Store};
+    use support::{raw_insert, server_options};
+
+    let server = server_options();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!(
+        "axoflow_test_0001_{}_{}",
+        std::process::id(),
+        nanos % 1_000_000_000
+    );
+    let admin = server_pool(server.clone()).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+    let options = server.database(&name);
+    let pool = server_pool(options.clone()).await;
+
+    // The database as 0001 left it: the schema, the history table of the first migration, and a stored job.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(include_str!(
+        "../migrations/0001_jobs.sql"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, \
+         installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL, checksum BYTEA NOT NULL, \
+         execution_time BIGINT NOT NULL)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let first = MIGRATOR.iter().find(|m| m.version == 1).unwrap();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+         VALUES (1, $1, true, $2, 0)",
+    )
+    .bind(first.description.to_string())
+    .bind(first.checksum.to_vec())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let stored_id = raw_insert(&pool, "https://example.com/existing", "found", None, false)
+        .await
+        .unwrap();
+
+    let store = Store::connect_with(options.clone()).await.unwrap();
+    store.migrate().await.unwrap();
+
+    let job = store.job(stored_id).await.unwrap();
+    assert_eq!(job.state.stage(), axoflow_pipeline::stage::Stage::Found);
+    assert_eq!(job.reason, "raw");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1, "no job was added or lost");
+    let work: i64 = sqlx::query_scalar("SELECT count(*) FROM job_work WHERE job_id = $1")
+        .bind(stored_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(work, 1, "the stored job has its work row");
+    assert!(matches!(
+        store
+            .claim_next(axoflow_pipeline::claim::Queue::Prepare, "loop")
+            .await
+            .unwrap(),
+        axoflow_db::Pickup::Claimed { .. }
+    ));
 }

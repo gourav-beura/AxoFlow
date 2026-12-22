@@ -13,7 +13,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 
 # The async tests run on Tokio. sqlx already brings Tokio in for the library.
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]
 workspace = true

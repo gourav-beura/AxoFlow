@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+pub mod claim;
 pub mod screen;
 pub mod stage;
 

@@ -5,7 +5,7 @@ description: Run one tick of the prepare loop, taking found and shortlisted jobs
 
 # Prepare
 
-Status: draft. The tools are not built.
+Status: `board` and `step` are built, with stand-in stations. `sync_sheet` is not built yet.
 
 1. `board` for the prepare queue. If paused or empty, reply `[SILENT]`.
 2. `step` each job until it is `awaiting_approval`, `skipped`, `needs_you` or `failed`.

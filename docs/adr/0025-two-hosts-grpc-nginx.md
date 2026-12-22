@@ -24,4 +24,4 @@ The second server has more SSD storage and memory.
 
 ## Not decided
 
-Which connections use gRPC, and what the load balancer balances. See the [roadmap](../roadmap.md).
+Which connections use gRPC is decided in [ADR-0037](0037-tools-server-and-grpc.md). What the load balancer balances waits for a second backend service.

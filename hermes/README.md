@@ -10,7 +10,7 @@ Skills the running Hermes agent uses as orchestrator. Skills for coding agents w
 | [intake-link](skills/intake-link/SKILL.md) | Your message | Handles a link or text you send |
 | [draft-outreach](skills/draft-outreach/SKILL.md) | Your message | Drafts a cold email from profile text |
 
-All five are drafts: the tools they describe are not built.
+Prepare runs on the tools server's `board` and `step`, with stand-in stations. The other four are drafts: their tools are not built.
 
 ## Setup
 
@@ -22,4 +22,4 @@ skills:
     - /path/to/AxoFlow/hermes/skills
 ```
 
-The AxoFlow MCP server goes in the same file under `mcp_servers` once it exists. Give the cron jobs no shell.
+The AxoFlow tools server is the MCP endpoint at `http://127.0.0.1:8787/mcp` (set `AXOFLOW_TOOLS_ADDR` if it differs). Add it under `mcp_servers`, send the token from `AXOFLOW_TOOLS_TOKEN` as a `Bearer` header, and raise its timeout above 240 seconds. Check the key names against Hermes' MCP documentation. Give the cron jobs no shell.

@@ -5,7 +5,7 @@ description: Run one tick of the apply loop, filling and submitting approved app
 
 # Apply
 
-Status: draft. The tools are not built.
+Status: `board` is built. `step` on the apply queue answers `no_apply_worker` until the apply worker exists, and claims nothing.
 
 1. `board` for the apply queue. If paused, empty or at the daily cap, reply `[SILENT]`. The daily run takes the whole queue. A wake for a job the user sent takes only that job.
 2. Take one job at a time and `step` it until it leaves the queue. `waiting_code` needs one more step.

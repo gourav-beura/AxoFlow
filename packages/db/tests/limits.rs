@@ -1,0 +1,214 @@
+//! The daily cap and pause (AC11, AC12, AC13), and the settings the store refuses (AC18's bad input).
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test unwraps its setup and fails with the message if the setup is wrong"
+)]
+
+mod support;
+
+use axoflow_db::{Error, Pickup, Store};
+use axoflow_pipeline::claim::Queue;
+use axoflow_pipeline::stage::{Stage, Step};
+use support::{act, fresh, new_job, server_pool, station, to_awaiting, you};
+
+/// A job moved to `ready` and claimed, so it can start submitting. Returns its ID and claim number.
+async fn ready_and_claimed(store: &Store, url: &str) -> (i64, i64) {
+    let id = to_awaiting(store, url).await;
+    store.act(id, &act(Step::Approve, you())).await.unwrap();
+    let claim = store.claim_job(id, "apply").await.unwrap();
+    (id, claim.number)
+}
+
+#[tokio::test]
+async fn ac11_two_starts_at_once_with_one_place_left_let_one_through() {
+    let (store, _options) = fresh("ac11 race").await;
+    store.set_daily_cap(2).await.unwrap();
+    let (c, number_c) = ready_and_claimed(&store, "https://example.com/cap-c").await;
+    store
+        .start_submitting(c, number_c, station("filler"), "first start")
+        .await
+        .unwrap();
+    let (a, number_a) = ready_and_claimed(&store, "https://example.com/cap-a").await;
+    let (b, number_b) = ready_and_claimed(&store, "https://example.com/cap-b").await;
+    let (ra, rb) = tokio::join!(
+        store.start_submitting(a, number_a, station("filler"), "start a"),
+        store.start_submitting(b, number_b, station("filler"), "start b"),
+    );
+    let outcomes = [ra, rb];
+    let accepted = outcomes.iter().filter(|result| result.is_ok()).count();
+    let refused: Vec<&Error> = outcomes
+        .iter()
+        .filter_map(|result| result.as_ref().err())
+        .collect();
+    assert_eq!(accepted, 1, "one of the two takes the last place");
+    assert!(matches!(
+        refused.first(),
+        Some(Error::CapReached { cap: 2, .. })
+    ));
+    let board = store.board(Queue::Apply).await.unwrap();
+    assert!(board.cap_reached);
+    assert_eq!(board.sent_today, 2);
+}
+
+#[tokio::test]
+async fn ac11_a_refused_start_stays_ready_and_the_prepare_queue_still_works() {
+    let (store, _options) = fresh("ac11 stays").await;
+    store.set_daily_cap(0).await.unwrap();
+    let (id, number) = ready_and_claimed(&store, "https://example.com/cap-zero").await;
+    let refused = store
+        .start_submitting(id, number, station("filler"), "try")
+        .await;
+    assert!(matches!(refused, Err(Error::CapReached { cap: 0, .. })));
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Ready);
+    store
+        .add(new_job("https://example.com/cap-prepare"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.claim_next(Queue::Prepare, "loop").await.unwrap(),
+        Pickup::Claimed { .. }
+    ));
+}
+
+#[tokio::test]
+async fn ac11_a_start_before_today_in_the_set_zone_does_not_count_today() {
+    let (store, options) = fresh("ac11 yesterday").await;
+    store.set_daily_cap(1).await.unwrap();
+    let (old, number_old) = ready_and_claimed(&store, "https://example.com/cap-old").await;
+    store
+        .start_submitting(old, number_old, station("filler"), "earlier")
+        .await
+        .unwrap();
+    let pool = server_pool(options).await;
+    sqlx::query(
+        "UPDATE job_history SET at_ms = (extract(epoch from clock_timestamp() - interval '2 days') * 1000)::bigint \
+         WHERE job_id = $1 AND action = 'start_submitting'",
+    )
+    .bind(old)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (now, number_now) = ready_and_claimed(&store, "https://example.com/cap-now").await;
+    store
+        .start_submitting(now, number_now, station("filler"), "today")
+        .await
+        .expect("yesterday's start does not use today's place");
+}
+
+#[tokio::test]
+async fn ac12_a_paused_job_is_not_handed_out_until_resumed() {
+    let (store, _options) = fresh("ac12 pause").await;
+    let job = store
+        .add(new_job("https://example.com/pause"))
+        .await
+        .unwrap();
+    store.set_job_paused(job.id, true).await.unwrap();
+    store.set_job_paused(job.id, true).await.unwrap();
+    assert!(matches!(
+        store.claim_job(job.id, "loop").await,
+        Err(Error::Paused { .. })
+    ));
+    assert!(matches!(
+        store.claim_next(Queue::Prepare, "loop").await.unwrap(),
+        Pickup::Nothing { .. }
+    ));
+    store.set_job_paused(job.id, false).await.unwrap();
+    store.set_job_paused(job.id, false).await.unwrap();
+    assert!(matches!(
+        store.claim_next(Queue::Prepare, "loop").await.unwrap(),
+        Pickup::Claimed { .. }
+    ));
+}
+
+#[tokio::test]
+async fn ac12_a_claimed_ready_job_that_is_paused_cannot_start_and_a_job_in_a_submit_stage_cannot_pause()
+ {
+    let (store, _options) = fresh("ac12 start").await;
+    let (id, number) = ready_and_claimed(&store, "https://example.com/pause-ready").await;
+    store.set_job_paused(id, true).await.unwrap();
+    assert!(matches!(
+        store
+            .start_submitting(id, number, station("filler"), "go")
+            .await,
+        Err(Error::Paused { .. })
+    ));
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Ready);
+
+    store.set_job_paused(id, false).await.unwrap();
+    store
+        .start_submitting(id, number, station("filler"), "go")
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.set_job_paused(id, true).await,
+        Err(Error::CannotChangeWhileSubmitting { .. })
+    ));
+}
+
+#[tokio::test]
+async fn ac13_pause_all_stops_pickups_and_starts_but_a_running_submit_can_still_report() {
+    let (store, _options) = fresh("ac13").await;
+    let (id, number) = ready_and_claimed(&store, "https://example.com/pause-all").await;
+    store
+        .start_submitting(id, number, station("filler"), "go")
+        .await
+        .unwrap();
+    store
+        .add(new_job("https://example.com/pause-all-found"))
+        .await
+        .unwrap();
+    store.set_pause_all(true).await.unwrap();
+
+    assert!(matches!(
+        store.claim_next(Queue::Prepare, "loop").await.unwrap(),
+        Pickup::Paused
+    ));
+    assert!(matches!(
+        store.claim_job(id, "loop").await,
+        Err(Error::PausedAll)
+    ));
+    let board = store.board(Queue::Prepare).await.unwrap();
+    assert!(board.settings.pause_all);
+    store
+        .report(id, number, &act(Step::CodeNeeded, station("filler")))
+        .await
+        .expect("a job already submitting can report its result");
+}
+
+#[tokio::test]
+async fn a_start_is_refused_while_pause_all_is_on() {
+    let (store, _options) = fresh("pause start").await;
+    let (id, number) = ready_and_claimed(&store, "https://example.com/pause-start").await;
+    store.set_pause_all(true).await.unwrap();
+    assert!(matches!(
+        store
+            .start_submitting(id, number, station("filler"), "go")
+            .await,
+        Err(Error::PausedAll)
+    ));
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Ready);
+}
+
+#[tokio::test]
+async fn bad_settings_are_refused_and_nothing_is_set() {
+    let (store, _options) = fresh("settings").await;
+    assert!(matches!(
+        store.set_daily_cap(-1).await,
+        Err(Error::BadSetting { .. })
+    ));
+    assert!(matches!(
+        store.set_time_zone("Not/A_Zone").await,
+        Err(Error::BadSetting { .. })
+    ));
+    assert!(matches!(
+        store.set_lease_timing(10, 6).await,
+        Err(Error::BadSetting { .. })
+    ));
+    let settings = store.settings().await.unwrap();
+    assert_eq!(settings.daily_cap, 60);
+    assert_eq!(settings.time_zone, "America/Chicago");
+    assert_eq!(settings.renew_seconds, 60);
+}

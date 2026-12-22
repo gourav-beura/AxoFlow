@@ -1,4 +1,4 @@
-use axoflow_pipeline::stage::{Refusal, StateError};
+use axoflow_pipeline::stage::{Refusal, Stage, StateError};
 use sqlx::migrate::MigrateError;
 
 /// Why a store operation failed. No message holds the connection string or the password.
@@ -19,6 +19,27 @@ pub enum Error {
     Connect,
     /// A query failed.
     Database(sqlx::Error),
+    /// The claim is not held: the number is old, the claim has ended, or its lease has run out. Nothing was written.
+    ClaimLost { id: i64 },
+    /// The job is claimed by a loop, or another request is taking it now. Nothing was written.
+    AlreadyClaimed { id: i64 },
+    /// The job is in a stage no queue hands out.
+    NotInQueue { id: i64, stage: Stage },
+    /// Pause all is on, so no job is handed out and nothing starts submitting.
+    PausedAll,
+    /// This job is paused.
+    Paused { id: i64 },
+    /// The job is in a submit stage, which cannot be paused or released.
+    CannotChangeWhileSubmitting { id: i64, stage: Stage },
+    /// Today's starts have reached the daily cap.
+    CapReached { cap: i64, sent_today: i64 },
+    /// A move to submitting needs a current claim and the start check. `act` and `report` refuse it.
+    StartNeedsClaim { id: i64 },
+    /// A setting cannot take the value it was given.
+    BadSetting {
+        setting: &'static str,
+        reason: &'static str,
+    },
 }
 
 /// A posting field that cannot be saved.
@@ -70,6 +91,32 @@ impl core::fmt::Display for Error {
                 "the database cannot be reached, or its connection settings are not valid"
             ),
             Error::Database(_) => write!(f, "a database query failed"),
+            Error::ClaimLost { id } => write!(
+                f,
+                "job {id}: the claim is not held (its number is old, it has ended, or its lease ran out)"
+            ),
+            Error::AlreadyClaimed { id } => write!(f, "job {id} is already claimed by a loop"),
+            Error::NotInQueue { id, stage } => write!(
+                f,
+                "job {id} is in {}, which no queue hands out",
+                stage.as_str()
+            ),
+            Error::PausedAll => write!(f, "pause all is on"),
+            Error::Paused { id } => write!(f, "job {id} is paused"),
+            Error::CannotChangeWhileSubmitting { id, stage } => write!(
+                f,
+                "job {id} is in {}, so it cannot be paused or released",
+                stage.as_str()
+            ),
+            Error::CapReached { cap, sent_today } => write!(
+                f,
+                "the daily cap of {cap} is reached ({sent_today} started today)"
+            ),
+            Error::StartNeedsClaim { id } => write!(
+                f,
+                "job {id}: start submitting needs the current claim and goes through start_submitting"
+            ),
+            Error::BadSetting { setting, reason } => write!(f, "{setting} {reason}"),
         }
     }
 }

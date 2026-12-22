@@ -238,3 +238,22 @@ pub async fn raw_insert_with(
 pub fn key_of(url: &str) -> String {
     axoflow_pipeline::url_key(url)
 }
+
+/// Claims a ready job, starts it submitting, and lets its lease run out, so the job is `needs_you` marked maybe
+/// submitted. Used where a test needs a job that may have been sent, and a station cannot move it while claimed.
+pub async fn started_then_lease_ran_out(store: &Store, options: &PgConnectOptions, id: i64) {
+    let claim = store.claim_job(id, "test-loop").await.unwrap();
+    store
+        .start_submitting(id, claim.number, station("filler"), "test start")
+        .await
+        .unwrap();
+    let pool = server_pool(options.clone()).await;
+    sqlx::query(
+        "UPDATE job_work SET lease_until = clock_timestamp() - interval '1 second' WHERE job_id = $1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    store.expire_leases().await.unwrap();
+}

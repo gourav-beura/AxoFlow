@@ -1,0 +1,129 @@
+//! What the database refuses (AC14), and the one statement that writes a stage (AC9).
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test unwraps its setup and fails with the message if the setup is wrong"
+)]
+
+mod support;
+
+use std::path::Path;
+
+use support::{fresh, raw_insert, server_pool};
+
+#[tokio::test]
+async fn ac14_the_database_refuses_an_unknown_stage() {
+    let (_store, options) = fresh("ac14 stage").await;
+    let pool = server_pool(options).await;
+    assert!(
+        raw_insert(&pool, "https://example.com/c1", "bogus", None, false)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn ac14_the_database_refuses_skipped_with_no_stage_left() {
+    let (_store, options) = fresh("ac14 left").await;
+    let pool = server_pool(options).await;
+    assert!(
+        raw_insert(&pool, "https://example.com/c2", "skipped", None, false)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn ac14_the_database_refuses_submitting_not_marked_maybe_submitted() {
+    let (_store, options) = fresh("ac14 maybe").await;
+    let pool = server_pool(options).await;
+    assert!(
+        raw_insert(&pool, "https://example.com/c3", "submitting", None, false)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn ac14_the_database_accepts_a_row_it_should() {
+    let (_store, options) = fresh("ac14 ok").await;
+    let pool = server_pool(options).await;
+    assert!(
+        raw_insert(
+            &pool,
+            "https://example.com/c4",
+            "skipped",
+            Some("ready"),
+            false
+        )
+        .await
+        .is_ok()
+    );
+    assert!(
+        raw_insert(&pool, "https://example.com/c5", "submitting", None, true)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn ac14_the_database_refuses_a_url_that_is_not_http() {
+    let (_store, options) = fresh("ac14 url").await;
+    let pool = server_pool(options).await;
+    let result = sqlx::query(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, maybe_submitted, \
+         review_rounds, approved, entered_at_ms) VALUES ('greenhouse', 'test', 'ftp://x', 'ftp://x', 'r', 'found', \
+         false, false, false, 0, false, 1000)",
+    )
+    .execute(&pool)
+    .await;
+    assert!(result.is_err());
+}
+
+/// Every SQL statement in the adapter that updates a stage. The task says there is exactly one, and it takes its
+/// values from the core's change.
+#[test]
+fn ac9_one_statement_in_the_adapter_updates_a_stage() {
+    let mut files = Vec::new();
+    collect(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    let mut updates = Vec::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file).unwrap();
+        for line in text.lines() {
+            if line.contains("UPDATE jobs") {
+                updates.push((file.clone(), line.trim().to_string()));
+            }
+        }
+    }
+    assert_eq!(
+        updates.len(),
+        1,
+        "exactly one UPDATE of jobs in src: {updates:?}"
+    );
+    let text = std::fs::read_to_string(&updates[0].0).unwrap();
+    assert!(
+        text.contains("UPDATE_STAGE"),
+        "the statement is the named one"
+    );
+    assert!(text.contains("stage = $3"), "it writes the stage");
+    assert!(
+        text.contains("update_job(tx: &mut Transaction<'_, Postgres>, id: i64, change: &Change)")
+            || text.contains("fn update_job(")
+    );
+}
+
+fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}

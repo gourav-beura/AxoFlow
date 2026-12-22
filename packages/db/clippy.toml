@@ -1,0 +1,9 @@
+# The adapter's code reads no environment variable, so DATABASE_URL and the PG* variables never reach it. The
+# caller passes the connection in. The tests read AXOFLOW_TEST_DATABASE_URL in one place, tests/support/mod.rs,
+# with an exception that states its reason.
+disallowed-methods = [
+    { path = "std::env::var", reason = "the adapter takes its connection from the caller; only tests/support reads AXOFLOW_TEST_DATABASE_URL" },
+    { path = "std::env::var_os", reason = "the adapter takes its connection from the caller; only tests/support reads AXOFLOW_TEST_DATABASE_URL" },
+    { path = "std::env::vars", reason = "the adapter takes its connection from the caller; only tests/support reads AXOFLOW_TEST_DATABASE_URL" },
+    { path = "std::env::vars_os", reason = "the adapter takes its connection from the caller; only tests/support reads AXOFLOW_TEST_DATABASE_URL" },
+]

@@ -4,6 +4,13 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-22
 
+**Database and stage rules**
+- A `CHECK` constraint passes when it evaluates to NULL. `left_for_saved = 'needs_you'` is NULL when the column is NULL, so a check written that way passes a bad row. The migration writes these with `IS NOT DISTINCT FROM`.
+- `sqlx` 0.9 takes a query string only as a `'static` literal, or wrapped in `AssertSqlSafe` for a built string. The one dynamic statement is `CREATE DATABASE` in the test support.
+- The stage tests use the actor name `you` only as `Actor::You`: `Actor::station("you")` returns None, so a test that wrote it panicked.
+- `docker run --publish 127.0.0.1::5432` gives a random host port, and `docker port` reads it. The first `pg_isready` over TCP succeeds only once the real server is up, because the start-up server listens on the socket alone.
+- Context7 hit its monthly quota during the database job, so the `sqlx` API was read from the crate source in `~/.cargo/registry`.
+
 **Core without the standard library**
 - Cargo builds a dev-dependency's features into the library when one run builds the tests with the library (`cargo clippy --all-targets`). `serde_json` with `std` on, as a dev-dependency, made `serde_json::from_reader` pass that run and fail when the library was built alone. The gate runs the core's library alone too.
 - `spin` 0.10 provides `Lazy` for the fixed regular expressions. Its `lazy` feature is the only one on.

@@ -1,0 +1,180 @@
+// Tests for scripts/with-test-db.mjs. They use a fake `docker` command on PATH, so they need no Docker daemon.
+// The fake records each call and answers as Docker would, so the script's order of steps, the endpoint rule, the
+// environment it hands the command and the removal of the container can be checked.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { withTempDir } from "./temp.mjs";
+import { IMAGE, isLocalEndpoint, scrubbedEnv } from "../with-test-db.mjs";
+
+const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "with-test-db.mjs");
+
+// A fake docker. `mode` picks what `info` and the endpoint answer; `port` is what `docker port` prints.
+function fakeDocker(dir, { info = "ok", endpoint = "unix:///var/run/docker.sock", port = 54321, readyAfter = 0 } = {}) {
+  const log = path.join(dir, "calls.log");
+  const script = `#!/bin/sh
+echo "$@" >> "${log}"
+case "$1" in
+  info)
+    ${info === "ok" ? "echo 28.0.1; exit 0" : "echo 'Cannot connect to the Docker daemon' >&2; exit 1"} ;;
+  context)
+    echo "${endpoint}"; exit 0 ;;
+  run)
+    echo "0123456789abcdef"; exit 0 ;;
+  port)
+    echo "127.0.0.1:${port}"; echo "[::1]:${port}"; exit 0 ;;
+  exec)
+    n=$(cat "${path.join(dir, "ready-count")}" 2>/dev/null || echo 0)
+    n=$((n + 1)); echo $n > "${path.join(dir, "ready-count")}"
+    if [ "$n" -gt ${readyAfter} ]; then exit 0; fi
+    exit 2 ;;
+  rm)
+    exit 0 ;;
+esac
+exit 0
+`;
+  const file = path.join(dir, "docker");
+  writeFileSync(file, script);
+  chmodSync(file, 0o755);
+  return log;
+}
+
+function run(dir, args, env = {}) {
+  const base = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, ...env };
+  return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", env: base, timeout: 60_000 });
+}
+
+test("the endpoint rule accepts only this machine", () => {
+  assert.equal(isLocalEndpoint("unix:///var/run/docker.sock"), true);
+  assert.equal(isLocalEndpoint("unix:///Users/someone/.docker/run/docker.sock"), true);
+  assert.equal(isLocalEndpoint("tcp://127.0.0.1:2375"), true);
+  assert.equal(isLocalEndpoint("tcp://localhost:2375"), true);
+  assert.equal(isLocalEndpoint("tcp://[::1]:2375"), true);
+  assert.equal(isLocalEndpoint("tcp://203.0.113.7:2376"), false);
+  assert.equal(isLocalEndpoint("ssh://user@second-server"), false);
+  assert.equal(isLocalEndpoint(""), false);
+});
+
+test("the command never sees DATABASE_URL or a PG* variable", () => {
+  const scrubbed = scrubbedEnv({ DATABASE_URL: "x", PGHOST: "y", PGPASSWORD: "z", pgport: "keep", HOME: "/h" });
+  assert.equal("DATABASE_URL" in scrubbed, false);
+  assert.equal("PGHOST" in scrubbed, false);
+  assert.equal("PGPASSWORD" in scrubbed, false);
+  assert.equal(scrubbed.HOME, "/h");
+});
+
+test("AC16: with no docker command, the script says to install Docker Desktop and exits non-zero", () => {
+  withTempDir((dir) => {
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"], { PATH: dir });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /install Docker Desktop/);
+  });
+});
+
+test("AC16: with a stopped daemon, the script says to start Docker Desktop and runs no command", () => {
+  withTempDir((dir) => {
+    const log = fakeDocker(dir, { info: "down" });
+    const marker = path.join(dir, "ran");
+    const result = run(dir, ["--", "node", "-e", `require("fs").writeFileSync(${JSON.stringify(marker)}, "x")`]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /start Docker Desktop/);
+    assert.equal(existsSync(marker), false, "the command did not run");
+    assert.equal(existsSync(log) && readFileSync(log, "utf8").includes("run "), false, "no container was started");
+  });
+});
+
+test("AC17: a remote Docker endpoint is refused before any container starts", () => {
+  withTempDir((dir) => {
+    const log = fakeDocker(dir);
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"], { DOCKER_HOST: "tcp://203.0.113.7:2376" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /not on this machine/);
+    assert.equal(existsSync(log), false, "docker was not called");
+  });
+});
+
+test("AC17: the command gets a loopback address, no DATABASE_URL or PG* variable, and its own exit status", () => {
+  withTempDir((dir) => {
+    const log = fakeDocker(dir, { port: 60001 });
+    const probe = path.join(dir, "probe.mjs");
+    writeFileSync(
+      probe,
+      `const url = process.env.AXOFLOW_TEST_DATABASE_URL ?? "";
+       const leak = Object.keys(process.env).filter((k) => k === "DATABASE_URL" || k.startsWith("PG"));
+       const ok = url.startsWith("postgres://postgres:") && url.includes("@127.0.0.1:60001/") && leak.length === 0;
+       console.log(JSON.stringify({ ok, leak }));
+       process.exit(ok ? 3 : 4);`,
+    );
+    const result = run(dir, ["--", "node", probe], { DATABASE_URL: "postgres://other", PGHOST: "elsewhere" });
+    assert.equal(result.status, 3, `the command's status comes back: ${result.stdout} ${result.stderr}`);
+    assert.match(result.stdout, /"ok":true/);
+    const calls = readFileSync(log, "utf8");
+    assert.match(calls, new RegExp(`run --detach --name axoflow-test-[0-9a-f]+ --label axoflow-test`));
+    assert.ok(calls.includes(IMAGE), "the pinned image is used");
+    assert.match(calls, /rm -f axoflow-test-[0-9a-f]+/, "the container is removed after the command");
+  });
+});
+
+test("AC17: a command that passes still removes the container", () => {
+  withTempDir((dir) => {
+    const log = fakeDocker(dir);
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"]);
+    assert.equal(result.status, 0);
+    assert.match(readFileSync(log, "utf8"), /rm -f axoflow-test-/);
+  });
+});
+
+test("the script waits for Postgres over TCP before it runs the command", () => {
+  withTempDir((dir) => {
+    const log = fakeDocker(dir, { readyAfter: 2 });
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"]);
+    assert.equal(result.status, 0);
+    const execs = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("exec "));
+    assert.ok(execs.length >= 3, "pg_isready was tried until it answered");
+    assert.ok(execs.every((line) => line.includes("pg_isready -h 127.0.0.1")), "the check is over TCP");
+  });
+});
+
+test("the command's own usage is required", () => {
+  withTempDir((dir) => {
+    fakeDocker(dir);
+    const result = run(dir, []);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /usage:/);
+  });
+});
+
+test("AC17: an interrupted run stops the command and still removes the container", async () => {
+  await withTempDirAsync(async (dir) => {
+    const log = fakeDocker(dir);
+    const marker = path.join(dir, "child-started");
+    const child = `require("fs").writeFileSync(${JSON.stringify(marker)}, "x"); setTimeout(() => {}, 60000);`;
+    const script = spawn(process.execPath, [SCRIPT, "--", process.execPath, "-e", child], {
+      env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` },
+      stdio: "ignore",
+    });
+    const exited = new Promise((resolve) => script.on("exit", (code, signal) => resolve({ code, signal })));
+    const deadline = Date.now() + 30_000;
+    while (!existsSync(marker) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(existsSync(marker), "the command started");
+    script.kill("SIGTERM");
+    await exited;
+    assert.match(readFileSync(log, "utf8"), /rm -f axoflow-test-/, "the container was removed");
+  });
+});
+
+async function withTempDirAsync(fn) {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "axoflow check "));
+  try {
+    return await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

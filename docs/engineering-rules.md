@@ -68,6 +68,7 @@ Each item can be checked from the diff.
 15. An exception has no reason.
 16. `Cargo.lock` changed and `npm run advisories` was not run, or an advisory is ignored in `deny.toml` without a reason.
 17. A dependency is added without the owner's approval (AGENTS.md, Ask first).
+18. Code outside `packages/pipeline/src/stage` builds a stage change, or a SQL statement changes a job's stage without taking its values from the core's change.
 
 ## What enforces each rule
 
@@ -84,6 +85,7 @@ Each item can be checked from the diff.
 | Core does no input or output | `#![no_std]` in `packages/pipeline/src/lib.rs`, kept by `scripts/crates.mjs`; `packages/pipeline/clippy.toml` (Clippy `disallowed` lists) as a second check | now |
 | Core's library alone passes Clippy, so no test feature reaches it | `npm run check`, which runs Clippy on `axoflow-pipeline --lib` | now |
 | Advisories, yanked and unmaintained crates | `npm run advisories` (`cargo-deny`, with `deny.toml`) | now, as its own command |
+| Stage changes come only from the core's `decide`, and one SQL statement writes a stage | `compile_fail` doctest on `Change` (private fields), `packages/db/tests/constraints.rs` (one `UPDATE jobs`), and the reviewer | now |
 | Typed errors, traits only at edges, one-use abstractions, new crates | Reviewer | now |
 | Tests for each behavior; no weakened tests | Reviewer, and the gate's own tests | now |
 | Reasons on exceptions in TypeScript | Reviewer | first dashboard code |

@@ -1,0 +1,214 @@
+//! Helpers for the database tests. Each test gets its own database on the throwaway server that
+//! `scripts/with-test-db.mjs` starts, and drops nothing that another test uses.
+#![allow(
+    dead_code,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test helper panics with a message when the test database is missing or wrong; the test then fails"
+)]
+
+use std::net::IpAddr;
+use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axoflow_db::{NewJob, Posting, Store};
+use axoflow_pipeline::Salary;
+use axoflow_pipeline::stage::{Action, Actor, Stage, Step, Stored};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// The address of the throwaway server: `AXOFLOW_TEST_DATABASE_URL`, and nothing else from the environment. It must
+/// be on loopback. Without it the tests fail and name the script, so they never pass without a database.
+pub fn server_options() -> PgConnectOptions {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the tests read the throwaway server's address from AXOFLOW_TEST_DATABASE_URL, and no other variable"
+    )]
+    let url = std::env::var("AXOFLOW_TEST_DATABASE_URL").unwrap_or_else(|_| {
+        panic!(
+            "AXOFLOW_TEST_DATABASE_URL is not set. Run the database tests through `node scripts/with-test-db.mjs -- cargo test --workspace --locked`"
+        )
+    });
+    let options = PgConnectOptions::from_str(&url)
+        .unwrap_or_else(|_| panic!("AXOFLOW_TEST_DATABASE_URL is not a Postgres address"));
+    if let Err(message) = ensure_loopback(&options) {
+        panic!("{message}");
+    }
+    options
+}
+
+/// The test server must be on this machine: `localhost` or a loopback address. Any other host is refused.
+pub fn ensure_loopback(options: &PgConnectOptions) -> Result<(), String> {
+    let host = options.get_host();
+    let loopback = host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    if loopback {
+        Ok(())
+    } else {
+        Err(format!(
+            "the test database must be on loopback, not on {host}"
+        ))
+    }
+}
+
+/// A new, empty database on the server, migrated. Returns the store and the options that reach it.
+pub async fn fresh(name_hint: &str) -> (Store, PgConnectOptions) {
+    let server = server_options();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!(
+        "axoflow_test_{}_{}_{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed),
+        nanos % 1_000_000_000
+    );
+    let admin = server_pool(server.clone()).await;
+    let create = format!("CREATE DATABASE \"{name}\"");
+    sqlx::query(sqlx::AssertSqlSafe(create))
+        .execute(&admin)
+        .await
+        .unwrap_or_else(|_| panic!("could not create the test database for {name_hint}"));
+    admin.close().await;
+    let options = server.database(&name);
+    let store = Store::connect_with(options.clone())
+        .await
+        .expect("the test database is reachable");
+    store
+        .migrate()
+        .await
+        .expect("the migrations apply to an empty database");
+    (store, options)
+}
+
+pub async fn server_pool(options: PgConnectOptions) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options)
+        .await
+        .expect("the test server is reachable")
+}
+
+pub fn posting(url: &str) -> Posting {
+    Posting {
+        platform: "greenhouse".into(),
+        source: "test".into(),
+        requisition_id: None,
+        company: Some("Acme".into()),
+        title: Some("Engineer".into()),
+        url: url.into(),
+        location: None,
+        description: None,
+        posted_at: None,
+        salary: None,
+    }
+}
+
+pub fn new_job(url: &str) -> NewJob {
+    NewJob {
+        posting: posting(url),
+        guided: false,
+        sent_by_you: false,
+        by: Actor::station("scout").unwrap(),
+        reason: "found by the feed".into(),
+    }
+}
+
+pub fn you() -> Actor {
+    Actor::You
+}
+
+pub fn station(name: &str) -> Actor {
+    Actor::station(name).unwrap()
+}
+
+pub fn act(step: Step, by: Actor) -> Action {
+    Action::new(step, by, "test move")
+}
+
+/// Moves a fresh job from found to awaiting_approval.
+pub async fn to_awaiting(store: &Store, url: &str) -> i64 {
+    let job = store.add(new_job(url)).await.unwrap();
+    store
+        .act(job.id, &act(Step::Shortlist, station("scout")))
+        .await
+        .unwrap();
+    store
+        .act(job.id, &act(Step::DraftWritten, station("writer")))
+        .await
+        .unwrap();
+    store
+        .act(job.id, &act(Step::ReviewPassed, station("reviewer")))
+        .await
+        .unwrap();
+    job.id
+}
+
+/// A salary for the posting tests.
+pub fn salary() -> Salary {
+    Salary {
+        min: Some(100.0),
+        max: Some(120.0),
+        currency: Some("USD".into()),
+    }
+}
+
+/// A stored state that a valid stage uses: the stage-left value it needs, and the mark for a possible submit.
+pub fn stored_for(stage: Stage) -> Stored {
+    let mut s = Stored {
+        stage,
+        guided: false,
+        sent_by_you: false,
+        left_for_needs_you: None,
+        left_for_saved: None,
+        left_for_skipped: None,
+        maybe_submitted: false,
+        review_rounds: 0,
+        stopped_by: None,
+        overruled: Vec::new(),
+        approved: false,
+        entered_at: 1_000,
+    };
+    match stage {
+        Stage::NeedsYou => s.left_for_needs_you = Some(Stage::Drafted),
+        Stage::Saved => s.left_for_saved = Some(Stage::Drafted),
+        Stage::Skipped | Stage::Failed => s.left_for_skipped = Some(Stage::Drafted),
+        Stage::Submitting | Stage::WaitingCode | Stage::Submitted | Stage::Confirmed => {
+            s.maybe_submitted = true
+        }
+        _ => {}
+    }
+    s
+}
+
+/// Writes a row straight through SQL, with the values given, so a test can check what the database refuses.
+/// Returns the new ID, or the database error.
+pub async fn raw_insert(
+    pool: &PgPool,
+    url: &str,
+    stage: &str,
+    left_for_skipped: Option<&str>,
+    maybe_submitted: bool,
+) -> Result<i64, sqlx::Error> {
+    let key = axoflow_pipeline::url_key(url);
+    sqlx::query_scalar::<_, i64>(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, \
+         left_for_skipped, maybe_submitted, review_rounds, approved, entered_at_ms) \
+         VALUES ('greenhouse', 'test', $1, $2, 'raw', $3, false, false, $4, $5, 0, false, 1000) RETURNING id",
+    )
+    .bind(url.to_string())
+    .bind(key)
+    .bind(stage.to_string())
+    .bind(left_for_skipped.map(str::to_string))
+    .bind(maybe_submitted)
+    .fetch_one(pool)
+    .await
+}
+
+/// A posting key from a URL, as the store computes it.
+pub fn key_of(url: &str) -> String {
+    axoflow_pipeline::url_key(url)
+}

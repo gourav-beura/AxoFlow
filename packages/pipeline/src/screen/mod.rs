@@ -2,6 +2,7 @@
 
 mod experience;
 mod filters;
+mod pattern;
 mod prescore;
 mod score;
 mod text;

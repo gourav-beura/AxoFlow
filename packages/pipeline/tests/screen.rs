@@ -1,5 +1,12 @@
 //! The 12 cases from `test/screen.test.ts`, under the same names in snake case, with the same inputs and expectations.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::disallowed_methods,
+    reason = "the test helper reads a fixture file and unwraps it; a failed read or parse should fail the test"
+)]
+
 use std::fs;
 
 use axoflow_pipeline::{

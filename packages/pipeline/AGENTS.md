@@ -2,6 +2,8 @@
 
 Stage rules, screening and station prompts. Today only screening exists.
 
+This is the core crate (`layer = "core"` in `Cargo.toml`): rules and types, with no input or output. [Engineering rules](../../docs/engineering-rules.md) apply, and `clippy.toml` bans files, processes, network, environment variables, standard input and output, and the clock here. Tests and examples that need them carry a file-level exception with a reason.
+
 - `src/screen/`: the model-free screen, in Rust (crate `axoflow-pipeline`). Hard filters, a pre-score, and the checks on the Scout's verdict. Tests are in `tests/`.
 - `prompts/`: the instructions for each agent station.
 - `scripts/try-feed.ts`: runs the screen over a public company feed to show what your criteria keep and drop. It fetches the feed and calls `examples/screen-jobs.rs` through Cargo.
@@ -20,3 +22,4 @@ Stage rules, screening and station prompts. Today only screening exists.
 - Rust's `trim` keeps U+FEFF, but JavaScript's `trim` strips it. Use `js_trim` in `src/screen/text.rs` for every trim in the screen, so a byte-order mark in a feed counts as blank as it did in TypeScript.
 - In a `.ts` script, take a path from a file URL with `fileURLToPath`. `URL.pathname` keeps percent-encoding, so a checkout path with a space breaks.
 - Logic adapted from career-ops keeps its notice in `THIRD_PARTY_NOTICES.md`.
+- Fixed regular expressions are built through `compile` in `src/screen/pattern.rs`, the one place that holds the `expect` exception and its reason.

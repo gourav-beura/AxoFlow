@@ -1,0 +1,27 @@
+# The core does no input or output (docs/engineering-rules.md). Clippy reads this file for this crate only.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+
+disallowed-methods = [
+    { path = "std::fs::read", reason = "the core does no input or output" },
+    { path = "std::fs::read_to_string", reason = "the core does no input or output" },
+    { path = "std::fs::write", reason = "the core does no input or output" },
+    { path = "std::fs::File::open", reason = "the core does no input or output" },
+    { path = "std::process::Command::new", reason = "the core does no input or output" },
+    { path = "std::net::TcpStream::connect", reason = "the core does no input or output" },
+    { path = "std::env::var", reason = "the core does no input or output" },
+    { path = "std::env::args", reason = "the core does no input or output" },
+    { path = "std::io::stdin", reason = "the core does no input or output" },
+    { path = "std::io::stdout", reason = "the core does no input or output" },
+    { path = "std::io::stderr", reason = "the core does no input or output" },
+    { path = "std::time::SystemTime::now", reason = "the core does no input or output; pass the time in" },
+]
+
+disallowed-macros = [
+    { path = "std::println", reason = "the core does no input or output" },
+    { path = "std::eprintln", reason = "the core does no input or output" },
+    { path = "std::print", reason = "the core does no input or output" },
+    { path = "std::eprint", reason = "the core does no input or output" },
+]

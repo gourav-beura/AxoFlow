@@ -1,6 +1,13 @@
 //! Results that were taken from the TypeScript, and the edge cases from the spec.
 //! Each table row in AC5 has an assertion here, and the cases marked (test) in the spec are covered.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::disallowed_methods,
+    reason = "the test helper reads a fixture file and unwraps it; a failed read or parse should fail the test"
+)]
+
 use std::fs;
 
 use axoflow_pipeline::{

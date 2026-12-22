@@ -1,6 +1,11 @@
 //! Screens postings for scripts. Reads `{"criteria", "profile", "jobs"}` as JSON on stdin and writes one
 //! result per job, in order, as a JSON array on stdout. Used by `scripts/try-feed.ts`.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "this example is the stdin and stdout bridge for try-feed.ts, so it reads input, writes output and reads the clock"
+)]
+
 use std::io::{self, Read, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 

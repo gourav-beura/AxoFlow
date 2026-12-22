@@ -4,6 +4,10 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-21
 
+**Dashboard tooling**
+- typescript-eslint 8.77.0 supports TypeScript below 6.1 only, so the dashboard uses TypeScript 6.0.3, not 7.1. Revisit when typescript-eslint supports 7.x.
+- On macOS the temp folder is a link (`/var` to `/private/var`), and ESLint reports real paths. The dashboard check resolves its folder with `realpathSync`, or the boundaries rules match nothing and pass.
+
 **Screening in Rust**
 - Rust's `trim` keeps a byte-order mark (U+FEFF) that JavaScript's `trim` strips. A feed can put one in a location or company name, so the port trims with `js_trim` everywhere.
 - `URL.pathname` keeps percent-encoding. A default path built from it failed in a checkout whose path had a space, so `try-feed.ts` uses `fileURLToPath`.

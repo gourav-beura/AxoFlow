@@ -12,6 +12,8 @@ An agent-driven job application pipeline.
 
 Needs Node 22.18 or later and Cargo (Rust), because the gate runs the Rust checks.
 
+`npm run advisories` also needs `cargo-deny` (`brew install cargo-deny`) and the network. Nothing else needs it.
+
 ```bash
 npm ci
 npm run check

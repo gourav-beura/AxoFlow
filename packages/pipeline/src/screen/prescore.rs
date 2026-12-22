@@ -258,3 +258,18 @@ pub fn prescore(job: &Job, criteria: &Criteria, profile: &Profile) -> Prescore {
 pub(crate) fn fmt_num(value: f64) -> String {
     format!("{value}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::floor_to_i64;
+
+    #[test]
+    fn floors_toward_negative_infinity_and_saturates() {
+        assert_eq!(floor_to_i64(435.7), 435);
+        assert_eq!(floor_to_i64(-0.5), -1);
+        assert_eq!(floor_to_i64(-100.2), -101);
+        assert_eq!(floor_to_i64(-100.0), -100);
+        assert_eq!(floor_to_i64(-1e300), i64::MIN);
+        assert_eq!(floor_to_i64(1e300), i64::MAX);
+    }
+}

@@ -6,8 +6,9 @@ publish = false
 description = "Job screening rules: hard filters, pre-score and the checks on the Scout's verdict."
 
 # No default features on the normal dependencies: the library is built without the standard library
-# (`#![no_std]` in src/lib.rs), so each one must work with `alloc` alone. Feature changes here are checked by
-# scripts/crates.mjs and the library's own Clippy run in the gate.
+# (`#![no_std]` in src/lib.rs), so each one must work with `alloc` alone. scripts/crates.mjs refuses default features
+# and any feature not on its list for the core's normal dependencies. It does not check what a dependency does inside
+# itself, and the library's own Clippy run in the gate sees only what the library's build turns on.
 [dependencies]
 regex = { version = "1", default-features = false, features = ["unicode", "perf"] }
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }

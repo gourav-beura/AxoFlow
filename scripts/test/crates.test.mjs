@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
-import { CORE_OUTSIDE_ALLOW_LIST, checkCrates } from "../crates.mjs";
+import { symlinkSync } from "node:fs";
+import { CORE_OUTSIDE_ALLOW_LIST, checkCrates, checkMetadata, coreSourceProblems, stripRustNonCode } from "../crates.mjs";
 import { withTempDir, writeFiles } from "./temp.mjs";
 
 const ROOT_MANIFEST = `[workspace]
@@ -41,7 +42,7 @@ const path_ = (name) => `${name} = { path = "../${name}" }`;
 
 test("a correct workspace with a core, an adapter and an app passes", () => {
   const errors = errorsFor({
-    core: { layer: "core", deps: 'regex = "1"\nserde = "1"' },
+    core: { layer: "core", deps: 'regex = { version = "1", default-features = false }\nserde = { version = "1", default-features = false }' },
     store: { layer: "adapter", deps: path_("core") },
     main: { layer: "app", deps: `${path_("core")}\n${path_("store")}` },
   });
@@ -268,4 +269,78 @@ test("an adapter and an app may use the standard library freely", () => {
     return checkCrates(manifest);
   });
   assert.deepEqual(withStd, []);
+});
+
+// Source problems for one file of the core, read through the same stripper the check uses.
+function sourceProblems(text) {
+  return coreSourceProblems(stripRustNonCode(text), "src/x.rs");
+}
+
+test("a macro that builds extern crate, a macro definition, or an alias the check cannot read fails", () => {
+  assert.ok(sourceProblems("macro_rules! m { ($i:ident) => { extern crate $i; }; } m!(std);\n").length > 0);
+  assert.ok(sourceProblems("macro_rules! m { ($n:ident) => { extern crate $n; }; } m!(std);\n").length > 0);
+  assert.ok(sourceProblems("extern crate std as r#other;\n").length > 0);
+  assert.ok(sourceProblems("extern crate alloc as a;\n").length > 0);
+  assert.ok(sourceProblems("extern crate alloc; extern crate std;\n").length > 0);
+  assert.ok(sourceProblems("extern crate alloc\n").length > 0);
+});
+
+test("a renamed include, a raw include and a raw path attribute fail", () => {
+  assert.ok(sourceProblems('use core::include as inc;\ninc!("hidden.txt");\n').some((line) => /include/.test(line)));
+  assert.ok(sourceProblems('use core::{include as inc};\n').length > 0);
+  assert.ok(sourceProblems('core::include!("hidden.txt");\n').length > 0);
+  assert.ok(sourceProblems('#[r#path = "hidden.txt"]\npub mod hid;\n').some((line) => /path/.test(line)));
+  assert.ok(sourceProblems('#[cfg_attr(unix, r#path = "x.rs")]\nmod x;\n').length > 0);
+});
+
+test("a field or method named include or path in the core is not a problem", () => {
+  const text = "pub struct Titles { pub include: Option<Vec<String>> }\nfn f(t: Titles) -> usize { t.include.unwrap_or_default().len() }\nfn path(p: &str) -> &str { p }\n";
+  assert.deepEqual(sourceProblems(text), []);
+});
+
+test("an extern crate hidden by a raw C string, a wide character literal or an unusual raw string still fails", () => {
+  assert.ok(sourceProblems('const A: &core::ffi::CStr = cr"\\";\nextern crate std;\n').length > 0);
+  assert.ok(sourceProblems("const A: [char; 2] = ['😀', '\"'];\nextern crate std;\n").length > 0);
+  assert.ok(sourceProblems('const A: &str = r##"x"# "##;\nextern crate std;\n').length > 0);
+});
+
+test("a symbolic link in the core's source fails, since its target would not be read", () => {
+  const errors = withTempDir((dir) => {
+    const manifest = workspace(dir, { core: { layer: "core" } });
+    writeFiles(dir, { "crates/core/src/lib.rs": CORE_LIB, "crates/core/elsewhere/hidden.rs": "extern crate std;\n" });
+    symlinkSync(path.join(dir, "crates/core/elsewhere"), path.join(dir, "crates/core/src/linked"));
+    return checkCrates(manifest);
+  });
+  assert.ok(errors.some((line) => /symbolic link .*linked is not allowed/.test(line)), errors.join("\n"));
+});
+
+test("a root with no_std inside a module, or a conditional root, fails", () => {
+  assert.ok(coreErrors("extern crate alloc;\n#[cfg(any())]\nmod hidden {\n#![no_std]\n}\n").some((line) => /needs #!\[no_std\]/.test(line)));
+  assert.ok(coreErrors("#![cfg(any())]\n#![no_std]\nextern crate alloc;\n").some((line) => /#!\[cfg\]|may not be conditional/.test(line)));
+});
+
+test("a core dependency with default features on fails, and so does one that turns on std", () => {
+  const core = (deps) => ({
+    packages: [
+      {
+        id: "core 0.0.0",
+        name: "core",
+        manifest_path: "/x/core/Cargo.toml",
+        metadata: { axoflow: { layer: "core" } },
+        dependencies: deps,
+        targets: [],
+      },
+    ],
+    workspace_members: ["core 0.0.0"],
+  });
+  const manifest = "[lints]\nworkspace = true\n";
+  const read = () => manifest;
+  const dep = (name, extra) => ({ name, kind: null, uses_default_features: false, features: [], ...extra });
+  assert.deepEqual(checkMetadata(core([dep("url")]), read), []);
+  const withDefaults = checkMetadata(core([dep("url", { uses_default_features: true })]), read);
+  assert.ok(withDefaults.some((line) => /"url" with default features on/.test(line)), withDefaults.join("\n"));
+  const withStd = checkMetadata(core([dep("serde", { features: ["alloc", "std"] })]), read);
+  assert.ok(withStd.some((line) => /turns on feature "std" of "serde"/.test(line)), withStd.join("\n"));
+  const devDefaults = checkMetadata(core([dep("serde_json", { kind: "dev", uses_default_features: true })]), read);
+  assert.deepEqual(devDefaults, []);
 });

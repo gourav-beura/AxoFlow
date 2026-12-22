@@ -156,24 +156,26 @@ test("the core fails clippy on the metadata, rename, name lookup, timed connect 
 });
 
 // The core is built without the standard library, so a call the ban list does not name still fails to compile.
-// Each function below is one call the lists above do not name: a file, a socket type and an environment read.
-const UNLISTED_SOURCE = `#![no_std]
-extern crate alloc;
+// Each probe below holds one call the lists above do not name: a file, a socket and an environment read. Each is built
+// alone, so a failure is shown for that call and not for the others.
+const UNLISTED_CALLS = {
+  "a file call": 'pub fn file_exists() -> bool { std::fs::exists("x").is_ok() }',
+  "a socket call": "pub fn socket(stream: &std::net::TcpStream) -> bool { stream.peer_addr().is_ok() }",
+  "an environment call": "pub fn temp() -> bool { std::env::temp_dir().as_os_str().is_empty() }",
+};
 
-pub fn file_exists() -> bool { std::fs::exists("x").is_ok() }
-pub fn socket(stream: &std::net::TcpStream) -> bool { stream.peer_addr().is_ok() }
-pub fn temp() -> bool { std::env::temp_dir().as_os_str().is_empty() }
-`;
-
-test("the core fails to build when it calls a file, socket or environment item the ban list does not name", () => {
-  withTempDir((dir) => {
-    const manifest = writeProbe(dir, { source: UNLISTED_SOURCE, clippyToml: realClippyToml() });
-    const result = runCargo(["build"], manifest);
-    assert.equal(result.ok, false);
-    assert.match(result.output, /`std`/);
-    assert.doesNotMatch(result.output, /the core does no input or output/);
+for (const [label, call] of Object.entries(UNLISTED_CALLS)) {
+  test(`the core fails to build with ${label} the ban list does not name, because std is not available`, () => {
+    withTempDir((dir) => {
+      const source = `#![no_std]\nextern crate alloc;\n\n${call}\n`;
+      const manifest = writeProbe(dir, { source, clippyToml: realClippyToml() });
+      const result = runCargo(["build"], manifest);
+      assert.equal(result.ok, false, result.output);
+      assert.match(result.output, /cannot find module or crate `std` in this scope/);
+      assert.doesNotMatch(result.output, /the core does no input or output/);
+    });
   });
-});
+}
 
 test("the core's library source is built with no_std, so a plain call to std fails even without the ban list", () => {
   withTempDir((dir) => {

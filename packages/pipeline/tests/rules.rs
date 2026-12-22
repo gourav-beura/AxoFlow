@@ -600,7 +600,8 @@ fn edge_fractional_threshold_rounds_down_as_before() {
 fn edge_negative_threshold_never_rejects_on_its_own() {
     let example = example();
     let mut criteria = example.criteria.clone();
-    // -1.007 * 100 + 0.5 = -100.2, which rounds down to -101.
+    // A negative threshold is always met, since a score is never below zero. The step down itself is proven on
+    // floor_to_i64 in src/screen/prescore.rs, where -100.2 becomes -101.
     criteria.prescore_threshold = Some(-1.007);
     let result = prescore(&job(), &criteria, &example.profile);
     assert_eq!(result.reason, "score meets the threshold");

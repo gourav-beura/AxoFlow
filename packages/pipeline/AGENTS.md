@@ -2,7 +2,7 @@
 
 Stage rules, screening and station prompts. Today only screening exists.
 
-This is the core crate (`layer = "core"` in `Cargo.toml`): rules and types, with no input or output. [Engineering rules](../../docs/engineering-rules.md) apply. The crate is built without the standard library (`#![no_std]`, [ADR-0028](../../docs/adr/0028-core-without-std.md)), so import what the prelude does not give from `alloc`: `use alloc::{format, string::{String, ToString}, vec::Vec};` and so on. `scripts/crates.mjs` refuses `extern crate std`, `include!` and `#[path]` in this crate's source, and `clippy.toml` bans the same calls by name as a second check. Tests and examples use the standard library, with a file-level exception and a reason where a lint needs one.
+This is the core crate (`layer = "core"` in `Cargo.toml`): rules and types, with no input or output. [Engineering rules](../../docs/engineering-rules.md) apply. The crate is built without the standard library (`#![no_std]`, [ADR-0028](../../docs/adr/0028-core-without-std.md)), so import what the prelude does not give from `alloc`: `use alloc::{format, string::{String, ToString}, vec::Vec};` and so on. `scripts/crates.mjs` refuses `extern crate std`, `include!`, `#[path]` and `macro_rules!` in this crate's source, and a symbolic link in it. `clippy.toml` bans a list of named calls as a second check, not the main one. Tests and examples use the standard library, with a file-level exception and a reason where a lint needs one.
 
 - `src/screen/`: the model-free screen, in Rust (crate `axoflow-pipeline`). Hard filters, a pre-score, and the checks on the Scout's verdict. Tests are in `tests/`.
 - `prompts/`: the instructions for each agent station.

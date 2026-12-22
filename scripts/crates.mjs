@@ -19,6 +19,35 @@ export const MAY_DEPEND_ON = {
 // Outside crates the core may depend on. Changing this list is a rule change: update the doc first.
 export const CORE_OUTSIDE_ALLOW_LIST = ["regex", "serde", "serde_json", "spin", "unicode-normalization", "url"];
 
+// The features the core's normal dependencies may turn on, each with default features off. Turning on `std`, or
+// the defaults, is refused: `cargo metadata` reports both per dependency.
+export const CORE_OUTSIDE_FEATURES = {
+  regex: ["perf", "unicode"],
+  serde: ["alloc", "derive"],
+  serde_json: ["alloc"],
+  spin: ["lazy"],
+  "unicode-normalization": [],
+  url: [],
+};
+
+function coreFeatureProblems(crateName, dep) {
+  const problems = [];
+  if (dep.uses_default_features !== false) {
+    problems.push(
+      `core crate "${crateName}" has a dependency on "${dep.name}" with default features on; set default-features = false, since a default feature can turn on std (docs/engineering-rules.md)`,
+    );
+  }
+  const allowed = CORE_OUTSIDE_FEATURES[dep.name] ?? [];
+  for (const feature of dep.features ?? []) {
+    if (!allowed.includes(feature)) {
+      problems.push(
+        `core crate "${crateName}" turns on feature "${feature}" of "${dep.name}", which is not on the core's feature list (${allowed.join(", ") || "none"})`,
+      );
+    }
+  }
+  return problems;
+}
+
 // The only extern crate the core's library source may name: `extern crate alloc` gives it String, Vec and format!.
 const CORE_ALLOWED_EXTERN_CRATE = "alloc";
 
@@ -81,6 +110,8 @@ export function checkMetadata(metadata, readManifest) {
         errors.push(
           `core crate "${pkg.name}" has a ${label} on "${dep.name}", which is not on the core's allow-list (${CORE_OUTSIDE_ALLOW_LIST.join(", ")})`,
         );
+      } else if (layer === "core" && kind === "normal") {
+        errors.push(...coreFeatureProblems(pkg.name, dep));
       }
     }
   }
@@ -88,15 +119,25 @@ export function checkMetadata(metadata, readManifest) {
 }
 
 // Replaces comments, the contents of string and character literals, and raw strings with blanks, keeping the
-// line breaks, so the checks below read only code. Nested block comments are handled. A lifetime is kept.
+// line breaks, so the checks below read only code. Handles nested block comments, raw strings with hashes, byte
+// and C string prefixes, and character literals of any code point. A lifetime is kept.
+const RAW_STRING_START = /(?<![A-Za-z0-9_])[bc]?r(#*)"/y;
+const STRING_START = /(?<![A-Za-z0-9_])[bc]?"/y;
+const CHAR_LITERAL = /'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|[^\n])|[^\\'\n\r])'/uy;
+
 export function stripRustNonCode(text) {
   let out = "";
   let i = 0;
   const n = text.length;
   const blank = (from, to) => text.slice(from, to).replace(/[^\n]/g, " ");
+  const at = (regex, pos) => {
+    regex.lastIndex = pos;
+    return regex.exec(text);
+  };
   while (i < n) {
     const c = text[i];
     const next = text[i + 1];
+    let match;
     if (c === "/" && next === "/") {
       const end = text.indexOf("\n", i);
       const stop = end === -1 ? n : end;
@@ -118,38 +159,68 @@ export function stripRustNonCode(text) {
       }
       out += blank(i, j);
       i = j;
-    } else if ((c === "r" || (c === "b" && next === "r")) && !/[A-Za-z0-9_]/.test(text[i - 1] ?? "")) {
-      const start = c === "b" ? i + 1 : i;
-      const opening = text.slice(start).match(/^r(#*)"/);
-      if (!opening) {
-        out += c;
-        i += 1;
-        continue;
-      }
-      const closing = `"${opening[1]}`;
-      const end = text.indexOf(closing, start + opening[0].length);
+    } else if ((match = at(RAW_STRING_START, i))) {
+      const closing = `"${match[1]}`;
+      const end = text.indexOf(closing, i + match[0].length);
       const stop = end === -1 ? n : end + closing.length;
-      out += `""${blank(i, stop).slice(2)}`;
+      out += blank(i, stop);
       i = stop;
-    } else if (c === '"' || (c === "b" && next === '"')) {
-      let j = i + (c === "b" ? 2 : 1);
+    } else if ((match = at(STRING_START, i))) {
+      let j = i + match[0].length;
       while (j < n && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
-      out += `""${blank(i, j + 1).slice(2)}`;
-      i = j + 1;
-    } else if (c === "'" && next === "\\") {
-      const end = text.indexOf("'", i + 3);
-      const stop = end === -1 ? n : end + 1;
-      out += `''${blank(i, stop).slice(2)}`;
+      const stop = Math.min(j + 1, n);
+      out += blank(i, stop);
       i = stop;
-    } else if (c === "'" && text[i + 2] === "'") {
-      out += `' '`;
-      i += 3;
+    } else if (c === "'" && (match = at(CHAR_LITERAL, i))) {
+      out += blank(i, i + match[0].length);
+      i += match[0].length;
     } else {
       out += c;
       i += 1;
     }
   }
   return out;
+}
+
+// For each character of `code`, the number of open (, [ or { brackets before it. A closing bracket counts as
+// closing its own level, so the bracket that ends a group is at the outer depth.
+function bracketDepths(code) {
+  const depths = new Array(code.length);
+  let depth = 0;
+  for (let k = 0; k < code.length; k += 1) {
+    const ch = code[k];
+    if (")]}".includes(ch)) depth = Math.max(0, depth - 1);
+    depths[k] = depth;
+    if ("([{".includes(ch)) depth += 1;
+  }
+  return depths;
+}
+
+// The first match of `regex` (global) that sits at the crate root, not inside a module, call or block.
+function rootMatch(code, regex) {
+  const depths = bracketDepths(code);
+  for (const match of code.matchAll(regex)) {
+    if (depths[match.index] === 0) return match;
+  }
+  return null;
+}
+
+// The text of every attribute, `#[...]` or `#![...]`, with its brackets.
+function attributeTexts(code) {
+  const texts = [];
+  for (const start of code.matchAll(/#!?\[/g)) {
+    let depth = 0;
+    let k = start.index + start[0].length - 1;
+    for (; k < code.length; k += 1) {
+      if (code[k] === "[") depth += 1;
+      if (code[k] === "]") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    texts.push(code.slice(start.index, k + 1));
+  }
+  return texts;
 }
 
 // The attributes written directly before position `end` of `code`, nearest first, each as text without spaces, such as `#[cfg(test)]`.
@@ -171,39 +242,62 @@ function attributesBefore(code, end) {
   return attributes;
 }
 
-// What the core's library source may not do, checked in `code` (already stripped) for one file.
+const WORD = "(?<![A-Za-z0-9_])";
+const NOT_WORD_AFTER = "(?![A-Za-z0-9_])";
+const CORE_ALLOWED_EXTERN_BODY = /^\s*(?:r#)?alloc\s*$/;
+
+// What the core's library source may not do, checked in `code` (already stripped) for one file. Every
+// `extern crate` must be `alloc` with no alias, outside #[cfg(test)]. include! and the identifier include in a use
+// item are refused, so no renamed include can bring in an unread file. #[path] is refused wherever an attribute
+// names the word path, including raw spellings and cfg_attr. macro_rules! is refused, since a macro could build
+// any of the above where this check cannot read it.
 export function coreSourceProblems(code, file) {
   const problems = [];
-  for (const match of code.matchAll(/\bextern\s+crate\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)(\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?\s*;/g)) {
-    const [, name, , alias] = match;
-    const testOnly = attributesBefore(code, match.index).includes("#[cfg(test)]");
-    if (testOnly) continue;
-    if (name !== CORE_ALLOWED_EXTERN_CRATE || alias !== undefined) {
-      const written = alias === undefined ? name : `${name} as ${alias}`;
+  for (const match of code.matchAll(new RegExp(`${WORD}extern\\s+crate\\b([^;]*)(;?)`, "g"))) {
+    const [, body, semicolon] = match;
+    if (attributesBefore(code, match.index).includes("#[cfg(test)]")) continue;
+    if (semicolon !== ";" || !CORE_ALLOWED_EXTERN_BODY.test(body)) {
+      const written = body.trim() + (semicolon === ";" ? "" : " (no semicolon)");
       problems.push(
         `${file}: extern crate ${written} is not allowed; the core is built without the standard library, so only extern crate ${CORE_ALLOWED_EXTERN_CRATE} is (outside #[cfg(test)])`,
       );
     }
   }
-  if (/\binclude\s*!/.test(code)) {
+  for (const match of code.matchAll(new RegExp(`${WORD}use${NOT_WORD_AFTER}[^;]*;`, "g"))) {
+    if (new RegExp(`${WORD}(?:r#)?include${NOT_WORD_AFTER}`).test(match[0])) {
+      problems.push(`${file}: a use of include is not allowed in the core; it could bring in a file the check does not read`);
+    }
+  }
+  if (new RegExp(`${WORD}(?:r#)?include\\s*!`).test(code)) {
     problems.push(`${file}: include! is not allowed in the core; it could bring in a file the check does not read`);
   }
-  if (/#\s*!?\s*\[\s*path\b/.test(code) || /#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*\bpath\s*=/.test(code)) {
-    problems.push(`${file}: #[path] is not allowed in the core; it could bring in a file the check does not read`);
+  for (const attribute of attributeTexts(code)) {
+    if (new RegExp(`(?:^|[^A-Za-z0-9_])(?:r#)?path${NOT_WORD_AFTER}`).test(attribute)) {
+      problems.push(`${file}: #[path] is not allowed in the core; it could bring in a file the check does not read`);
+    }
+  }
+  if (new RegExp(`${WORD}macro_rules\\s*!`).test(code)) {
+    problems.push(`${file}: macro_rules! is not allowed in the core; a macro could build extern crate or include! where this check cannot read it`);
   }
   return problems;
 }
 
-function rustFilesUnder(dir) {
+// Every .rs file under `dir`, and the problems found on the way: a symbolic link is not followed, because the check
+// would not read what it points to.
+function rustFilesUnder(dir, problems) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return rustFilesUnder(full);
+    if (entry.isSymbolicLink()) {
+      problems.push(`symbolic link ${full} is not allowed in the core's source; its target would not be checked`);
+      return [];
+    }
+    if (entry.isDirectory()) return rustFilesUnder(full, problems);
     return entry.name.endsWith(".rs") ? [full] : [];
   });
 }
 
-// Checks the core crate's library source: no_std at the crate root, and the extern crate, include! and #[path]
-// rules above. Adapters and apps are not checked here.
+// Checks the core crate's library source: no_std at the crate root, and the rules above. Adapters and apps are
+// not checked here.
 export function checkCoreSource(pkg) {
   const errors = [];
   const lib = pkg.targets.find((target) => target.kind.includes("lib"));
@@ -213,12 +307,18 @@ export function checkCoreSource(pkg) {
   const crateDir = path.dirname(pkg.manifest_path);
   const rel = (file) => path.relative(crateDir, file);
   const rootText = stripRustNonCode(readFileSync(lib.src_path, "utf8"));
-  if (!/^\s*#!\[\s*no_std\s*\]/m.test(rootText)) {
+  if (!rootMatch(rootText, /#!\[\s*no_std\s*\]/g)) {
     errors.push(
-      `core crate "${pkg.name}" must be built without the standard library: ${rel(lib.src_path)} needs #![no_std] with no condition`,
+      `core crate "${pkg.name}" must be built without the standard library: ${rel(lib.src_path)} needs #![no_std] with no condition, at the crate root`,
     );
   }
-  for (const file of rustFilesUnder(path.dirname(lib.src_path))) {
+  if (rootMatch(rootText, /#!\[\s*cfg\b/g)) {
+    errors.push(`core crate "${pkg.name}": ${rel(lib.src_path)} may not be conditional with #![cfg], so the core is always built`);
+  }
+  const fileProblems = [];
+  const files = rustFilesUnder(path.dirname(lib.src_path), fileProblems);
+  for (const problem of fileProblems) errors.push(`core crate "${pkg.name}": ${problem}`);
+  for (const file of files) {
     const code = stripRustNonCode(readFileSync(file, "utf8"));
     for (const problem of coreSourceProblems(code, rel(file))) {
       errors.push(`core crate "${pkg.name}": ${problem}`);

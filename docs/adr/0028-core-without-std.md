@@ -5,7 +5,7 @@ Status: Accepted (2026-12-22)
 ## Decision
 
 - `packages/pipeline`, the core crate, is built with `#![no_std]` and `extern crate alloc`. Its normal dependencies have their default features off, with only the features the library needs.
-- `scripts/crates.mjs` keeps it that way. It fails the gate when the crate root has no unconditional `#![no_std]`, when the library source names an extern crate other than `alloc` (including `extern crate std`, renamed and macro-built forms), or when the source uses `include!` or `#[path]`. Extern crates under `#[cfg(test)]`, and text in comments or strings, do not count. Adapters and apps may use the standard library.
+- `scripts/crates.mjs` keeps it that way. It fails the gate when the crate root has no unconditional `#![no_std]`; when the library source names an extern crate other than `alloc`, with or without an alias, including `extern crate std` and raw spellings; when the source uses `include!`, a use of `include` (a renamed `include!` is refused too), `#[path]` in any spelling, or `macro_rules!`, which could build any of these where the check cannot read them; when a symbolic link sits in its source; or when a normal dependency has default features on, or turns on a feature not on its list. Extern crates under `#[cfg(test)]`, and text in comments or strings, do not count. Adapters and apps may use the standard library.
 - `spin` 0.10 (MIT), with only its `lazy` feature, replaces `std::sync::LazyLock` for the fixed regular expressions. The owner approved this dependency.
 - The Clippy ban list in `packages/pipeline/clippy.toml` stays, as a second check. It gains `url::Url::socket_addrs`, which a crate turning on `url`'s `std` feature would otherwise add.
 - `npm run check` runs Clippy on the core's library alone, as well as on the whole workspace.
@@ -23,6 +23,7 @@ The trial also found three ways around it, which the checks above close: an `ext
 
 - The core cannot use anything from `std`, including its file, process, network, environment, standard stream and clock calls. Tests and examples still use the standard library, with their exceptions.
 - A new dependency of the core must work with `alloc` alone, and must be on the allow-list in `scripts/crates.mjs`. The owner approves it first ([AGENTS.md](../../AGENTS.md)).
+- The checker reads the core's source with a lexer for comments, strings, raw strings and character literals. It does not expand macros, so it refuses `macro_rules!` instead of reading what a macro would make.
 - Two things stay outside the gate: `include_str!` and `include_bytes!` read files at compile time, and what an allowed dependency does inside itself. The reviewer checks both ([engineering-rules.md](../engineering-rules.md)).
 - Core code imports `String`, `Vec` and `format!` from `alloc`.
 - This ADR adds to [ADR-0027](0027-engineering-rules.md) and does not replace it: the three kinds of crate and the rules stay as they are.

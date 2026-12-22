@@ -78,7 +78,7 @@ A [link you send](hermes/skills/intake-link/SKILL.md) does not wait for a tick. 
 
 ## Stages
 
-Proposed, except what [ADR-0020](docs/adr/0020-submitting-stage.md), [ADR-0021](docs/adr/0021-scout-and-writer.md), [ADR-0024](docs/adr/0024-approval-and-hermes.md) and [ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md) settle. Only code writes a stage. Agents return results and cannot approve. The moves are decided by `decide` in `packages/pipeline/src/stage/`, and the adapter in `packages/db` is the only code that stores one.
+Proposed, except what [ADR-0020](docs/adr/0020-submitting-stage.md), [ADR-0021](docs/adr/0021-scout-and-writer.md), [ADR-0024](docs/adr/0024-approval-and-hermes.md) and [ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md) settle. Only code writes a stage. Agents return results and cannot approve. The moves are decided by `decide` in `packages/pipeline/src/stage/`, and the adapter in `packages/db` is the only code that stores one. The full table of moves, with who may make each, is in [ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md#the-table-of-moves). The table below lists the usual path, and the ADR lists every move the code allows.
 
 ```mermaid
 stateDiagram-v2
@@ -113,8 +113,9 @@ stateDiagram-v2
 | `filled` | Nobody. Dry run ends here | `awaiting_approval` when dry run is turned off |
 | `with_you` | You, on a guided job | `submitted` when you confirm, or `skipped` |
 | `submitted` | Reply watch | `confirmed` when the email arrives |
+| `failed` | Nobody. A failure ends the job | `failed` from `found`, `shortlisted`, `drafted` or `ready`; restore returns it to the stage it left |
 
-- **`needs_you`** comes from `found`, `shortlisted`, `drafted`, `awaiting_approval`, `ready`, `submitting`, `waiting_code` or `with_you` ([ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md)), and your reply puts the job back. From `submitting`, it goes back to `ready` only after you confirm the application did not go. A job that may have been submitted cannot be put back, skipped and restored, or saved until you confirm it.
+- **`needs_you`** comes from `found`, `shortlisted`, `drafted`, `awaiting_approval`, `ready`, `submitting`, `waiting_code` or `with_you` ([ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md)), and your reply puts the job back. A job that may have been submitted cannot be put back, saved or restored, but you can still skip it. What you confirm is that the application was not sent: only that confirmation returns a job that may have been submitted to `ready`.
 - **`saved`** holds a job you set aside, from any stage before `submitting`. Bringing it back returns it, except that an approved job asks for approval again.
 - **`skipped` and `failed`** end a job, but you can restore it to the stage it left, except a job that may already have been submitted ([ADR-0032](docs/adr/0032-restoring-jobs.md)).
 - **Pause** is a flag on the job, not a stage. It works until the Submit click; resuming fills the form again from the start.

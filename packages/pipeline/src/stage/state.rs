@@ -88,6 +88,8 @@ pub enum StateError {
     ReviewRounds(u8),
     /// The overruled list repeats a rule.
     RepeatedRule(Rule),
+    /// A guided job is never in ready, and a job that is not guided is never with you.
+    Guided,
 }
 
 impl core::fmt::Display for StateError {
@@ -105,6 +107,7 @@ impl core::fmt::Display for StateError {
             StateError::RepeatedRule(rule) => {
                 write!(f, "the overruled list repeats {}", rule.as_str())
             }
+            StateError::Guided => write!(f, "the guided flag does not fit the stage"),
         }
     }
 }
@@ -182,6 +185,21 @@ impl JobState {
             return Err(StateError::MaybeSubmitted);
         }
         if maybe_submitted && stage == Stage::Skipped && left_for_skipped != Some(Stage::NeedsYou) {
+            return Err(StateError::MaybeSubmitted);
+        }
+
+        // A guided job never enters ready, and a job that is not guided never enters with_you. The stage left counts too.
+        let lefts = [left_for_needs_you, left_for_saved, left_for_skipped];
+        let visited = |target: Stage| stage == target || lefts.contains(&Some(target));
+        if (guided && visited(Stage::Ready)) || (!guided && visited(Stage::WithYou)) {
+            return Err(StateError::Guided);
+        }
+        // A job that left a submit stage for needs you may have been submitted, and keeps the mark until you confirm.
+        if matches!(
+            left_for_needs_you,
+            Some(Stage::Submitting | Stage::WaitingCode)
+        ) && !maybe_submitted
+        {
             return Err(StateError::MaybeSubmitted);
         }
 

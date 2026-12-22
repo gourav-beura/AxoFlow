@@ -13,7 +13,10 @@ import { IMAGE, isLocalEndpoint, scrubbedEnv } from "../with-test-db.mjs";
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "with-test-db.mjs");
 
 // A fake docker. `mode` picks what `info` and the endpoint answer; `port` is what `docker port` prints.
-function fakeDocker(dir, { info = "ok", endpoint = "unix:///var/run/docker.sock", port = 54321, readyAfter = 0 } = {}) {
+function fakeDocker(
+  dir,
+  { info = "ok", endpoint = "unix:///var/run/docker.sock", port = 54321, readyAfter = 0, run = 'echo "0123456789abcdef"; exit 0', rmStatus = 0 } = {},
+) {
   const log = path.join(dir, "calls.log");
   const script = `#!/bin/sh
 echo "$@" >> "${log}"
@@ -23,7 +26,7 @@ case "$1" in
   context)
     echo "${endpoint}"; exit 0 ;;
   run)
-    echo "0123456789abcdef"; exit 0 ;;
+    ${run} ;;
   port)
     echo "127.0.0.1:${port}"; echo "[::1]:${port}"; exit 0 ;;
   exec)
@@ -32,7 +35,7 @@ case "$1" in
     if [ "$n" -gt ${readyAfter} ]; then exit 0; fi
     exit 2 ;;
   rm)
-    exit 0 ;;
+    exit ${rmStatus} ;;
 esac
 exit 0
 `;
@@ -163,6 +166,79 @@ test("AC17: an interrupted run stops the command and still removes the container
     }
     assert.ok(existsSync(marker), "the command started");
     script.kill("SIGTERM");
+    await exited;
+    assert.match(readFileSync(log, "utf8"), /rm -f axoflow-test-/, "the container was removed");
+  });
+});
+
+// Starts the script and waits until the fake docker has logged `marker` (a call, such as `run`).
+async function startScript(dir, args, marker, env = {}) {
+  const script = spawn(process.execPath, [SCRIPT, ...args], {
+    env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, ...env },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  script.stderr.on("data", (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve) => script.on("exit", (code, signal) => resolve({ code, signal, stderr })));
+  const log = path.join(dir, "calls.log");
+  const deadline = Date.now() + 30_000;
+  while (!(existsSync(log) && readFileSync(log, "utf8").includes(marker)) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return { script, exited, log };
+}
+
+test("the output of docker run, such as the image pull, is shown while it runs", () => {
+  withTempDir((dir) => {
+    fakeDocker(dir, { run: 'echo "Pulling fs layer" >&2; echo "0123456789abcdef"; exit 0' });
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"]);
+    assert.equal(result.status, 0);
+    assert.match(result.stderr, /Pulling fs layer/, "the pull is not hidden");
+  });
+});
+
+test("a failed docker run says why, not only what to check", () => {
+  withTempDir((dir) => {
+    fakeDocker(dir, { run: 'echo "docker: pull access denied for postgres" >&2; exit 1' });
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /pull access denied/, "Docker's own error is kept");
+  });
+});
+
+test("a removal that fails names this run's container and no other", () => {
+  withTempDir((dir) => {
+    const log = fakeDocker(dir, { rmStatus: 1 });
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"]);
+    const name = /rm -f (axoflow-test-[0-9a-f]+)/.exec(readFileSync(log, "utf8"))?.[1];
+    assert.ok(name, "the container was removed by name");
+    assert.ok(result.stderr.includes(`docker rm -f ${name}`), `the message names ${name}`);
+    assert.doesNotMatch(result.stderr, /docker ps -aq/, "no command removes every test container");
+  });
+});
+
+test("AC17: a SIGTERM while docker run is still going stops it and removes the container", async () => {
+  await withTempDirAsync(async (dir) => {
+    const log = fakeDocker(dir, { run: 'echo "pulling" >&2; exec sleep 30' });
+    const { script, exited } = await startScript(dir, ["--", "node", "-e", "process.exit(0)"], "run --detach");
+    script.kill("SIGTERM");
+    const { code, signal } = await exited;
+    assert.ok(code === 143 || signal === "SIGTERM", `the script ends with SIGTERM (${code}, ${signal})`);
+    assert.match(readFileSync(log, "utf8"), /rm -f axoflow-test-/, "the container was removed");
+  });
+});
+
+test("AC17: a SIGHUP (a closed terminal) during the command stops it and removes the container", async () => {
+  await withTempDirAsync(async (dir) => {
+    const log = fakeDocker(dir);
+    const marker = path.join(dir, "child-started");
+    const child = `require("fs").writeFileSync(${JSON.stringify(marker)}, "x"); setTimeout(() => {}, 60000);`;
+    const { script, exited } = await startScript(dir, ["--", process.execPath, "-e", child], "run --detach");
+    const deadline = Date.now() + 30_000;
+    while (!existsSync(marker) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    script.kill("SIGHUP");
     await exited;
     assert.match(readFileSync(log, "utf8"), /rm -f axoflow-test-/, "the container was removed");
   });

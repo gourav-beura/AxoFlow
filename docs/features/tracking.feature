@@ -110,14 +110,14 @@ Feature: Keeping me up to date
     When a day ends with at least 50 confirmed applications
     Then that day counts toward my goal streak
 
-  @R57
+  # Restoring follows ADR-0032. The PRD has no requirement number for it yet.
   Scenario: Restoring a skipped job
     Given a job I skipped before it was submitted
     When I restore it
     Then it is back in the stage it left
     And a job that may already have been submitted cannot be restored
 
-  @R57
+  # Restoring follows ADR-0032. The PRD has no requirement number for it yet.
   Scenario: A rule I restored a job past does not skip it again
     Given a job a location rule skipped, which I restored
     When it is screened again

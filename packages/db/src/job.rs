@@ -5,6 +5,14 @@ use crate::error::InvalidJob;
 
 /// Longest URL in bytes that is saved.
 pub(crate) const MAX_URL_BYTES: usize = 2048;
+/// Longest title and location in characters.
+const MAX_SHORT_TEXT_CHARS: usize = 500;
+/// Longest description in characters. Feed descriptions run to tens of kilobytes.
+const MAX_DESCRIPTION_CHARS: usize = 200_000;
+/// Longest salary currency in characters.
+const MAX_CURRENCY_CHARS: usize = 10;
+/// Longest reason of a change in characters.
+const MAX_REASON_CHARS: usize = 2_000;
 /// Longest platform, company or requisition ID in characters. Postgres limits how long an indexed value can be.
 pub(crate) const MAX_ID_CHARS: usize = 200;
 /// The JavaScript date range in milliseconds: a posting date outside it is not a possible date.
@@ -71,20 +79,51 @@ impl Posting {
         if !is_http(&url) {
             return Err(invalid("url", "must be http or https"));
         }
+        let title = optional(self.title);
+        if title
+            .as_ref()
+            .is_some_and(|text| text.chars().count() > MAX_SHORT_TEXT_CHARS)
+        {
+            return Err(invalid("title", "must be at most 500 characters"));
+        }
+        let location = optional(self.location);
+        if location
+            .as_ref()
+            .is_some_and(|text| text.chars().count() > MAX_SHORT_TEXT_CHARS)
+        {
+            return Err(invalid("location", "must be at most 500 characters"));
+        }
+        let description = optional(self.description);
+        if description
+            .as_ref()
+            .is_some_and(|text| text.chars().count() > MAX_DESCRIPTION_CHARS)
+        {
+            return Err(invalid("description", "must be at most 200000 characters"));
+        }
+        let currency = self
+            .salary
+            .as_ref()
+            .and_then(|salary| optional(salary.currency.clone()));
+        if currency
+            .as_ref()
+            .is_some_and(|code| code.chars().count() > MAX_CURRENCY_CHARS)
+        {
+            return Err(invalid("salary currency", "must be at most 10 characters"));
+        }
         Ok(Posting {
             platform,
             source,
             requisition_id,
             company,
-            title: optional(self.title),
+            title,
             url,
-            location: optional(self.location),
-            description: optional(self.description),
+            location,
+            description,
             posted_at: self.posted_at.and_then(possible_date),
             salary: self.salary.map(|salary| Salary {
                 min: salary.min.filter(|value| value.is_finite()),
                 max: salary.max.filter(|value| value.is_finite()),
-                currency: optional(salary.currency),
+                currency,
             }),
         })
     }
@@ -94,7 +133,7 @@ fn invalid(field: &'static str, reason: &'static str) -> InvalidJob {
     InvalidJob { field, reason }
 }
 
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.chars().filter(|ch| *ch != '\0').collect()
 }
 
@@ -111,6 +150,15 @@ fn is_http(url: &str) -> bool {
 /// A finite date in the JavaScript range, as whole milliseconds. Anything else is saved as missing.
 fn possible_date(ms: f64) -> Option<f64> {
     (ms.is_finite() && ms.abs() <= MAX_DATE_MS).then(|| ms.trunc())
+}
+
+/// The reason of a change, with its NUL characters removed, or an invalid job when it is too long.
+pub(crate) fn checked_reason(reason: &str) -> Result<String, InvalidJob> {
+    let reason = clean(reason);
+    if reason.chars().count() > MAX_REASON_CHARS {
+        return Err(invalid("reason", "must be at most 2000 characters"));
+    }
+    Ok(reason)
 }
 
 /// The posted date as stored (whole milliseconds), for a value the checks let through.

@@ -9,7 +9,6 @@
 )]
 
 use std::net::IpAddr;
-use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -32,20 +31,23 @@ pub fn server_options() -> PgConnectOptions {
             "AXOFLOW_TEST_DATABASE_URL is not set. Run the database tests through `node scripts/with-test-db.mjs -- cargo test --workspace --locked`"
         )
     });
-    let options = PgConnectOptions::from_str(&url)
-        .unwrap_or_else(|_| panic!("AXOFLOW_TEST_DATABASE_URL is not a Postgres address"));
-    if let Err(message) = ensure_loopback(&options) {
-        panic!("{message}");
+    match ensure_loopback(&url) {
+        Ok(options) => options,
+        Err(message) => panic!("{message}"),
     }
-    options
 }
 
-/// The test server must be on this machine: `localhost` or a loopback address. Any other host is refused.
-pub fn ensure_loopback(options: &PgConnectOptions) -> Result<(), String> {
+/// The options for a test server URL, if it reaches loopback only. `Store::connect_options` checks the URL's shape,
+/// and the host it names must then be a loopback address. The address dialled is that host, so a URL cannot send the
+/// tests to another server.
+pub fn ensure_loopback(url: &str) -> Result<PgConnectOptions, String> {
+    let options = Store::connect_options(url).map_err(|_| {
+        "AXOFLOW_TEST_DATABASE_URL must be postgres://user:password@ip-address:port/database, with no parameters".to_string()
+    })?;
     let host = options.get_host();
-    let loopback = host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    let loopback = host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
     if loopback {
-        Ok(())
+        Ok(options)
     } else {
         Err(format!(
             "the test database must be on loopback, not on {host}"
@@ -129,6 +131,11 @@ pub fn act(step: Step, by: Actor) -> Action {
     Action::new(step, by, "test move")
 }
 
+/// A move with the given reason.
+pub fn act_with(step: Step, by: Actor, reason: &str) -> Action {
+    Action::new(step, by, reason)
+}
+
 /// Moves a fresh job from found to awaiting_approval.
 pub async fn to_awaiting(store: &Store, url: &str) -> i64 {
     let job = store.add(new_job(url)).await.unwrap();
@@ -160,7 +167,7 @@ pub fn salary() -> Salary {
 pub fn stored_for(stage: Stage) -> Stored {
     let mut s = Stored {
         stage,
-        guided: false,
+        guided: stage == Stage::WithYou,
         sent_by_you: false,
         left_for_needs_you: None,
         left_for_saved: None,

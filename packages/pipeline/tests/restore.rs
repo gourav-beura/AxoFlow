@@ -6,11 +6,25 @@
     reason = "a test builds its fixture and unwraps it; a failed build should fail the test"
 )]
 
-mod common;
-
-use axoflow_pipeline::stage::{Action, Refusal, Stage, Step, decide, open};
+use axoflow_pipeline::stage::{Action, Actor, JobState, Refusal, Stage, Step, decide, open};
 use axoflow_pipeline::{Criteria, Job, Locations, Profile, Rule, Titles, screen, screen_except};
-use common::{T0, go, station, you};
+
+const T0: i64 = 1_000;
+
+fn you() -> Actor {
+    Actor::You
+}
+
+fn station() -> Actor {
+    Actor::station("writer").unwrap()
+}
+
+/// Applies one move, and returns the new state.
+fn go(state: &JobState, step: Step, by: Actor, now: i64) -> JobState {
+    decide(state, &Action::new(step, by, "test"), now)
+        .expect("the move is allowed")
+        .into_state()
+}
 
 fn approved_job(guided: bool) -> axoflow_pipeline::stage::JobState {
     let state = open(guided, false, T0, station(), "found").into_state();
@@ -209,6 +223,44 @@ fn ac6_an_overruled_location_rule_does_not_stop_the_job_again() {
     ));
     let other = go(&found, Step::Stopped(Rule::Title), station(), T0);
     assert_eq!(other.stage(), Stage::Skipped);
+}
+
+#[test]
+fn a_job_that_went_back_to_shortlisted_is_not_offered_for_approval_again() {
+    // Ready, then a new question: shortlisted. Skipping and restoring it gives shortlisted, not awaiting approval.
+    let asked = go(&approved_job(false), Step::NewQuestion, you(), T0);
+    assert_eq!(asked.stage(), Stage::Shortlisted);
+    let skipped = go(&asked, Step::Skip, you(), T0);
+    assert_eq!(
+        go(&skipped, Step::Restore, you(), T0).stage(),
+        Stage::Shortlisted
+    );
+
+    // The same job failed and restored, and saved and brought back.
+    let failed = go(&asked, Step::Fail, station(), T0);
+    assert_eq!(
+        go(&failed, Step::Restore, you(), T0).stage(),
+        Stage::Shortlisted
+    );
+    let saved = go(&asked, Step::Save, you(), T0);
+    assert_eq!(
+        go(&saved, Step::BringBack, you(), T0).stage(),
+        Stage::Shortlisted
+    );
+}
+
+#[test]
+fn a_send_back_after_a_dry_run_clears_the_approval() {
+    // Ready, dry run filled, dry run off, then sent back: a restore after a skip gives shortlisted.
+    let filled = go(&approved_job(false), Step::FilledInDryRun, station(), T0);
+    let awaiting = go(&filled, Step::DryRunOff, station(), T0);
+    let back = go(&awaiting, Step::SendBack, you(), T0);
+    assert_eq!(back.stage(), Stage::Shortlisted);
+    let skipped = go(&back, Step::Skip, you(), T0);
+    assert_eq!(
+        go(&skipped, Step::Restore, you(), T0).stage(),
+        Stage::Shortlisted
+    );
 }
 
 #[test]

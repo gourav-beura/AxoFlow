@@ -14,14 +14,28 @@ use axoflow_pipeline::stage::{
     open,
 };
 
-mod common;
-use common::{T0, go, station, you};
+const T0: i64 = 1_000;
+
+fn you() -> Actor {
+    Actor::You
+}
+
+fn station() -> Actor {
+    Actor::station("writer").unwrap()
+}
+
+/// Applies one move, and returns the new state.
+fn go(state: &JobState, step: Step, by: Actor, now: i64) -> JobState {
+    decide(state, &Action::new(step, by, "test"), now)
+        .expect("the move is allowed")
+        .into_state()
+}
 
 /// A stored state with the stage-left values that the stage needs.
 pub fn stored(stage: Stage) -> Stored {
     let mut s = Stored {
         stage,
-        guided: false,
+        guided: stage == Stage::WithYou,
         sent_by_you: false,
         left_for_needs_you: None,
         left_for_saved: None,
@@ -81,8 +95,8 @@ pub fn all_steps() -> Vec<Step> {
     ]
 }
 
-/// Every pair in the table of moves, as (from, step, to), for a job that is not guided, was not sent by you and
-/// has never been approved. `Approve` and the restores are checked with the fixture in each test.
+/// Every pair in the table of moves, as (from, step, to), for a job that is guided only when it is with you, was not
+/// sent by you and has never been approved. `Approve` and the restores are checked with the fixture in each test.
 fn table() -> Vec<(Stage, Step, Stage)> {
     vec![
         (Stage::Found, Step::Stopped(Rule::Location), Stage::Skipped),
@@ -325,7 +339,7 @@ fn a_maybe_submitted_job_cannot_be_saved_put_back_or_restored() {
         decide(&needs, &Action::new(Step::Save, you(), "r"), T0),
         Err(Refusal::MaybeSubmitted { .. })
     ));
-    assert!(decide(&needs, &Action::new(Step::NotSent, station(), "r"), T0).is_ok());
+    assert!(decide(&needs, &Action::new(Step::NotSent, you(), "r"), T0).is_ok());
 }
 
 #[test]
@@ -335,6 +349,72 @@ fn not_sent_is_refused_for_a_job_that_was_not_maybe_submitted() {
         decide(&needs, &Action::new(Step::NotSent, you(), "r"), T0),
         Err(Refusal::NotMaybeSubmitted { .. })
     ));
+}
+
+/// A job that has been sent to submit and then stopped for you: needs you, maybe submitted.
+fn maybe_submitted_needs_you() -> JobState {
+    go(
+        &go(&fixture(Stage::Ready), Step::StartSubmitting, station(), T0),
+        Step::NeedsYou,
+        station(),
+        T0,
+    )
+}
+
+#[test]
+fn the_moves_that_are_yours_are_refused_for_a_station() {
+    // Each of these is one of your moves in the table, from a stage where the table would allow it.
+    let cases: Vec<(JobState, Step)> = vec![
+        (fixture(Stage::AwaitingApproval), Step::Approve),
+        (fixture(Stage::AwaitingApproval), Step::SendBack),
+        (fixture(Stage::WithYou), Step::YouSubmitted),
+        (fixture(Stage::NeedsYou), Step::PutBack),
+        (maybe_submitted_needs_you(), Step::NotSent),
+        (fixture(Stage::Found), Step::Skip),
+        (fixture(Stage::Found), Step::Save),
+        (fixture(Stage::Saved), Step::BringBack),
+        (fixture(Stage::Skipped), Step::Restore),
+    ];
+    for (state, step) in cases {
+        let by_station = decide(&state, &Action::new(step, station(), "x"), T0);
+        assert_eq!(
+            by_station,
+            Err(Refusal::NotYou { step }),
+            "{step:?} from {:?} is yours",
+            state.stage()
+        );
+        let by_you = decide(&state, &Action::new(step, you(), "x"), T0);
+        assert!(
+            !matches!(by_you, Err(Refusal::NotYou { .. })),
+            "you may ask for {step:?}"
+        );
+    }
+}
+
+#[test]
+fn restore_refuses_a_stored_submit_that_is_not_marked_and_a_guided_job_in_ready() {
+    // Left submitting for needs you, without the mark.
+    let mut needs = stored(Stage::NeedsYou);
+    needs.left_for_needs_you = Some(Stage::Submitting);
+    needs.maybe_submitted = false;
+    assert_eq!(JobState::restore(needs), Err(StateError::MaybeSubmitted));
+
+    // Left waiting for a code, for needs you, and then skipped, without the mark.
+    let mut skipped = stored(Stage::Skipped);
+    skipped.left_for_skipped = Some(Stage::NeedsYou);
+    skipped.left_for_needs_you = Some(Stage::WaitingCode);
+    skipped.maybe_submitted = false;
+    assert_eq!(JobState::restore(skipped), Err(StateError::MaybeSubmitted));
+
+    // A guided job never sits in ready: approve sends it to with_you.
+    let mut guided_ready = stored(Stage::Ready);
+    guided_ready.guided = true;
+    assert_eq!(JobState::restore(guided_ready), Err(StateError::Guided));
+
+    // A job that is not guided is never with_you.
+    let mut plain_with_you = stored(Stage::WithYou);
+    plain_with_you.guided = false;
+    assert_eq!(JobState::restore(plain_with_you), Err(StateError::Guided));
 }
 
 #[test]

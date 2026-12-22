@@ -4,7 +4,7 @@ Status: Accepted (2026-12-22)
 
 ## Decision
 
-- The stage rules are in the core crate, `packages/pipeline/src/stage/`. A function `decide` takes the job's state, an action and the time in epoch milliseconds. It returns a change or a typed refusal. The table of moves is in [ARCHITECTURE.md](../../ARCHITECTURE.md#stages).
+- The stage rules are in the core crate, `packages/pipeline/src/stage/`. A function `decide` takes the job's state, an action and the time in epoch milliseconds. It returns a change or a typed refusal. The table of moves is below. [ARCHITECTURE.md](../../ARCHITECTURE.md#stages) describes the stages and points here.
 - The adapter crate `axoflow-db` in `packages/db` stores jobs and their history in Postgres. It asks `decide` for each move, and writes the new stage, the history row and the database time in one transaction. Its one SQL statement that updates a stage takes its values from the core's change.
 - The database client is `sqlx` 0.9.1, with default features off and only `runtime-tokio`, `postgres`, `migrate` and `macros` (for `migrate!`). It has no TLS feature, and no MySQL or SQLite part is built. The async tests use `tokio` 1 with `macros` and `rt-multi-thread`; it is a dev dependency only.
 - The tests run on a throwaway `postgres:18.7-bookworm`, pinned by digest, started by `scripts/with-test-db.mjs`. The container has a random name, a random password, the label `axoflow-test`, data in memory only, and a random port on 127.0.0.1. It is removed when the command ends. The gate runs `node scripts/with-test-db.mjs -- cargo test --workspace --locked`. Docker must be running for `npm run check`.
@@ -14,6 +14,42 @@ Status: Accepted (2026-12-22)
   3. A guided job (`with_you`) you skipped can be restored, and it asks for approval again.
   4. `needs_you` is entered only from `found`, `shortlisted`, `drafted`, `awaiting_approval`, `ready`, `submitting`, `waiting_code` or `with_you`.
   5. A failure during `submitting` or `waiting_code` becomes `needs_you`, never `failed`.
+
+### The table of moves
+
+A move marked "you" is yours. A station that asks for one is refused with `NotYou`, and the state does not change. Every other pair is refused too.
+
+| Action | Who | Allowed from | Result |
+|---|---|---|---|
+| Stopped by a rule | station | `found` | `skipped`; `needs_you` if you sent the link |
+| Shortlist | station | `found` | `shortlisted` |
+| Draft written | station | `shortlisted` | `drafted` |
+| Review passed | station | `drafted` | `awaiting_approval` |
+| Review findings | station | `drafted` | `shortlisted`; on the third round in a row, `needs_you` |
+| Approve | you | `awaiting_approval` | `ready`, or `with_you` if guided |
+| Send back, with your comment | you | `awaiting_approval` | `shortlisted` |
+| Waited too long | station | `awaiting_approval`, 7 days or more after entering it | `skipped` |
+| Posting closed | station | `shortlisted`, `ready` | `skipped` |
+| New question | station | `ready` | `shortlisted` |
+| Filled in dry run | station | `ready` | `filled` |
+| Dry run turned off | station | `filled` | `awaiting_approval` |
+| Start submitting (gate passed) | station | `ready` | `submitting`, marked maybe submitted |
+| Code needed / code found | station | `submitting` / `waiting_code` | `waiting_code` / `submitting` |
+| Confirmation seen | station | `submitting` | `submitted` |
+| You submitted it | you | `with_you` | `submitted`, marked maybe submitted |
+| Confirmation email | station | `submitted` | `confirmed` |
+| Needs you | station | `found`, `shortlisted`, `drafted`, `awaiting_approval`, `ready`, `submitting`, `waiting_code`, `with_you` | `needs_you` |
+| Put back, after your reply | you | `needs_you`, not maybe submitted | the stage it left |
+| It was not sent (you confirm) | you | `needs_you`, maybe submitted | `ready`, and the mark is cleared |
+| Skip | you | `found`, `shortlisted`, `drafted`, `awaiting_approval`, `ready`, `filled`, `with_you`, `needs_you`, `saved` | `skipped` |
+| Save | you | the same as skip, except `saved`; not if maybe submitted | `saved` |
+| Bring back | you | `saved` | the stage it left, or `awaiting_approval` if it had been approved |
+| Fail | station | `found`, `shortlisted`, `drafted`, `ready` | `failed` |
+| Restore | you | `skipped`, `failed`; not if maybe submitted | the stage it left, or `awaiting_approval` if it had been approved |
+
+- **Had been approved** means the job left `ready`, `filled` or `with_you`, directly or through `needs_you` or `saved`. A new question or a send back clears it, so the job is offered for approval only after the rewrite and review.
+- **Maybe submitted** is set on entering `submitting` and stays set until you confirm the application was not sent. Skipping the job does not clear it.
+- **Overruled rules:** when a job a rule stopped goes back to `found`, by restore or put back, that rule is overruled. Stopping it again by that rule is refused.
 
 ## Why
 
@@ -29,7 +65,8 @@ The restore rules follow [ADR-0032](0032-restoring-jobs.md). Rule 1 keeps an app
 
 - From this change on, `npm run check` needs a running Docker, for every job, including dashboard-only ones. The CI workflow that runs `npm run check` needs a runner with Docker.
 - `Cargo.lock` gains about 100 packages. `npm run advisories` passes.
-- The database connects only to the address the caller gives. The adapter reads no environment variable, and the tests read only `AXOFLOW_TEST_DATABASE_URL`.
+- The connection URL must be `postgres://user:password@ip-address:port/database` with no parameters. sqlx fills in any part a URL leaves out from the `PG*` variables, and it dials `PGHOSTADDR` ahead of the host, so `Store::connect_options` requires every part and pins the address to the host. The adapter's own code reads no environment variable, and the tests read only `AXOFLOW_TEST_DATABASE_URL`.
+- Field limits, checked before a save: URL and posting key 2,048 bytes; platform, company and requisition ID 200 characters; title and location 500 characters; description 200,000 characters; salary currency 10 characters; reason 2,000 characters. NUL characters are removed from text before the check.
 - Only Postgres 18 is tested. AxoFlow's own database should be Postgres 18 too.
 - The second server needs its own database and deployment. This decision does not create it ([ADR-0025](0025-two-hosts-grpc-nginx.md)).
 - A change to a migration that has been applied is refused. The schema changes through a new migration ([packages/db/AGENTS.md](../../packages/db/AGENTS.md)).

@@ -2,11 +2,12 @@ use axoflow_pipeline::stage::{Action, Actor, Change, decide, open};
 use axoflow_pipeline::url_key;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use sqlx::{Postgres, Row, Transaction};
+use std::net::IpAddr;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::error::Error;
-use crate::job::{Job, Posting, date_ms};
+use crate::error::{Error, InvalidJob};
+use crate::job::{Job, MAX_URL_BYTES, Posting, checked_reason, date_ms};
 use crate::row::{SELECT_JOB, bind_state, job_from_row};
 
 /// The migrations in `migrations/`, embedded in the crate. Postgres checks each applied one by its checksum.
@@ -67,8 +68,18 @@ impl Store {
     /// Connects to the database at `url`. A URL that does not parse, or a server that cannot be reached, is
     /// `Error::Connect` with no detail, so the password never reaches a message.
     pub async fn connect(url: &str) -> Result<Store, Error> {
-        let options = PgConnectOptions::from_str(url).map_err(|_| Error::Connect)?;
+        let options = Store::connect_options(url)?;
         Store::connect_with(options).await
+    }
+
+    /// The options for `url`. The URL must be `postgres://user:password@address:port/database` with an IP address for
+    /// the host, and no query or fragment. sqlx fills in anything a URL leaves out from the `PG*` variables, so the URL
+    /// has to give every part that decides where the connection goes and as whom. The address dialled is the URL's
+    /// host, so `PGHOSTADDR` cannot change it. The adapter's own code reads no environment variable.
+    pub fn connect_options(url: &str) -> Result<PgConnectOptions, Error> {
+        let address = address_of(url).ok_or(Error::Connect)?;
+        let options = PgConnectOptions::from_str(url).map_err(|_| Error::Connect)?;
+        Ok(options.hostaddr(address))
     }
 
     /// Connects with options the caller built.
@@ -91,10 +102,11 @@ impl Store {
     /// and requisition ID, matches one. A match adds no row and changes no stage.
     pub async fn add(&self, new: NewJob) -> Result<Job, Error> {
         let posting = new.posting.checked().map_err(Error::InvalidJob)?;
-        let key = url_key(&posting.url);
+        let key = posting_key(&posting.url).map_err(Error::InvalidJob)?;
+        let reason = checked_reason(&new.reason).map_err(Error::InvalidJob)?;
         let mut tx = self.pool.begin().await?;
         let now = db_now(&mut tx).await?;
-        let change = open(new.guided, new.sent_by_you, now, new.by, new.reason);
+        let change = open(new.guided, new.sent_by_you, now, new.by, reason);
         let inserted = insert_job(&mut tx, &posting, &key, &change).await?;
         let id = match inserted {
             Some(id) => {
@@ -121,6 +133,8 @@ impl Store {
     /// Applies one action to a job. The row is locked while the rules decide, so two actions at once run one after
     /// the other, each on the stage the one before it left. A refused action writes nothing.
     pub async fn act(&self, id: i64, action: &Action) -> Result<Job, Error> {
+        let reason = checked_reason(action.reason()).map_err(Error::InvalidJob)?;
+        let action = &Action::new(action.step(), action.by().clone(), reason);
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query(SELECT_JOB_FOR_UPDATE)
             .bind(id)
@@ -137,6 +151,49 @@ impl Store {
         tx.commit().await?;
         Ok(updated)
     }
+}
+
+/// The IP address that `url` names, when it has the strict shape of `connect_options`: a `postgres` or `postgresql`
+/// scheme, a user and a password, an IP address (IPv6 in brackets), a port, and a database, with no query or
+/// fragment. Anything else is None, so an ambiguous URL is refused rather than read two ways.
+fn address_of(url: &str) -> Option<IpAddr> {
+    let rest = url
+        .strip_prefix("postgres://")
+        .or_else(|| url.strip_prefix("postgresql://"))?;
+    if rest.contains(['?', '#']) {
+        return None;
+    }
+    let (userinfo, after) = rest.split_once('@')?;
+    let (user, password) = userinfo.split_once(':')?;
+    if user.is_empty() || password.is_empty() {
+        return None;
+    }
+    let (authority, database) = after.split_once('/')?;
+    if database.is_empty() || database.contains('/') {
+        return None;
+    }
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(bracketed) => {
+            let (host, tail) = bracketed.split_once(']')?;
+            (host, tail.strip_prefix(':')?)
+        }
+        None => authority.rsplit_once(':')?,
+    };
+    port.parse::<u16>().ok()?;
+    host.parse::<IpAddr>().ok()
+}
+
+/// The posting key, checked against what the unique index and the text type can hold. A key that is too long, or
+/// that holds a NUL (a percent-encoded `%00` decodes to one), is an invalid job, not a database fault.
+fn posting_key(url: &str) -> Result<String, InvalidJob> {
+    let key = url_key(url);
+    if key.len() > MAX_URL_BYTES || key.contains('\0') {
+        return Err(InvalidJob {
+            field: "url",
+            reason: "its posting key must be at most 2048 bytes and hold no NUL",
+        });
+    }
+    Ok(key)
 }
 
 async fn db_now(tx: &mut Transaction<'_, Postgres>) -> Result<i64, Error> {

@@ -3,12 +3,21 @@ use alloc::string::{String, ToString};
 use super::Stage;
 use crate::screen::Rule;
 
-/// Who made a change: you, or a station (an agent that does one job, such as the Scout or the Writer).
+/// Who made a change: you, or a station (an agent that does one job, such as the Scout or the Writer). A station is
+/// named only through [`Actor::station`], which refuses the reserved name, so `Station` cannot be built around it:
+///
+/// ```compile_fail,E0308
+/// let _ = axoflow_pipeline::stage::Actor::Station(String::from("you"));
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Actor {
     You,
-    Station(String),
+    Station(StationName),
 }
+
+/// A station's name. The field is private, so the only way to get one is [`Actor::station`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StationName(String);
 
 impl Actor {
     /// A station with this name. None for an empty name, and for the name `you`, which is reserved for you.
@@ -17,7 +26,7 @@ impl Actor {
         if name.is_empty() || name == "you" {
             None
         } else {
-            Some(Actor::Station(name.to_string()))
+            Some(Actor::Station(StationName(name.to_string())))
         }
     }
 
@@ -25,7 +34,7 @@ impl Actor {
     pub fn as_str(&self) -> &str {
         match self {
             Actor::You => "you",
-            Actor::Station(name) => name,
+            Actor::Station(name) => name.0.as_str(),
         }
     }
 }
@@ -63,6 +72,23 @@ pub enum Step {
 }
 
 impl Step {
+    /// The moves only you make: approve, send back, you submitted it, put back after your reply, confirm it was not
+    /// sent, skip, save, bring back and restore. A station cannot make them.
+    pub(super) fn is_yours(self) -> bool {
+        matches!(
+            self,
+            Step::Approve
+                | Step::SendBack
+                | Step::YouSubmitted
+                | Step::PutBack
+                | Step::NotSent
+                | Step::Skip
+                | Step::Save
+                | Step::BringBack
+                | Step::Restore
+        )
+    }
+
     /// The name stored as the action in the history.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -139,6 +165,8 @@ pub enum Refusal {
     RuleOverruled(Rule),
     /// The job has not waited the 7 days yet.
     NotWaitedLongEnough,
+    /// The move is yours: a station cannot make it.
+    NotYou { step: Step },
 }
 
 impl core::fmt::Display for Refusal {
@@ -168,6 +196,9 @@ impl core::fmt::Display for Refusal {
             }
             Refusal::RuleOverruled(rule) => write!(f, "the {} rule was overruled", rule.as_str()),
             Refusal::NotWaitedLongEnough => write!(f, "the job has not waited 7 days for approval"),
+            Refusal::NotYou { step } => {
+                write!(f, "{} is yours: only you can make it", step.as_str())
+            }
         }
     }
 }

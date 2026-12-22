@@ -10,6 +10,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use axoflow_db::Error;
 use axoflow_pipeline::Rule;
 use axoflow_pipeline::stage::{Refusal, Stage, Step};
@@ -82,9 +84,8 @@ async fn ac10_when_the_core_refuses_nothing_is_written() {
         .add(new_job("https://example.com/refused"))
         .await
         .unwrap();
-    let result = store
-        .act(job.id, &act(Step::Approve, station("scout")))
-        .await;
+    // Approve is yours, so you ask for it: a job in found cannot be approved, and the refusal writes nothing.
+    let result = store.act(job.id, &act(Step::Approve, you())).await;
     assert!(matches!(
         result,
         Err(Error::Refused {
@@ -139,6 +140,48 @@ async fn ac11_approve_and_skip_at_the_same_moment_run_one_after_the_other() {
         "skipped",
         "the history matches the final stage"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ac11_an_action_waits_for_the_row_lock_and_is_decided_on_the_stage_it_finds() {
+    let (store, options) = fresh("ac11 lock").await;
+    let id = to_awaiting(&store, "https://example.com/race-lock").await;
+    let pool = server_pool(options).await;
+    // Another transaction takes the row and moves the job to skipped, where approve is refused.
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM jobs WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    let waiting = store.clone();
+    let approve = tokio::spawn(async move { waiting.act(id, &act(Step::Approve, you())).await });
+    // Half a second is far longer than the approve takes without a lock, so it must still be waiting now.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!approve.is_finished(), "the action waits for the row lock");
+    sqlx::query(
+        "UPDATE jobs SET stage = 'skipped', left_for_skipped = 'awaiting_approval', entered_at_ms = 1 WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+    holder.commit().await.unwrap();
+    let result = approve.await.unwrap();
+    assert!(
+        matches!(
+            result,
+            Err(Error::Refused {
+                refusal: Refusal::NotFrom {
+                    stage: Stage::Skipped,
+                    ..
+                },
+                ..
+            })
+        ),
+        "approve is decided on the skipped stage, got {result:?}"
+    );
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Skipped);
 }
 
 #[tokio::test]

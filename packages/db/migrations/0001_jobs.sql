@@ -10,7 +10,7 @@ CREATE TABLE jobs (
     company TEXT CHECK (char_length(company) BETWEEN 1 AND 200),
     title TEXT,
     url TEXT NOT NULL CHECK (url ~* '^https?://' AND octet_length(url) <= 2048),
-    url_key TEXT NOT NULL UNIQUE,
+    url_key TEXT NOT NULL UNIQUE CHECK (octet_length(url_key) <= 2048),
     location TEXT,
     description TEXT,
     posted_at_ms BIGINT,
@@ -58,7 +58,10 @@ CREATE TABLE jobs (
     CHECK (maybe_submitted OR stage NOT IN ('submitting', 'waiting_code', 'submitted', 'confirmed')),
     CHECK (NOT maybe_submitted OR stage IN (
         'submitting', 'waiting_code', 'submitted', 'confirmed', 'needs_you', 'skipped'
-    ))
+    )),
+    -- A job that left a submit stage, for needs you (here or nested in saved or skipped), keeps the mark until you
+    -- confirm it was not sent.
+    CHECK (left_for_needs_you NOT IN ('submitting', 'waiting_code') OR maybe_submitted)
 );
 
 -- The posting key is one job. A company and requisition ID, with the platform, are one job too, ignoring case.

@@ -47,6 +47,42 @@ async fn ac14_the_database_refuses_submitting_not_marked_maybe_submitted() {
 }
 
 #[tokio::test]
+async fn ac14_the_database_refuses_a_put_back_to_a_submit_that_is_not_marked() {
+    let (_store, options) = fresh("ac14 put back").await;
+    let pool = server_pool(options).await;
+    // Needs you, left submitting, without the mark: the rules cannot produce this row.
+    let direct = sqlx::query(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, left_for_needs_you, \
+         maybe_submitted, review_rounds, approved, entered_at_ms) \
+         VALUES ('greenhouse', 'test', 'https://example.com/c5', 'k-c5', 'raw', 'needs_you', false, false, \
+         'submitting', false, 0, false, 1000)",
+    )
+    .execute(&pool)
+    .await;
+    assert!(direct.is_err(), "needs you left submitting needs the mark");
+    // Skipped from needs you, which had left waiting for a code: the same rule holds in the nested stage.
+    let nested = sqlx::query(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, left_for_skipped, \
+         left_for_needs_you, maybe_submitted, review_rounds, approved, entered_at_ms) \
+         VALUES ('greenhouse', 'test', 'https://example.com/c6', 'k-c6', 'raw', 'skipped', false, false, 'needs_you', \
+         'waiting_code', false, 0, false, 1000)",
+    )
+    .execute(&pool)
+    .await;
+    assert!(nested.is_err(), "the nested stage needs the mark too");
+    // With the mark, the same row is accepted.
+    let marked = sqlx::query(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, left_for_needs_you, \
+         maybe_submitted, review_rounds, approved, entered_at_ms) \
+         VALUES ('greenhouse', 'test', 'https://example.com/c7', 'k-c7', 'raw', 'needs_you', false, false, \
+         'submitting', true, 0, false, 1000)",
+    )
+    .execute(&pool)
+    .await;
+    assert!(marked.is_ok(), "{marked:?}");
+}
+
+#[tokio::test]
 async fn ac14_the_database_accepts_a_row_it_should() {
     let (_store, options) = fresh("ac14 ok").await;
     let pool = server_pool(options).await;

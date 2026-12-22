@@ -5,10 +5,20 @@ use super::state::{FAIL_FROM, JobState, NEEDS_FROM, SAVE_FROM, SKIP_FROM};
 use super::{APPROVAL_WAIT_MS, Stage};
 
 /// One move that was decided: the stage it came from, the new state, who made it, why, and when. The fields are
-/// private, so the only way to get a change is [`decide`] or [`open`]. Outside the core it cannot be built by hand:
+/// private, so the only way to get a change is [`decide`] or [`open`]. Outside the core it cannot be built by hand.
+/// The literal below names all six fields and a real state, so the private fields are the only reason it fails:
 ///
 /// ```compile_fail,E0451
-/// let _ = axoflow_pipeline::stage::Change { from: None };
+/// use axoflow_pipeline::stage::{Actor, Change, open};
+/// let next = open(false, false, 0, Actor::You, "").into_state();
+/// let _ = Change {
+///     from: None,
+///     step: None,
+///     by: Actor::You,
+///     reason: String::new(),
+///     at: 0,
+///     next,
+/// };
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
@@ -85,6 +95,9 @@ pub fn open(
 /// Decides one move from the state. `now` is epoch milliseconds. A refused move returns a reason and changes nothing.
 pub fn decide(state: &JobState, action: &Action, now: i64) -> Result<Change, Refusal> {
     let step = action.step();
+    if step.is_yours() && !matches!(action.by(), Actor::You) {
+        return Err(Refusal::NotYou { step });
+    }
     let next = transition(state, step, now)?;
     Ok(Change {
         from: Some(state.stage()),
@@ -195,7 +208,8 @@ fn transition(state: &JobState, step: Step, now: i64) -> Result<JobState, Refusa
             allowed(state, step, &[Stage::AwaitingApproval])?;
             Ok(state
                 .enter(Stage::Shortlisted, Stage::AwaitingApproval, now)
-                .with_review_rounds(0))
+                .with_review_rounds(0)
+                .cleared_approval())
         }
         Step::WaitedTooLong => {
             allowed(state, step, &[Stage::AwaitingApproval])?;
@@ -212,7 +226,8 @@ fn transition(state: &JobState, step: Step, now: i64) -> Result<JobState, Refusa
             allowed(state, step, &[Stage::Ready])?;
             Ok(state
                 .enter(Stage::Shortlisted, Stage::Ready, now)
-                .with_review_rounds(0))
+                .with_review_rounds(0)
+                .cleared_approval())
         }
         Step::FilledInDryRun => simple(state, step, &[Stage::Ready], Stage::Filled, now),
         Step::DryRunOff => simple(state, step, &[Stage::Filled], Stage::AwaitingApproval, now),

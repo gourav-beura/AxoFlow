@@ -634,4 +634,16 @@ fn the_address_comes_from_the_url_and_the_url_sets_no_parameter() {
     assert!(Store::connect_options("postgres://axoflow:pw@127.0.0.1:5432").is_err());
     // A name is not an address: it could resolve anywhere.
     assert!(Store::connect_options("postgres://axoflow:pw@localhost:5432/axoflow").is_err());
+    // A query or fragment that repeats the address, white space, and a path that leaves no database: each would let
+    // sqlx take the user, password or database from somewhere other than the checked text.
+    for url in [
+        "postgres://u:p@127.0.0.1:5432?user=root&password=q&dbname=other&x=@127.0.0.1:5432/db",
+        "postgres://u:p@127.0.0.1:5432#@127.0.0.1:5432/db",
+        "postgres://u:p@127.0.0.1:5432/..",
+        "postgres://u:p@127.0.0.1:5432/.",
+        "postgres://u:p@127.0.0.1:5432/db ",
+        "postgres://u:p@127.0.0.1:5432/d\tb",
+    ] {
+        assert!(Store::connect_options(url).is_err(), "accepted {url:?}");
+    }
 }

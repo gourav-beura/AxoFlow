@@ -252,3 +252,60 @@ fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
         }
     }
 }
+
+/// Writes a `needs_you` or `saved` row that left `left`, straight through SQL.
+async fn raw_left(
+    pool: &sqlx::PgPool,
+    url: &str,
+    stage: &str,
+    left: &str,
+    approved: bool,
+    guided: bool,
+) -> Result<(), sqlx::Error> {
+    let column = match stage {
+        "needs_you" => "left_for_needs_you",
+        _ => "left_for_saved",
+    };
+    let sql = format!(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, {column}, \
+         maybe_submitted, review_rounds, approved, entered_at_ms) \
+         VALUES ('greenhouse', 'test', $1, $2, 'raw', $3, $4, false, $5, false, 0, $6, 1000)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(url.to_string())
+        .bind(support::key_of(url))
+        .bind(stage.to_string())
+        .bind(guided)
+        .bind(left.to_string())
+        .bind(approved)
+        .execute(pool)
+        .await
+        .map(|_| ())
+}
+
+#[tokio::test]
+async fn ac14_the_database_refuses_impossible_flags_on_needs_you_and_saved() {
+    let (_store, options) = fresh("ac14 nested flags").await;
+    let pool = server_pool(options).await;
+    // A job can ask for help from ready but not from filled, and can be saved from either.
+    for (stage, lefts) in [
+        ("needs_you", &["ready"][..]),
+        ("saved", &["ready", "filled"][..]),
+    ] {
+        for &left in lefts {
+            let url = format!("https://example.com/{stage}/{left}");
+            let unapproved = raw_left(&pool, &format!("{url}/a"), stage, left, false, false).await;
+            assert!(
+                unapproved.is_err(),
+                "{stage} left {left} needs the approval flag"
+            );
+            let guided = raw_left(&pool, &format!("{url}/g"), stage, left, true, true).await;
+            assert!(
+                guided.is_err(),
+                "a guided job cannot be {stage} left {left}"
+            );
+            let allowed = raw_left(&pool, &format!("{url}/ok"), stage, left, true, false).await;
+            assert!(allowed.is_ok(), "{stage} left {left}: {allowed:?}");
+        }
+    }
+}

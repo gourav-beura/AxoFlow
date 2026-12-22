@@ -115,6 +115,7 @@ Feature: Keeping me up to date
     Given a job I skipped before it was submitted
     When I restore it
     Then it is back in the stage it left
+    But a job I had approved asks for my approval again
     And a job that may already have been submitted cannot be restored
 
   # Restoring follows ADR-0032. The PRD has no requirement number for it yet.

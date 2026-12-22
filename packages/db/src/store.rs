@@ -174,15 +174,20 @@ impl Store {
 }
 
 /// The address and port that `url` names, when it has the strict shape `connect_options` requires: a `postgres` or
-/// `postgresql` scheme, a user and a password, an IP address (IPv6 in brackets), a port, and a database, with no query
-/// or fragment. The authority ends at the first `/` and the user information at the last `@` before it, as a URL
+/// `postgresql` scheme, a user and a password, an IP address (IPv6 in brackets), a port, and a database named with
+/// ASCII letters, digits, `_` or `-`. A `?`, `#`, white space or control character anywhere refuses it: sqlx's parser
+/// ends the address at `?` or `#` and drops some white space, so it could read such a URL differently. The authority ends at the first `/` and the user information at the last `@` before it, as a URL
 /// parser reads them. Anything else is None, so an ambiguous URL is refused rather than read two ways.
 fn shape_of(url: &str) -> Option<(IpAddr, u16)> {
     let rest = url
         .strip_prefix("postgres://")
         .or_else(|| url.strip_prefix("postgresql://"))?;
+    if rest.contains(|c: char| c == '?' || c == '#' || c.is_whitespace() || c.is_control()) {
+        return None;
+    }
     let (authority, database) = rest.split_once('/')?;
-    if database.is_empty() || database.contains(['/', '?', '#']) {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if database.is_empty() || !database.chars().all(plain) {
         return None;
     }
     let (userinfo, hostport) = authority.rsplit_once('@')?;
@@ -207,7 +212,7 @@ fn posting_key(url: &str) -> Result<String, InvalidJob> {
     if key.len() > MAX_URL_BYTES || key.contains('\0') {
         return Err(InvalidJob {
             field: "url",
-            reason: "its posting key must be at most 2048 bytes and hold no NUL",
+            reason: "gives a posting key that is longer than 2048 bytes or holds a NUL",
         });
     }
     Ok(key)

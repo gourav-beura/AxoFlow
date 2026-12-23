@@ -163,6 +163,16 @@ export async function main(argv, baseEnv = process.env) {
   }
 
   const env = { ...baseEnv };
+  // The remote check starts the database itself, beside the container the command runs in (ADR-0043). Only a database
+  // on this machine's loopback is accepted.
+  const external = env.AXOFLOW_EXTERNAL_TEST_DB;
+  if (external) {
+    if (!/^postgres:\/\/[^/@\s]+@127\.0\.0\.1:\d+\/\w+$/.test(external)) {
+      throw new Error("AXOFLOW_EXTERNAL_TEST_DB must be a postgres:// URL with a user, on 127.0.0.1 with a port");
+    }
+    delete env.AXOFLOW_EXTERNAL_TEST_DB;
+    return run(command, scrubbedEnv({ ...env, AXOFLOW_TEST_DATABASE_URL: external }), () => {});
+  }
   let endpoint = dockerEndpoint(env);
   if (endpoint === "") {
     // No endpoint could be read: Docker is missing or stopped, and that is the message to give.

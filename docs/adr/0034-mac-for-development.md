@@ -1,6 +1,6 @@
 # ADR-0034: Develop on the Mac, run on the server
 
-Status: Accepted (2026-12-22)
+Status: Replaced by [ADR-0043](0043-remote-check.md) (2026-12-23)
 
 ## Decision
 

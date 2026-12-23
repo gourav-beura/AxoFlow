@@ -7,25 +7,33 @@ import { createServer } from "vite";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export async function createRenderer() {
+export async function createRenderer(options = {}) {
   const vite = await createServer({
     configFile: path.join(appDir, "vite.config.ts"),
     root: appDir,
     appType: "custom",
     logLevel: "error",
+    ...(options.base === undefined ? {} : { base: options.base }),
     server: {
       middlewareMode: true,
       watch: { ignored: ["**"] },
+      hmr: false,
     },
   });
-  const [{ AppRoutes }, { StaticRouter }] = await Promise.all([
+  const [{ App, AppRoutes }, { StaticRouter }] = await Promise.all([
     vite.ssrLoadModule("/src/app/App.tsx"),
     vite.ssrLoadModule("react-router"),
   ]);
 
   return {
-    html(url) {
-      return renderToString(createElement(StaticRouter, { location: url }, createElement(AppRoutes)));
+    html(url, basename) {
+      const props = basename === undefined ? { location: url } : { location: url, basename };
+      return renderToString(createElement(StaticRouter, props, createElement(AppRoutes)));
+    },
+    htmlFromApp(url) {
+      const basename = App().props.basename;
+      const props = basename === undefined ? { location: url } : { location: url, basename };
+      return renderToString(createElement(StaticRouter, props, createElement(AppRoutes)));
     },
     async close() {
       await vite.close();
@@ -72,7 +80,8 @@ export function jobCards(html) {
   for (const match of html.matchAll(/<a\b([^>]*)class="kc"([^>]*)>([\s\S]*?)<\/a>/g)) {
     const attrs = `${match[1]}${match[2]}`;
     const href = /href="([^"]*)"/.exec(attrs)?.[1] ?? "";
-    const id = /\/jobs\/([^/?#]+)/.exec(href)?.[1];
+    const path = href.split(/[?#]/, 1)[0] ?? "";
+    const id = /\/jobs\/([^/]+)\/?$/.exec(path)?.[1];
     cards.push({ id, href, html: match[3], text: visibleText(match[3]) });
   }
   return cards;

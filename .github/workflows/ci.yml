@@ -60,6 +60,7 @@ jobs:
             echo "name=dev" >> "$GITHUB_OUTPUT"
             echo "path=/job-dev/" >> "$GITHUB_OUTPUT"
           fi
+      - run: npm ci
       - name: Pack the site
         run: node scripts/pack-site.mjs --environment "${{ steps.target.outputs.name }}" --commit "${GITHUB_SHA}" --out dist/site
       - name: Require deploy secrets

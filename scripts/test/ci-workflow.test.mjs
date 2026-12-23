@@ -25,3 +25,12 @@ test("deploys run only after the check, on dev and main, through Tailscale", () 
   assert.match(workflow, /\/job-dev\//);
   assert.match(workflow, /\/jobs\//);
 });
+
+test("the deploy job installs npm dependencies before packing", () => {
+  const deploy = workflow.split(/^ {2}deploy:/m)[1] ?? "";
+  const ciIndex = deploy.indexOf("npm ci");
+  const packIndex = deploy.indexOf("pack-site.mjs");
+  assert.ok(ciIndex !== -1, "deploy job must run npm ci");
+  assert.ok(packIndex !== -1, "deploy job must pack the site");
+  assert.ok(ciIndex < packIndex, "npm ci must run before pack-site");
+});

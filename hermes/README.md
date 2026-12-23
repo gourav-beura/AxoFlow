@@ -22,7 +22,18 @@ skills:
     - /path/to/AxoFlow/hermes/skills
 ```
 
-The AxoFlow tools server is the MCP endpoint. The dev backend on cephi-server is at `https://cephilab.tail6bc98a.ts.net:8444/mcp`, reached through Tailscale, and only the ZBook may connect to that port ([ADR-0040](../docs/adr/0040-backend-on-cephi-server.md)). On the Mac it is `http://127.0.0.1:8787/mcp` (set `AXOFLOW_TOOLS_ADDR` if it differs). Add it under `mcp_servers`, send the token from `AXOFLOW_TOOLS_TOKEN` as a `Bearer` header, and raise its timeout above 240 seconds. Check the key names against Hermes' MCP documentation. Give the cron jobs no shell.
+The AxoFlow tools server is the MCP endpoint. The dev backend on cephi-server is at `https://cephilab.tail6bc98a.ts.net:8444/mcp`, reached through Tailscale, and only the ZBook may connect to that port ([ADR-0040](../docs/adr/0040-backend-on-cephi-server.md)). On the Mac it is `http://127.0.0.1:8787/mcp` (set `AXOFLOW_TOOLS_ADDR` if it differs). Add it under `mcp_servers`:
+
+```yaml
+mcp_servers:
+  axoflow-dev:
+    url: "https://cephilab.tail6bc98a.ts.net:8444/mcp"
+    headers:
+      Authorization: "Bearer <AXOFLOW_TOOLS_TOKEN from the server's backend.env>"
+    timeout: 300
+```
+
+The token is the value of `AXOFLOW_TOOLS_TOKEN`. `timeout` is in seconds and must be above 240, because a step can run for up to 4 minutes. Give the cron jobs no shell.
 
 ## Running the tools server
 

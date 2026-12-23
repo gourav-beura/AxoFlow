@@ -14,7 +14,7 @@ axoflow_backend_load() {
       return 1
       ;;
     *)
-      echo "usage: dev (the only environment set up so far)" >&2
+      echo "unknown environment '${1:-}': only dev is set up so far, so pass dev (for example: backend-setup.sh dev)" >&2
       return 1
       ;;
   esac
@@ -64,15 +64,43 @@ axoflow_sha256_check() {
   fi
 }
 
-# Waits for a lock folder, made with mkdir, which macOS and Ubuntu both have. A second holder waits for up to 10 minutes and then
-# fails with a message. Returns 1 when the lock is not got.
+# The boot ID of this machine, or nothing where the system has none (macOS). A lock made before a reboot is stale.
+axoflow_boot_id() {
+  cat /proc/sys/kernel/random/boot_id 2>/dev/null || true
+}
+
+# True when the lock folder's owner is gone: its process is not running, or the machine has rebooted since. A lock whose
+# owner file is not written yet is not stale; its holder may still be writing it.
+axoflow_lock_is_stale() {
+  local owner="$1/owner" pid boot now_boot
+  [[ -f "$owner" ]] || return 1
+  pid=$(sed -n 's/^pid=//p' "$owner" | head -n 1)
+  boot=$(sed -n 's/^boot=//p' "$owner" | head -n 1)
+  now_boot=$(axoflow_boot_id)
+  if [[ -n "$boot" && -n "$now_boot" && "$boot" != "$now_boot" ]]; then
+    return 0
+  fi
+  [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null
+}
+
+# Takes the lock: a folder made with mkdir, which macOS and Ubuntu both have. A lock whose owner is gone is removed at
+# once. Otherwise a second holder waits for up to 10 minutes and then fails with a message. Returns 1 when the lock is
+# not got.
 axoflow_lock() {
-  local lock="$AXOFLOW_DIR/.lock" waited=0
+  local lock="$AXOFLOW_DIR/.lock" waited=0 stale
   if [[ ! -d "$AXOFLOW_DIR" ]]; then
-    echo "the backend folder $AXOFLOW_DIR does not exist: run deploy/backend-setup.sh dev --apply first" >&2
+    echo "the backend folder $AXOFLOW_DIR does not exist: run deploy/backend-setup.sh $AXOFLOW_ENVIRONMENT --apply first" >&2
     return 1
   fi
   while ! mkdir "$lock" 2>/dev/null; do
+    if axoflow_lock_is_stale "$lock"; then
+      stale="$lock.stale.$$"
+      if mv "$lock" "$stale" 2>/dev/null; then
+        echo "removed a lock left by a job that is no longer running: $lock" >&2
+        rm -rf "$stale"
+      fi
+      continue
+    fi
     if (( waited >= 600 )); then
       echo "another deploy, backup or restore has held the lock for 10 minutes: $lock (remove it only if no such job runs)" >&2
       return 1
@@ -80,15 +108,77 @@ axoflow_lock() {
     sleep 1
     waited=$((waited + 1))
   done
+  {
+    printf 'pid=%s\n' "$$"
+    printf 'boot=%s\n' "$(axoflow_boot_id)"
+  } >"$lock/owner"
   AXOFLOW_LOCKED_BY_US=1
   return 0
 }
 
 axoflow_unlock() {
   if [[ "${AXOFLOW_LOCKED_BY_US:-0}" == 1 ]]; then
-    rmdir "$AXOFLOW_DIR/.lock" 2>/dev/null || true
+    rm -rf "$AXOFLOW_DIR/.lock"
     AXOFLOW_LOCKED_BY_US=0
   fi
+}
+
+# Waits up to 60 seconds for Postgres to answer on its TCP port inside the database container. The image's first start
+# listens on its socket alone, so only the real server passes this.
+axoflow_wait_for_database() {
+  local waited=0
+  while (( waited < 60 )); do
+    if "$AXOFLOW_DOCKER" exec "$AXOFLOW_DB_CONTAINER" pg_isready -q -h 127.0.0.1 -p 5432 -U "$AXOFLOW_DB_USER" -d "$AXOFLOW_DB_NAME" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  return 1
+}
+
+# The token, as a curl config line on stdout. It goes to curl through stdin, so it never appears in an argument.
+axoflow_token_config() {
+  local token
+  token=$(sed -n 's/^AXOFLOW_TOOLS_TOKEN=//p' "$AXOFLOW_DIR/backend.env" | head -n 1)
+  printf 'header = "Authorization: Bearer %s"\n' "$token"
+}
+
+# True when the backend container runs the commit given and answers tools/list with board and step only, sent with the
+# tailnet host name. The check runs inside the container, where curl is installed and the loopback address is the one
+# the server listens on.
+axoflow_answers_as() {
+  local want=$1 running label names
+  running=$("$AXOFLOW_DOCKER" inspect --format '{{.State.Running}}' "$AXOFLOW_BACKEND_CONTAINER" 2>/dev/null || echo false)
+  label=$("$AXOFLOW_DOCKER" inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+    "$AXOFLOW_BACKEND_CONTAINER" 2>/dev/null || echo "")
+  [[ "$running" == true && "$label" == "$want" ]] || return 1
+  names=$(axoflow_token_config | "$AXOFLOW_DOCKER" exec -i "$AXOFLOW_BACKEND_CONTAINER" curl -sS --max-time 10 --config - \
+    -H "Host: $AXOFLOW_TAILNET_URL" -H "Content-Type: application/json" \
+    -H "Accept: application/json, text/event-stream" \
+    --data '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+    "http://127.0.0.1:$AXOFLOW_BACKEND_PORT/mcp" 2>/dev/null) || return 1
+  printf '%s' "$names" | python3 -c '
+import json, sys
+try:
+    tools = json.load(sys.stdin)["result"]["tools"]
+except Exception:
+    sys.exit(1)
+sys.exit(0 if sorted(tool["name"] for tool in tools) == ["board", "step"] else 1)
+'
+}
+
+# Waits up to AXOFLOW_PROBE_SECONDS (120 by default) for a commit to answer. Returns 1 when it does not.
+axoflow_wait_for_answer() {
+  local want=$1 limit=${AXOFLOW_PROBE_SECONDS:-120} waited=0
+  while (( waited < limit )); do
+    if axoflow_answers_as "$want"; then
+      return 0
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+  return 1
 }
 
 # Runs docker compose for the dev backend, with the values above exported for the compose file.

@@ -86,7 +86,14 @@ jobs:
           chmod 600 ~/.ssh/cephi
           printf '%s\n' "$CEPHI_KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh_opts=(-i "$HOME/.ssh/cephi" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
-          remote="/home/cephi/axoflow/dev/backend/incoming"
+          base="/home/cephi/axoflow/dev/backend"
+          remote="$base/incoming"
+          # Before anything is sent: the server must have had its one-time setup, which creates the folder and the marker.
+          if ! ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "test -f $base/setup-done && test -d $remote"; then
+            echo "The dev backend is not set up on cephi-server: $base/setup-done or $remote is missing." >&2
+            echo "Run deploy/backend-setup.sh dev --apply from commit ${GITHUB_SHA} on the server, as cephi (docs/deploy.md), then run this job again." >&2
+            exit 1
+          fi
           (cd deploy && sha256sum backend-deploy.sh backend-backup.sh backend-restore.sh backend-env.sh backend.compose.yml) > "$RUNNER_TEMP/scripts.sha256"
           docker save "axoflow-backend:${GITHUB_SHA}" | gzip -1 | ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "cat > ${remote}/image.tar.gz"
           ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "cat > ${remote}/scripts.sha256" < "$RUNNER_TEMP/scripts.sha256"

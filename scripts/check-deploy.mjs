@@ -2,14 +2,15 @@
 // (setup, deploy, backup, restore) against throwaway containers, a throwaway volume and a temporary folder, and removes
 // every one of them at the end, also when it is interrupted. It never touches the real folder, ports, volume, containers,
 // crontab or Tailscale: the scripts take their names, ports and root folder from the variables this check sets, and
-// Tailscale is a stub that records its calls. The backend runs in the database container's network, because Docker
-// Desktop's host networking is not the server's (docs/adr/0040-backend-on-cephi-server.md).
+// Tailscale and crontab are stubs that record their calls. The backend runs in the database container's network, because
+// Docker Desktop's host networking is not the server's (docs/adr/0040-backend-on-cephi-server.md).
 //
-// Each container, volume, network and image has a random name made here, and the check refuses a Docker endpoint that is
-// not on this machine.
-import { spawnSync } from "node:child_process";
+// Each container, volume, network and image has a random name made here, and carries the label axoflow-test=1 where
+// Docker allows one. The check refuses a Docker endpoint that is not on this machine. Commands run asynchronously, so an
+// interrupt is seen while a command is running, and the cleanup then runs with synchronous calls before the exit.
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -20,8 +21,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..");
 const deployDir = path.join(repo, "deploy");
 const SCRIPTS = ["backend-deploy.sh", "backend-backup.sh", "backend-restore.sh", "backend-env.sh", "backend.compose.yml"];
+const LABEL = "axoflow-test=1";
 
-const state = { cleanups: [], images: [], backendPort: 0 };
+const state = { cleanups: [], images: [], backendPort: 0, cleaning: false };
 let failures = 0;
 
 function say(line) {
@@ -38,8 +40,32 @@ function check(condition, message, detail = "") {
   }
 }
 
+// Runs a command and resolves with its status and output. `input` goes to its stdin; `inherit` shows its output.
 function run(command, args, options = {}) {
-  return spawnSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...options });
+  return new Promise((resolve) => {
+    const inherit = options.stdio === "inherit";
+    const child = spawn(command, args, {
+      env: options.env ?? process.env,
+      cwd: options.cwd,
+      stdio: [options.input === undefined ? "ignore" : "pipe", inherit ? "inherit" : "pipe", inherit ? "inherit" : "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", (error) => resolve({ status: 1, stdout, stderr: error.message }));
+    child.on("close", (code) => resolve({ status: code ?? 1, stdout, stderr }));
+    if (options.input !== undefined) child.stdin.end(options.input);
+  });
+}
+
+// The same as run, for the cleanup: it finishes before the process exits, so nothing is left behind.
+function runSync(command, args, options = {}) {
+  return spawnSync(command, args, { encoding: "utf8", ...options });
 }
 
 function docker(args, options = {}) {
@@ -72,9 +98,9 @@ function tokenOf(backendEnv) {
 }
 
 // One JSON-RPC call from inside the backend container. The token goes through stdin, never through arguments.
-function mcp(container, token, body, port) {
+async function mcp(container, token, body, port) {
   const config = `header = "Authorization: Bearer ${token}"\n`;
-  const result = docker(
+  const result = await docker(
     [
       "exec",
       "-i",
@@ -98,11 +124,15 @@ function mcp(container, token, body, port) {
     { input: config },
   );
   if (result.status !== 0) return { status: result.status, body: null, error: result.stderr };
-  return { status: 0, body: JSON.parse(result.stdout) };
+  try {
+    return { status: 0, body: JSON.parse(result.stdout) };
+  } catch {
+    return { status: 0, body: null, error: result.stdout };
+  }
 }
 
-function toolCall(container, token, name, args) {
-  const reply = mcp(
+async function toolCall(container, token, name, args) {
+  const reply = await mcp(
     container,
     token,
     {
@@ -116,9 +146,18 @@ function toolCall(container, token, name, args) {
   return reply.body?.result?.structuredContent ?? null;
 }
 
-function totalJobs(container, token) {
-  const board = toolCall(container, token, "board", { queue: "prepare" });
+async function totalJobs(container, token) {
+  const board = await toolCall(container, token, "board", { queue: "prepare" });
   return (board?.stages ?? []).reduce((sum, stage) => sum + stage.count, 0);
+}
+
+// True when the named backend container runs the commit and answers tools/list with exactly board and step.
+async function answers(container, token, commit) {
+  const running = await docker(["inspect", "--format", '{{.State.Running}}|{{index .Config.Labels "org.opencontainers.image.revision"}}', container]);
+  if (running.stdout.trim() !== `true|${commit}`) return false;
+  const tools = await mcp(container, token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, state.backendPort);
+  const names = (tools.body?.result?.tools ?? []).map((tool) => tool.name).sort();
+  return JSON.stringify(names) === JSON.stringify(["board", "step"]);
 }
 
 async function main() {
@@ -139,19 +178,16 @@ async function main() {
   const root = mkdtempSync(path.join(os.tmpdir(), "axoflow deploy check "));
   state.cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   state.cleanups.push(() => {
-    for (const name of [names.backend, names.db]) docker(["rm", "-f", name]);
-    docker(["volume", "rm", "-f", names.volume]);
-    docker(["network", "rm", `${names.project}_default`]);
-    for (const tag of [...state.images]) docker(["image", "rm", "-f", tag]);
+    for (const name of [names.backend, names.db]) runSync("docker", ["rm", "-f", name]);
+    runSync("docker", ["volume", "rm", "-f", names.volume]);
+    runSync("docker", ["network", "rm", `${names.project}_default`]);
+    for (const tag of [...state.images]) runSync("docker", ["image", "rm", "-f", tag]);
   });
 
   const bin = path.join(root, "bin");
   mkdirSync(bin);
   const tailscaleLog = path.join(root, "tailscale.log");
-  writeFileSync(
-    path.join(bin, "tailscale"),
-    `#!/usr/bin/env bash\necho "$@" >>"${tailscaleLog}"\nexit 0\n`,
-  );
+  writeFileSync(path.join(bin, "tailscale"), `#!/usr/bin/env bash\necho "$@" >>"${tailscaleLog}"\nexit 0\n`);
   chmodSync(path.join(bin, "tailscale"), 0o755);
   const cronFile = path.join(root, "crontab.txt");
   writeFileSync(cronFile, "");
@@ -183,42 +219,60 @@ async function main() {
     if (name.startsWith("PG")) delete env[name];
   }
   const installed = path.join(root, "dev", "backend");
+  const repoTag = (sha) => `${names.repo}:${sha}`;
 
-  // ---- the image ----------------------------------------------------------------------------------------------
+  // ---- the image ------------------------------------------------------------------------------------------------
   say("building the image (the first build compiles the workspace and can take several minutes)");
-  const tag = `${names.repo}:${commit}`;
+  const tag = repoTag(commit);
   state.images.push(tag);
-  const built = docker(
-    [
-      "build",
-      "--label",
-      "axoflow-test=1",
-      "--build-arg",
-      `COMMIT=${commit}`,
-      "--file",
-      path.join(deployDir, "backend.Dockerfile"),
-      "--tag",
-      tag,
-      repo,
-    ],
+  const built = await docker(
+    ["build", "--label", LABEL, "--build-arg", `COMMIT=${commit}`, "--file", path.join(deployDir, "backend.Dockerfile"), "--tag", tag, repo],
     { stdio: "inherit" },
   );
   check(built.status === 0, "the image builds from deploy/backend.Dockerfile");
   if (built.status !== 0) throw new Error("the image did not build");
 
-  const inspect = docker(["image", "inspect", tag, "--format", "{{.Config.User}}|{{index .Config.Labels \"org.opencontainers.image.revision\"}}|{{json .Config.Env}}"]);
+  const inspect = await docker(["image", "inspect", tag, "--format", '{{.Config.User}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{json .Config.Env}}']);
   const [user, revision, imageEnv] = inspect.stdout.trim().split("|");
   check(user !== "" && user !== "root" && user !== "0", `the image runs as a non-root user (${user})`);
   check(revision === commit, "the image carries the commit in its revision label");
-  const history = docker(["history", "--no-trunc", "--format", "{{.CreatedBy}}", tag]).stdout;
+  const history = (await docker(["history", "--no-trunc", "--format", "{{.CreatedBy}}", tag])).stdout;
 
-  // ---- setup, with a stub for Tailscale ---------------------------------------------------------------------------
+  // ---- what goes into the build: a trial context with secrets planted in the admitted folders ----------------------
+  say("checking the build context");
+  const context = path.join(root, "context");
+  cpSync(repo, context, {
+    recursive: true,
+    filter: (source) => !/[\\/](node_modules|target|\.git)([\\/]|$)/.test(source),
+  });
+  for (const planted of [".env", "packages/db/.env", "apps/backend/.env", "packages/db/private/resume.txt", ".cephi/jobs/secret.txt"]) {
+    mkdirSync(path.dirname(path.join(context, planted)), { recursive: true });
+    writeFileSync(path.join(context, planted), "planted secret\n");
+  }
+  const contextDockerfile = path.join(root, "Dockerfile.context");
+  writeFileSync(contextDockerfile, "FROM scratch\nCOPY . /ctx/\nCMD [\"/none\"]\n");
+  const contextTag = `${names.repo}-context:${commit.slice(0, 12)}`;
+  state.images.push(contextTag);
+  const contextBuild = await docker(["build", "--label", LABEL, "--file", contextDockerfile, "--tag", contextTag, context]);
+  check(contextBuild.status === 0, "a trial image of the build context builds", contextBuild.stderr);
+  const contextName = `${names.project}-context`;
+  const created = await docker(["create", "--label", LABEL, "--name", contextName, contextTag]);
+  state.cleanups.push(() => runSync("docker", ["rm", "-f", contextName]));
+  const listing = await run("bash", ["-c", 'docker export "$0" | tar -tf -', contextName]);
+  const entries = listing.stdout.split("\n");
+  check(created.status === 0 && entries.some((entry) => entry === "ctx/Cargo.toml"), "the trial image holds the workspace files", listing.stderr);
+  for (const secret of [".env", "packages/db/.env", "apps/backend/.env", "packages/db/private/resume.txt", ".cephi/jobs/secret.txt"]) {
+    check(!entries.some((entry) => entry === `ctx/${secret}`), `${secret} does not enter the build`);
+  }
+  check(!entries.some((entry) => entry.startsWith("ctx/.git/") || entry.includes("/node_modules/") || entry.includes("/target/")), "no .git, node_modules or target folder enters the build");
+
+  // ---- setup, with stubs for Tailscale and the crontab ---------------------------------------------------------
   const setupEnv = { ...env };
-  const plan = run("bash", [path.join(deployDir, "backend-setup.sh"), "dev"], { env: setupEnv });
+  const plan = await run("bash", [path.join(deployDir, "backend-setup.sh"), "dev"], { env: setupEnv });
   check(plan.status === 0 && /Nothing was changed/.test(plan.stdout), "setup without --apply prints its plan and exits 0");
   check(!existsSync(path.join(installed, "backend.env")), "setup without --apply writes no secret");
 
-  const applied = run("bash", [path.join(deployDir, "backend-setup.sh"), "dev", "--apply"], { env: setupEnv });
+  const applied = await run("bash", [path.join(deployDir, "backend-setup.sh"), "dev", "--apply"], { env: setupEnv });
   check(applied.status === 0, `setup --apply succeeds (${applied.stderr.trim()})`);
   check(!applied.stdout.includes("AXOFLOW_TOOLS_TOKEN=") && !applied.stdout.includes("POSTGRES_PASSWORD="), "setup prints no secret");
   const backendEnvPath = path.join(installed, "backend.env");
@@ -231,7 +285,7 @@ async function main() {
   check(!/443/.test(tailscaleCalls), "setup never touches the :443 Serve entry");
   const cronAfterOne = readFileSync(cronFile, "utf8");
 
-  const again = run("bash", [path.join(deployDir, "backend-setup.sh"), "dev", "--apply"], { env: setupEnv });
+  const again = await run("bash", [path.join(deployDir, "backend-setup.sh"), "dev", "--apply"], { env: setupEnv });
   check(again.status === 0, "a second --apply succeeds");
   check(tokenOf(backendEnvPath) === token, "a second --apply keeps the token");
   check(readFileSync(cronFile, "utf8") === cronAfterOne, "a second --apply adds no second cron entry");
@@ -240,111 +294,154 @@ async function main() {
   const incoming = path.join(installed, "incoming");
   const manifest = SCRIPTS.map((name) => `${sha256(path.join(deployDir, name))}  ${name}\n`).join("");
   const deployScript = path.join(installed, "backend-deploy.sh");
-  const deploy = (commitToDeploy) => {
+  const deploy = async (commitToDeploy) => {
     const archive = path.join(incoming, "image.tar.gz");
-    const saved = run("bash", ["-c", `docker save "$0" | gzip -1 >"$1"`, `${names.repo}:${commitToDeploy}`, archive]);
+    const saved = await run("bash", ["-c", `set -o pipefail; docker save "$0" | gzip -1 >"$1"`, repoTag(commitToDeploy), archive]);
     if (saved.status !== 0) throw new Error(`the image for ${commitToDeploy} could not be saved: ${saved.stderr}`);
     writeFileSync(path.join(incoming, "scripts.sha256"), manifest);
-    return run("bash", [deployScript, "dev", commitToDeploy], { env: setupEnv, encoding: "utf8" });
+    return run("bash", [deployScript, "dev", commitToDeploy], { env: setupEnv });
   };
+  const restoreCommand = (file) => run("bash", [path.join(installed, "backend-restore.sh"), "dev", file], { env: setupEnv });
+  const backupFiles = (kind) => readdirSync(path.join(installed, "backups")).filter((name) => name.startsWith(`${kind}-`)).sort();
 
   // ---- first deploy --------------------------------------------------------------------------------------------
   say("first deploy");
-  const first = deploy(commit);
+  const first = await deploy(commit);
   check(first.status === 0, `the first deploy succeeds (${first.stderr.trim().split("\n").slice(-2).join(" | ")})`);
   check(!`${first.stdout}${first.stderr}`.includes(token), "the deploy's output holds no token");
-  const backendInspect = docker(["inspect", "--format", "{{.State.Running}}|{{index .Config.Labels \"org.opencontainers.image.revision\"}}", names.backend]);
-  check(backendInspect.stdout.trim() === `true|${commit}`, "the running backend carries the commit");
-  const tools = mcp(names.backend, token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, backendPort);
+  check(await answers(names.backend, token, commit), "the running backend carries the commit and answers board and step only");
+  const tools = await mcp(names.backend, token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, backendPort);
   const toolNames = (tools.body?.result?.tools ?? []).map((tool) => tool.name).sort();
   check(JSON.stringify(toolNames) === JSON.stringify(["board", "step"]), "tools/list returns exactly board and step", JSON.stringify(tools));
-  const unauthorized = docker(
-    ["exec", names.backend, "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-H", "Host: cephilab.tail6bc98a.ts.net:8444", "-H", "Content-Type: application/json", "--data", "{}", `http://127.0.0.1:${backendPort}/mcp`],
-  );
+  const unauthorized = await docker(["exec", names.backend, "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-H", "Host: cephilab.tail6bc98a.ts.net:8444", "-H", "Content-Type: application/json", "--data", "{}", `http://127.0.0.1:${backendPort}/mcp`]);
   check(unauthorized.stdout.trim() === "401", "without the token the endpoint answers 401");
 
   // ---- a job moves one stage, and survives a container removal ----------------------------------------------------
-  const added = docker([
-    "exec",
-    names.backend,
-    "axoflow-backend",
-    "add",
-    "--platform",
-    "greenhouse",
-    "--company",
-    "Acme",
-    "--title",
-    "Engineer",
-    "--url",
-    "https://example.com/jobs/1",
-  ]);
+  const added = await docker(["exec", names.backend, "axoflow-backend", "add", "--platform", "greenhouse", "--company", "Acme", "--title", "Engineer", "--url", "https://example.com/jobs/1"]);
   check(added.status === 0, "axoflow-backend add stores a job in the container");
-  const stepped = toolCall(names.backend, token, "step", { queue: "prepare" });
+  const stepped = await toolCall(names.backend, token, "step", { queue: "prepare" });
   check(stepped?.result === "moved", `step moves one job (${stepped?.result ?? "no answer"})`);
-  check(totalJobs(names.backend, token) === 1, "the board counts the job");
+  check((await totalJobs(names.backend, token)) === 1, "the board counts the job");
 
   say("nightly backup");
-  const backup = run("bash", [path.join(installed, "backend-backup.sh"), "dev", "nightly"], { env: setupEnv });
+  const backup = await run("bash", [path.join(installed, "backend-backup.sh"), "dev", "nightly"], { env: setupEnv });
   check(backup.status === 0, `a nightly backup is written (${backup.stderr.trim()})`);
   const backupFile = backup.stdout.match(/backup written: (.*)$/m)?.[1]?.trim() ?? "";
   check(backupFile !== "" && existsSync(backupFile), "the backup file exists under its final name");
   check(backupFile !== "" && (statSync(backupFile).mode & 0o777) === 0o600, "the backup is mode 600");
 
   // ---- a second job after the backup, then a restore brings the earlier state back ---------------------------------
-  docker(["exec", names.backend, "axoflow-backend", "add", "--platform", "greenhouse", "--company", "Beta", "--title", "Lead", "--url", "https://example.com/jobs/2"]);
-  check(totalJobs(names.backend, token) === 2, "a second job is added after the backup");
+  await docker(["exec", names.backend, "axoflow-backend", "add", "--platform", "greenhouse", "--company", "Beta", "--title", "Lead", "--url", "https://example.com/jobs/2"]);
+  check((await totalJobs(names.backend, token)) === 2, "a second job is added after the backup");
 
   say("restore");
-  const restored = run("bash", [path.join(installed, "backend-restore.sh"), "dev", backupFile], { env: setupEnv });
+  const restored = await restoreCommand(backupFile);
   check(restored.status === 0, `the restore succeeds (${restored.stderr.trim().split("\n").slice(-1)[0]})`);
-  check(totalJobs(names.backend, token) === 1, "after the restore the database holds the earlier state", `${restored.stdout}${restored.stderr}`);
-  const badRestore = run("bash", [path.join(installed, "backend-restore.sh"), "dev", path.join(root, "missing.dump")], { env: setupEnv });
-  check(badRestore.status !== 0 && totalJobs(names.backend, token) === 1, "a missing file is refused and the data stays");
+  check((await totalJobs(names.backend, token)) === 1, "after the restore the database holds the earlier state", `${restored.stdout}${restored.stderr}`);
+  const missing = await restoreCommand(path.join(root, "missing.dump"));
+  check(missing.status !== 0 && (await totalJobs(names.backend, token)) === 1, "a missing file is refused and the data stays");
 
-  // ---- a container removal, then a deploy again keeps the data ------------------------------------------------------
-  docker(["rm", "-f", names.backend, names.db]);
-  const againDeploy = deploy(commit);
+  // A damaged file: cut short, so it does not read back, and flipped in its data, so it reads back and fails to restore.
+  // Both leave the data as it was and the backend answering.
+  await docker(["exec", names.backend, "axoflow-backend", "add", "--platform", "greenhouse", "--company", "Gamma", "--title", "Ops", "--url", "https://example.com/jobs/3"]);
+  check((await totalJobs(names.backend, token)) === 2, "a third job is added before the damaged restores");
+  const dump = readFileSync(backupFile);
+  const truncated = path.join(root, "truncated.dump");
+  writeFileSync(truncated, dump.subarray(0, Math.floor(dump.length / 2)));
+  const cut = await restoreCommand(truncated);
+  check(cut.status !== 0 && (await totalJobs(names.backend, token)) === 2, "a cut-short file is refused, and the data stays", `${cut.stdout}${cut.stderr}`);
+  const flipped = Buffer.from(dump);
+  for (let at = Math.floor(flipped.length / 3); at < Math.floor(flipped.length / 3) + 64 && at < flipped.length; at += 1) flipped[at] ^= 0xff;
+  const damaged = path.join(root, "damaged.dump");
+  writeFileSync(damaged, flipped);
+  const damagedRestore = await restoreCommand(damaged);
+  check(damagedRestore.status !== 0, "a damaged file that fails to restore exits non-zero");
+  check((await totalJobs(names.backend, token)) === 2, "after the failed restore the current data is unchanged", `${damagedRestore.stdout}${damagedRestore.stderr}`);
+  check(await answers(names.backend, token, commit), "after the failed restore the backend runs and answers on the same commit");
+  const databases = await docker(["exec", names.db, "psql", "-U", "axoflow", "-d", "postgres", "-Atc", "SELECT datname FROM pg_database"]);
+  check(databases.status === 0 && !/axoflow_restore_/.test(databases.stdout), "no restore database is left behind", databases.stderr);
+
+  // ---- the containers are removed and the volume kept: the deploy takes a backup and keeps the data ----------------
+  say("container removal");
+  await docker(["rm", "-f", names.backend, names.db]);
+  const beforeVolumeOnly = backupFiles("pre-change").length;
+  const againDeploy = await deploy(commit);
   check(againDeploy.status === 0, "the same commit deploys again after both containers are removed", `${againDeploy.stdout}${againDeploy.stderr}`);
-  check(totalJobs(names.backend, token) === 1, "the job is still there after the containers were removed and deployed again");
+  check(backupFiles("pre-change").length > beforeVolumeOnly, "the deploy backed up the kept volume before it started (no container needed)");
+  check((await totalJobs(names.backend, token)) === 2, "the jobs are still there after the containers were removed and deployed again");
 
-  // ---- failed backup: the running version is untouched ----------------------------------------------------------
+  // ---- older images are removed, the current and the one before are kept ----------------------------------------
+  say("images");
+  const emptyContext = path.join(root, "empty-context");
+  mkdirSync(emptyContext);
+  const derive = async (sha, entrypoint) => {
+    const derived = repoTag(sha);
+    state.images.push(derived);
+    const file = path.join(root, `Dockerfile.${sha.slice(0, 8)}`);
+    writeFileSync(file, `FROM ${tag}\nLABEL org.opencontainers.image.revision="${sha}"\n${entrypoint ?? ""}\n`);
+    return docker(["build", "--label", LABEL, "--file", file, "--tag", derived, emptyContext]);
+  };
+  const second = randomHex(20);
+  const third = randomHex(20);
+  const secondBuild = await derive(second);
+  check(secondBuild.status === 0, "a second commit's image is built on the first", secondBuild.stderr);
+  const secondDeploy = await deploy(second);
+  check(secondDeploy.status === 0, "the second commit deploys", `${secondDeploy.stdout}${secondDeploy.stderr}`);
+  // Built only now: the prune above removes images of this app that are not the current or the one before it.
+  const thirdBuild = await derive(third);
+  check(thirdBuild.status === 0, "a third commit's image is built", thirdBuild.stderr);
+  const thirdDeploy = await deploy(third);
+  check(thirdDeploy.status === 0, "the third commit deploys", `${thirdDeploy.stdout}${thirdDeploy.stderr}`);
+  const imagesAfter = (await docker(["images", "--format", "{{.Repository}}:{{.Tag}}", names.repo])).stdout.split("\n").filter(Boolean);
+  check(imagesAfter.includes(repoTag(third)) && imagesAfter.includes(repoTag(second)), "the current image and the one before it are kept");
+  check(!imagesAfter.includes(repoTag(commit)), "an older image of this app is removed");
+  check(await answers(names.backend, token, third), "the running backend is the third commit");
+  const redeploy = await deploy(third);
+  check(redeploy.status === 0, "a repeat deploy of the running commit succeeds", `${redeploy.stdout}${redeploy.stderr}`);
+  const kept = (await docker(["images", "--format", "{{.Repository}}:{{.Tag}}", names.repo])).stdout.split("\n").filter(Boolean);
+  check(kept.includes(repoTag(second)), "a repeat deploy keeps the image before the running one");
+
+  // ---- a failed backup leaves the running version and its data alone ----------------------------------------------
   say("failures");
   const backups = path.join(installed, "backups");
   chmodSync(backups, 0o500);
-  const badBackup = deploy(commit);
+  const badBackup = await deploy(third);
   chmodSync(backups, 0o700);
   check(badBackup.status !== 0 && /the running version is untouched/.test(badBackup.stderr), "a failed backup stops the deploy and says the running version is untouched", `${badBackup.stdout}${badBackup.stderr}`);
+  check(await answers(names.backend, token, third), "after the failed backup the same version still runs and answers");
+  check((await totalJobs(names.backend, token)) === 2, "after the failed backup the data is still there");
 
   // ---- a changed installed script is refused before anything loads ---------------------------------------------
   writeFileSync(path.join(installed, "backend-backup.sh"), "#!/usr/bin/env bash\nexit 0\n");
-  const drift = deploy(commit);
-  check(drift.status !== 0 && /backend-setup.sh dev --apply/.test(drift.stderr), "installed scripts that differ from the commit's copies stop the deploy", `${drift.stdout}${drift.stderr}`);
+  const drift = await deploy(third);
+  check(drift.status !== 0 && /backend-setup\.sh dev --apply/.test(drift.stderr), "installed scripts that differ from the commit's copies stop the deploy", `${drift.stdout}${drift.stderr}`);
   copyFileSync(path.join(deployDir, "backend-backup.sh"), path.join(installed, "backend-backup.sh"));
   chmodSync(path.join(installed, "backend-backup.sh"), 0o755);
 
-  // ---- a new image that does not start: the previous version is started again ----------------------------------
-  const badTag = `${names.repo}:${badCommit}`;
+  // ---- a new image that does not start: the previous version is started again, and the output says how to restore -
+  const badTag = repoTag(badCommit);
   state.images.push(badTag);
-  writeFileSync(
-    path.join(root, "Dockerfile.broken"),
-    `FROM ${tag}\nLABEL org.opencontainers.image.revision="${badCommit}"\nENTRYPOINT ["/bin/false"]\n`,
-  );
-  const badBuild = docker(["build", "--label", "axoflow-test=1", "--file", path.join(root, "Dockerfile.broken"), "--tag", badTag, root]);
+  const brokenFile = path.join(root, "Dockerfile.broken");
+  writeFileSync(brokenFile, `FROM ${repoTag(third)}\nLABEL org.opencontainers.image.revision="${badCommit}"\nENTRYPOINT ["/bin/false"]\n`);
+  const badBuild = await docker(["build", "--label", LABEL, "--file", brokenFile, "--tag", badTag, emptyContext]);
   check(badBuild.status === 0, "a broken test image is built on top of the good one");
-  const rolledBack = deploy(badCommit);
+  const rolledBack = await deploy(badCommit);
   check(rolledBack.status !== 0, "a new version that does not answer fails the deploy");
-  check(/previous version \(\w+\) is running again and answers/.test(rolledBack.stdout), "the previous version is started again and checked");
+  check(new RegExp(`previous version \\(${third}\\) is running again and answers`).test(rolledBack.stdout), "the previous version is started again and checked", rolledBack.stdout);
   check(/the database was NOT restored/.test(rolledBack.stderr), "the output says the database was not restored");
-  check(readFileSync(path.join(installed, "current-commit"), "utf8").trim() === commit, "the recorded version is still the good commit");
-  check(totalJobs(names.backend, token) === 1, "the data is still there after the rollback");
+  check(new RegExp(`backend-restore\\.sh dev .*pre-change-`).test(rolledBack.stderr), "the output names this run's pre-change backup and the restore command");
+  check(readFileSync(path.join(installed, "current-commit"), "utf8").trim() === third, "the recorded version is still the good commit");
+  check((await totalJobs(names.backend, token)) === 2, "the data is still there after the rollback");
 
   // ---- the prod environment is refused -----------------------------------------------------------------------------
-  const prod = run("bash", [path.join(deployDir, "backend-setup.sh"), "prod"], { env: setupEnv });
+  const prod = await run("bash", [path.join(deployDir, "backend-setup.sh"), "prod"], { env: setupEnv });
   check(prod.status !== 0 && /prod is not set up yet/.test(prod.stderr), "prod is refused with a message that it is not set up yet");
   check(!existsSync(path.join(root, "prod")), "nothing for prod is created");
 }
 
-const cleanupAll = () => {
+function cleanupAll() {
+  if (state.cleaning) return;
+  state.cleaning = true;
   for (const cleanup of state.cleanups.reverse()) {
     try {
       cleanup();
@@ -352,10 +449,11 @@ const cleanupAll = () => {
       say(`cleanup: ${error.message}`);
     }
   }
-};
+}
 
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => {
+    say(`interrupted by ${signal}: removing what this check made`);
     cleanupAll();
     process.exit(signal === "SIGINT" ? 130 : 143);
   });

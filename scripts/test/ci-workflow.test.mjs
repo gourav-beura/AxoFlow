@@ -67,3 +67,13 @@ test("the site deploy keeps its behavior and does not wait for the backend", () 
   assert.doesNotMatch(site, /deploy-backend/);
   assert.match(site, /ensure\.sh \$\{\{ steps\.target\.outputs\.name \}\}/);
 });
+
+test("the deploy-backend job checks that setup was applied before it sends the image, and says what to run", () => {
+  const job = workflow.split(/^ {2}deploy-backend:/m)[1]?.split(/^ {2}deploy:/m)[0] ?? "";
+  const check = job.indexOf("setup-done");
+  const send = job.indexOf("docker save");
+  assert.ok(check !== -1, "the job tests for the setup marker");
+  assert.ok(check < send, "the test runs before anything is sent");
+  assert.match(job, /backend-setup\.sh dev --apply/, "the message names the command to run");
+  assert.match(job, /test -d \$remote/, "the incoming folder is checked too");
+});

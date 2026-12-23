@@ -60,7 +60,7 @@ cat "$file" | "$AXOFLOW_DOCKER" exec -i "$AXOFLOW_DB_CONTAINER" pg_restore --lis
   }
 
 say "taking a safety backup of the current data"
-AXOFLOW_LOCK_HELD=1 "$script_dir/backend-backup.sh" dev pre-change ||
+AXOFLOW_LOCK_HELD=1 "$script_dir/backend-backup.sh" "$AXOFLOW_ENVIRONMENT" pre-change ||
   {
     echo "restore refused: the safety backup failed; nothing was changed" >&2
     exit 1
@@ -104,12 +104,15 @@ if ! psql_admin "ALTER DATABASE \"$AXOFLOW_DB_NAME\" RENAME TO \"$replaced\"" >/
 fi
 
 say "starting the backend"
+commit=$(cat "$AXOFLOW_DIR/current-commit" 2>/dev/null || true)
 start_backend || {
   echo "the database was restored, but the backend did not start: run deploy/backend-deploy.sh again or start it with docker compose" >&2
   exit 1
 }
-if ! backend_running; then
-  echo "the database was restored, but the backend is not running" >&2
+# Success needs the same check as a deploy: the container carries the commit and answers tools/list with board and step
+# on the restored database. A container that starts and stops again is not a restore.
+if ! axoflow_wait_for_answer "$commit"; then
+  echo "the database was restored, but the backend does not answer on it (docker logs $AXOFLOW_BACKEND_CONTAINER shows why)" >&2
   exit 1
 fi
 say "restored from $file. The earlier database is kept as $replaced; drop it by hand when it is no longer needed."

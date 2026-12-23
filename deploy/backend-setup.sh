@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# One-time setup of the dev backend on cephi-server. Run by the user, by hand, from a checkout of the commit:
+# One-time setup of the dev backend on cephi-server. Run by the user, by hand, logged in as cephi, from a checkout of the
+# commit:
 #
 #   bash deploy/backend-setup.sh dev            prints the plan and changes nothing
 #   bash deploy/backend-setup.sh dev --apply    makes the changes the plan lists
 #
-# It checks first (the processor, the commands, the ports) and stops, changing nothing, when something is in the way. It
-# never touches the :443 Tailscale Serve entry, the Forgejo nginx or the two site containers. It prints no secret. A second
-# --apply keeps the existing secrets and volume and adds no second cron entry. See docs/deploy.md and
-# docs/adr/0040-backend-on-cephi-server.md.
+# It checks first (the processor, the commands, the Compose plugin, the ports, Tailscale Serve and the crontab) and stops,
+# changing nothing, when something is in the way. It never touches the :443 Tailscale Serve entry, the Forgejo nginx or
+# the two site containers. It prints no secret. A second --apply keeps the existing secrets and volume and adds no second
+# cron entry. See docs/deploy.md and docs/adr/0040-backend-on-cephi-server.md.
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -41,13 +42,27 @@ stop() {
   exit 1
 }
 
-# Reads the current crontab, from the file the container check uses or from the user's crontab.
+# Reads the current crontab, from the file the container check uses or from the user's crontab. A user with no crontab
+# has an empty one. Any other failure is returned as a failure, so the caller stops instead of writing back a partial
+# crontab, which would remove the user's other entries.
 read_cron() {
   if [[ -n "$cron_file" ]]; then
-    [[ -f "$cron_file" ]] && cat "$cron_file" || true
-  else
-    crontab -l 2>/dev/null || true
+    if [[ -f "$cron_file" ]]; then
+      cat "$cron_file"
+    fi
+    return 0
   fi
+  local out status=0
+  out=$(crontab -l 2>&1) || status=$?
+  if (( status == 0 )); then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  if [[ "$out" == *"no crontab for"* ]]; then
+    return 0
+  fi
+  printf '%s\n' "$out" >&2
+  return 1
 }
 
 write_cron() {
@@ -58,6 +73,7 @@ write_cron() {
   fi
 }
 
+# True when nothing listens on 127.0.0.1 at this port. A program on all addresses or on loopback fails the bind.
 port_is_free() {
   python3 -c '
 import socket, sys
@@ -75,6 +91,19 @@ container_exists() {
   "$AXOFLOW_DOCKER" container inspect "$1" >/dev/null 2>&1
 }
 
+# The lines of `tailscale serve status` that belong to one HTTPS port: the header line of each entry and its proxy lines.
+# A header with no port is port 443.
+serve_block() {
+  printf '%s\n' "$serve_status" | awk -v want="$1" '
+    /^https?:\/\// {
+      split($1, parts, ":")
+      port = parts[3]
+      if (port == "") port = (parts[1] == "http") ? 80 : 443
+      inside = (port == want)
+    }
+    inside { print }'
+}
+
 # ---- checks: every one stops the setup before any change --------------------------------------------------------
 
 [[ "$AXOFLOW_MACHINE" == x86_64 ]] ||
@@ -88,6 +117,7 @@ if [[ -z "$cron_file" ]] && ! command -v crontab >/dev/null 2>&1; then
   stop "crontab is not installed"
 fi
 "$AXOFLOW_DOCKER" info >/dev/null 2>&1 || stop "Docker is not running"
+"$AXOFLOW_DOCKER" compose version >/dev/null 2>&1 || stop "the Docker Compose plugin is not installed or not working"
 
 # The ports: a port this setup's own containers already hold is fine; another program's is not.
 if ! container_exists "$AXOFLOW_DB_CONTAINER" && ! port_is_free "$AXOFLOW_DB_PORT"; then
@@ -96,11 +126,21 @@ fi
 if ! container_exists "$AXOFLOW_BACKEND_CONTAINER" && ! port_is_free "$AXOFLOW_BACKEND_PORT"; then
   stop "port $AXOFLOW_BACKEND_PORT (the backend on 127.0.0.1) is used by something else"
 fi
-serve_status=$("$AXOFLOW_TAILSCALE" serve status 2>/dev/null || true)
-if printf '%s' "$serve_status" | grep -q ":$AXOFLOW_TAILNET_PORT" &&
-  ! printf '%s' "$serve_status" | grep -q "$tailscale_target"; then
-  stop "Tailscale Serve already uses HTTPS port $AXOFLOW_TAILNET_PORT for something else"
+
+# Tailscale Serve: its status must be readable. The HTTPS port is ours when its entry already points at the backend.
+# An entry that points elsewhere, or a program listening on the port without a Serve entry, stops the setup.
+serve_status=$("$AXOFLOW_TAILSCALE" serve status 2>/dev/null) ||
+  stop "Tailscale Serve status could not be read: Tailscale must be running and this user allowed to use it"
+tailnet_block=$(serve_block "$AXOFLOW_TAILNET_PORT")
+if [[ -n "$tailnet_block" ]]; then
+  printf '%s\n' "$tailnet_block" | grep -Eq "proxy ${tailscale_target}( |\$)" ||
+    stop "Tailscale Serve already uses HTTPS port $AXOFLOW_TAILNET_PORT for something else"
+elif ! port_is_free "$AXOFLOW_TAILNET_PORT"; then
+  stop "port $AXOFLOW_TAILNET_PORT is used by something else on this machine"
 fi
+
+current_cron=$(read_cron) ||
+  stop "the crontab could not be read, so no entry was changed (writing back a partial crontab would remove other entries)"
 
 volume_exists=0
 if "$AXOFLOW_DOCKER" volume inspect "$AXOFLOW_DB_VOLUME" >/dev/null 2>&1; then
@@ -134,7 +174,7 @@ if (( volume_exists == 1 )); then
 else
   echo "  volume    create the external volume $AXOFLOW_DB_VOLUME"
 fi
-if read_cron | grep -qF "$cron_marker"; then
+if printf '%s\n' "$current_cron" | grep -qF "$cron_marker"; then
   echo "  cron      keep the nightly backup entry (already there)"
 else
   echo "  cron      add the nightly backup at 03:17: $cron_line"
@@ -186,7 +226,6 @@ if (( volume_exists == 0 )); then
   echo "created the volume $AXOFLOW_DB_VOLUME"
 fi
 
-current_cron=$(read_cron)
 if ! printf '%s\n' "$current_cron" | grep -qF "$cron_marker"; then
   { printf '%s\n' "$current_cron" | sed '/^$/d'; printf '%s\n' "$cron_line"; } | write_cron
   echo "added the nightly backup entry"
@@ -197,11 +236,13 @@ echo "Tailscale Serve: HTTPS $AXOFLOW_TAILNET_PORT now passes to the backend"
 
 date -u +%Y-%m-%dT%H:%M:%SZ >"$AXOFLOW_DIR/setup-done"
 
-cat <<EOF
+cat <<EOI
 
-Setup is applied. Next steps, by hand:
+Setup is applied. Next steps, by hand, logged in as the cephi user who owns these files:
   1. In the Tailscale admin page, let only the ZBook reach tag:axolab on TCP $AXOFLOW_TAILNET_PORT, and remove or narrow every
-     wider rule that also covers that port (docs/deploy.md has the example rule and the check).
+     wider rule that also covers that port (docs/deploy.md has the example rule and how to check for wider ones).
   2. Merge the pull request into dev. CI builds the image and runs backend-deploy.sh.
-  3. On the ZBook, copy the token from $AXOFLOW_DIR/backend.env (AXOFLOW_TOOLS_TOKEN) into Hermes' configuration.
-EOF
+  3. On the ZBook, copy AXOFLOW_TOOLS_TOKEN from $AXOFLOW_DIR/backend.env into Hermes' configuration, with the address
+     https://$AXOFLOW_TAILNET_URL/mcp and a timeout above 240 seconds.
+  4. Run the server checks in docs/deploy.md, from the ZBook and from one other tailnet device.
+EOI

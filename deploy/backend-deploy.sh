@@ -3,10 +3,11 @@
 # and the scripts' manifest to $AXOFLOW_DIR/incoming. Usage: backend-deploy.sh dev <commit>.
 #
 # In order: it refuses a setup that is missing or scripts that differ from the commit's copies; it loads the image; it
-# makes a pre-change backup when a database exists (a failed backup stops here, and the running version is untouched);
-# it starts the new image and checks it (the container carries the commit, and an authenticated tools/list returns board
-# and step); on failure it starts the previous image and checks that. The database is never restored here. See
-# docs/adr/0040-backend-on-cephi-server.md and docs/deploy.md.
+# makes a pre-change backup when a database exists (the database container is started first when the data is there but
+# the container is not; a failed backup stops here, and the running version is untouched); it starts the new image and
+# checks it (the container carries the commit, and an authenticated tools/list returns board and step); on failure it
+# starts the previous version and checks that. The database is never restored here. It keeps the current image and the
+# one before it. See docs/adr/0040-backend-on-cephi-server.md and docs/deploy.md.
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -15,15 +16,15 @@ source "$script_dir/backend-env.sh"
 axoflow_backend_load "${1:-}" || exit 1
 commit=${2:-}
 if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "usage: backend-deploy.sh dev <40-character commit>" >&2
+  echo "usage: backend-deploy.sh $AXOFLOW_ENVIRONMENT <40-character commit>" >&2
   exit 2
 fi
 
 image="$AXOFLOW_IMAGE_REPO:$commit"
-probe_timeout=${AXOFLOW_PROBE_SECONDS:-120}
+backup_file=""
 
 say() {
-  echo "deploy dev $commit: $*"
+  echo "deploy $AXOFLOW_ENVIRONMENT $commit: $*"
 }
 
 fail() {
@@ -31,68 +32,30 @@ fail() {
   exit 1
 }
 
-# The token is read here and handed to curl through stdin, so it never appears in a command's arguments or output.
-token_config() {
-  local token
-  token=$(sed -n 's/^AXOFLOW_TOOLS_TOKEN=//p' "$AXOFLOW_DIR/backend.env" | head -n 1)
-  printf 'header = "Authorization: Bearer %s"\n' "$token"
-}
-
-# True when the backend container runs the commit given, and answers tools/list with board and step only, sent with the
-# tailnet host name. The check runs inside the container, where curl is installed and the loopback address is the one
-# the server listens on.
-answers_as() {
-  local want=$1 running label names
-  running=$("$AXOFLOW_DOCKER" inspect --format '{{.State.Running}}' "$AXOFLOW_BACKEND_CONTAINER" 2>/dev/null || echo false)
-  label=$("$AXOFLOW_DOCKER" inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
-    "$AXOFLOW_BACKEND_CONTAINER" 2>/dev/null || echo "")
-  [[ "$running" == true && "$label" == "$want" ]] || return 1
-  names=$(token_config | "$AXOFLOW_DOCKER" exec -i "$AXOFLOW_BACKEND_CONTAINER" curl -sS --max-time 10 --config - \
-    -H "Host: $AXOFLOW_TAILNET_URL" -H "Content-Type: application/json" \
-    -H "Accept: application/json, text/event-stream" \
-    --data '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-    "http://127.0.0.1:$AXOFLOW_BACKEND_PORT/mcp" 2>/dev/null) || return 1
-  printf '%s' "$names" | python3 -c '
-import json, sys
-try:
-    tools = json.load(sys.stdin)["result"]["tools"]
-except Exception:
-    sys.exit(1)
-sys.exit(0 if sorted(tool["name"] for tool in tools) == ["board", "step"] else 1)
-'
-}
-
-# Waits up to the probe timeout for the commit to answer. Returns 1 when it does not.
-wait_for() {
-  local want=$1 waited=0
-  while (( waited < probe_timeout )); do
-    if answers_as "$want"; then
-      return 0
-    fi
-    sleep 2
-    waited=$((waited + 2))
-  done
-  return 1
-}
-
-# Starts one commit's image with the compose file, and waits for it to answer.
+# Starts one commit's image with the compose file.
 start() {
-  local which=$1
-  axoflow_compose "$AXOFLOW_IMAGE_REPO:$which" up -d --remove-orphans >/dev/null
+  axoflow_compose "$AXOFLOW_IMAGE_REPO:$1" up -d --remove-orphans >/dev/null
 }
+
+# The incoming files are removed when the script ends, however it ends, and the lock is released.
+cleanup() {
+  rm -f "$AXOFLOW_DIR/incoming/image.tar.gz" "$AXOFLOW_DIR/incoming/scripts.sha256"
+  axoflow_unlock
+}
+trap cleanup EXIT
 
 # Checks what the installed copies are before anything is loaded or started.
 [[ -f "$AXOFLOW_DIR/setup-done" && -f "$AXOFLOW_DIR/db.env" && -f "$AXOFLOW_DIR/backend.env" ]] ||
-  fail "the setup is not applied in $AXOFLOW_DIR: run deploy/backend-setup.sh dev --apply from this commit"
+  fail "the setup is not applied in $AXOFLOW_DIR: run deploy/backend-setup.sh $AXOFLOW_ENVIRONMENT --apply from this commit"
 [[ -f "$AXOFLOW_DIR/incoming/image.tar.gz" && -f "$AXOFLOW_DIR/incoming/scripts.sha256" ]] ||
   fail "the image and the scripts manifest were not received in $AXOFLOW_DIR/incoming"
 (cd "$AXOFLOW_DIR" && axoflow_sha256_check "$AXOFLOW_DIR/incoming/scripts.sha256") ||
-  fail "the installed scripts or compose file differ from commit $commit: run deploy/backend-setup.sh dev --apply from that commit"
+  fail "the installed scripts or compose file differ from commit $commit: run deploy/backend-setup.sh $AXOFLOW_ENVIRONMENT --apply from that commit"
 
 axoflow_lock || exit 1
-trap 'rm -f "$AXOFLOW_DIR/incoming/image.tar.gz"; axoflow_unlock' EXIT
 
 previous=$(cat "$AXOFLOW_DIR/current-commit" 2>/dev/null || true)
+previous_kept=$(cat "$AXOFLOW_DIR/previous-commit" 2>/dev/null || true)
 
 say "loading the image"
 gunzip -c "$AXOFLOW_DIR/incoming/image.tar.gz" | "$AXOFLOW_DOCKER" load >/dev/null ||
@@ -100,44 +63,80 @@ gunzip -c "$AXOFLOW_DIR/incoming/image.tar.gz" | "$AXOFLOW_DOCKER" load >/dev/nu
 revision=$("$AXOFLOW_DOCKER" image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image" 2>/dev/null || true)
 [[ "$revision" == "$commit" ]] || fail "the loaded image is not commit $commit"
 
-if "$AXOFLOW_DOCKER" container inspect "$AXOFLOW_DB_CONTAINER" >/dev/null 2>&1; then
-  say "backing up the database before the change"
-  AXOFLOW_LOCK_HELD=1 "$script_dir/backend-backup.sh" dev pre-change ||
-    fail "the backup before the change failed; the running version is untouched"
+# The backup depends on the data, not on the container: when the volume holds a database, it is backed up, and the
+# database container is started first if it is not running.
+database_exists=0
+if "$AXOFLOW_DOCKER" container inspect "$AXOFLOW_DB_CONTAINER" >/dev/null 2>&1 ||
+  "$AXOFLOW_DOCKER" volume inspect "$AXOFLOW_DB_VOLUME" >/dev/null 2>&1; then
+  database_exists=1
 fi
+if (( database_exists == 1 )); then
+  say "backing up the database before the change"
+  axoflow_compose "$image" up -d db >/dev/null ||
+    fail "the database could not be started for its backup; the running version is untouched"
+  axoflow_wait_for_database ||
+    fail "the database did not answer, so no backup was made; the running version is untouched"
+  backup_out=$(AXOFLOW_LOCK_HELD=1 "$script_dir/backend-backup.sh" "$AXOFLOW_ENVIRONMENT" pre-change) ||
+    fail "the backup before the change failed; the running version is untouched"
+  backup_file=$(printf '%s\n' "$backup_out" | sed -n 's/^backup written: //p' | tail -n 1)
+  [[ -n "$backup_file" ]] || fail "the backup before the change did not name its file; the running version is untouched"
+fi
+
+# Points the next run's rollback at the version that ran before this one, but not when this commit replaces itself.
+rollback_target() {
+  if [[ -n "$previous" && "$previous" != "$commit" ]]; then
+    printf '%s' "$previous"
+  else
+    printf '%s' "$previous_kept"
+  fi
+}
+
+# Starts the previous version again and checks it, then fails with what the user needs to act.
+rollback() {
+  local reason=$1 back
+  back=$(rollback_target)
+  say "$reason; starting the previous version again"
+  if [[ -n "$back" ]] && "$AXOFLOW_DOCKER" image inspect "$AXOFLOW_IMAGE_REPO:$back" >/dev/null 2>&1; then
+    start "$back" >/dev/null 2>&1 || say "compose could not start the previous version ($back)"
+    if axoflow_wait_for_answer "$back"; then
+      say "the previous version ($back) is running again and answers"
+    else
+      say "the previous version ($back) did not answer either"
+    fi
+  else
+    say "there is no previous version to start"
+  fi
+  echo "the database was NOT restored. If the old version cannot run on the migrated database, restore the pre-change backup:" >&2
+  if [[ -n "$backup_file" ]]; then
+    echo "  $AXOFLOW_DIR/backend-restore.sh $AXOFLOW_ENVIRONMENT $backup_file" >&2
+  else
+    echo "  no pre-change backup was made in this run, so there is nothing to restore" >&2
+  fi
+  echo "container logs: docker logs $AXOFLOW_BACKEND_CONTAINER and docker logs $AXOFLOW_DB_CONTAINER" >&2
+  fail "commit $commit did not become healthy"
+}
 
 say "starting the new version"
-start "$commit" || fail "compose could not start commit $commit; check it with docker compose logs"
-if wait_for "$commit"; then
-  printf '%s\n' "$commit" >"$AXOFLOW_DIR/current-commit.tmp"
-  mv "$AXOFLOW_DIR/current-commit.tmp" "$AXOFLOW_DIR/current-commit"
-  if [[ -n "$previous" && "$previous" != "$commit" ]]; then
-    printf '%s\n' "$previous" >"$AXOFLOW_DIR/previous-commit"
-  fi
-  # Keep the current image and the one before it; remove the other images of this app.
-  "$AXOFLOW_DOCKER" images --format '{{.Repository}}:{{.Tag}}' "$AXOFLOW_IMAGE_REPO" | while IFS= read -r tag; do
-    case "$tag" in
-      "$AXOFLOW_IMAGE_REPO:$commit" | "$AXOFLOW_IMAGE_REPO:$previous") ;;
-      "$AXOFLOW_IMAGE_REPO:"*) "$AXOFLOW_DOCKER" rmi "$tag" >/dev/null 2>&1 || true ;;
-    esac
-  done
-  rm -f "$AXOFLOW_DIR/incoming/scripts.sha256"
-  say "running and checked"
-  exit 0
+if ! start "$commit"; then
+  rollback "compose could not start commit $commit"
+fi
+if ! axoflow_wait_for_answer "$commit"; then
+  rollback "the new version did not answer"
 fi
 
-say "the new version did not answer; starting the previous version again"
-newest_backup=$(ls -1 "$AXOFLOW_DIR/backups/pre-change-"*.dump 2>/dev/null | sort -r | head -n 1 || true)
-if [[ -n "$previous" ]] && "$AXOFLOW_DOCKER" image inspect "$AXOFLOW_IMAGE_REPO:$previous" >/dev/null 2>&1; then
-  start "$previous" || true
-  if wait_for "$previous"; then
-    say "the previous version ($previous) is running again and answers"
-  else
-    say "the previous version ($previous) did not answer either"
-  fi
-else
-  say "there is no previous version to start"
+# Success: record the commit, and keep this image and the one before it. Remove this app's other images.
+next_previous=$(rollback_target)
+printf '%s\n' "$commit" >"$AXOFLOW_DIR/current-commit.tmp"
+mv "$AXOFLOW_DIR/current-commit.tmp" "$AXOFLOW_DIR/current-commit"
+if [[ -n "$next_previous" ]]; then
+  printf '%s\n' "$next_previous" >"$AXOFLOW_DIR/previous-commit.tmp"
+  mv "$AXOFLOW_DIR/previous-commit.tmp" "$AXOFLOW_DIR/previous-commit"
 fi
-echo "the database was NOT restored. If the old version cannot run on the migrated database, restore the pre-change backup:" >&2
-echo "  $AXOFLOW_DIR/backend-restore.sh dev ${newest_backup:-<no pre-change backup was written>}" >&2
-fail "commit $commit did not become healthy"
+"$AXOFLOW_DOCKER" images --format '{{.Repository}}:{{.Tag}}' "$AXOFLOW_IMAGE_REPO" | while IFS= read -r tag; do
+  case "$tag" in
+    "$AXOFLOW_IMAGE_REPO:$commit" | "$AXOFLOW_IMAGE_REPO:$next_previous") ;;
+    "$AXOFLOW_IMAGE_REPO:"*) "$AXOFLOW_DOCKER" rmi "$tag" >/dev/null 2>&1 || true ;;
+  esac
+done
+say "running and checked"
+exit 0

@@ -1,5 +1,5 @@
 [workspace]
-members = ["packages/pipeline", "packages/feeds", "packages/db"]
+members = ["packages/pipeline", "packages/feeds", "packages/db", "apps/backend"]
 resolver = "3"
 
 [workspace.lints.rust]

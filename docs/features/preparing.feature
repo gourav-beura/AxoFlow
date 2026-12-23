@@ -58,3 +58,18 @@ Feature: Preparing and approving applications
     Given the tailored résumé differs from the base by one word
     When the lines are checked
     Then the brief is not offered
+
+  Scenario: Two loops never take the same job
+    Given two jobs are waiting to be prepared
+    When two loops ask for work at the same moment
+    Then each loop gets a different job
+
+  Scenario: A loop that stops gives its job back
+    Given a loop took a job and stopped without reporting
+    When its lease runs out
+    Then the job is waiting for a loop again, in the same stage
+
+  Scenario: A job that loops keep losing goes to me
+    Given a job's lease has run out twice
+    When it runs out a third time
+    Then the job needs me, and the reason says why

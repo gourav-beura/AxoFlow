@@ -1,6 +1,6 @@
 # Deploy
 
-CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md). Which tree each environment publishes is in [ADR-0036](adr/0036-dev-site-react-dashboard.md).
+CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md). Which tree each environment publishes is in [ADR-0038](adr/0038-dev-site-react-dashboard.md).
 
 | Event | What runs | Where |
 |---|---|---|

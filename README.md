@@ -2,7 +2,7 @@
 
 An agent-driven job application pipeline.
 
-**Status:** design stage. Job screening and the four company feeds are built; the rest is not.
+**Status:** design stage. Job screening, the four company feeds, the Postgres adapter, the job leases and the tools server are built; the rest is not.
 
 | Read | For |
 |---|---|

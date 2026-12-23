@@ -1,4 +1,4 @@
-use axoflow_pipeline::stage::{Action, Actor, Change, decide, open};
+use axoflow_pipeline::stage::{Action, Actor, Change, Stage, Step, decide, open};
 use axoflow_pipeline::url_key;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::{Postgres, Row, Transaction};
@@ -20,7 +20,8 @@ const POOL_SIZE: u32 = 8;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The database clock in epoch milliseconds, so every change is timed by one clock.
-const NOW_MS: &str = "SELECT floor(extract(epoch from clock_timestamp()) * 1000)::bigint";
+pub(crate) const NOW_MS: &str =
+    "SELECT floor(extract(epoch from clock_timestamp()) * 1000)::bigint";
 
 /// A job to add: its posting, the two flags the rules need, and the first change's who and why.
 #[derive(Debug, Clone)]
@@ -35,7 +36,7 @@ pub struct NewJob {
 /// Stores jobs. Each move is decided by the stage rules and written with its history row in one transaction.
 #[derive(Debug, Clone)]
 pub struct Store {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
 }
 
 /// The row of a new job: 13 posting columns, then the reason and the state (the same order as `bind_state`).
@@ -59,7 +60,7 @@ const FIND_BY_REQUISITION: &str = "SELECT id FROM jobs WHERE platform = $1 AND l
     AND requisition_id = $3";
 
 /// The job row, locked until the transaction ends.
-const SELECT_JOB_FOR_UPDATE: &str = "SELECT id, platform, source, requisition_id, company, title, url, url_key, \
+pub(crate) const SELECT_JOB_FOR_UPDATE: &str = "SELECT id, platform, source, requisition_id, company, title, url, url_key, \
     location, description, posted_at_ms, salary_min, salary_max, salary_currency, reason, stage, guided, sent_by_you, \
     left_for_needs_you, left_for_saved, left_for_skipped, maybe_submitted, review_rounds, stopped_by, overruled, \
     approved, entered_at_ms FROM jobs WHERE id = $1 FOR UPDATE";
@@ -121,6 +122,11 @@ impl Store {
     /// Adds a job. Returns the new job, or the one already on record when its posting key, or its platform, company
     /// and requisition ID, matches one. A match adds no row and changes no stage.
     pub async fn add(&self, new: NewJob) -> Result<Job, Error> {
+        Ok(self.add_and_report(new).await?.0)
+    }
+
+    /// As `add`, and also says whether the job is new (true) or was already on record (false).
+    pub async fn add_and_report(&self, new: NewJob) -> Result<(Job, bool), Error> {
         let posting = new.posting.checked().map_err(Error::InvalidJob)?;
         let key = posting_key(&posting.url).map_err(Error::InvalidJob)?;
         let reason = checked_reason(&new.reason).map_err(Error::InvalidJob)?;
@@ -128,16 +134,16 @@ impl Store {
         let now = db_now(&mut tx).await?;
         let change = open(new.guided, new.sent_by_you, now, new.by, reason);
         let inserted = insert_job(&mut tx, &posting, &key, &change).await?;
-        let id = match inserted {
+        let (id, created) = match inserted {
             Some(id) => {
                 insert_history(&mut tx, id, &change).await?;
-                id
+                (id, true)
             }
-            None => existing_id(&mut tx, &key, &posting).await?,
+            None => (existing_id(&mut tx, &key, &posting).await?, false),
         };
         let job = read_job(&mut tx, id).await?;
         tx.commit().await?;
-        Ok(job)
+        Ok((job, created))
     }
 
     /// Reads one job by its ID.
@@ -150,9 +156,17 @@ impl Store {
         job_from_row(&row)
     }
 
-    /// Applies one action to a job. The row is locked while the rules decide, so two actions at once run one after
-    /// the other, each on the stage the one before it left. A refused action writes nothing.
+    /// Applies one of your actions, or a station's, to a job. The row is locked while the rules decide, so two actions
+    /// at once run one after the other, each on the stage the one before it left. A refused action writes nothing.
+    ///
+    /// Your accepted action ends any claim on the job and sets its expiry count back to 0. A station's action is
+    /// refused while the job is claimed, because the claim holder reports through `report`. `start submitting` is
+    /// refused here always: it needs a claim and goes through `start_submitting`. Any move into `submitting` or `waiting_code`
+    /// is refused here too, because only the claim holder's report makes it.
     pub async fn act(&self, id: i64, action: &Action) -> Result<Job, Error> {
+        if action.step() == Step::StartSubmitting {
+            return Err(Error::StartNeedsClaim { id });
+        }
         let reason = checked_reason(action.reason()).map_err(Error::InvalidJob)?;
         let action = &Action::new(action.step(), action.by().clone(), reason);
         let mut tx = self.pool.begin().await?;
@@ -162,11 +176,28 @@ impl Store {
             .await?
             .ok_or(Error::NotFound { id })?;
         let job = job_from_row(&row)?;
+        let claimed = claimed_by(&mut tx, id).await?;
+        let yours = matches!(action.by(), Actor::You);
+        if claimed.is_some() && !yours {
+            return Err(Error::AlreadyClaimed { id });
+        }
         let now = db_now(&mut tx).await?;
         let change =
             decide(&job.state, action, now).map_err(|refusal| Error::Refused { id, refusal })?;
+        // Nothing moves into a submit stage here: `CodeFound` would leave the job in `submitting` with no claim, and
+        // `CodeNeeded` would move a claimed submit to `waiting_code` and end its claim, so no lease would ever end the
+        // job. Only `start_submitting`, and the claim holder's report, move a job into a submit stage.
+        if matches!(change.to(), Stage::Submitting | Stage::WaitingCode) {
+            return Err(Error::SubmitStageNeedsClaim {
+                id,
+                stage: change.to(),
+            });
+        }
         update_job(&mut tx, id, &change).await?;
         insert_history(&mut tx, id, &change).await?;
+        if yours {
+            end_claim(&mut tx, id, true).await?;
+        }
         let updated = read_job(&mut tx, id).await?;
         tx.commit().await?;
         Ok(updated)
@@ -218,7 +249,36 @@ fn posting_key(url: &str) -> Result<String, InvalidJob> {
     Ok(key)
 }
 
-async fn db_now(tx: &mut Transaction<'_, Postgres>) -> Result<i64, Error> {
+/// The claim holder of a job, or None when no loop holds it. The row is locked until the transaction ends.
+pub(crate) async fn claimed_by(
+    tx: &mut Transaction<'_, Postgres>,
+    id: i64,
+) -> Result<Option<String>, Error> {
+    let row = sqlx::query("SELECT claimed_by FROM job_work WHERE job_id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(row.try_get("claimed_by")?)
+}
+
+/// Ends the claim on a job. `reset_expiries` also sets its expiry count back to 0, which only your accepted action does.
+pub(crate) async fn end_claim(
+    tx: &mut Transaction<'_, Postgres>,
+    id: i64,
+    reset_expiries: bool,
+) -> Result<(), Error> {
+    sqlx::query(
+        "UPDATE job_work SET claimed_by = NULL, lease_until = NULL, expiries = CASE WHEN $2 THEN 0 ELSE expiries END \
+         WHERE job_id = $1",
+    )
+    .bind(id)
+    .bind(reset_expiries)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn db_now(tx: &mut Transaction<'_, Postgres>) -> Result<i64, Error> {
     Ok(sqlx::query_scalar::<_, i64>(NOW_MS)
         .fetch_one(&mut **tx)
         .await?)
@@ -281,7 +341,7 @@ async fn existing_id(
 }
 
 /// Writes the stage state of a change. The only statement that updates a stage.
-async fn update_job(
+pub(crate) async fn update_job(
     tx: &mut Transaction<'_, Postgres>,
     id: i64,
     change: &Change,
@@ -292,7 +352,7 @@ async fn update_job(
     Ok(())
 }
 
-async fn insert_history(
+pub(crate) async fn insert_history(
     tx: &mut Transaction<'_, Postgres>,
     id: i64,
     change: &Change,
@@ -310,7 +370,7 @@ async fn insert_history(
     Ok(())
 }
 
-async fn read_job(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<Job, Error> {
+pub(crate) async fn read_job(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<Job, Error> {
     let row = sqlx::query(SELECT_JOB)
         .bind(id)
         .fetch_optional(&mut **tx)

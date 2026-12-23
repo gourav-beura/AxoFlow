@@ -32,7 +32,7 @@ Only the backend writes to the stage. The dashboard and the worker go through it
 
 Stage rules live in the core crate, `packages/pipeline` (`axoflow-pipeline`), and the backend calls them ([ADR-0027](docs/adr/0027-engineering-rules.md)). Every Rust crate is one of three kinds: `core` holds rules and types, does no input or output, and is built without the standard library ([ADR-0028](docs/adr/0028-core-without-std.md)); `adapter` talks to one outside thing, such as Postgres or a job feed; `app` is a program that connects them. Core depends on no workspace crate, an adapter on the core only, and an app on the core and adapters. The rules are in [engineering-rules.md](docs/engineering-rules.md). New crates are added when a job needs them, not in advance.
 
-The web app and its backend run on cephi-server behind Nginx, a load balancer and a reverse proxy, and backend services talk to each other over gRPC. Postgres is there too. Hermes, Magnitude, the other AI services, the apply worker and CloakBrowser run on the ZBook. The web app is reachable only through Tailscale ([ADR-0025](docs/adr/0025-two-hosts-grpc-nginx.md)). The `dev` site serves the sample-data React dashboard; prod still serves the design prototype ([ADR-0036](docs/adr/0036-dev-site-react-dashboard.md)). Dev is `https://cephilab.tail6bc98a.ts.net/job-dev/` from the `dev` branch, and prod is `https://cephilab.tail6bc98a.ts.net/jobs/` from `main` ([ADR-0030](docs/adr/0030-axoflow-path-urls.md)). The dashboard only reads the state and sends your actions, so closing it stops nothing.
+The web app and its backend run on cephi-server behind Nginx, a load balancer and a reverse proxy, and the apply worker reaches the backend over gRPC, which is built with the worker job. Backend services will talk to each other over gRPC once there is a second one ([ADR-0037](docs/adr/0037-tools-server-and-grpc.md)). Postgres is there too. Hermes, Magnitude, the other AI services, the apply worker and CloakBrowser run on the ZBook. The web app is reachable only through Tailscale ([ADR-0025](docs/adr/0025-two-hosts-grpc-nginx.md)). The `dev` site serves the sample-data React dashboard; prod still serves the design prototype ([ADR-0038](docs/adr/0038-dev-site-react-dashboard.md)). Dev is `https://cephilab.tail6bc98a.ts.net/job-dev/` from the `dev` branch, and prod is `https://cephilab.tail6bc98a.ts.net/jobs/` from `main` ([ADR-0030](docs/adr/0030-axoflow-path-urls.md)). The dashboard only reads the state and sends your actions, so closing it stops nothing.
 
 ## Who decides what
 
@@ -70,7 +70,7 @@ A [link you send](hermes/skills/intake-link/SKILL.md) does not wait for a tick. 
 
 `step(job_id)`:
 
-1. Claims the job with a lease. Refuses if paused, already claimed or over the daily cap.
+1. Claims the job with a lease, under a new claim number. Refuses if paused, already claimed or over the daily cap ([ADR-0036](docs/adr/0036-job-leases.md)).
 2. Builds the pack for the station the job's stage calls for.
 3. Calls that station.
 4. Checks the shape of the verdict and saves it.
@@ -165,7 +165,7 @@ Use an API key for stations that only read and answer. Use a CLI where a station
 
 ## Tools Hermes gets
 
-Planned as one MCP server. Its timeout must be raised above Hermes' 300-second default.
+Built as one MCP server, over HTTP at `/mcp`, behind a token ([ADR-0037](docs/adr/0037-tools-server-and-grpc.md)). The first build has `board` and `step` only, and each station call has a 4-minute limit, under Hermes' 300-second default. The other tools come with their jobs.
 
 | Tool | Does |
 |---|---|
@@ -210,6 +210,7 @@ One CloakBrowser does every browser job: reading forms, filling them, the live v
 11. The dashboard, database and browser debugging port are reachable only from the private network.
 12. Email is draft-only. Code that can create a draft cannot send. You send.
 13. Nothing logs into LinkedIn or drives it in a browser.
+14. A job is worked by one loop at a time. A claim has a number and a lease, and a report under an old number or an ended claim is refused ([ADR-0036](docs/adr/0036-job-leases.md)).
 
 ## Dashboard
 
@@ -270,7 +271,7 @@ The mailbox is Outlook, reached through Microsoft Graph ([ADR-0014](docs/adr/001
 ```
 apps/dashboard      React client
 apps/worker         TypeScript browser worker
-apps/backend        (to add) Rust: tools server, API, station adapter; calls the stage rules in the core crate
+apps/backend        Rust: the tools server (MCP), the step runner, the stand-in stations and the commands; calls the stage rules and the adapter
 packages/pipeline   core crate: stage rules (`src/stage`) and screening (Rust crate), and Scout prompt
 packages/feeds      adapter crate: the four company job feeds, read into the core's Job type
 packages/db         adapter crate: Postgres jobs and stage history, migrations, and the test database support

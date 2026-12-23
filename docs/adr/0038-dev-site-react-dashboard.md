@@ -1,4 +1,4 @@
-# ADR-0036: Dev site serves the React dashboard; prod stays on the prototype
+# ADR-0038: Dev site serves the React dashboard; prod stays on the prototype
 
 Status: Accepted (2026-12-22)
 

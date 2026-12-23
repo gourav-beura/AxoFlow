@@ -1,6 +1,6 @@
 # Dashboard
 
-Thin client for watching and steering the pipeline. `/` is the Jobs Kanban board. It currently reads the invented samples in [packages/api/samples](../../packages/api/samples), not a live backend. Local `npm run dev` still serves that board at `/` and a job at `/jobs/:id`. The Tailscale `dev` site publishes the same sample-data app at `/job-dev/` ([ADR-0036](../../docs/adr/0036-dev-site-react-dashboard.md)); Vite `base` and React Router `basename` supply the prefix so `useLocation().pathname` stays `/` and `/jobs/:id`.
+Thin client for watching and steering the pipeline. `/` is the Jobs Kanban board. It currently reads the invented samples in [packages/api/samples](../../packages/api/samples), not a live backend. Local `npm run dev` still serves that board at `/` and a job at `/jobs/:id`. The Tailscale `dev` site publishes the same sample-data app at `/job-dev/` ([ADR-0038](../../docs/adr/0038-dev-site-react-dashboard.md)); Vite `base` and React Router `basename` supply the prefix so `useLocation().pathname` stays `/` and `/jobs/:id`.
 
 - No job logic here: read state and send commands through the backend API.
 - Never talk to employer sites from here.

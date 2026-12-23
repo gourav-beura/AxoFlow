@@ -4,6 +4,17 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-22
 
+**Tools server**
+- Context7 hit its monthly quota during the tools-server job. The rmcp and axum APIs were read from the fetched crate source in `~/.cargo/registry`, so check those files, not memory, when they change.
+- rmcp 3.17 `#[tool_handler]` builds the tool router again on every call unless it is given `router = self.tool_router`. The field is then read, and Clippy's dead-code check stays quiet.
+- `StreamableHttpServerConfig::default()` keeps a session per client. `with_legacy_session_mode(false)` with `with_json_response(true)` answers each request on its own with a JSON body, which is what the endpoint uses.
+- A tool returns `Json<T>` for structured content. `ErrorData::invalid_params` is the invalid-parameters error the spec names.
+- The company column takes 200 characters, so a longer feed name never reaches the tools, and the cleanup test has to stay under that.
+- A released job you sent still sorts first in the queue, because the sent flag ranks before the stage age. A test that expects another job after a release fails for that reason.
+- `Pickup::Claimed` holds the claim in a `Box`, because clippy's `large_enum_variant` fires on the 400-byte claim.
+- The migration test that starts at 0001 creates `_sqlx_migrations` by hand, and writes the 0001 checksum from `MIGRATOR`. `Store::migrate` then applies only 0002.
+- macOS has no `timeout` command. Use the Bash tool's timeout, or redirect the output to a file in the scratchpad and read it after.
+
 **Deploy**
 - Forgejo nginx strips `/job-dev/` before the site container, which serves files from `/`. A React pack therefore sets Vite `base` to `/job-dev/` so the browser still requests `/job-dev/assets/...`. Client routes use React Router `basename` from that same `BASE_URL`; `useLocation().pathname` stays `/` and `/jobs/:id`.
 - The second server is cephi-server, Tailscale name `cephilab`. Its `:443` address already serves Forgejo, GlitchTip and Umami, so AxoFlow uses `/job-dev/` and `/jobs/` on that same address.

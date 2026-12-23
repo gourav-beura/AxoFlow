@@ -1,8 +1,10 @@
-//! The commands: `add`, `pause`, `resume` and `cap`. They are how you try the system until the dashboard API and its
+//! The commands: `add`, `pause`, `resume`, `cap` and `add-test-jobs`. They are how you try the system until the dashboard API and its
 //! controls exist. Each one changes the database and prints one line; bad input names what to fix.
 
 use axoflow_db::{NewJob, Posting, Store};
 use axoflow_pipeline::stage::Actor;
+
+use crate::test_jobs;
 
 /// One command, parsed from the arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +19,8 @@ pub enum Command {
     Pause(Target),
     Resume(Target),
     Cap(i64),
+    /// Adds the fixed set of invented jobs. Refused unless the stand-in stations are set (checked by the caller).
+    AddTestJobs,
 }
 
 /// What a pause or resume applies to.
@@ -28,10 +32,11 @@ pub enum Target {
 
 /// Reads the arguments after the program name. A usage error says what to type.
 pub fn parse(args: &[String]) -> Result<Command, String> {
-    let usage = "usage: axoflow-backend serve | add --platform P --company C --title T --url U | pause <job-id>|--all | resume <job-id>|--all | cap <number>";
+    let usage = "usage: axoflow-backend serve | add --platform P --company C --title T --url U | pause <job-id>|--all | resume <job-id>|--all | cap <number> | add-test-jobs";
     let (name, rest) = args.split_first().ok_or_else(|| usage.to_string())?;
     match name.as_str() {
         "serve" if rest.is_empty() => Ok(Command::Serve),
+        "add-test-jobs" if rest.is_empty() => Ok(Command::AddTestJobs),
         "add" => add(rest),
         "pause" => Ok(Command::Pause(target(rest)?)),
         "resume" => Ok(Command::Resume(target(rest)?)),
@@ -101,6 +106,13 @@ fn target(rest: &[String]) -> Result<Target, String> {
 pub async fn execute(store: &Store, command: Command) -> Result<String, String> {
     match command {
         Command::Serve => Err("serve is started by the caller".to_string()),
+        Command::AddTestJobs => {
+            let outcome = test_jobs::add_test_jobs(store).await?;
+            Ok(format!(
+                "added {} test jobs; {} were already there",
+                outcome.added, outcome.already_there
+            ))
+        }
         Command::Add {
             platform,
             company,

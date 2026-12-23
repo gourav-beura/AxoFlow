@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use axoflow_backend::commands::{self, Command};
 use axoflow_backend::server;
-use axoflow_backend::settings::Config;
+use axoflow_backend::settings::{self, Config};
 use axoflow_db::Store;
 
 #[tokio::main]
@@ -34,6 +34,10 @@ async fn main() -> ExitCode {
 }
 
 async fn run_command(command: Command) -> Result<(), String> {
+    if command == Command::AddTestJobs {
+        // Refused before any connection, so a machine with other stations writes nothing.
+        settings::stand_in_from_env().map_err(|error| error.to_string())?;
+    }
     let url = Config::database_from_env().map_err(|error| error.to_string())?;
     let store = Store::connect(&url)
         .await

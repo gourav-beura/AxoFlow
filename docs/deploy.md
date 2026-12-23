@@ -36,8 +36,10 @@ The tools server and its Postgres run on cephi-server for `dev` only. Hermes on 
 
 | Piece | Dev |
 |---|---|
-| Tailnet address (Tailscale Serve, not Funnel) | HTTPS port 8444 |
-| Backend, on the server's loopback | `127.0.0.1:8111` |
+| Tailnet address for Hermes (Tailscale Serve, not Funnel) | HTTPS port 8444 |
+| Tailnet address for the dashboard and its API ([ADR-0041](adr/0041-dashboard-address-and-login.md)) | HTTPS port 8446, one login |
+| Tools listener, on the server's loopback | `127.0.0.1:8111` |
+| Dashboard listener, on the server's loopback | `127.0.0.1:8131` |
 | Postgres, on the server's loopback | `127.0.0.1:8121` |
 | Containers | `axoflow-backend-dev`, `axoflow-db-dev` |
 | Database volume (external, kept by `docker compose down -v`) | `axoflow-db-dev` |
@@ -48,9 +50,9 @@ The tools server and its Postgres run on cephi-server for `dev` only. Hermes on 
 Nobody else does these steps. CI does not create secrets, change Tailscale, install the scripts or add the cron entry.
 
 1. On cephi-server, logged in as `cephi` (the user that owns these files and that CI connects as), from a checkout of the branch, run `bash deploy/backend-setup.sh dev`. It prints the plan and changes nothing. Read it.
-2. Run `bash deploy/backend-setup.sh dev --apply`, still as `cephi`. That is the approval for the server changes it listed. It generates the token and the database password, writes `db.env` and `backend.env` (mode 600), copies the scripts, creates the volume, adds the nightly cron entry and asks Tailscale for HTTPS 8444. It prints no secret. Run it again to see that it keeps the secrets and adds no second cron entry.
+2. Run `bash deploy/backend-setup.sh dev --apply`, still as `cephi`. That is the approval for the server changes it listed. It asks for the one dashboard login on standard input (for example `name@example.com`), generates the token and the database password, writes `db.env` and `backend.env` (mode 600, with `AXOFLOW_DASHBOARD_LOGIN`), copies the scripts, creates the volume, adds the nightly cron entry, and asks Tailscale for HTTPS 8444 and 8446. It prints no secret and no login. A second run asks nothing and keeps everything. Run it again to see that it keeps the secrets and adds no second cron entry.
    Setup stops, changing nothing, when 8111 or 8121 is used by anything but its own running container, or when 8444 is used by anything but an HTTPS Serve entry that goes only to the backend: a TCP forward, another path, Funnel, or a program listening on any address. If Tailscale refuses the Serve change at the end, setup says that it is not complete and what was done; run `--apply` again after fixing it.
-3. In the Tailscale admin page, let only the ZBook reach `tag:axolab` on TCP 8444, and remove or narrow every wider rule that also covers that port. Rules only add access, so a new narrow rule does not cancel a wide one. Do not give `tag:ci` this port.
+3. In the Tailscale admin page, let only the ZBook reach `tag:axolab` on TCP 8444 and 8446, and remove or narrow every wider rule that also covers that port. Rules only add access, so a new narrow rule does not cancel a wide one. Do not give `tag:ci` this port.
 
    ```json
    {
@@ -63,7 +65,8 @@ Nobody else does these steps. CI does not create secrets, change Tailscale, inst
    To confirm that no wider rule remains, read every grant and ACL rule in the access controls, not only the ones that show `8444`. A rule matches TCP 8444 when its port list has 8444, a range that covers it such as `tcp:8000-9000` or `tcp:1-65535`, or `*`. A rule whose source is `*` or `autogroup:member` and whose destination covers `tag:axolab` also matches. Each rule that matches must name only the ZBook as its source. Searching the text for `8444` misses ranges, so read the port fields. The server checks below prove the rule from the other side, but a ZBook answer says nothing about other devices, so run the second-device check as well.
 4. Merge the pull request into `dev`, after steps 1 to 3. CI runs the deploy.
 5. On the ZBook, copy `AXOFLOW_TOOLS_TOKEN` from `/home/cephi/axoflow/dev/backend/backend.env` into Hermes' own configuration. `hermes/README.md` has the entry: the address above, an `Authorization: Bearer` header carrying the token, and `timeout` above 240 seconds (Hermes times out a slow MCP tool after 300 seconds by default). Do not paste the token into a chat or a commit.
-6. Run the server checks in the table below, from the ZBook and from one other tailnet device.
+6. To change the dashboard login, edit `AXOFLOW_DASHBOARD_LOGIN` in `backend.env` on the server and restart the backend container. To turn the dashboard off, run `tailscale serve --https=8446 off` on cephi-server; the backend keeps running for Hermes.
+7. Run the server checks in the table below, from the ZBook and from one other tailnet device.
 
 ### What CI does on a push to `dev`
 

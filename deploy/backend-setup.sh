@@ -6,8 +6,9 @@
 #   bash deploy/backend-setup.sh dev --apply    makes the changes the plan lists
 #
 # It checks first (the processor, the commands, the Compose plugin, the ports, Tailscale Serve and the crontab) and stops,
-# changing nothing, when something is in the way. It never touches the :443 Tailscale Serve entry, the Forgejo nginx or
-# the two site containers. It prints no secret. A second --apply keeps the existing secrets and volume and adds no second
+# changing nothing, when something is in the way. It asks for the dashboard's one login on standard input when backend.env
+# has none, checks it, and keeps it in backend.env only: it is printed nowhere. It never touches the :443 Tailscale Serve
+# entry, the Forgejo nginx or the two site containers. It prints no secret. A second --apply keeps the existing secrets and volume and adds no second
 # cron entry. See docs/deploy.md and docs/adr/0040-backend-on-cephi-server.md.
 set -euo pipefail
 
@@ -35,6 +36,7 @@ axoflow_backend_load "$environment" || exit 1
 cron_marker="# axoflow-backend-$AXOFLOW_ENVIRONMENT nightly backup"
 cron_line="17 3 * * * $AXOFLOW_DIR/backend-backup.sh $AXOFLOW_ENVIRONMENT nightly >>$AXOFLOW_DIR/backups/backup.log 2>&1 $cron_marker"
 tailscale_target="http://127.0.0.1:$AXOFLOW_BACKEND_PORT"
+dashboard_target="http://127.0.0.1:$AXOFLOW_DASHBOARD_PORT"
 cron_file=${AXOFLOW_CRON_FILE:-}
 
 stop() {
@@ -74,6 +76,19 @@ write_cron() {
   fi
 }
 
+# True when the one login is a valid login: exactly one @, text on both sides, and only visible ASCII that is not a quote,
+# $, #, backslash, comma or =. The login is read from standard input, so it is in no argument.
+login_is_valid() {
+  python3 -c '
+import sys
+login = sys.stdin.read()
+refused = set("\"\x27$#\\,=")
+ok = (login.count("@") == 1 and not login.startswith("@") and not login.endswith("@")
+      and all(0x21 <= ord(c) <= 0x7e and c not in refused for c in login))
+sys.exit(0 if ok else 1)
+' < <(printf '%s' "$1")
+}
+
 # True when nothing listens on 127.0.0.1 at this port. A program on all addresses or on loopback fails the bind.
 port_is_free() {
   python3 -c '
@@ -86,6 +101,12 @@ except OSError:
 finally:
     s.close()
 ' "$1"
+}
+
+# True when the dashboard's own refusal answers at its port: a 403 to a request with no login, which no other program on
+# this port is likely to give. Only a running dashboard passes.
+dashboard_port_is_ours() {
+  [[ "$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' "$dashboard_target/api/jobs" 2>/dev/null || true)" == 403 ]]
 }
 
 # True when nothing listens at this port on any address of this machine, the tailnet address included.
@@ -162,6 +183,11 @@ fi
 if ! container_running "$AXOFLOW_BACKEND_CONTAINER" && ! port_is_free "$AXOFLOW_BACKEND_PORT"; then
   stop "port $AXOFLOW_BACKEND_PORT (the backend on 127.0.0.1) is used by something else"
 fi
+# The dashboard port: a running backend from before the dashboard does not hold it, so a running container is no proof.
+# The port is ours only when it answers with the dashboard's own refusal.
+if ! port_is_free "$AXOFLOW_DASHBOARD_PORT" && ! dashboard_port_is_ours; then
+  stop "port $AXOFLOW_DASHBOARD_PORT (the dashboard on 127.0.0.1) is used by something else"
+fi
 
 # Tailscale Serve: its status must be readable. The HTTPS port is ours when its entry already goes to the backend and to
 # nothing else. Any other use of it, or a program listening on the port without a Serve entry, stops the setup.
@@ -176,6 +202,18 @@ case "$tailnet_use" in
       stop "port $AXOFLOW_TAILNET_PORT is used by something else on this machine"
     ;;
   *) stop "Tailscale Serve already uses HTTPS port $AXOFLOW_TAILNET_PORT for something else" ;;
+esac
+
+# The dashboard's HTTPS port, checked the same way as the tools port, against the dashboard's own target.
+dashboard_use=$(serve_use "$AXOFLOW_DASHBOARD_TAILNET_PORT" "$dashboard_target" <<<"$serve_status" 2>/dev/null) ||
+  stop "Tailscale Serve status could not be understood, so HTTPS port $AXOFLOW_DASHBOARD_TAILNET_PORT cannot be checked"
+case "$dashboard_use" in
+  ours) ;;
+  free)
+    port_is_free_everywhere "$AXOFLOW_DASHBOARD_TAILNET_PORT" ||
+      stop "port $AXOFLOW_DASHBOARD_TAILNET_PORT is used by something else on this machine"
+    ;;
+  *) stop "Tailscale Serve already uses HTTPS port $AXOFLOW_DASHBOARD_TAILNET_PORT for something else" ;;
 esac
 
 current_cron=$(read_cron) ||
@@ -198,6 +236,19 @@ if (( have_db_env == 0 && volume_exists == 1 )); then
   stop "the database volume $AXOFLOW_DB_VOLUME exists but its secrets files are missing; new credentials would not open it"
 fi
 
+# The dashboard login: asked for only when backend.env has none, and checked before any change. Only --apply reads it.
+need_login=0
+if (( have_backend_env == 0 )) || ! grep -q '^AXOFLOW_DASHBOARD_LOGIN=' "$AXOFLOW_DIR/backend.env"; then
+  need_login=1
+fi
+dashboard_login=""
+if (( apply == 1 && need_login == 1 )); then
+  echo "Enter the one Tailscale login allowed to open the dashboard (for example name@example.com), then press Enter. It is kept in backend.env and not printed:" >&2
+  IFS= read -r dashboard_login || true
+  login_is_valid "$dashboard_login" ||
+    stop "the dashboard login is not valid: give one login with a single @ and no spaces, quotes, dollar sign, #, backslash, comma or ="
+fi
+
 # ---- the plan ----------------------------------------------------------------------------------------------------
 
 echo "Plan for the dev backend on this host (no secret is printed):"
@@ -218,7 +269,17 @@ if grep -qF -- "$cron_marker" <<<"$current_cron"; then
 else
   echo "  cron      add the nightly backup at 03:17: $cron_line"
 fi
+if (( need_login == 1 )); then
+  echo "  login     ask for the dashboard's one login on standard input (with --apply), and keep it in backend.env"
+else
+  echo "  login     keep the dashboard login already in backend.env"
+fi
 echo "  tailscale serve --bg --https=$AXOFLOW_TAILNET_PORT $tailscale_target  (HTTPS $AXOFLOW_TAILNET_PORT on the tailnet, not Funnel)"
+if [[ "$dashboard_use" == ours ]]; then
+  echo "  keep the Serve entry for HTTPS $AXOFLOW_DASHBOARD_TAILNET_PORT (already there)"
+else
+  echo "  tailscale serve --bg --https=$AXOFLOW_DASHBOARD_TAILNET_PORT $dashboard_target  (HTTPS $AXOFLOW_DASHBOARD_TAILNET_PORT for the dashboard, not Funnel)"
+fi
 echo "  not touched: the :443 Serve entry, the Forgejo nginx, the site containers, deploy/host-setup.sh"
 
 if (( apply == 0 )); then
@@ -248,7 +309,8 @@ if (( have_db_env == 0 )); then
     "AXOFLOW_TOOLS_ADDR=127.0.0.1:$AXOFLOW_BACKEND_PORT" \
     "AXOFLOW_TOOLS_HOSTS=$AXOFLOW_TAILNET_URL" \
     "AXOFLOW_TOOLS_TOKEN=$token" \
-    "AXOFLOW_STATIONS=stand-in" >"$AXOFLOW_DIR/backend.env.tmp"
+    "AXOFLOW_STATIONS=stand-in" \
+    "AXOFLOW_DASHBOARD_LOGIN=$dashboard_login" >"$AXOFLOW_DIR/backend.env.tmp"
   chmod 600 "$AXOFLOW_DIR/db.env.tmp" "$AXOFLOW_DIR/backend.env.tmp"
   # The two files are put in place together: one without the other would stop every later run.
   trap '' HUP INT TERM
@@ -257,6 +319,19 @@ if (( have_db_env == 0 )); then
   trap - HUP INT TERM
   unset db_password token
   echo "generated the secrets files"
+fi
+if (( have_backend_env == 1 && need_login == 1 )); then
+  # The one line is added at the end, after every existing line, which are kept as they are. A last line with no newline
+  # gets one first.
+  {
+    cat "$AXOFLOW_DIR/backend.env"
+    if [[ -s "$AXOFLOW_DIR/backend.env" && -n "$(tail -c 1 "$AXOFLOW_DIR/backend.env")" ]]; then echo; fi
+    printf '%s\n' "AXOFLOW_DASHBOARD_LOGIN=$dashboard_login"
+  } >"$AXOFLOW_DIR/backend.env.tmp"
+  chmod 600 "$AXOFLOW_DIR/backend.env.tmp"
+  mv "$AXOFLOW_DIR/backend.env.tmp" "$AXOFLOW_DIR/backend.env"
+  unset dashboard_login
+  echo "added the dashboard login to backend.env"
 fi
 
 install -m 755 "$script_dir/backend-deploy.sh" "$AXOFLOW_DIR/backend-deploy.sh"
@@ -287,13 +362,24 @@ if ! "$AXOFLOW_TAILSCALE" serve --bg --https="$AXOFLOW_TAILNET_PORT" "$tailscale
 fi
 echo "Tailscale Serve: HTTPS $AXOFLOW_TAILNET_PORT now passes to the backend"
 
+if [[ "$dashboard_use" != ours ]]; then
+  if ! "$AXOFLOW_TAILSCALE" serve --bg --https="$AXOFLOW_DASHBOARD_TAILNET_PORT" "$dashboard_target"; then
+    echo "setup is NOT complete: Tailscale refused the dashboard's Serve change (its message is above)." >&2
+    echo "Done already: the folders, secrets, scripts, volume, cron entry and HTTPS $AXOFLOW_TAILNET_PORT. Not done: HTTPS $AXOFLOW_DASHBOARD_TAILNET_PORT and the setup-done marker, so CI does not deploy yet." >&2
+    echo "Fix what Tailscale says, then run bash deploy/backend-setup.sh $AXOFLOW_ENVIRONMENT --apply again. It keeps the secrets and the volume and adds no second cron entry." >&2
+    exit 1
+  fi
+  echo "Tailscale Serve: HTTPS $AXOFLOW_DASHBOARD_TAILNET_PORT now passes to the dashboard"
+fi
+
 date -u +%Y-%m-%dT%H:%M:%SZ >"$AXOFLOW_DIR/setup-done"
 
 cat <<EOI
 
 Setup is applied. Next steps, by hand, logged in as the cephi user who owns these files:
-  1. In the Tailscale admin page, let only the ZBook reach tag:axolab on TCP $AXOFLOW_TAILNET_PORT, and remove or narrow every
-     wider rule that also covers that port (docs/deploy.md has the example rule and how to check for wider ones).
+  1. In the Tailscale admin page, let only the ZBook reach tag:axolab on TCP $AXOFLOW_TAILNET_PORT and $AXOFLOW_DASHBOARD_TAILNET_PORT,
+     and remove or narrow every wider rule that also covers those ports (docs/deploy.md has the example rule and how to
+     check for wider ones).
   2. Merge the pull request into dev. CI builds the image and runs backend-deploy.sh.
   3. On the ZBook, copy AXOFLOW_TOOLS_TOKEN from $AXOFLOW_DIR/backend.env into Hermes' configuration, with the address
      https://$AXOFLOW_TAILNET_URL/mcp and a timeout above 240 seconds.

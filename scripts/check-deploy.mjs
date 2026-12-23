@@ -160,6 +160,18 @@ async function answers(container, token, commit) {
   return JSON.stringify(names) === JSON.stringify(["board", "step"]);
 }
 
+// The dashboard, from inside the container: /api/jobs with the tailnet host name, and the login (when given) through
+// standard input, never an argument. Returns the status and the body.
+async function dashboardGet(container, login, port) {
+  const config = `header = "Host: cephilab.tail6bc98a.ts.net:8446"\n${login ? `header = "Tailscale-User-Login: ${login}"\n` : ""}`;
+  const result = await docker(
+    ["exec", "-i", container, "curl", "-sS", "--max-time", "10", "--config", "-", "-w", "\n%{http_code}", `http://127.0.0.1:${port}/api/jobs`],
+    { input: config },
+  );
+  const at = result.stdout.lastIndexOf("\n");
+  return { status: Number(result.stdout.slice(at + 1)), body: result.stdout.slice(0, Math.max(at, 0)) };
+}
+
 // What the trial build plants in the admitted folders: each of these must stay out of the image's build context.
 const PLANTED = [
   ".env",
@@ -230,6 +242,7 @@ async function main() {
 
   const dbPort = await freePort();
   const backendPort = await freePort();
+  const dashboardPort = await freePort();
   const commit = randomHex(20);
   const badCommit = randomHex(20);
   state.backendPort = backendPort;
@@ -243,6 +256,7 @@ async function main() {
     AXOFLOW_IMAGE_REPO: names.repo,
     AXOFLOW_DB_PORT: String(dbPort),
     AXOFLOW_BACKEND_PORT: String(backendPort),
+    AXOFLOW_DASHBOARD_PORT: String(dashboardPort),
     AXOFLOW_DB_CONNECT_PORT: "5432",
     AXOFLOW_BACKEND_NETWORK_MODE: `container:${names.db}`,
     AXOFLOW_MACHINE: "x86_64",
@@ -301,7 +315,9 @@ async function main() {
   check(plan.status === 0 && /Nothing was changed/.test(plan.stdout), "setup without --apply prints its plan and exits 0");
   check(!existsSync(path.join(installed, "backend.env")), "setup without --apply writes no secret");
 
-  const applied = await run("bash", [path.join(deployDir, "backend-setup.sh"), "dev", "--apply"], { env: setupEnv });
+  // The dashboard's login is typed on standard input, as an operator does. It is in backend.env and no output.
+  const login = "check@example.com";
+  const applied = await run("bash", [path.join(deployDir, "backend-setup.sh"), "dev", "--apply"], { env: setupEnv, input: `${login}\n` });
   check(applied.status === 0, `setup --apply succeeds (${applied.stderr.trim()})`);
   check(!applied.stdout.includes("AXOFLOW_TOOLS_TOKEN=") && !applied.stdout.includes("POSTGRES_PASSWORD="), "setup prints no secret");
   const backendEnvPath = path.join(installed, "backend.env");
@@ -310,11 +326,13 @@ async function main() {
   check(token.length >= 32 && dbPassword.length >= 16, "setup generates a token and a database password");
   check(!history.includes(token) && !imageEnv.includes(token) && !history.includes(dbPassword), "the image's settings and history hold no token or password");
   const tailscaleCalls = existsSync(tailscaleLog) ? readFileSync(tailscaleLog, "utf8") : "";
-  check(tailscaleCalls.includes(`serve --bg --https=8444 http://127.0.0.1:${backendPort}`), "setup asks Tailscale for HTTPS 8444 only");
+  check(tailscaleCalls.includes(`serve --bg --https=8444 http://127.0.0.1:${backendPort}`), "setup asks Tailscale for HTTPS 8444");
+  check(tailscaleCalls.includes(`serve --bg --https=8446 http://127.0.0.1:${dashboardPort}`), "setup asks Tailscale for HTTPS 8446 to the dashboard");
+  check(!`${applied.stdout}${applied.stderr}${tailscaleCalls}`.includes(login), "the dashboard login is printed nowhere and sent to no command");
   check(!/443/.test(tailscaleCalls), "setup never touches the :443 Serve entry");
   const cronAfterOne = readFileSync(cronFile, "utf8");
 
-  const again = await run("bash", [path.join(deployDir, "backend-setup.sh"), "dev", "--apply"], { env: setupEnv });
+  const again = await run("bash", [path.join(deployDir, "backend-setup.sh"), "dev", "--apply"], { env: setupEnv, input: "" });
   check(again.status === 0, "a second --apply succeeds");
   check(tokenOf(backendEnvPath) === token, "a second --apply keeps the token");
   check(readFileSync(cronFile, "utf8") === cronAfterOne, "a second --apply adds no second cron entry");
@@ -487,6 +505,20 @@ async function main() {
   check(new RegExp(`backend-restore\\.sh dev .*pre-change-`).test(rolledBack.stderr), "the output names this run's pre-change backup and the restore command");
   check(readFileSync(path.join(installed, "current-commit"), "utf8").trim() === third, "the recorded version is still the good commit");
   check((await totalJobs(names.backend, token)) === 2, "the data is still there after the rollback");
+
+  // ---- the dashboard, in the built container, after the test jobs are added ---------------------------------------
+  say("dashboard");
+  const seeded = await docker(["exec", names.backend, "axoflow-backend", "add-test-jobs"]);
+  check(seeded.status === 0 && /added 8 test jobs/.test(seeded.stdout), "add-test-jobs adds the eight test jobs in the container", `${seeded.stdout}${seeded.stderr}`);
+  const refused = await dashboardGet(names.backend, "", dashboardPort);
+  check(refused.status === 403, `the dashboard answers 403 without the login (${refused.status})`);
+  const list = await dashboardGet(names.backend, login, dashboardPort);
+  check(list.status === 200, `the dashboard answers 200 with the login (${list.status})`);
+  const contract = await run("node", [path.join(repo, "packages", "api", "scripts", "validate-response.mjs"), "JobsResponse"], { input: list.body });
+  check(contract.status === 0, "the dashboard's /api/jobs matches JobsResponse in openapi.json", contract.stderr);
+  const jobs = JSON.parse(list.body || "{\"jobs\":[]}").jobs ?? [];
+  check(jobs.length === 10, `the list holds the two earlier jobs and the eight test jobs (${jobs.length})`);
+  check(!list.body.includes(login), "the list does not contain the login");
 
   // ---- the prod environment is refused -----------------------------------------------------------------------------
   const prod = await run("bash", [path.join(deployDir, "backend-setup.sh"), "prod"], { env: setupEnv });

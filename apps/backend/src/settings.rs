@@ -2,9 +2,13 @@
 //! and names it without printing its value: the token and the database password never reach a message.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 /// The address when `AXOFLOW_TOOLS_ADDR` is not set. Loopback only.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:8787";
+
+/// The address when `AXOFLOW_DASHBOARD_ADDR` is not set. Loopback only, and separate from the tools address.
+pub const DEFAULT_DASHBOARD_ADDR: &str = "127.0.0.1:8131";
 
 /// The shortest token the endpoint accepts.
 pub const MIN_TOKEN_CHARS: usize = 32;
@@ -21,6 +25,19 @@ pub struct Config {
     /// The extra `Host` names the endpoint accepts, from `AXOFLOW_TOOLS_HOSTS`. The loopback names are always
     /// accepted as well, so this list only adds to them.
     pub hosts: Vec<String>,
+    /// The dashboard listener: the one allowed login, its address and host names, and the built files it serves.
+    pub dashboard: Dashboard,
+}
+
+/// The dashboard's settings. The login is the one Tailscale login the check lets through; it is never printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dashboard {
+    pub login: String,
+    pub addr: SocketAddr,
+    /// The extra `Host` names the dashboard accepts, from `AXOFLOW_DASHBOARD_HOSTS`, on top of the loopback names.
+    pub hosts: Vec<String>,
+    /// The folder of built dashboard files, from `AXOFLOW_DASHBOARD_FILES`. None serves no files.
+    pub files: Option<PathBuf>,
 }
 
 /// A setting that is missing or invalid. The name is the variable's; the value is never in it.
@@ -75,11 +92,13 @@ impl Config {
             });
         }
         let hosts = parse_hosts(&get("AXOFLOW_TOOLS_HOSTS").unwrap_or_default())?;
+        let dashboard = Dashboard::from_lookup(&get)?;
         Ok(Config {
             database_url,
             addr,
             token,
             hosts,
+            dashboard,
         })
     }
 
@@ -102,6 +121,85 @@ impl Config {
         check_database_url(&url)?;
         Ok(url)
     }
+}
+
+impl Dashboard {
+    /// Reads the dashboard settings. The login is required; the address must be loopback; the files folder, when set,
+    /// is checked by `serve` when it opens it. No setting turns the login check off.
+    fn from_lookup(get: &impl Fn(&str) -> Option<String>) -> Result<Dashboard, ConfigError> {
+        let login = required(get, "AXOFLOW_DASHBOARD_LOGIN")?;
+        if !valid_login(&login) {
+            return Err(ConfigError::Invalid {
+                name: "AXOFLOW_DASHBOARD_LOGIN",
+                reason: "must be one login with a single @ and no spaces, quotes, $, #, backslash, comma or =",
+            });
+        }
+        let addr_text =
+            get("AXOFLOW_DASHBOARD_ADDR").unwrap_or_else(|| DEFAULT_DASHBOARD_ADDR.to_string());
+        let addr: SocketAddr = addr_text.parse().map_err(|_| ConfigError::Invalid {
+            name: "AXOFLOW_DASHBOARD_ADDR",
+            reason: "must be an address and a port, such as 127.0.0.1:8131",
+        })?;
+        if !addr.ip().is_loopback() {
+            return Err(ConfigError::Invalid {
+                name: "AXOFLOW_DASHBOARD_ADDR",
+                reason: "must be a loopback address (127.0.0.1, ::1)",
+            });
+        }
+        let hosts = parse_dashboard_hosts(&get("AXOFLOW_DASHBOARD_HOSTS").unwrap_or_default())?;
+        let files = match get("AXOFLOW_DASHBOARD_FILES") {
+            Some(folder) if !folder.trim().is_empty() => Some(PathBuf::from(folder)),
+            _ => None,
+        };
+        Ok(Dashboard {
+            login,
+            addr,
+            hosts,
+            files,
+        })
+    }
+}
+
+/// One login: exactly one `@`, with text on both sides, and only visible ASCII that is not a quote, `$`, `#`, backslash,
+/// comma or `=`. A login such as `name@github` is valid.
+pub fn valid_login(login: &str) -> bool {
+    let visible = login.bytes().all(|byte| {
+        (0x21..=0x7e).contains(&byte)
+            && !matches!(byte, b'"' | b'\'' | b'$' | b'#' | b'\\' | b',' | b'=')
+    });
+    visible
+        && login.bytes().filter(|byte| *byte == b'@').count() == 1
+        && !login.starts_with('@')
+        && !login.ends_with('@')
+}
+
+/// Reads `AXOFLOW_DASHBOARD_HOSTS`: the same rules as `AXOFLOW_TOOLS_HOSTS`, under the dashboard's name.
+pub fn parse_dashboard_hosts(text: &str) -> Result<Vec<String>, ConfigError> {
+    parse_hosts(text).map_err(|_| ConfigError::Invalid {
+        name: "AXOFLOW_DASHBOARD_HOSTS",
+        reason: "must be host names separated by commas, each with an optional port such as name.example.net:8446; an entry must not be empty and must not have a scheme, a path, a wildcard, user information or white space, and a port must be 1 to 65535",
+    })
+}
+
+/// The check `add-test-jobs` runs before it writes anything: the stand-in stations must be the ones set.
+pub fn check_stand_in(stations: Option<&str>) -> Result<(), ConfigError> {
+    match stations {
+        Some(value) if value == STAND_IN => Ok(()),
+        Some(_) => Err(ConfigError::Invalid {
+            name: "AXOFLOW_STATIONS",
+            reason: "must be stand-in for add-test-jobs",
+        }),
+        None => Err(ConfigError::Missing("AXOFLOW_STATIONS")),
+    }
+}
+
+/// Reads `AXOFLOW_STATIONS` for `add-test-jobs`, and refuses unless it is the stand-in set.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the settings are read here and nowhere else in the app"
+)]
+pub fn stand_in_from_env() -> Result<(), ConfigError> {
+    check_stand_in(std::env::var("AXOFLOW_STATIONS").ok().as_deref())
 }
 
 /// Reads `AXOFLOW_TOOLS_HOSTS`: a comma-separated list of host names, each with an optional port, such as

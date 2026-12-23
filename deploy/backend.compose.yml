@@ -1,7 +1,9 @@
 # The dev backend and its Postgres on cephi-server. The values come from deploy/backend-env.sh, which the scripts export
 # before they run docker compose. Secrets are in db.env and backend.env, beside this file, and are never in this file.
 # The backend shares the host network (network_mode) so it listens on the server's loopback only, and it publishes no
-# port. Postgres publishes on 127.0.0.1 only. Neither container joins the Forgejo network.
+# port. Its two listeners are on loopback: the tools endpoint, and the dashboard (the API and the built page) that
+# Tailscale Serve reaches on the tailnet address. Postgres publishes on 127.0.0.1 only. Neither container joins the
+# Forgejo network.
 
 services:
   db:
@@ -34,6 +36,9 @@ services:
     environment:
       AXOFLOW_TOOLS_ADDR: "127.0.0.1:${AXOFLOW_BACKEND_PORT}"
       AXOFLOW_STATIONS: "stand-in"
+      AXOFLOW_DASHBOARD_ADDR: "127.0.0.1:${AXOFLOW_DASHBOARD_PORT}"
+      AXOFLOW_DASHBOARD_HOSTS: "${AXOFLOW_DASHBOARD_TAILNET_URL}"
+      AXOFLOW_DASHBOARD_FILES: "/app/dashboard"
     read_only: true
     cap_drop:
       - ALL

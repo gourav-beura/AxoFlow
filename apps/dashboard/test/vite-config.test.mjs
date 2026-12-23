@@ -1,0 +1,56 @@
+// AC13: the development proxy sends /api to the local dashboard listener with the development login, and a production
+// build holds neither the proxy nor the login.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const require = createRequire(path.join(appDir, "package.json"));
+const viteBin = path.join(path.dirname(require.resolve("vite/package.json")), "bin", "vite.js");
+
+test("the development server proxies /api to the local backend and adds the development login", async () => {
+  const { default: config } = await import(path.join(appDir, "vite.config.ts"));
+  const api = config.server.proxy["/api"];
+  assert.equal(api.target, "http://127.0.0.1:8788");
+  assert.equal(api.changeOrigin, true);
+  const setHeader = [];
+  const proxy = { on: (event, handler) => setHeader.push([event, handler]) };
+  api.configure(proxy);
+  const [[event, handler]] = setHeader;
+  assert.equal(event, "proxyReq");
+  const headers = {};
+  handler({ setHeader: (name, value) => (headers[name] = value) });
+  assert.deepEqual(headers, { "Tailscale-User-Login": "dev@example.com" });
+});
+
+test("a production build contains neither the proxy nor the development login", () => {
+  const outDir = mkdtempSync(path.join(tmpdir(), "axoflow-dashboard-build-"));
+  try {
+    execFileSync(
+      process.execPath,
+      [viteBin, "build", "--outDir", outDir, "--emptyOutDir"],
+      { cwd: appDir, stdio: "pipe" },
+    );
+    const text = readAll(outDir);
+    assert.ok(text.includes("<div id=\"root\""), "the build wrote an index page");
+    assert.ok(!text.includes("Tailscale-User-Login"), "the build names the login header");
+    assert.ok(!text.includes("dev@example.com"), "the build holds the development login");
+    assert.ok(!text.includes("127.0.0.1:8788"), "the build holds the development proxy target");
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+function readAll(dir) {
+  let text = "";
+  for (const name of readdirSync(dir)) {
+    const file = path.join(dir, name);
+    text += statSync(file).isDirectory() ? readAll(file) : readFileSync(file, "utf8");
+  }
+  return text;
+}

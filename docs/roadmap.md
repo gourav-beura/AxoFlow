@@ -12,7 +12,8 @@ Target: a working first version in 2 to 3 days.
 - [x] **Day 1, done:** the Postgres adapter and the stage rules, with restore of skipped and failed jobs ([ADR-0033](adr/0033-postgres-adapter-and-stage-rules.md), [ADR-0032](adr/0032-restoring-jobs.md)).
 - [x] **Day 1, done:** the tools server (`board` and `step` over MCP), job leases, and the prepare loop run with stand-in stations to `awaiting_approval` ([ADR-0036](adr/0036-job-leases.md), [ADR-0037](adr/0037-tools-server-and-grpc.md)).
 - [x] **Day 1, code merged:** the dev backend on cephi-server, with its Postgres, nightly backups and a deploy from `dev`, reachable from Hermes on tailnet port 8444 ([ADR-0040](adr/0040-backend-on-cephi-server.md)). Still open: the user's one-time setup on the server, the Tailscale rule, and the Hermes token ([deploy](deploy.md)).
-- [ ] **Day 1, still open:** a job list. The Kanban board, reading from Postgres.
+- [x] **Day 1, code merged:** the job list API on its own tailnet address, 8446, with one login, and the dashboard served from the same origin ([ADR-0041](adr/0041-dashboard-address-and-login.md), [API guide](../packages/api/README.md)). Test jobs come from `axoflow-backend add-test-jobs`.
+- [ ] **Day 1, still open:** the dashboard reads the API instead of the samples, and the rest of the contract (approvals, send-back, events) is built.
 - [ ] **Day 2:** the writing, answering and review [skills](skills.md), web search, Scout, Writer and Reviewer on real providers, brief approval in the dashboard, link intake with guided mode, cold-email drafts, Sheet sync.
 - [ ] **Day 3:** filler and gate for Greenhouse in dry run, the live card, then the first real submissions.
 - [ ] **After:** career-ops source adapters as a separate process, Ashby, reply watch and the daily digest, take-over in the live view, saving your profile from LinkedIn's PDF.

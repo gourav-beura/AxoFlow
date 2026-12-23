@@ -2,6 +2,15 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-23
+
+**Dashboard API**
+- `Tailscale-User-Login` must be exactly one header and must equal the login. A second copy or a case-only mismatch in the value is refused, so a proxy that appends a header cannot widen access.
+- The setup script's `crontab -l` stub in tests must exit after listing. A stub that reads standard input swallows the login that setup reads from the same stream.
+- The deploy test fixture's `backend.env` needs `AXOFLOW_DASHBOARD_LOGIN`, or the dashboard check fails and every deploy test waits for its probe limit.
+- Setup prompts must not print an example that is the test login, or a test that checks the login is in no output fails.
+- Vite 8 is hoisted to the repo root `node_modules`, so `apps/dashboard/node_modules/vite` does not exist; resolve `vite/package.json` with `createRequire`.
+
 ## 2026-12-22
 
 **Tools server**

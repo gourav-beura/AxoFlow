@@ -102,7 +102,7 @@ async fn fallback(State(state): State<Arc<Shared>>, method: Method, uri: Uri) ->
     }
     let path = uri.path();
     if path == "/api" || path.starts_with("/api/") {
-        return not_found();
+        return no_such_address();
     }
     match &state.files {
         Some(files) => files.respond(path),
@@ -341,6 +341,15 @@ fn not_found() -> Response {
     canonical_json(
         StatusCode::NOT_FOUND,
         "{\"code\":\"not_found\",\"message\":\"No job has this id.\"}".to_string(),
+    )
+}
+
+/// A path under `/api` that no route serves. It says so, rather than reporting a missing job.
+fn no_such_address() -> Response {
+    canonical_json(
+        StatusCode::NOT_FOUND,
+        "{\"code\":\"not_found\",\"message\":\"There is no such address in this API.\"}"
+            .to_string(),
     )
 }
 

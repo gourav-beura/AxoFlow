@@ -766,7 +766,7 @@ async fn ac9_the_built_files_are_on_the_same_origin_and_stay_inside_the_folder()
     assert_eq!(unknown_api.status, 404);
     assert_eq!(
         unknown_api.body,
-        "{\"code\":\"not_found\",\"message\":\"No job has this id.\"}"
+        "{\"code\":\"not_found\",\"message\":\"There is no such address in this API.\"}"
     );
 
     for path in [

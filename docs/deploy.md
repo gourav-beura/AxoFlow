@@ -213,3 +213,13 @@ The dashboard, after the merge is deployed:
 The Mac runs the fast tests in `npm run check` and the container checks in `npm run check:deploy`. They prove the host setting and its refusals, the image's user, label and build, that the backend answers `board` and `step` with the tailnet host name, the dashboard's answers with and without the login and its built files from the image, that data survives replacing the containers, the backup, the pruning, the restore, the failed-deploy rollback and the failed-backup refusal, and that setup prints a plan without `--apply`. The container checks run the backend in the database container's network, because Docker Desktop's host mode is not the server's.
 
 Only the server proves the rest: the image on the server's processor, Tailscale Serve passing 8444 and 8446 to the backend, keeping the host name and setting the login, the policy letting only the chosen devices reach 8446, the ZBook getting an answer with the token and 401 without it, another tailnet device being refused, Hermes listing the tools, the cron entry producing a file, and the containers returning after a reboot. The table above lists them.
+
+### Test jobs on dev
+
+The dev database starts empty. After the deploy, add the invented jobs by running this on cephi-server:
+
+```bash
+docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend add-test-jobs
+```
+
+It prints how many it added. A second run adds nothing. The Hermes loop may pick up these jobs and move them.

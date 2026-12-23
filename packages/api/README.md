@@ -74,6 +74,8 @@ curl -s -H 'Tailscale-User-Login: dev@example.com' http://127.0.0.1:8788/api/job
 
 Stop the backend with Ctrl-C. Remove the database with `docker rm -f axoflow-dev-db`.
 
+The dev server starts with no jobs, so its list is `{"jobs":[]}` until someone adds them. [docs/deploy.md](../../docs/deploy.md#test-jobs-on-dev) has the command.
+
 ## Check the contract
 
 ```bash

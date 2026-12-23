@@ -3,7 +3,7 @@
 // The one exception is the Compose file, which `docker compose config` renders without starting anything. The slow
 // container checks are in scripts/check-deploy.mjs (`npm run check:deploy`).
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import {
@@ -117,7 +117,7 @@ function crontabStub(root, mode) {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(
     file,
-    `#!/usr/bin/env bash\nif [[ "$1" == "-l" ]]; then ${listing}; fi\ncat >"${path.join(root, "crontab-written.txt")}"\n`,
+    `#!/usr/bin/env bash\nif [[ "$1" == "-l" ]]; then ${listing}; exit; fi\ncat >"${path.join(root, "crontab-written.txt")}"\n`,
   );
   chmodSync(file, 0o755);
   return path.dirname(file);
@@ -152,8 +152,10 @@ function setupEnv(root, extra = {}) {
   return { ...base, ...extra };
 }
 
-function runSetup(args, env) {
-  return spawnSync("bash", [path.join(deploy, "backend-setup.sh"), ...args], { encoding: "utf8", env, timeout: LIMIT_MS });
+// The dashboard's one login is typed on standard input when setup asks for it, so every run gets one. `input` replaces it.
+const LOGIN = "dev@example.com";
+function runSetup(args, env, input = `${LOGIN}\n`) {
+  return spawnSync("bash", [path.join(deploy, "backend-setup.sh"), ...args], { encoding: "utf8", env, timeout: LIMIT_MS, input });
 }
 
 async function ports() {
@@ -203,6 +205,8 @@ test("the values name the server's ports, the tailnet name and the Postgres imag
   assert.match(env, /AXOFLOW_BACKEND_PORT:-8111/);
   assert.match(env, /AXOFLOW_DB_PORT:-8121/);
   assert.match(env, /AXOFLOW_TAILNET_PORT:-8444/);
+  assert.match(env, /AXOFLOW_DASHBOARD_PORT:-8131/);
+  assert.match(env, /AXOFLOW_DASHBOARD_TAILNET_PORT:-8446/);
   assert.match(env, /AXOFLOW_TAILNET_HOST:-cephilab\.tail6bc98a\.ts\.net/);
   assert.ok(env.includes(POSTGRES_IMAGE), "the database image is the one scripts/with-test-db.mjs uses");
 });
@@ -261,6 +265,8 @@ test("setup without --apply prints its plan and changes nothing", async () => {
     assert.match(result.stdout, /Nothing was changed/);
     assert.match(result.stdout, /volume\s+create the external volume unit-volume/);
     assert.match(result.stdout, /tailscale serve --bg --https=8444/);
+    assert.match(result.stdout, /tailscale serve --bg --https=8446 http:\/\/127\.0\.0\.1:8131/, "the plan lists the dashboard's HTTPS port");
+    assert.match(result.stdout, /ask for the dashboard's one login/, "the plan says it will ask for the login");
     assert.equal(existsSync(path.join(root, "dev")), false, "no folder is made");
     assert.equal(existsSync(path.join(root, "crontab.txt")), false, "no cron entry is written");
     assert.equal(existsSync(path.join(root, "tailscale.log")) && readFileSync(path.join(root, "tailscale.log"), "utf8").includes("serve --bg"), false, "Tailscale is not changed");
@@ -268,7 +274,7 @@ test("setup without --apply prints its plan and changes nothing", async () => {
   });
 });
 
-test("setup --apply writes the secrets, the scripts, the volume, one cron entry and HTTPS 8444 only, and a second run keeps them", async () => {
+test("setup --apply writes the secrets, the scripts, the volume, one cron entry and HTTPS 8444 and 8446 only, and a second run keeps them", async () => {
   await withRoot(async (root) => {
     const { db, backend } = await ports();
     const env = setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend) });
@@ -286,20 +292,24 @@ test("setup --apply writes the secrets, the scripts, the volume, one cron entry 
     assert.ok(token.length >= 32 && /^[A-Za-z0-9]+$/.test(token), "the token is long and letters and digits");
     assert.match(backendEnv, new RegExp(`AXOFLOW_TOOLS_HOSTS=cephilab\\.tail6bc98a\\.ts\\.net:8444`));
     assert.match(backendEnv, new RegExp(`AXOFLOW_TOOLS_ADDR=127\\.0\\.0\\.1:${backend}`));
+    assert.match(backendEnv, /^AXOFLOW_DASHBOARD_LOGIN=dev@example\.com$/m, "the dashboard login is kept in backend.env");
     assert.ok(!first.stdout.includes(token), "the token is not printed");
+    assert.ok(!first.stdout.includes(LOGIN) && !first.stderr.includes(LOGIN), "the login is not printed");
     const cron = readFileSync(path.join(root, "crontab.txt"), "utf8");
     assert.equal(cron.match(/axoflow-backend-dev nightly backup/g).length, 1);
     const tailscale = readFileSync(path.join(root, "tailscale.log"), "utf8");
     assert.match(tailscale, new RegExp(`serve --bg --https=8444 http://127\\.0\\.0\\.1:${backend}`));
-    assert.doesNotMatch(tailscale, /443/);
+    assert.match(tailscale, /serve --bg --https=8446 http:\/\/127\.0\.0\.1:8131/);
+    assert.doesNotMatch(tailscale, /(?<!\d)443(?!\d)/, "setup never names port 443, in any form");
     assert.ok(readFileSync(path.join(root, "docker.log"), "utf8").includes("volume create"));
     assert.ok(existsSync(path.join(installed, "setup-done")));
     assert.match(first.stdout, /https:\/\/cephilab\.tail6bc98a\.ts\.net:8444\/mcp/, "the next steps give the address");
     assert.match(first.stdout, /240 seconds/, "the next steps give the timeout");
     assert.match(first.stdout, /docs\/deploy\.md/, "the next steps point at the server checks");
 
-    const second = runSetup(["dev", "--apply"], { ...env, AXOFLOW_DOCKER: dockerStub(root, { volumeExists: true }) });
+    const second = runSetup(["dev", "--apply"], { ...env, AXOFLOW_DOCKER: dockerStub(root, { volumeExists: true }) }, "");
     assert.equal(second.status, 0, second.stderr);
+    assert.doesNotMatch(second.stdout, /Enter the one/, "a second run asks for nothing");
     assert.equal(readFileSync(path.join(installed, "backend.env"), "utf8"), backendEnv, "secrets are kept");
     assert.equal(readFileSync(path.join(root, "crontab.txt"), "utf8"), cron, "no second cron entry");
     assert.equal(readFileSync(path.join(root, "docker.log"), "utf8").split("volume create").length - 1, 1, "the volume is created once");
@@ -667,9 +677,21 @@ case "$1" in
     ;;
   exec)
     if [[ "$*" == *curl* ]]; then
-      cat >/dev/null
+      # The configuration comes on stdin. The dashboard check asks for a status code: 403 without the login, 200 with it.
+      config=$(cat)
       running=$(cat "$state/running" 2>/dev/null || true)
       if [[ ! -f "$state/stopped" ]] && grep -qx "$running" "$state/healthy" 2>/dev/null; then
+        if [[ "$*" == *"%{http_code}"* ]]; then
+          # A line "<commit> <fault>" in the dashboard file makes that commit's dashboard answer wrongly: "open" lets
+          # anyone in, "closed" refuses the login too, and "absent" is an image from before the dashboard.
+          case "$(sed -n "s/^$running //p" "$state/dashboard" 2>/dev/null)" in
+            open) echo 200 ;;
+            closed) echo 403 ;;
+            absent) exit 7 ;;
+            *) if [[ "$config" == *Tailscale-User-Login* ]]; then echo 200; else echo 403; fi ;;
+          esac
+          exit 0
+        fi
         echo '{"result":{"tools":[{"name":"board"},{"name":"step"}]}}'
         exit 0
       fi
@@ -743,7 +765,7 @@ function deployFixture(root, options = {}) {
   }
   const token = "t".repeat(48);
   writeFileSync(path.join(installed, "db.env"), "POSTGRES_PASSWORD=pppppppppppppppp\n");
-  writeFileSync(path.join(installed, "backend.env"), `AXOFLOW_TOOLS_TOKEN=${token}\nDATABASE_URL=postgres://u:p@127.0.0.1:5432/axoflow\n`);
+  writeFileSync(path.join(installed, "backend.env"), `AXOFLOW_TOOLS_TOKEN=${token}\nDATABASE_URL=postgres://u:p@127.0.0.1:5432/axoflow\nAXOFLOW_DASHBOARD_LOGIN=${LOGIN}\n`);
   chmodSync(path.join(installed, "db.env"), 0o600);
   chmodSync(path.join(installed, "backend.env"), 0o600);
   writeFileSync(path.join(installed, "setup-done"), "done\n");
@@ -824,6 +846,37 @@ test("a new version that cannot be started is replaced by the previous one, whic
     assert.ok(backup, "the pre-change backup was written");
     assert.match(result.stderr, new RegExp(`backend-restore\\.sh dev .*${backup}`), "the restore command names the backup of this run");
     assert.equal(readFileSync(path.join(fixture.installed, "current-commit"), "utf8").trim(), COMMIT.current);
+  });
+});
+
+// AC15: the deploy judges the new version by its dashboard too, and an older image only by board and step.
+for (const [fault, meaning, codes] of [
+  ["open", "answers 200 without the login", "200 without the login and 200 with it"],
+  ["closed", "answers 403 with the login", "403 without the login and 403 with it"],
+  ["absent", "has no dashboard", "000 without the login and 000 with it"],
+]) {
+  test(`a new version whose dashboard ${meaning} fails the deploy, and an older one with no dashboard is restored`, async () => {
+    await withRoot((root) => {
+      const fixture = deployFixture(root, running({ healthy: [COMMIT.current, COMMIT.next] }));
+      writeFileSync(path.join(fixture.state, "dashboard"), `${COMMIT.current} absent\n${COMMIT.next} ${fault}\n`);
+      const result = deploy_(fixture, COMMIT.next);
+      assert.notEqual(result.status, 0, "the deploy fails");
+      assert.match(
+        result.stdout,
+        new RegExp(`the new version answers board and step, but its dashboard check failed: /api/jobs answered HTTP ${codes} \\(expected 403 and 200\\); starting the previous version again`),
+      );
+      assert.match(result.stdout, new RegExp(`the previous version \\(${COMMIT.current}\\) is running again and answers`));
+      assert.equal(readFileSync(path.join(fixture.state, "running"), "utf8").trim(), COMMIT.current);
+    });
+  });
+}
+
+test("a restore of a version with no dashboard succeeds on board and step alone", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    writeFileSync(path.join(fixture.state, "dashboard"), `${COMMIT.current} absent\n`);
+    const result = restoreRun(fixture, writeBackup(fixture, stamped("nightly", 1)));
+    assert.equal(result.status, 0, result.stderr);
   });
 });
 
@@ -1384,5 +1437,168 @@ test("a restore with no database container gives the command that creates one", 
     const result = restoreRun(fixture, writeBackup(fixture, stamped("nightly", 1)));
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /axoflow_compose "unit-backend:\$\(cat current-commit\)" up -d/);
+  });
+});
+
+test("setup asks for the dashboard login on standard input, refuses an invalid one before any change, and adds one line", async () => {
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const dashboard = await freePort();
+    const base = { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend), AXOFLOW_DASHBOARD_PORT: String(dashboard) };
+
+    for (const input of ["\n", "dev\n", "a@b@c\n", "dev\"@example.com\n", "dev=x@example.com\n"]) {
+      const refused = runSetup(["dev", "--apply"], setupEnv(root, base), input);
+      assert.notEqual(refused.status, 0, `${JSON.stringify(input)} must be refused`);
+      assert.match(refused.stderr, /dashboard login is not valid/);
+      if (input.trim().length > 4) {
+        assert.ok(!`${refused.stdout}${refused.stderr}`.includes(input.trim()), "the rejected value is not echoed");
+      }
+    }
+    assert.equal(existsSync(path.join(root, "dev")), false, "a refused login changes nothing");
+    assert.ok(!existsSync(path.join(root, "tailscale.log")) || !readFileSync(path.join(root, "tailscale.log"), "utf8").includes("serve --bg"), "Tailscale is not changed");
+
+    const first = runSetup(["dev", "--apply"], setupEnv(root, base), `${LOGIN}\n`);
+    assert.equal(first.status, 0, first.stderr);
+    const installed = path.join(root, "dev", "backend");
+    const original = readFileSync(path.join(installed, "backend.env"), "utf8");
+    const withoutLogin = original.replace(/^AXOFLOW_DASHBOARD_LOGIN=.*\n/m, "").replace(/\n?$/, "");
+    writeFileSync(path.join(installed, "backend.env"), withoutLogin, { mode: 0o600 });
+
+    const added = runSetup(["dev", "--apply"], setupEnv(root, base), "name@github\n");
+    assert.equal(added.status, 0, added.stderr);
+    assert.match(added.stderr + added.stdout, /added the dashboard login/);
+    const after = readFileSync(path.join(installed, "backend.env"), "utf8");
+    assert.equal(after.match(/^AXOFLOW_DASHBOARD_LOGIN=/gm).length, 1, "one login line");
+    assert.match(after, /^AXOFLOW_DASHBOARD_LOGIN=name@github$/m);
+    assert.ok(after.startsWith(withoutLogin), "every existing line is kept, the token included");
+    assert.equal(statSync(path.join(installed, "backend.env")).mode & 0o777, 0o600, "still mode 600");
+    const logs = ["tailscale.log", "docker.log", "crontab-written.txt"].map((name) => (existsSync(path.join(root, name)) ? readFileSync(path.join(root, name), "utf8") : ""));
+    for (const [label, output] of [["stdout", added.stdout], ["stderr", added.stderr], ...["tailscale", "docker", "crontab"].map((name, index) => [name, logs[index]])]) {
+      assert.ok(!output.includes("name@github"), `the login is in no output and no command log (${label})`);
+    }
+
+    const again = runSetup(["dev", "--apply"], setupEnv(root, base), "");
+    assert.equal(again.status, 0, again.stderr);
+    assert.doesNotMatch(again.stdout + again.stderr, /Enter the one/, "a login that is set is not asked for again");
+    assert.equal(readFileSync(path.join(installed, "backend.env"), "utf8"), after);
+  });
+});
+
+test("setup stops, changing nothing, when HTTPS 8446 is used by something else or the dashboard port is taken", async () => {
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const dashboard = await freePort();
+    const base = { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend), AXOFLOW_DASHBOARD_PORT: String(dashboard) };
+
+    const taken = await holdPort(dashboard, () => runSetup(["dev", "--apply"], setupEnv(root, base)));
+    assert.notEqual(taken.status, 0);
+    assert.match(taken.stderr, new RegExp(`port ${dashboard} \\(the dashboard`));
+
+    const other = tailscaleWithStatus(root, httpsEntry(8446, { "/": { Proxy: "http://127.0.0.1:9999" } }), { name: "tailscale-other" });
+    const elsewhere = runSetup(["dev", "--apply"], setupEnv(root, { ...base, AXOFLOW_TAILSCALE: other }));
+    assert.notEqual(elsewhere.status, 0);
+    assert.match(elsewhere.stderr, /HTTPS port 8446 for something else/);
+
+    const blocked = await holdPort(8446, () => runSetup(["dev", "--apply"], setupEnv(root, base)));
+    assert.notEqual(blocked.status, 0);
+    assert.match(blocked.stderr, /port 8446 is used by something else/);
+    assert.equal(existsSync(path.join(root, "dev")), false, "nothing was created by the refusals");
+  });
+});
+
+test("the dashboard check sends the login only through standard input, and only a deploy of the new commit runs it", () => {
+  const env = read("deploy/backend-env.sh");
+  const check = env.slice(env.indexOf("axoflow_dashboard_answers()"), env.indexOf("axoflow_wait_for_answer()"));
+  assert.match(check, /--config -/, "curl reads its settings from standard input");
+  assert.match(check, /Tailscale-User-Login: %s/, "the login is a header in the settings, not an argument");
+  assert.doesNotMatch(check, /-H|--header/, "no header is given as an argument");
+  assert.match(check, /\[\[ "\$code_without" == 403 && "\$code_with" == 200 \]\]/);
+  assert.match(read("deploy/backend-deploy.sh"), /axoflow_wait_for_answer "\$commit" dashboard/);
+  assert.doesNotMatch(read("deploy/backend-deploy.sh"), /axoflow_wait_for_answer "\$back" dashboard/, "a rollback is judged by board and step");
+  assert.doesNotMatch(read("deploy/backend-restore.sh"), /dashboard/, "a restore is judged by board and step");
+});
+
+test("the image builds the dashboard with a digest-pinned Node image and serves it from /app/dashboard", () => {
+  const file = read("deploy/backend.Dockerfile");
+  assert.match(file, /ARG NODE_IMAGE=\S+@sha256:[0-9a-f]{64}/);
+  assert.match(file, /FROM \$\{NODE_IMAGE\} AS web/);
+  assert.match(file, /npm ci --ignore-scripts --workspace=@axoflow\/dashboard/);
+  assert.match(file, /COPY --from=web \/src\/apps\/dashboard\/dist \/app\/dashboard/);
+  const compose = read("deploy/backend.compose.yml");
+  assert.match(compose, /AXOFLOW_DASHBOARD_FILES: "\/app\/dashboard"/);
+  assert.match(compose, /AXOFLOW_DASHBOARD_ADDR: "127\.0\.0\.1:\$\{AXOFLOW_DASHBOARD_PORT\}"/);
+  assert.match(compose, /AXOFLOW_DASHBOARD_HOSTS: "\$\{AXOFLOW_DASHBOARD_TAILNET_URL\}"/);
+});
+
+// A program in its own process, because runSetup blocks this one. It answers every request with 403 and the body given.
+async function withForbiddingServer(port, body, fn) {
+  const code = `require("node:http").createServer((_, res) => { res.writeHead(403); res.end(process.argv[2]); }).listen(Number(process.argv[1]), "127.0.0.1", () => console.log("up"));`;
+  const child = spawn(process.execPath, ["-e", code, String(port), body], { stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise((resolve, reject) => {
+      child.stdout.once("data", resolve);
+      child.once("exit", () => reject(new Error("the stand-in server did not start")));
+    });
+    return await fn();
+  } finally {
+    child.kill();
+  }
+}
+
+const REFUSAL = '{"code":"forbidden","message":"This address may not use the dashboard."}';
+
+test("setup takes the dashboard port for its own only when the dashboard's refusal answers there", async () => {
+  const rust = read("apps/backend/src/access.rs").match(/FORBIDDEN_BODY: &str =\s*"((?:\\.|[^"\\])*)";/);
+  assert.ok(rust, "the refusal is found in access.rs");
+  assert.equal(JSON.parse(`"${rust[1]}"`), REFUSAL);
+  assert.ok(read("deploy/backend-setup.sh").includes(`dashboard_refusal='${REFUSAL}'`), "setup compares the same body");
+
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const dashboard = await freePort();
+    const env = setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend), AXOFLOW_DASHBOARD_PORT: String(dashboard) });
+    const other = await withForbiddingServer(dashboard, "Forbidden", () => runSetup(["dev", "--apply"], env));
+    assert.notEqual(other.status, 0, "another program that answers 403 is not the dashboard");
+    assert.match(other.stderr, new RegExp(`port ${dashboard} \\(the dashboard`));
+    assert.equal(existsSync(path.join(root, "dev")), false, "nothing was changed");
+
+    const ours = await withForbiddingServer(dashboard, REFUSAL, () => runSetup(["dev", "--apply"], env));
+    assert.equal(ours.status, 0, ours.stderr);
+  });
+});
+
+test("setup replaces a blank or malformed login line, and keeps every other line", async () => {
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const env = setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend) });
+    assert.equal(runSetup(["dev", "--apply"], env).status, 0);
+    const file = path.join(root, "dev", "backend", "backend.env");
+    const others = readFileSync(file, "utf8").replace(/^AXOFLOW_DASHBOARD_LOGIN=.*\n/m, "");
+    for (const bad of ["AXOFLOW_DASHBOARD_LOGIN=", "AXOFLOW_DASHBOARD_LOGIN=  ", "AXOFLOW_DASHBOARD_LOGIN=dev", 'AXOFLOW_DASHBOARD_LOGIN="a@example.com"', "AXOFLOW_DASHBOARD_LOGIN=a@example.com\nAXOFLOW_DASHBOARD_LOGIN="]) {
+      const broken = `${bad}\n${others}`;
+      writeFileSync(file, broken);
+      const plan = runSetup(["dev"], env, "");
+      assert.match(plan.stdout, /replace that line/, JSON.stringify(bad));
+      const refused = runSetup(["dev", "--apply"], env, "\n");
+      assert.notEqual(refused.status, 0, JSON.stringify(bad));
+      assert.equal(readFileSync(file, "utf8"), broken, "a refused login changes nothing");
+
+      const fixed = runSetup(["dev", "--apply"], env, "name@github\n");
+      assert.equal(fixed.status, 0, fixed.stderr);
+      assert.match(fixed.stdout, /replaced the dashboard login/);
+      assert.equal(readFileSync(file, "utf8"), `${others}AXOFLOW_DASHBOARD_LOGIN=name@github\n`);
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+    }
+  });
+});
+
+test("the next steps of setup do not leave the dashboard to the ZBook alone", async () => {
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const result = runSetup(["dev", "--apply"], setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend) }));
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /only the devices you open the dashboard from reach TCP 8446/);
+    assert.doesNotMatch(result.stdout, /only\s+the ZBook reach\S*[^,.]*8446/);
+    assert.match(result.stdout, /gateway error/);
   });
 });

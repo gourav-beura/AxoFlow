@@ -1,0 +1,85 @@
+# Job list API: guide for the frontend
+
+The backend serves two endpoints for the board and the job page, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
+
+## Where it is
+
+- Dev, on the tailnet: `https://cephilab.tail6bc98a.ts.net:8446` (the dashboard and the API on one address). Only the one allowed login gets an answer.
+- Local: run the backend with `AXOFLOW_DASHBOARD_ADDR=127.0.0.1:8788` (below). Then `npm run dev --workspace @axoflow/dashboard` proxies `/api` from Vite's address to it, with the development login added.
+
+## Sign-in
+
+Tailscale Serve sets the caller's login. The browser code sends no login, no token and no cookie. Call the API with a path from the origin's root, such as `/api/jobs`, never a relative one. Any other login, or any other `Host` name, gets 403.
+
+`/job-dev/` and `/jobs/` have no API. They keep showing the samples. The board at the dev address still shows the samples too, until the frontend job switches it to the API.
+
+## Endpoints
+
+- `GET /api/jobs` returns `{"jobs": [Job]}`, newest update first. It does not page.
+- `GET /api/jobs/{id}` returns one `Application`. `id` is the decimal text the board gives, such as `"12"`. Any other text (`j_001`, `0`, `007`, a number beyond 64 bits) is 404.
+
+Not built yet:
+
+- `POST /api/jobs`, the approvals, send-back, skip, save, pause and resume answer 405 with an empty body and change nothing.
+- `GET /api/events` (live events) answers 404 `not_found`.
+
+## Fields that are empty for now
+
+The database does not hold these yet, so they come back empty:
+
+- `remote`, `score`, `activity`, `briefVersion`: null.
+- `flags`, `replies`: `[]`.
+- `brief`, `proof`: null.
+- `history[].verdict`: null.
+
+`outcome` is `"pending"` for a submitted or confirmed job, and null otherwise. `reason` is set only for skipped, failed and needs-you jobs. `source` reads `You sent a link` for a link you sent. A stored job the rules cannot read is left out of the list; asking for it by ID gives 500.
+
+## Errors
+
+An error has the contract's shape, `{"code": ..., "message": ...}`, except the 405 above, which has no body.
+
+- 403, `forbidden`: the login or the host is not allowed. The message names nothing.
+- 404, `not_found`: no job has this ID, or the ID is not in the canonical form.
+- 500, `internal`: something failed on the server. The body holds no detail.
+
+Responses are `application/json` with `Cache-Control: no-store`.
+
+## Run it locally
+
+These commands were run as written. They need Docker and Cargo, and Node 22.18 or later.
+
+```bash
+# 1. A throwaway Postgres on loopback (the image is the one the server uses).
+docker run -d --name axoflow-dev-db -e POSTGRES_USER=axoflow -e POSTGRES_PASSWORD=devpassword123 -e POSTGRES_DB=axoflow -p 127.0.0.1:55432:5432 postgres@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
+until docker exec axoflow-dev-db pg_isready -h 127.0.0.1 -p 5432 -U axoflow -d axoflow >/dev/null 2>&1; do sleep 1; done
+
+# 2. The settings, for this shell only. The token and the login are examples; nothing here is a real secret.
+export DATABASE_URL='postgres://axoflow:devpassword123@127.0.0.1:55432/axoflow'
+export AXOFLOW_TOOLS_TOKEN='devtoken-0123456789abcdef0123456789abcdef'
+export AXOFLOW_STATIONS=stand-in
+export AXOFLOW_DASHBOARD_LOGIN=dev@example.com
+export AXOFLOW_DASHBOARD_ADDR=127.0.0.1:8788
+
+# 3. Invented jobs for the board (added once; a second run adds nothing). On dev, the Hermes loop may pick up and
+#    move them.
+cargo run -q -p axoflow-backend -- add-test-jobs
+
+# 4. The backend, in this same terminal, which has the settings of step 2. It stays in the foreground.
+cargo run -q -p axoflow-backend -- serve
+
+# 5. In another terminal: the list, and one job. The login header is what Tailscale Serve sends.
+curl -s -H 'Tailscale-User-Login: dev@example.com' http://127.0.0.1:8788/api/jobs
+curl -s -H 'Tailscale-User-Login: dev@example.com' http://127.0.0.1:8788/api/jobs/1
+```
+
+Stop the backend with Ctrl-C. Remove the database with `docker rm -f axoflow-dev-db`.
+
+The dev server starts with no jobs, so its list is `{"jobs":[]}` until someone adds them. [docs/deploy.md](../../docs/deploy.md#test-jobs-on-dev) has the command.
+
+## Check the contract
+
+```bash
+npm run check --workspace @axoflow/api
+```
+
+`scripts/validate-response.mjs <SchemaName>` checks a JSON body from standard input against one schema, for example `JobsResponse` or `Application`.

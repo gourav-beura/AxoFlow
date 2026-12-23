@@ -92,6 +92,18 @@ pub async fn fresh(name_hint: &str) -> (Store, PgConnectOptions) {
     (store, options)
 }
 
+/// The URL of one test database: the throwaway server's URL with the database that `options` names.
+pub fn url_of(options: &PgConnectOptions) -> String {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the same variable `server_options` reads, for a test that needs a URL and not options"
+    )]
+    let server = std::env::var("AXOFLOW_TEST_DATABASE_URL").expect("the test server's URL is set");
+    let (base, _) = server.rsplit_once('/').expect("the URL names a database");
+    let database = options.get_database().expect("the options name a database");
+    format!("{base}/{database}")
+}
+
 pub async fn server_pool(options: PgConnectOptions) -> PgPool {
     PgPoolOptions::new()
         .max_connections(2)

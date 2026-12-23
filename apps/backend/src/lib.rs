@@ -3,10 +3,14 @@
 //! `axoflow-pipeline` (the rules) and `axoflow-db` (the store). See `docs/adr/0036-job-leases.md` and
 //! `docs/adr/0037-tools-server-and-grpc.md`.
 
+pub mod access;
 pub mod commands;
+pub mod dashboard;
+pub mod files;
 pub mod http;
 pub mod runner;
 pub mod server;
 pub mod settings;
 pub mod stations;
+pub mod test_jobs;
 pub mod tools;

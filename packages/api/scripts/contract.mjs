@@ -27,7 +27,7 @@ const EXPECTED_OPERATIONS = {
 
 const ACTIONS_NEEDING_STAGE_RULES = ["send-back", "skip", "save", "pause", "resume"];
 const FORBIDDEN_REQUEST_FIELDS = ["stage", "column", "outcome"];
-const ERROR_CODES = ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "internal"];
+const ERROR_CODES = ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal"];
 const APPROVAL_CODES = ["brief_changed", "flagged", "not_found", "wrong_stage"];
 
 // Never throws: a failure the checks did not foresee is reported against the description.
@@ -126,7 +126,7 @@ async function runChecks(dir, errors) {
       }
 
       const statuses = Object.keys(op.responses ?? {});
-      const needed = ["500"];
+      const needed = ["403", "500"];
       if (method === "post") needed.push("400", "415");
       if (route.includes("{id}")) needed.push("404");
       if (ACTIONS_NEEDING_STAGE_RULES.some((action) => route.endsWith(`/${action}`))) needed.push("409");

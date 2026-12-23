@@ -214,3 +214,25 @@ test("an empty schema that accepts a stage fails", () =>
     writeJson(path.join(dir, "openapi.json"), spec);
     assertFails(await checkPackage(dir), "openapi.json");
   }));
+
+test("an operation without a 403 response fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    delete spec.paths["/api/jobs"].get.responses["403"];
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));
+
+test("a 403 that is not the Error shape fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    spec.components.responses.Forbidden.content["application/json"].schema = { type: "string" };
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));
+
+test("a forbidden sample that is not the forbidden code fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    writeJson(path.join(dir, "samples", "error-forbidden.json"), { code: "not_found", message: "No job has this id." });
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));

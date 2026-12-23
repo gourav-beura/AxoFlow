@@ -153,6 +153,7 @@ fn ac3_serve_refuses_a_bad_host_list_through_the_config_and_names_the_setting_on
         ),
         ("AXOFLOW_TOOLS_TOKEN", TOKEN),
         ("AXOFLOW_STATIONS", "stand-in"),
+        ("AXOFLOW_DASHBOARD_LOGIN", "dev@example.com"),
     ];
     let with_hosts = |value: &'static str| {
         let mut pairs = base.to_vec();
@@ -203,6 +204,7 @@ fn ac16_serve_refuses_a_missing_or_bad_setting_and_names_it_without_its_value() 
         ),
         ("AXOFLOW_TOOLS_TOKEN", TOKEN),
         ("AXOFLOW_STATIONS", "stand-in"),
+        ("AXOFLOW_DASHBOARD_LOGIN", "dev@example.com"),
     ];
     let config = Config::from_lookup(env(&good)).unwrap();
     assert_eq!(
@@ -321,6 +323,7 @@ fn a_database_url_that_is_not_an_ip_address_names_the_setting_and_its_rule() {
         ),
         ("AXOFLOW_TOOLS_TOKEN", TOKEN),
         ("AXOFLOW_STATIONS", "stand-in"),
+        ("AXOFLOW_DASHBOARD_LOGIN", "dev@example.com"),
     ];
     let text = Config::from_lookup(env(&with_localhost))
         .unwrap_err()

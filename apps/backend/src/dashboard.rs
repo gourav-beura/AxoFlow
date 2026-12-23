@@ -1,0 +1,436 @@
+//! The dashboard's listener: `GET /api/jobs` and `GET /api/jobs/{id}` in the shape of `packages/api/openapi.json`, and the
+//! built dashboard files for every other path. Every request passes the check in `access.rs` first, whatever its method
+//! and path. Reads change nothing: no lease ends, no stage moves and no row is written.
+//!
+//! The fields the database does not hold yet are sent empty, as the contract allows: score, remote, activity, flags,
+//! brief, replies and proof. The outcome of a submitted job is `pending`, because nothing can record another yet.
+
+use std::sync::Arc;
+
+use axoflow_db::{HistoryRow, Job, JobDetail, JobView, Posting, Store};
+use axoflow_pipeline::Salary;
+use axoflow_pipeline::stage::Stage;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
+use axum::middleware;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use serde_json::{Value, json};
+
+use crate::access::{Access, require_access};
+use crate::files::{self, Files};
+
+/// The longest URL the contract allows, in characters.
+const MAX_URL_CHARS: usize = 2048;
+
+/// The largest whole number JSON reads exactly (2^53 - 1), so an amount above it is refused.
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+/// What the handlers share: the store and the built files, if any.
+#[derive(Debug)]
+struct Shared {
+    store: Store,
+    files: Option<Files>,
+}
+
+/// The dashboard's router: the two endpoints, the files for every other GET or HEAD, and the access check in front of
+/// all of it. Without a files folder, only the API is served.
+pub fn router(store: Store, files: Option<Files>, access: Access) -> axum::Router {
+    let state = Arc::new(Shared { store, files });
+    axum::Router::new()
+        .route("/api/jobs", get(list_jobs))
+        .route("/api/jobs/{id}", get(get_job))
+        .fallback(fallback)
+        .with_state(state)
+        .layer(middleware::from_fn_with_state(
+            Arc::new(access),
+            require_access,
+        ))
+}
+
+async fn list_jobs(State(state): State<Arc<Shared>>) -> Response {
+    match state.store.list_jobs().await {
+        Ok(listing) => {
+            for id in &listing.unreadable {
+                eprintln!(
+                    "dashboard: left stored job {id} off the list: its state is not one the rules accept"
+                );
+            }
+            let jobs: Result<Vec<Value>, ()> = listing.jobs.iter().map(job_json).collect();
+            match jobs {
+                Ok(jobs) => json_response(StatusCode::OK, &json!({ "jobs": jobs })),
+                Err(()) => internal("the list"),
+            }
+        }
+        Err(error) => {
+            log_failure("the list", &error);
+            internal("the list")
+        }
+    }
+}
+
+async fn get_job(
+    State(state): State<Arc<Shared>>,
+    path: Result<Path<String>, PathRejection>,
+) -> Response {
+    // A rejected path (not UTF-8 once decoded) is one more ID that no job has, not axum's own 400.
+    let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
+        return not_found();
+    };
+    match state.store.job_detail(id).await {
+        Ok(Some(detail)) => match application_json(&detail) {
+            Ok(value) => json_response(StatusCode::OK, &value),
+            Err(()) => internal("the job"),
+        },
+        Ok(None) => not_found(),
+        Err(error) => {
+            log_failure("the job", &error);
+            internal("the job")
+        }
+    }
+}
+
+/// Every path that no route names: an unknown API path gets the contract's 404, and anything else the built files.
+async fn fallback(State(state): State<Arc<Shared>>, method: Method, uri: Uri) -> Response {
+    if method != Method::GET && method != Method::HEAD {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [(header::ALLOW, HeaderValue::from_static("GET, HEAD"))],
+        )
+            .into_response();
+    }
+    let path = uri.path();
+    if path == "/api" || path.starts_with("/api/") {
+        return no_such_address();
+    }
+    match &state.files {
+        Some(files) => files.respond(path),
+        None => files::not_found(),
+    }
+}
+
+/// A job ID as the board gives it: decimal digits, with no leading zero, that fit in 64 bits. Anything else is not a
+/// stored job's ID.
+pub fn canonical_id(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes[0] == b'0' || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    text.parse::<i64>().ok()
+}
+
+/// One card on the board, as the contract describes a `Job`.
+fn job_json(view: &JobView) -> Result<Value, ()> {
+    let job = &view.job;
+    let stage = job.state.stage();
+    let shows_reason = matches!(stage, Stage::Skipped | Stage::Failed | Stage::NeedsYou);
+    let reason = if shows_reason {
+        non_blank(&job.reason)
+    } else {
+        None
+    };
+    let submitted = matches!(stage, Stage::Submitted | Stage::Confirmed);
+    let submitted_at = match view.submitted_at_ms {
+        Some(ms) => time(ms)?,
+        None => Value::Null,
+    };
+    Ok(json!({
+        "id": job.id.to_string(),
+        "company": job.posting.company,
+        "title": job.posting.title,
+        "platform": job.posting.platform,
+        "source": source_shown(job),
+        "location": job.posting.location,
+        "remote": null,
+        "score": null,
+        "stage": stage.as_str(),
+        "paused": view.paused,
+        "guided": job.state.guided(),
+        "activity": null,
+        "reason": reason,
+        "flags": [],
+        "briefVersion": null,
+        "outcome": if submitted { json!("pending") } else { Value::Null },
+        "foundAt": time(view.found_at_ms)?,
+        "updatedAt": time(view.updated_at_ms)?,
+        "submittedAt": submitted_at,
+    }))
+}
+
+/// The job page: the job, its posting, its history, and the empty fields the database does not hold yet.
+fn application_json(detail: &JobDetail) -> Result<Value, ()> {
+    let history: Result<Vec<Value>, ()> = detail.history.iter().map(history_json).collect();
+    Ok(json!({
+        "job": job_json(&detail.view)?,
+        "posting": posting_json(&detail.view.job.posting)?,
+        "brief": null,
+        "replies": [],
+        "history": history?,
+        "proof": null,
+    }))
+}
+
+fn posting_json(posting: &Posting) -> Result<Value, ()> {
+    let posted_at = match posting.posted_at {
+        // A date the calendar cannot hold is not sent: RFC 3339 has no year outside 0000 to 9999.
+        Some(ms) => rfc3339(ms as i64).map_or(Value::Null, Value::String),
+        None => Value::Null,
+    };
+    Ok(json!({
+        "url": public_url(&posting.url).ok_or(())?,
+        "description": posting.description,
+        "postedAt": posted_at,
+        "salary": salary_json(posting.salary.as_ref()),
+    }))
+}
+
+fn history_json(row: &HistoryRow) -> Result<Value, ()> {
+    let text = if row.reason.trim().is_empty() {
+        row.action.replace('_', " ")
+    } else {
+        row.reason.clone()
+    };
+    Ok(json!({
+        "at": time(row.at_ms)?,
+        "by": row.who,
+        "text": text,
+        "verdict": null,
+    }))
+}
+
+/// `You sent a link` for a link you sent, and the stored source otherwise.
+fn source_shown(job: &Job) -> String {
+    if job.state.sent_by_you() {
+        "You sent a link".to_string()
+    } else {
+        job.posting.source.clone()
+    }
+}
+
+fn non_blank(text: &str) -> Option<String> {
+    (!text.trim().is_empty()).then(|| text.to_string())
+}
+
+/// A time in epoch milliseconds, as RFC 3339 in UTC. A time the calendar cannot hold is an error.
+fn time(ms: i64) -> Result<Value, ()> {
+    rfc3339(ms).map(Value::String).ok_or(())
+}
+
+/// Epoch milliseconds as `YYYY-MM-DDTHH:MM:SS.sssZ`, or None when the year is outside 0000 to 9999.
+pub fn rfc3339(ms: i64) -> Option<String> {
+    let seconds = ms.div_euclid(1000);
+    let millis = ms.rem_euclid(1000);
+    let (year, month, day) = civil_from_days(seconds.div_euclid(86_400));
+    if !(0..=9999).contains(&year) {
+        return None;
+    }
+    let second_of_day = seconds.rem_euclid(86_400);
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        second_of_day / 3600,
+        second_of_day % 3600 / 60,
+        second_of_day % 60
+    ))
+}
+
+/// The civil date of a day count from 1970-01-01 (Howard Hinnant's algorithm, for the proleptic Gregorian calendar).
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// The URL as the contract takes it: the scheme in lower case, and white space and control characters
+/// percent-encoded. U+FEFF counts as white space here, because it does in the contract's URL pattern (JavaScript's `\s`)
+/// and not in Rust. None when the result is not an http or https link with something after the scheme, or is longer
+/// than the contract allows.
+pub fn public_url(url: &str) -> Option<String> {
+    let rest = if url
+        .get(..8)
+        .is_some_and(|head| head.eq_ignore_ascii_case("https://"))
+    {
+        format!("https://{}", &url[8..])
+    } else if url
+        .get(..7)
+        .is_some_and(|head| head.eq_ignore_ascii_case("http://"))
+    {
+        format!("http://{}", &url[7..])
+    } else {
+        return None;
+    };
+    let mut encoded = String::with_capacity(rest.len());
+    for character in rest.chars() {
+        if character.is_whitespace() || character.is_control() || character == '\u{feff}' {
+            let mut buffer = [0_u8; 4];
+            for byte in character.encode_utf8(&mut buffer).bytes() {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            encoded.push(character);
+        }
+    }
+    let after_scheme = encoded.split_once("://").map_or("", |(_, after)| after);
+    let well_formed = !after_scheme.is_empty() && encoded.chars().count() <= MAX_URL_CHARS;
+    well_formed.then_some(encoded)
+}
+
+/// The salary as the contract takes it: whole amounts, the currency as three capital letters. A negative or huge
+/// amount is null, and a salary with no usable amount or currency is null.
+pub fn salary_json(salary: Option<&Salary>) -> Value {
+    let Some(salary) = salary else {
+        return Value::Null;
+    };
+    let Some(currency) = salary
+        .currency
+        .as_ref()
+        .map(|text| text.trim().to_ascii_uppercase())
+    else {
+        return Value::Null;
+    };
+    let currency_ok = currency.len() == 3 && currency.bytes().all(|byte| byte.is_ascii_uppercase());
+    let min = whole_amount(salary.min);
+    let max = whole_amount(salary.max);
+    if !currency_ok || (min.is_none() && max.is_none()) {
+        return Value::Null;
+    }
+    json!({ "min": min, "max": max, "currency": currency })
+}
+
+fn whole_amount(value: Option<f64>) -> Option<i64> {
+    let rounded = value?.round();
+    (rounded.is_finite() && (0.0..=MAX_SAFE_INTEGER).contains(&rounded)).then_some(rounded as i64)
+}
+
+fn canonical_json(status: StatusCode, body: String) -> Response {
+    (
+        status,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn json_response(status: StatusCode, value: &Value) -> Response {
+    canonical_json(status, value.to_string())
+}
+
+fn not_found() -> Response {
+    canonical_json(
+        StatusCode::NOT_FOUND,
+        "{\"code\":\"not_found\",\"message\":\"No job has this id.\"}".to_string(),
+    )
+}
+
+/// A path under `/api` that no route serves. It says so, rather than reporting a missing job.
+fn no_such_address() -> Response {
+    canonical_json(
+        StatusCode::NOT_FOUND,
+        "{\"code\":\"not_found\",\"message\":\"There is no such address in this API.\"}"
+            .to_string(),
+    )
+}
+
+/// The contract's `internal` error. The detail is in the log line, never in the body.
+fn internal(what: &str) -> Response {
+    eprintln!("dashboard: {what} could not be shown");
+    canonical_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{\"code\":\"internal\",\"message\":\"Something went wrong on the server. Try again in a moment.\"}".to_string(),
+    )
+}
+
+/// A line for stderr that names what failed, without the database's own message, which can hold SQL or a value.
+fn log_failure(what: &str, error: &axoflow_db::Error) {
+    let reason = match error {
+        axoflow_db::Error::StoredState { id, .. } => {
+            format!("stored job {id} has a state the rules refuse")
+        }
+        axoflow_db::Error::Connect => "the database could not be reached".to_string(),
+        axoflow_db::Error::Database(_) => "a database query failed".to_string(),
+        _ => "the store refused the read".to_string(),
+    };
+    eprintln!("dashboard: {what} failed: {reason}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical_id, civil_from_days, public_url, rfc3339, salary_json};
+    use axoflow_pipeline::Salary;
+
+    #[test]
+    fn only_canonical_decimal_ids_are_accepted() {
+        assert_eq!(canonical_id("12"), Some(12));
+        assert_eq!(canonical_id("9223372036854775807"), Some(i64::MAX));
+        for text in ["j_001", "0", "-1", "007", "", "9223372036854775808", "1 "] {
+            assert_eq!(canonical_id(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn times_are_rfc3339_in_utc_and_out_of_range_years_are_refused() {
+        assert_eq!(rfc3339(0).as_deref(), Some("1970-01-01T00:00:00.000Z"));
+        assert_eq!(
+            rfc3339(1_767_139_200_123).as_deref(),
+            Some("2025-12-31T00:00:00.123Z")
+        );
+        assert_eq!(civil_from_days(-719_162), (1, 1, 1));
+        assert_eq!(rfc3339(-62_167_219_200_001), None);
+        assert_eq!(rfc3339(253_402_300_800_000), None);
+    }
+
+    #[test]
+    fn urls_get_a_lower_case_scheme_and_encoded_white_space() {
+        assert_eq!(
+            public_url("HTTPS://example.com/a b").as_deref(),
+            Some("https://example.com/a%20b")
+        );
+        assert_eq!(
+            public_url("https://example.com/a\u{feff}b").as_deref(),
+            Some("https://example.com/a%EF%BB%BFb")
+        );
+        assert_eq!(public_url("ftp://example.com/a"), None);
+        assert_eq!(public_url("https://"), None);
+        let long = format!("https://example.com/{}", "a".repeat(2100));
+        assert_eq!(public_url(&long), None);
+    }
+
+    #[test]
+    fn salaries_round_and_refuse_what_the_contract_does_not_allow() {
+        let usd = |min: Option<f64>, max: Option<f64>, currency: Option<&str>| Salary {
+            min,
+            max,
+            currency: currency.map(str::to_string),
+        };
+        assert_eq!(
+            salary_json(Some(&usd(Some(99_999.6), None, Some("usd")))),
+            serde_json::json!({"min": 100_000, "max": null, "currency": "USD"})
+        );
+        assert!(salary_json(Some(&usd(Some(-1.0), None, Some("USD")))).is_null());
+        assert!(salary_json(Some(&usd(Some(1.0), None, Some("US")))).is_null());
+        assert!(salary_json(Some(&usd(None, None, Some("USD")))).is_null());
+        assert!(salary_json(None).is_null());
+    }
+}

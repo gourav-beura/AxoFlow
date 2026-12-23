@@ -24,6 +24,7 @@
               }
             }
           },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       },
@@ -67,6 +68,7 @@
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
@@ -96,6 +98,7 @@
             }
           },
           "404": { "$ref": "#/components/responses/NotFound" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
@@ -131,6 +134,7 @@
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
@@ -170,6 +174,7 @@
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
@@ -209,6 +214,7 @@
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
@@ -248,6 +254,7 @@
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
@@ -287,6 +294,7 @@
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
@@ -326,6 +334,7 @@
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
@@ -347,6 +356,7 @@
               }
             }
           },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
@@ -358,7 +368,7 @@
         "name": "id",
         "in": "path",
         "required": true,
-        "description": "The job id, as the board gives it.",
+        "description": "The job id, as the board gives it: the decimal number as text.",
         "schema": { "type": "string", "minLength": 1 }
       }
     },
@@ -626,7 +636,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "internal"]
+            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal"]
           },
           "message": { "type": "string", "minLength": 1 }
         }
@@ -793,6 +803,17 @@
             "schema": { "$ref": "#/components/schemas/Error" },
             "examples": {
               "internal": { "externalValue": "samples/error-internal.json" }
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The request did not come from the one login the dashboard allows, or its host is not the dashboard address. Nothing is read or changed.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "forbidden": { "externalValue": "samples/error-forbidden.json" }
             }
           }
         }

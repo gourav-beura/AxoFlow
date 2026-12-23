@@ -29,6 +29,9 @@ axoflow_backend_load() {
   AXOFLOW_IMAGE_REPO="${AXOFLOW_IMAGE_REPO:-axoflow-backend}"
   AXOFLOW_BACKEND_PORT="${AXOFLOW_BACKEND_PORT:-8111}"
   AXOFLOW_DB_PORT="${AXOFLOW_DB_PORT:-8121}"
+  # The dashboard: the API and the built page, on its own loopback port. Tailscale Serve sends its own HTTPS port to it.
+  AXOFLOW_DASHBOARD_PORT="${AXOFLOW_DASHBOARD_PORT:-8131}"
+  AXOFLOW_DASHBOARD_TAILNET_PORT="${AXOFLOW_DASHBOARD_TAILNET_PORT:-8446}"
   AXOFLOW_TAILNET_HOST="${AXOFLOW_TAILNET_HOST:-cephilab.tail6bc98a.ts.net}"
   AXOFLOW_TAILNET_PORT="${AXOFLOW_TAILNET_PORT:-8444}"
   # The port the database answers on as seen from the backend. With host networking that is the published port.
@@ -42,6 +45,7 @@ axoflow_backend_load() {
   AXOFLOW_BACKUP_KEEP_NIGHTLY=14
   AXOFLOW_BACKUP_KEEP_CHANGE=10
   AXOFLOW_TAILNET_URL="$AXOFLOW_TAILNET_HOST:$AXOFLOW_TAILNET_PORT"
+  AXOFLOW_DASHBOARD_TAILNET_URL="$AXOFLOW_TAILNET_HOST:$AXOFLOW_DASHBOARD_TAILNET_PORT"
 
   # The commands the scripts use. The container check replaces the ones that change the server.
   AXOFLOW_DOCKER="${AXOFLOW_DOCKER:-docker}"
@@ -51,6 +55,7 @@ axoflow_backend_load() {
   export AXOFLOW_DB_VOLUME AXOFLOW_IMAGE_REPO AXOFLOW_BACKEND_PORT AXOFLOW_DB_PORT AXOFLOW_TAILNET_HOST
   export AXOFLOW_TAILNET_PORT AXOFLOW_DB_CONNECT_PORT AXOFLOW_BACKEND_NETWORK_MODE AXOFLOW_DB_IMAGE
   export AXOFLOW_DB_NAME AXOFLOW_DB_USER AXOFLOW_TAILNET_URL
+  export AXOFLOW_DASHBOARD_PORT AXOFLOW_DASHBOARD_TAILNET_PORT AXOFLOW_DASHBOARD_TAILNET_URL
   return 0
 }
 
@@ -209,11 +214,41 @@ sys.exit(0 if sorted(tool["name"] for tool in tools) == ["board", "step"] else 1
 '
 }
 
-# Waits up to AXOFLOW_PROBE_SECONDS (120 by default) for a commit to answer. Returns 1 when it does not.
+# The dashboard's check, run in the container with the tailnet host name: /api/jobs answers 403 without the login and
+# 200 with it. The login is read from backend.env and sent to curl through stdin, so it is in no argument and no output.
+# Only a deploy of the new commit runs it; a rollback or a restore judges the older image by board and step alone.
+axoflow_dashboard_answers() {
+  local login code_without code_with
+  login=$(sed -n 's/^AXOFLOW_DASHBOARD_LOGIN=//p' "$AXOFLOW_DIR/backend.env" | head -n 1)
+  if [[ -z "$login" ]]; then
+    AXOFLOW_DASHBOARD_FAILURE="backend.env has no dashboard login"
+    return 1
+  fi
+  code_without=$({
+    printf 'header = "Host: %s"\n' "$AXOFLOW_DASHBOARD_TAILNET_URL"
+  } | "$AXOFLOW_DOCKER" exec -i "$AXOFLOW_BACKEND_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
+    --config - "http://127.0.0.1:$AXOFLOW_DASHBOARD_PORT/api/jobs" 2>/dev/null) || true
+  code_with=$({
+    printf 'header = "Host: %s"\n' "$AXOFLOW_DASHBOARD_TAILNET_URL"
+    printf 'header = "Tailscale-User-Login: %s"\n' "$login"
+  } | "$AXOFLOW_DOCKER" exec -i "$AXOFLOW_BACKEND_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
+    --config - "http://127.0.0.1:$AXOFLOW_DASHBOARD_PORT/api/jobs" 2>/dev/null) || true
+  [[ "$code_without" == 403 && "$code_with" == 200 ]] && return 0
+  AXOFLOW_DASHBOARD_FAILURE="/api/jobs answered HTTP ${code_without:-000} without the login and ${code_with:-000} with it (expected 403 and 200)"
+  return 1
+}
+
+# Waits up to AXOFLOW_PROBE_SECONDS (120 by default) for a commit to answer. With a second argument, "dashboard", the
+# dashboard check must pass too. Returns 1 when it does not.
+# On failure, AXOFLOW_FAILED_CHECK says which check the last try failed.
 axoflow_wait_for_answer() {
-  local want=$1 limit=${AXOFLOW_PROBE_SECONDS:-120} waited=0
+  local want=$1 limit=${AXOFLOW_PROBE_SECONDS:-120} waited=0 dashboard=${2:-}
   while (( waited < limit )); do
-    if axoflow_answers_as "$want"; then
+    if ! axoflow_answers_as "$want"; then
+      AXOFLOW_FAILED_CHECK="the new version did not answer"
+    elif [[ "$dashboard" == dashboard ]] && ! axoflow_dashboard_answers; then
+      AXOFLOW_FAILED_CHECK="the new version answers board and step, but its dashboard check failed: $AXOFLOW_DASHBOARD_FAILURE"
+    else
       return 0
     fi
     sleep 2
@@ -229,7 +264,8 @@ axoflow_compose() {
   AXOFLOW_BACKEND_IMAGE="$1"
   shift
   export AXOFLOW_BACKEND_IMAGE AXOFLOW_BACKEND_CONTAINER AXOFLOW_DB_CONTAINER AXOFLOW_DB_VOLUME AXOFLOW_DB_IMAGE
-  export AXOFLOW_BACKEND_PORT AXOFLOW_DB_PORT AXOFLOW_BACKEND_NETWORK_MODE
+  export AXOFLOW_BACKEND_PORT AXOFLOW_DB_PORT AXOFLOW_BACKEND_NETWORK_MODE AXOFLOW_DASHBOARD_PORT
+  export AXOFLOW_DASHBOARD_TAILNET_URL
   if [[ -t 2 ]]; then
     (cd "$AXOFLOW_DIR" && "$AXOFLOW_DOCKER" compose -p "$AXOFLOW_PROJECT" -f backend.compose.yml "$@")
     return

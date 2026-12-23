@@ -2,12 +2,15 @@
 //! signal comes (Ctrl-C or SIGTERM), it takes no new steps and lets running ones finish for up to 10 seconds; what is
 //! left is recovered by the lease.
 
-use std::future::Future;
+use std::future::{Future, IntoFuture};
 use std::time::Duration;
 
 use axoflow_db::Store;
 use tokio::sync::watch;
 
+use crate::access::Access;
+use crate::dashboard;
+use crate::files::Files;
 use crate::http::router;
 use crate::runner::STATION_LIMIT;
 use crate::settings::Config;
@@ -18,17 +21,31 @@ use crate::tools::Tools;
 /// How long running steps may finish after a stop signal.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
+/// The dashboard's listener and what it checks and serves: the access check, and the built files if any.
+pub struct DashboardEndpoint {
+    pub listener: tokio::net::TcpListener,
+    pub access: Access,
+    pub files: Option<Files>,
+}
+
 /// Runs the server with the stand-ins until a stop signal, with the grace above.
 pub async fn serve(config: Config) -> Result<(), String> {
     serve_with(config, StandIns, shutdown_signal()).await
 }
 
-/// Migrates the database named in `config`, then runs the server until `shutdown` completes.
+/// Migrates the database named in `config`, then runs the tools endpoint and the dashboard until `shutdown` completes.
+/// The built files are checked before anything else starts, so a bad folder stops the start with nothing changed.
 pub async fn serve_with<S, F>(config: Config, stations: S, shutdown: F) -> Result<(), String>
 where
     S: Stations,
     F: Future<Output = ()> + Send + 'static,
 {
+    let files = match &config.dashboard.files {
+        Some(folder) => Some(
+            Files::open(folder).map_err(|reason| format!("AXOFLOW_DASHBOARD_FILES {reason}"))?,
+        ),
+        None => None,
+    };
     let store = Store::connect(&config.database_url)
         .await
         .map_err(|error| error.to_string())?;
@@ -36,11 +53,20 @@ where
     let listener = tokio::net::TcpListener::bind(config.addr)
         .await
         .map_err(|_| format!("could not listen on {}", config.addr))?;
-    run(
+    let dashboard_listener = tokio::net::TcpListener::bind(config.dashboard.addr)
+        .await
+        .map_err(|_| format!("could not listen on {}", config.dashboard.addr))?;
+    let dashboard = DashboardEndpoint {
+        listener: dashboard_listener,
+        access: Access::new(&config.dashboard),
+        files,
+    };
+    run_all(
         store,
         listener,
         config.token,
         config.hosts,
+        Some(dashboard),
         stations,
         shutdown,
         SHUTDOWN_GRACE,
@@ -49,12 +75,37 @@ where
 }
 
 /// Runs the endpoint on `listener` and the lease sweep on `store` until `shutdown` completes, then lets running steps
-/// finish for `grace` before returning.
+/// finish for `grace` before returning. No dashboard listener runs here.
 pub async fn run<S, F>(
     store: Store,
     listener: tokio::net::TcpListener,
     token: String,
     hosts: Vec<String>,
+    stations: S,
+    shutdown: F,
+    grace: Duration,
+) -> Result<(), String>
+where
+    S: Stations,
+    F: Future<Output = ()> + Send + 'static,
+{
+    run_all(
+        store, listener, token, hosts, None, stations, shutdown, grace,
+    )
+    .await
+}
+
+/// As `run`, and with the dashboard's listener when one is given. Both listeners stop on the same signal.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a separate setting of the server, and a struct would only carry them to this one call"
+)]
+pub async fn run_all<S, F>(
+    store: Store,
+    listener: tokio::net::TcpListener,
+    token: String,
+    hosts: Vec<String>,
+    dashboard: Option<DashboardEndpoint>,
     stations: S,
     shutdown: F,
     grace: Duration,
@@ -69,12 +120,13 @@ where
     let tools = Tools::new(store.clone(), stations, STATION_LIMIT);
     let in_flight = tools.in_flight();
     let app = router(tools, token, hosts);
-    let sweep = tokio::spawn(sweep_leases(store));
+    let sweep = tokio::spawn(sweep_leases(store.clone()));
 
-    // The stop signal is seen by the server (which stops taking connections) and by the grace timer.
+    // The stop signal is seen by the servers (which stop taking connections) and by the grace timer.
     let (stop, stopped) = watch::channel(false);
     let mut graced = stopped.clone();
-    let mut serving = stopped;
+    let mut serving = stopped.clone();
+    let mut dashboard_serving = stopped;
     tokio::spawn(async move {
         shutdown.await;
         let _ = stop.send(true);
@@ -82,6 +134,22 @@ where
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         let _ = serving.wait_for(|stopping| *stopping).await;
     });
+    let dashboard_server = match dashboard {
+        Some(endpoint) => {
+            let dashboard_addr = endpoint
+                .listener
+                .local_addr()
+                .map_err(|_| "the dashboard listener has no address".to_string())?;
+            let app = dashboard::router(store, endpoint.files, endpoint.access);
+            println!("dashboard listening on {dashboard_addr}");
+            Some(
+                axum::serve(endpoint.listener, app).with_graceful_shutdown(async move {
+                    let _ = dashboard_serving.wait_for(|stopping| *stopping).await;
+                }),
+            )
+        }
+        None => None,
+    };
     let grace_ends = async move {
         let _ = graced.wait_for(|stopping| *stopping).await;
         tokio::time::sleep(grace).await;
@@ -89,9 +157,28 @@ where
     tokio::pin!(grace_ends);
     println!("tools server listening on {addr}");
 
+    let tools_serving = async {
+        server
+            .into_future()
+            .await
+            .map_err(|error| format!("the server stopped: {error}"))
+    };
+    let dashboard_serving = async {
+        match dashboard_server {
+            Some(server) => server
+                .into_future()
+                .await
+                .map_err(|error| format!("the dashboard stopped: {error}")),
+            // No dashboard: nothing to wait for, so the join ends when the tools server does.
+            None => Ok(()),
+        }
+    };
+    let both = async { tokio::try_join!(tools_serving, dashboard_serving).map(|_| ()) };
+    tokio::pin!(both);
+
     let outcome = tokio::select! {
-        result = server.into_future() => match result {
-            Err(error) => Err(format!("the server stopped: {error}")),
+        result = &mut both => match result {
+            Err(error) => Err(error),
             Ok(()) => {
                 // The connections have closed, but a step whose client left is still running and its result is not
                 // saved yet. Wait for it until the grace ends.

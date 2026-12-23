@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "build": "vite build",
     "check": "node --test --experimental-strip-types 'test/*.test.mjs' && node scripts/check.mjs"
   },
   "dependencies": {

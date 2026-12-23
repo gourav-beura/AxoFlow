@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -8,17 +8,52 @@ import { withTempDir } from "./temp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-test("packSite copies the prototype and writes the release stamp", () => {
+function packedHtml(out) {
+  return readFileSync(path.join(out, "index.html"), "utf8");
+}
+
+function packedCss(out) {
+  const assets = path.join(out, "assets");
+  const name = readdirSync(assets).find((file) => file.endsWith(".css"));
+  assert.ok(name, "packed site must include a CSS file");
+  return readFileSync(path.join(assets, name), "utf8");
+}
+
+test("packSite copies the prototype and writes the release stamp for prod", () => {
+  withTempDir((dir) => {
+    const out = path.join(dir, "site");
+    const packed = packSite({ root, environment: "prod", commit: "abc123", out });
+    assert.deepEqual(packed, environments.prod);
+    assert.equal(existsSync(path.join(out, "index.html")), true);
+    assert.equal(existsSync(path.join(out, "assets/favicon.png")), true);
+    assert.match(packedHtml(out), /AxoFlow working prototype/);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")), {
+      environment: "prod",
+      commit: "abc123",
+      site: "prototype",
+    });
+  });
+});
+
+test("packSite packs the Vite production dashboard for dev", () => {
   withTempDir((dir) => {
     const out = path.join(dir, "site");
     const packed = packSite({ root, environment: "dev", commit: "abc123", out });
     assert.deepEqual(packed, environments.dev);
-    assert.equal(existsSync(path.join(out, "index.html")), true);
-    assert.equal(existsSync(path.join(out, "assets/favicon.png")), true);
+    const html = packedHtml(out);
+    assert.match(html, /id="root"/);
+    assert.doesNotMatch(html, /AxoFlow working prototype/);
+    assert.match(html, /<script[^>]+src="\/job-dev\//);
+    assert.match(html, /href="\/job-dev\/[^"]+\.css"/);
+    assert.match(html, /rel="icon"[^>]+href="\/job-dev\//);
+    const assets = readdirSync(path.join(out, "assets"));
+    assert.ok(assets.some((file) => file.endsWith(".js")));
+    assert.ok(assets.some((file) => file.endsWith(".css")));
+    assert.match(packedCss(out), /\/job-dev\//);
     assert.deepEqual(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")), {
       environment: "dev",
       commit: "abc123",
-      site: "prototype",
+      site: "dashboard",
     });
   });
 });
@@ -29,6 +64,31 @@ test("packSite replaces a previous pack and rejects an unknown environment", () 
     packSite({ root, environment: "dev", commit: "one", out });
     packSite({ root, environment: "prod", commit: "two", out });
     assert.equal(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")).commit, "two");
+    assert.equal(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")).site, "prototype");
     assert.throws(() => packSite({ root, environment: "staging", commit: "x", out }), /unknown environment/);
+  });
+});
+
+test("packSite requires commit and fails prod when the prototype index.html is missing", () => {
+  withTempDir((dir) => {
+    const out = path.join(dir, "site");
+    assert.throws(() => packSite({ root, environment: "prod", commit: "", out }), /commit is required/);
+    assert.throws(() => packSite({ root, environment: "dev", commit: "", out }), /commit is required/);
+    mkdirSync(path.join(dir, "apps/dashboard/design/prototype"), { recursive: true });
+    assert.throws(
+      () => packSite({ root: dir, environment: "prod", commit: "x", out }),
+      /prototype index.html is missing/,
+    );
+  });
+});
+
+test("packSite fails packing dev when the dashboard production build cannot be produced", () => {
+  withTempDir((dir) => {
+    const out = path.join(dir, "site");
+    mkdirSync(path.join(dir, "apps/dashboard"), { recursive: true });
+    assert.throws(
+      () => packSite({ root: dir, environment: "dev", commit: "x", out }),
+      /dashboard production build/,
+    );
   });
 });

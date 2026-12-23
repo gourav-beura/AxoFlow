@@ -1,0 +1,45 @@
+//! The tools server's program: `serve`, and the commands for trying the system.
+
+use std::process::ExitCode;
+
+use axoflow_backend::commands::{self, Command};
+use axoflow_backend::server;
+use axoflow_backend::settings::Config;
+use axoflow_db::Store;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let command = match commands::parse(&args) {
+        Ok(command) => command,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
+    };
+    let outcome = match command {
+        Command::Serve => match Config::from_env() {
+            Ok(config) => server::serve(config).await,
+            Err(error) => Err(error.to_string()),
+        },
+        other => run_command(other).await,
+    };
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run_command(command: Command) -> Result<(), String> {
+    let url = Config::database_from_env().map_err(|error| error.to_string())?;
+    let store = Store::connect(&url)
+        .await
+        .map_err(|error| error.to_string())?;
+    store.migrate().await.map_err(|error| error.to_string())?;
+    let line = commands::execute(&store, command).await?;
+    println!("{line}");
+    Ok(())
+}

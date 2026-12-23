@@ -5,10 +5,10 @@ description: Run one tick of the apply loop, filling and submitting approved app
 
 # Apply
 
-Status: draft. The tools are not built.
+Status: `board` is built. `step` on the apply queue answers `no_apply_worker` until the apply worker exists, and claims nothing, so no job leaves the queue from this loop yet.
 
-1. `board` for the apply queue. If paused, empty or at the daily cap, reply `[SILENT]`. The daily run takes the whole queue. A wake for a job the user sent takes only that job.
-2. Take one job at a time and `step` it until it leaves the queue. `waiting_code` needs one more step.
+1. `board` for the apply queue. If `pause_all` is true, `waiting` is 0 or `cap_reached` is true, reply `[SILENT]`. `paused` counts single paused jobs, and the others still run. The daily run takes the whole queue. A wake for a job the user sent takes only that job.
+2. Call `step` once per job, by queue or by `job_id`. Read the answer and move on: `no_apply_worker` ends the run for that job, and `paused`, `cap_reached` or `already_claimed` mean it waits. Never call `step` again for the same job in this run.
 3. `sync_sheet`.
 4. Report what was submitted, with its proof, and what needs the user.
 

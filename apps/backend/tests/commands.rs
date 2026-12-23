@@ -1,0 +1,301 @@
+//! The commands (AC18) and the settings `serve` refuses (AC16): a missing or invalid setting is named, and its value is not.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test unwraps its setup and fails with the message if the setup is wrong"
+)]
+
+mod support;
+
+use axoflow_backend::commands::{Command, Target, execute, parse};
+use axoflow_backend::settings::{Config, ConfigError};
+use axoflow_pipeline::claim::Queue;
+use support::{TOKEN, fresh};
+
+fn args(text: &str) -> Vec<String> {
+    text.split_whitespace().map(str::to_string).collect()
+}
+
+#[test]
+fn the_commands_parse_and_bad_input_says_what_to_type() {
+    assert_eq!(parse(&args("serve")), Ok(Command::Serve));
+    assert_eq!(parse(&args("cap 25")), Ok(Command::Cap(25)));
+    assert_eq!(parse(&args("pause 7")), Ok(Command::Pause(Target::Job(7))));
+    assert_eq!(
+        parse(&args("resume --all")),
+        Ok(Command::Resume(Target::All))
+    );
+    assert_eq!(
+        parse(&args(
+            "add --platform greenhouse --company Acme --title Engineer --url https://example.com/a"
+        )),
+        Ok(Command::Add {
+            platform: "greenhouse".into(),
+            company: "Acme".into(),
+            title: "Engineer".into(),
+            url: "https://example.com/a".into(),
+        })
+    );
+    assert!(
+        parse(&args("cap lots"))
+            .unwrap_err()
+            .contains("whole number")
+    );
+    assert!(parse(&args("pause 0")).unwrap_err().contains("1 or more"));
+    assert!(
+        parse(&args("add --platform greenhouse"))
+            .unwrap_err()
+            .contains("--company")
+    );
+    assert!(parse(&args("bogus")).unwrap_err().starts_with("usage:"));
+}
+
+#[tokio::test]
+async fn the_commands_change_the_database_and_the_board_shows_it() {
+    let (store, _options) = fresh("commands").await;
+    let added = execute(
+        &store,
+        parse(&args("add --platform greenhouse --company Acme --title Engineer --url https://example.com/cmd"))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(added.ends_with("is found"), "{added}");
+    let id = store.board(Queue::Prepare).await.unwrap().first_waiting[0].id;
+    assert!(store.board(Queue::Prepare).await.unwrap().first_waiting[0].sent_by_you);
+
+    execute(&store, parse(&args(&format!("pause {id}"))).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(store.board(Queue::Prepare).await.unwrap().paused, 1);
+    execute(&store, parse(&args(&format!("resume {id}"))).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(store.board(Queue::Prepare).await.unwrap().paused, 0);
+
+    execute(&store, parse(&args("pause --all")).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        store
+            .board(Queue::Prepare)
+            .await
+            .unwrap()
+            .settings
+            .pause_all
+    );
+    execute(&store, parse(&args("resume --all")).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        !store
+            .board(Queue::Prepare)
+            .await
+            .unwrap()
+            .settings
+            .pause_all
+    );
+
+    execute(&store, parse(&args("cap 3")).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .board(Queue::Prepare)
+            .await
+            .unwrap()
+            .settings
+            .daily_cap,
+        3
+    );
+}
+
+#[tokio::test]
+async fn a_bad_command_fails_with_a_message_and_changes_nothing() {
+    let (store, _options) = fresh("bad commands").await;
+    let missing = execute(&store, parse(&args("pause 999")).unwrap()).await;
+    assert!(missing.unwrap_err().contains("999"));
+    let bad_url = execute(
+        &store,
+        parse(&args(
+            "add --platform greenhouse --company Acme --title Engineer --url ftp://x",
+        ))
+        .unwrap(),
+    )
+    .await;
+    assert!(bad_url.unwrap_err().contains("http"));
+    assert_eq!(store.board(Queue::Prepare).await.unwrap().waiting, 0);
+}
+
+fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+    let owned: Vec<(String, String)> = pairs
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+        .collect();
+    move |name: &str| {
+        owned
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    }
+}
+
+#[test]
+fn ac16_serve_refuses_a_missing_or_bad_setting_and_names_it_without_its_value() {
+    let good = [
+        (
+            "DATABASE_URL",
+            "postgres://axoflow:secret-password@127.0.0.1:5432/axoflow",
+        ),
+        ("AXOFLOW_TOOLS_TOKEN", TOKEN),
+        ("AXOFLOW_STATIONS", "stand-in"),
+    ];
+    let config = Config::from_lookup(env(&good)).unwrap();
+    assert_eq!(
+        config.addr.to_string(),
+        "127.0.0.1:8787",
+        "the default is loopback"
+    );
+
+    let without_stations: Vec<(&str, &str)> = good
+        .iter()
+        .copied()
+        .filter(|(k, _)| *k != "AXOFLOW_STATIONS")
+        .collect();
+    assert_eq!(
+        Config::from_lookup(env(&without_stations)),
+        Err(ConfigError::Missing("AXOFLOW_STATIONS"))
+    );
+
+    let short = [("AXOFLOW_TOOLS_TOKEN", "too-short")];
+    let mut short_env: Vec<(&str, &str)> = good
+        .iter()
+        .copied()
+        .filter(|(k, _)| *k != "AXOFLOW_TOOLS_TOKEN")
+        .collect();
+    short_env.extend(short);
+    let error = Config::from_lookup(env(&short_env)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "AXOFLOW_TOOLS_TOKEN must be at least 32 characters"
+    );
+
+    let mut public: Vec<(&str, &str)> = good.to_vec();
+    public.push(("AXOFLOW_TOOLS_ADDR", "0.0.0.0:8787"));
+    let error = Config::from_lookup(env(&public)).unwrap_err().to_string();
+    assert!(error.contains("loopback"), "{error}");
+
+    let mut wrong_stations: Vec<(&str, &str)> = good
+        .iter()
+        .copied()
+        .filter(|(k, _)| *k != "AXOFLOW_STATIONS")
+        .collect();
+    wrong_stations.push(("AXOFLOW_STATIONS", "real"));
+    let error = Config::from_lookup(env(&wrong_stations))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error, "AXOFLOW_STATIONS must be stand-in");
+
+    for error in [
+        Config::from_lookup(env(&without_stations)).unwrap_err(),
+        Config::from_lookup(env(&public)).unwrap_err(),
+    ] {
+        let text = error.to_string();
+        assert!(
+            !text.contains("secret-password") && !text.contains(TOKEN),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn add_refuses_a_flag_as_a_value_and_any_word_it_does_not_know() {
+    let flag_as_value = parse(&args(
+        "add --platform --company Acme --title T --url https://example.com/a",
+    ));
+    assert!(
+        flag_as_value
+            .unwrap_err()
+            .contains("--platform needs a value"),
+        "a flag name is never taken as a value"
+    );
+
+    let unquoted = parse(&args(
+        "add --platform greenhouse --company Acme --title Senior Engineer --url https://example.com/a",
+    ))
+    .unwrap_err();
+    assert!(unquoted.contains("\"Engineer\""), "{unquoted}");
+    assert!(
+        unquoted.contains("Quote"),
+        "the message says what to type: {unquoted}"
+    );
+
+    let repeated = parse(&args(
+        "add --platform greenhouse --platform greenhouse --company Acme --title T --url https://example.com/a",
+    ));
+    assert!(repeated.unwrap_err().contains("more than once"));
+
+    let missing_url = parse(&args("add --platform greenhouse --company Acme --title T"));
+    assert!(missing_url.unwrap_err().contains("--url is missing"));
+}
+
+#[tokio::test]
+async fn add_says_when_the_job_was_already_stored_and_adds_nothing() {
+    let (store, _options) = fresh("duplicate add").await;
+    let line =
+        "add --platform greenhouse --company Acme --title Engineer --url https://example.com/dup";
+    execute(&store, parse(&args(line)).unwrap()).await.unwrap();
+    let again = execute(
+        &store,
+        parse(&args(
+            "add --platform lever --company Other --title Other --url https://example.com/dup",
+        ))
+        .unwrap(),
+    )
+    .await;
+    let message = again.unwrap_err();
+    assert!(message.contains("already stored"), "{message}");
+    assert_eq!(store.board(Queue::Prepare).await.unwrap().waiting, 1);
+}
+
+#[test]
+fn a_database_url_that_is_not_an_ip_address_names_the_setting_and_its_rule() {
+    let with_localhost = [
+        (
+            "DATABASE_URL",
+            "postgres://axoflow:secret-password@localhost:5432/axoflow",
+        ),
+        ("AXOFLOW_TOOLS_TOKEN", TOKEN),
+        ("AXOFLOW_STATIONS", "stand-in"),
+    ];
+    let text = Config::from_lookup(env(&with_localhost))
+        .unwrap_err()
+        .to_string();
+    assert!(text.starts_with("DATABASE_URL must be"), "{text}");
+    assert!(text.contains("127.0.0.1"), "{text}");
+    assert!(!text.contains("secret-password"), "{text}");
+}
+
+/// AC18 at the process boundary: bad input exits non-zero and prints what to fix. The binary is run with no database,
+/// so the parse is what decides the exit code.
+#[test]
+fn bad_input_exits_non_zero_with_a_message_that_says_what_to_fix() {
+    let binary = env!("CARGO_BIN_EXE_axoflow-backend");
+    let run = |text: &str| {
+        std::process::Command::new(binary)
+            .args(text.split_whitespace())
+            .env_clear()
+            .output()
+            .unwrap()
+    };
+    let flag_as_value = run("add --platform --company Acme --title T --url https://example.com/a");
+    assert!(!flag_as_value.status.success(), "bad input exits non-zero");
+    let stderr = String::from_utf8_lossy(&flag_as_value.stderr);
+    assert!(stderr.contains("--platform needs a value"), "{stderr}");
+
+    let unknown = run("bogus");
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).starts_with("usage:"));
+}

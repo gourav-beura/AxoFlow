@@ -704,6 +704,39 @@ test("App BrowserRouter basename for /job-dev/ keeps board and job routes", asyn
   }
 });
 
+test("App BrowserRouter basename for local Vite BASE_URL / keeps board and job routes at /", async () => {
+  const local = await createRenderer({ base: "/" });
+  try {
+    const board = local.htmlFromApp("/");
+    assert.match(board, /id="bview"/);
+    const cards = jobCards(board);
+    assert.ok(cards.some((card) => card.href.startsWith("/jobs/")));
+    assert.equal(
+      cards.some((card) => card.href.includes("/job-dev/")),
+      false,
+      "local board card hrefs must not use /job-dev/",
+    );
+    const jobsNav = /<nav id="side"[\s\S]*?<\/nav>/.exec(board)?.[0] ?? "";
+    assert.match(jobsNav, /class="nav on"[^>]*>Jobs</);
+
+    const job = local.htmlFromApp("/jobs/j_002");
+    assert.match(visibleText(job), /Northwind Analytics is hiring a data platform engineer/);
+    const jobNav = /<nav id="side"[\s\S]*?<\/nav>/.exec(job)?.[0] ?? "";
+    assert.match(jobNav, /class="nav on"[^>]*>Jobs</);
+    assert.match(jobNav, /href="\/"/);
+    assert.doesNotMatch(jobNav, /\/job-dev\//);
+
+    const filtered = local.htmlFromApp("/?hidden=1");
+    const hidden = jobCards(filtered).find((card) => card.id === "j_015");
+    assert.ok(hidden);
+    assert.match(hidden.href, /\/jobs\/j_015/);
+    assert.doesNotMatch(hidden.href, /\/job-dev\//);
+    assert.match(hidden.href, /hidden=1/);
+  } finally {
+    await local.close();
+  }
+});
+
 test("sample checking refuses a Url longer than the contract maxLength", () => {
   const tooLong = {
     ...applicationFound,

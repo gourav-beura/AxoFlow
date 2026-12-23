@@ -322,3 +322,24 @@ test("a SIGTERM while the published port is being read stops the command from st
   });
 });
 
+
+test("an external database on loopback is passed on, and docker is not called", () => {
+  withDir((dir) => {
+    const log = fakeDocker(dir);
+    const url = "postgres://postgres:secret@127.0.0.1:5432/postgres";
+    const script = `process.exit(process.env.AXOFLOW_TEST_DATABASE_URL === "${url}" ? 0 : 3)`;
+    const result = run(dir, ["--", "node", "-e", script], { AXOFLOW_EXTERNAL_TEST_DB: url });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(log), false, "docker was not called");
+  });
+});
+
+test("an external database that is not on loopback is refused", () => {
+  withDir((dir) => {
+    fakeDocker(dir);
+    const url = "postgres://postgres:secret@203.0.113.7:5432/postgres";
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"], { AXOFLOW_EXTERNAL_TEST_DB: url });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /on 127\.0\.0\.1/);
+  });
+});

@@ -712,3 +712,47 @@ async fn ac14_you_cannot_move_a_submitting_job_into_waiting_code_and_its_claim_h
         Stage::WaitingCode
     );
 }
+
+#[tokio::test]
+async fn ac10_a_report_cannot_start_submitting_past_pause_and_the_cap() {
+    let (store, _options) = fresh("ac10 report start").await;
+    let id = to_awaiting(&store, "https://example.com/report-start").await;
+    store.act(id, &act(Step::Approve, you())).await.unwrap();
+    let claim = store.claim_job(id, "filler").await.unwrap();
+    store.set_daily_cap(0).await.unwrap();
+    let refused = store
+        .report(
+            id,
+            claim.number,
+            &act(Step::StartSubmitting, station("filler")),
+        )
+        .await;
+    assert!(
+        matches!(refused, Err(Error::StartNeedsClaim { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Ready);
+}
+
+#[tokio::test]
+async fn ac5_a_lease_past_its_end_cannot_be_renewed_even_before_the_sweep() {
+    let (store, options) = fresh("ac5 renew").await;
+    let id = store
+        .add(new_job("https://example.com/renew-late"))
+        .await
+        .unwrap()
+        .id;
+    let claim = store.claim_job(id, "loop-a").await.unwrap();
+    store.renew(id, claim.number).await.unwrap();
+    let pool = server_pool(options).await;
+    sqlx::query("UPDATE job_work SET lease_until = clock_timestamp() - interval '1 second' WHERE job_id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let refused = store.renew(id, claim.number).await;
+    assert!(
+        matches!(refused, Err(Error::ClaimLost { .. })),
+        "{refused:?}"
+    );
+}

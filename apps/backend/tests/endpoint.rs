@@ -394,7 +394,7 @@ async fn a_client_that_disconnects_during_a_step_still_gets_its_result_saved() {
 #[tokio::test]
 async fn the_apply_queue_says_nothing_waiting_and_a_ready_job_says_cap_reached_or_already_claimed()
 {
-    let (store, _options) = fresh("apply answers").await;
+    let (store, options) = fresh("apply answers").await;
     let url = serve_with(store.clone(), StandIns, Duration::from_secs(240)).await;
     let empty = call(&url, "step", json!({"queue": "apply"})).await.unwrap();
     assert_eq!(empty["result"], "nothing_waiting");
@@ -409,4 +409,14 @@ async fn the_apply_queue_says_nothing_waiting_and_a_ready_job_says_cap_reached_o
     store.claim_job(id, "another-loop").await.unwrap();
     let held = call(&url, "step", json!({"job_id": id})).await.unwrap();
     assert_eq!(held["result"], "already_claimed");
+
+    // Once that lease has run out, the first call already answers for a free job.
+    let pool = server_pool(options).await;
+    sqlx::query("UPDATE job_work SET lease_until = clock_timestamp() - interval '1 second' WHERE job_id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let freed = call(&url, "step", json!({"job_id": id})).await.unwrap();
+    assert_eq!(freed["result"], "no_apply_worker");
 }

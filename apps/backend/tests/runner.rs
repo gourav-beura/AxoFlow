@@ -18,7 +18,7 @@ use axoflow_db::{Pickup, Store};
 use axoflow_pipeline::claim::Queue;
 use axoflow_pipeline::stage::{Stage, Step};
 use serde_json::json;
-use support::{Script, act, call, fresh, new_job, serve_with, station, verdict, you};
+use support::{Script, act, call, fresh, new_job, serve_with, server_pool, station, verdict, you};
 
 /// Claims the job by ID and runs the station once. Returns the outcome.
 async fn run_once(store: &Store, id: i64, stations: &Script, limit: Duration) -> RunOutcome {
@@ -291,4 +291,40 @@ async fn ac14_a_claim_lost_during_a_station_stops_it_and_its_result_is_not_saved
         started.elapsed()
     );
     assert_eq!(store.job(id).await.unwrap().state.stage(), Stage::Skipped);
+}
+
+#[tokio::test]
+async fn a_renewal_the_database_fails_is_tried_again_and_the_step_goes_on() {
+    let (store, options) = fresh("renew fails").await;
+    store.set_lease_timing(10, 1).await.unwrap();
+    let id = store
+        .add(new_job("https://example.com/renew-fails"))
+        .await
+        .unwrap()
+        .id;
+    let claim = store.claim_job(id, "test-loop").await.unwrap();
+    // Every renewal fails from here on, as it does while the database is briefly away. The sequence counts the tries,
+    // because it is not rolled back with the refused update.
+    let pool = server_pool(options).await;
+    for statement in [
+        "CREATE SEQUENCE renewal_tries",
+        "CREATE FUNCTION refuse_renewal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+         PERFORM nextval('renewal_tries'); RAISE EXCEPTION 'away'; END $$",
+        "CREATE TRIGGER refuse_renewal BEFORE UPDATE ON job_work FOR EACH ROW \
+         WHEN (OLD.claimed_by IS NOT NULL AND NEW.claimed_by = OLD.claimed_by AND NEW.claim_number = OLD.claim_number \
+         AND NEW.lease_until > OLD.lease_until) EXECUTE FUNCTION refuse_renewal()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let script =
+        Script::with(Stage::Found, Ok(verdict(4.5, &[]))).slow(Duration::from_millis(2500));
+    let outcome = run_claim(&store, &script, claim, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert!(matches!(outcome, RunOutcome::Moved(_)), "{outcome:?}");
+    let tries: i64 = sqlx::query_scalar("SELECT last_value FROM renewal_tries")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(tries >= 2, "a failed renewal is tried again: {tries}");
 }

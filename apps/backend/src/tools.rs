@@ -221,6 +221,8 @@ impl<S: Stations> Tools<S> {
     }
 
     async fn step_job(&self, id: i64) -> Result<StepReply, ErrorData> {
+        // A lease that has run out is processed before the job is read, so no answer rests on a dead claim.
+        note_skipped(&self.store.expire_leases().await.map_err(store_error)?);
         let job = match self.store.job(id).await {
             Ok(job) => job,
             Err(DbError::NotFound { .. }) => return Ok(nothing("not_found")),

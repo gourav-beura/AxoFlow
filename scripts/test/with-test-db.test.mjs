@@ -10,6 +10,9 @@ import { fileURLToPath } from "node:url";
 import { withTempDir } from "./temp.mjs";
 import { IMAGE, isLocalEndpoint, scrubbedEnv } from "../with-test-db.mjs";
 
+// The remote check sets this for the whole run; these tests are about the Docker path unless they set it themselves.
+delete process.env.AXOFLOW_EXTERNAL_TEST_DB;
+
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "with-test-db.mjs");
 
 // A fake docker. `mode` picks what `info` and the endpoint answer; `port` is what `docker port` prints.
@@ -322,3 +325,24 @@ test("a SIGTERM while the published port is being read stops the command from st
   });
 });
 
+
+test("an external database on loopback is passed on, and docker is not called", () => {
+  withTempDir((dir) => {
+    const log = fakeDocker(dir);
+    const url = "postgres://postgres:secret@127.0.0.1:5432/postgres";
+    const script = `process.exit(process.env.AXOFLOW_TEST_DATABASE_URL === "${url}" ? 0 : 3)`;
+    const result = run(dir, ["--", "node", "-e", script], { AXOFLOW_EXTERNAL_TEST_DB: url });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(log), false, "docker was not called");
+  });
+});
+
+test("an external database that is not on loopback is refused", () => {
+  withTempDir((dir) => {
+    fakeDocker(dir);
+    const url = "postgres://postgres:secret@203.0.113.7:5432/postgres";
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"], { AXOFLOW_EXTERNAL_TEST_DB: url });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /on 127\.0\.0\.1/);
+  });
+});

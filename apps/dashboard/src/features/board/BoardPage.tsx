@@ -9,11 +9,12 @@ import {
   includeHidden,
 } from "../../components/hiddenFilter.ts";
 import { JobCard } from "../../components/JobCard.tsx";
+import { KeepFocus } from "../../components/KeepFocus.tsx";
 import {
   FailureMessage,
   FORBIDDEN_MESSAGE,
-  refreshText,
-  StatusLine,
+  loadStatusText,
+  usePageStatus,
 } from "../../components/LoadStatus.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
@@ -22,8 +23,7 @@ import { columnForJob, columnsToShow, onDefaultBoard } from "./columns.ts";
 type BoardData = { readonly jobs: readonly Job[] };
 
 export function BoardPage() {
-  if (SAMPLE_DATA)
-    return <BoardView jobs={loadDashboard().jobs} refreshedAt={undefined} />;
+  if (SAMPLE_DATA) return <BoardView jobs={loadDashboard().jobs} />;
   return <LiveBoard />;
 }
 
@@ -36,8 +36,7 @@ function LiveBoard() {
   return <BoardStateView state={state} retry={retry} />;
 }
 
-// The board's loading, failed and loaded states. The status line is in the same place for loading and failure, so
-// the page keeps it and its text change is announced.
+// The board's loading, failed and loaded states. Loading and the refresh line are reported to the shell's status line.
 export function BoardStateView({
   state,
   retry,
@@ -45,56 +44,52 @@ export function BoardStateView({
   readonly state: LoadState<BoardData, Failure>;
   readonly retry: () => void;
 }) {
-  if (state.status === "ready") {
-    return (
-      <BoardView
-        jobs={state.value.jobs}
-        refreshedAt={state.refreshFailed ? state.loadedAt : undefined}
-      />
-    );
-  }
+  usePageStatus(loadStatusText(state));
   return (
-    <div className="pad stack">
-      <StatusLine text={state.status === "loading" ? "Loading jobs" : undefined} />
-      {state.status === "failed" ? (
-        <FailureMessage
-          message={state.failure === "forbidden" ? FORBIDDEN_MESSAGE : "Couldn't load jobs."}
-          onRetry={retry}
-        />
-      ) : null}
-    </div>
+    <KeepFocus ready={state.status === "ready"}>
+      {state.status === "ready" ? (
+        <BoardView jobs={state.value.jobs} />
+      ) : (
+        <div className="pad stack">
+          {state.status === "failed" ? (
+            <FailureMessage
+              message={state.failure === "forbidden" ? FORBIDDEN_MESSAGE : "Couldn't load jobs."}
+              onRetry={retry}
+            />
+          ) : null}
+        </div>
+      )}
+    </KeepFocus>
   );
 }
 
-// The card's job, for the focus. A card that moves to another column is a new element, so the board puts the focus
-// back on it when a refresh removed the one that had it.
-function focusedJobOf(target: EventTarget): string | undefined {
+// The link of the card that has the focus. A card that moves to another column is a new element with the same link, so
+// the board puts the focus back on it when a refresh removed the one that had it.
+function focusedCardOf(target: EventTarget): string | undefined {
   if (!(target instanceof Element)) return undefined;
-  return target.closest<HTMLElement>("[data-job-id]")?.dataset.jobId;
+  return target.closest("a.kc")?.getAttribute("href") ?? undefined;
 }
 
 export function BoardView({
   jobs,
-  refreshedAt,
 }: {
   readonly jobs: readonly Job[];
-  readonly refreshedAt: number | undefined;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const showHidden = includeHidden(searchParams.toString());
   const columns = columnsToShow(showHidden);
   const visible = showHidden ? jobs : jobs.filter(onDefaultBoard);
   const colsRef = useRef<HTMLDivElement>(null);
-  const focusedJob = useRef<string | undefined>(undefined);
+  const focusedCard = useRef<string | undefined>(undefined);
 
   // Runs after each render. Only a focus lost to the page body is put back, so a click on empty space keeps it there.
   useEffect(() => {
     const cols = colsRef.current;
-    const id = focusedJob.current;
-    if (cols === null || id === undefined) return;
+    const link = focusedCard.current;
+    if (cols === null || link === undefined) return;
     if (document.activeElement !== null && document.activeElement !== document.body) return;
-    const card = Array.from(cols.querySelectorAll<HTMLElement>("[data-job-id]")).find(
-      (element) => element.dataset.jobId === id,
+    const card = Array.from(cols.querySelectorAll<HTMLElement>("a.kc")).find(
+      (element) => element.getAttribute("href") === link,
     );
     card?.focus({ preventScroll: true });
   });
@@ -119,19 +114,18 @@ export function BoardView({
           />
           <span className="small">Saved, skipped, and failed</span>
         </label>
-        <StatusLine text={refreshedAt !== undefined ? refreshText(refreshedAt) : undefined} />
       </div>
       <div
         id="cols"
         ref={colsRef}
         onFocus={(event) => {
-          const id = focusedJobOf(event.target);
-          if (id !== undefined) focusedJob.current = id;
+          const link = focusedCardOf(event.target);
+          if (link !== undefined) focusedCard.current = link;
         }}
         onBlur={(event) => {
           // A focus that moved to another control, or to the page body from an element still in the page, is
           // left where it went. A focus lost because its card was removed has no relatedTarget and a detached target.
-          if (event.relatedTarget !== null || event.target.isConnected) focusedJob.current = undefined;
+          if (event.relatedTarget !== null || event.target.isConnected) focusedCard.current = undefined;
         }}
       >
         {columns.map((column) => {
@@ -154,7 +148,6 @@ export function BoardView({
                 {cards.map((job) => (
                   <JobCard
                     key={job.id}
-                    jobId={job.id}
                     to={applicationHref(job.id, searchParams.toString())}
                     company={job.company}
                     title={job.title}

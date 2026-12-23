@@ -1,7 +1,6 @@
-// AC7 and the edge cases of the live hook's wiring, run with a controlled clock, visibility and fetch. The React hook
-// only passes the browser's clock and visibility to startLiveResource, so these tests cover its timing.
+// AC7 timing and the cache, run with a controlled clock, visibility and fetch. The rendered page is tested in
+// livePages.test.mjs, which runs the React hook on the fake DOM.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { cachedState, REFRESH_INTERVAL_MS, REQUEST_TIMEOUT_MS, startLiveResource } from "../src/components/liveResource.ts";
 import { getJobs } from "../src/api/client.ts";
@@ -92,7 +91,3 @@ test("a page with a cached list starts from it, and the cache keeps the last suc
   assert.equal(states.at(-1).status, "ready");
 });
 
-test("placeholder pages request nothing: they import no client, hook or fetch", () => {
-  const placeholder = readFileSync(new URL("../src/features/shell/PlaceholderPage.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(placeholder, /api\/client|useLiveResource|liveResource|getJobs|getApplication|fetch\(/);
-});

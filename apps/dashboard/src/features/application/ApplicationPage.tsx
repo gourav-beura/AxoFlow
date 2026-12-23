@@ -1,5 +1,5 @@
 import { Link, useLocation, useParams } from "react-router";
-import type { Failure } from "../../api/client.ts";
+import { getApplication, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { applicationView, type ApplicationView } from "../../api/load.ts";
 import type { Application, Job } from "../../api/load.ts";
@@ -9,15 +9,15 @@ import { jobsHref } from "../../components/hiddenFilter.ts";
 import { jobHeading } from "../../components/jobHeading.ts";
 import { useReportJobHeading } from "../../components/JobHeadingContext.tsx";
 import { PlainText } from "../../components/PlainText.tsx";
+import { KeepFocus } from "../../components/KeepFocus.tsx";
 import {
   FailureMessage,
   FORBIDDEN_MESSAGE,
-  refreshText,
-  StatusLine,
+  loadStatusText,
+  usePageStatus,
 } from "../../components/LoadStatus.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
-import { applicationHeading, applicationLoad } from "./liveApplication.ts";
 import { jobFields, text } from "./jobFields.ts";
 
 function JobsBack() {
@@ -63,19 +63,14 @@ function JobSection({ job }: { job: Job }) {
 export function ApplicationBody({
   application,
   sample,
-  notice,
 }: {
   readonly application: Application;
   readonly sample: boolean;
-  readonly notice: number | undefined;
 }) {
   const { job, posting, brief, replies, history, proof } = application;
   return (
     <div className="jgrid pad">
       <div className="jmain stack">
-        {sample ? null : (
-          <StatusLine text={notice !== undefined ? refreshText(notice) : undefined} />
-        )}
         <JobHeader job={job} />
         <JobSection job={job} />
         <section className="card cardp stack">
@@ -290,22 +285,23 @@ function SampleContent({
     );
   }
   return (
-    <ApplicationBody application={view.application} sample notice={undefined} />
+    <ApplicationBody application={view.application} sample />
   );
 }
 
+// The job for the id in the address. The page is keyed by the id, so one job's data never shows under another address.
 function LiveApplication({ id }: { readonly id: string }) {
   const { state, retry } = useLiveResource<Application, Failure>({
     cacheKey: `application:${id}`,
-    load: applicationLoad(id),
+    load: (signal) => getApplication(id, { signal }),
     failed: "failed",
   });
-  useReportJobHeading(applicationHeading(state));
+  useReportJobHeading(state.status === "ready" ? jobHeading(state.value.job) : undefined);
   return <ApplicationStateView state={state} retry={retry} />;
 }
 
-// The job page's loading, failed and loaded states. The status line and the Jobs link are in the same place for
-// loading and failure, so the page keeps the status line and its text change is announced.
+// The job page's loading, failed and loaded states. Loading and the refresh line are reported to the shell's status
+// line. The Jobs link stays in the page for loading and failure.
 export function ApplicationStateView({
   state,
   retry,
@@ -313,25 +309,22 @@ export function ApplicationStateView({
   readonly state: LoadState<Application, Failure>;
   readonly retry: () => void;
 }) {
-  if (state.status === "ready") {
-    return (
-      <ApplicationBody
-        application={state.value}
-        sample={false}
-        notice={state.refreshFailed ? state.loadedAt : undefined}
-      />
-    );
-  }
+  usePageStatus(loadStatusText(state));
   return (
-    <div className="pad stack">
-      <div className="row">
-        <JobsBack />
-      </div>
-      <StatusLine text={state.status === "loading" ? "Loading jobs" : undefined} />
-      {state.status === "failed" ? (
-        <FailureMessage message={failureMessage(state.failure)} onRetry={retry} />
-      ) : null}
-    </div>
+    <KeepFocus ready={state.status === "ready"}>
+      {state.status === "ready" ? (
+        <ApplicationBody application={state.value} sample={false} />
+      ) : (
+        <div className="pad stack">
+          <div className="row">
+            <JobsBack />
+          </div>
+          {state.status === "failed" ? (
+            <FailureMessage message={failureMessage(state.failure)} onRetry={retry} />
+          ) : null}
+        </div>
+      )}
+    </KeepFocus>
   );
 }
 

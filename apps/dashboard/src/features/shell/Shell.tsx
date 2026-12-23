@@ -4,6 +4,7 @@ import { SAMPLE_DATA } from "../../api/config.ts";
 import { Chip } from "../../components/Chip.tsx";
 import { jobsHref } from "../../components/hiddenFilter.ts";
 import { JobHeadingContext } from "../../components/JobHeadingContext.tsx";
+import { PageStatusContext, StatusLine } from "../../components/LoadStatus.tsx";
 import { documentTitle, jobsPath, NAV, pageTitle } from "./nav.ts";
 import { prefersReducedMotion } from "./reducedMotion.ts";
 
@@ -25,6 +26,17 @@ export function Shell() {
       ); },
     [pathname],
   );
+  // The page's status text, as the page reported it. It counts only for the route it was reported on.
+  const [reportedStatus, setReportedStatus] = useState<
+    { readonly path: string; readonly text: string } | undefined
+  >(undefined);
+  const statusText = reportedStatus?.path === pathname ? reportedStatus.text : undefined;
+  const reportStatus = useCallback(
+    (next: string | undefined) => { setReportedStatus(
+        next === undefined ? undefined : { path: pathname, text: next },
+      ); },
+    [pathname],
+  );
   const title = pageTitle(pathname, heading);
   const jobsTo = jobsHref(search);
   const reducedMotion = prefersReducedMotion();
@@ -40,6 +52,7 @@ export function Shell() {
 
   return (
     <JobHeadingContext.Provider value={reportHeading}>
+      <PageStatusContext.Provider value={reportStatus}>
       <div
         id="app"
         {...(reducedMotion ? { "data-reduced-motion": "reduce" } : {})}
@@ -81,6 +94,7 @@ export function Shell() {
             {SAMPLE_DATA ? <Chip label="Sample data" tone="orange" /> : null}
           </header>
           <main id="content" className="route">
+            <StatusLine text={statusText} />
             <Outlet />
           </main>
         </div>
@@ -105,6 +119,7 @@ export function Shell() {
           })}
         </nav>
       </div>
+      </PageStatusContext.Provider>
     </JobHeadingContext.Provider>
   );
 }

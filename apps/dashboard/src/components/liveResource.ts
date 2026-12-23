@@ -18,6 +18,11 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 // The last loaded value for each page, so a return to the page shows it at once. Kept for the tab's life only.
 const cache = new Map<string, { readonly value: unknown; readonly loadedAt: number }>();
 
+// Empties the cache. The tests call it so each one starts a page with no cached list.
+export function forgetCachedPages(): void {
+  cache.clear();
+}
+
 // The state a page starts in: its cached list when there is one, otherwise loading.
 export function cachedState<T, F extends string>(key: string): LoadState<T, F> | undefined {
   const hit = cache.get(key);

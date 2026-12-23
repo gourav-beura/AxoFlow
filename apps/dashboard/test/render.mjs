@@ -56,6 +56,10 @@ export async function createRenderer(options = {}) {
       const Component = mod[name];
       return renderToString(createElement(StaticRouter, { location: url }, createElement(Component, props)));
     },
+    // The module as Vite loads it for the server, so the tests can render the app's own components with React's client.
+    load(modulePath) {
+      return vite.ssrLoadModule(modulePath);
+    },
     async close() {
       await vite.close();
     },

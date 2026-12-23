@@ -2,7 +2,6 @@ import { Link } from "react-router";
 import { Chip } from "./Chip.tsx";
 
 export function JobCard({
-  jobId,
   to,
   company,
   title,
@@ -11,8 +10,7 @@ export function JobCard({
   paused,
   guided,
 }: {
-  readonly jobId: string;
-  readonly to: string;
+  to: string;
   company: string | null;
   title: string | null;
   platform: string;
@@ -21,7 +19,7 @@ export function JobCard({
   guided: boolean;
 }) {
   return (
-    <Link to={to} className="kc" data-job-id={jobId}>
+    <Link to={to} className="kc">
       <span className="t">
         <span className="co">{company ?? platform}</span>
         {company !== null ? <span className="pl">{platform}</span> : null}

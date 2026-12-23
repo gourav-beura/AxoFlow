@@ -585,7 +585,6 @@ test("the deploy and restore share one answer check in backend-env.sh, sent with
   assert.match(env, /-H "Host: \$AXOFLOW_TAILNET_URL"/);
   assert.match(read("deploy/backend-restore.sh"), /axoflow_wait_for_answer "\$commit"/);
   assert.match(read("deploy/backend-deploy.sh"), /axoflow_wait_for_answer "\$commit"/);
-  assert.doesNotMatch(read("deploy/backend-deploy.sh"), /-H "Authorization: Bearer \$/, "the token is not written into an argument");
 });
 
 test("the deploy and restore scripts do not use flock or GNU-only options that macOS lacks", () => {
@@ -626,7 +625,17 @@ signal() {
 db_up() { [[ -f "$state/db-container" && ! -f "$state/db-stopped" ]]; }
 case "$1" in
   info) exit 0 ;;
-  load) cat >/dev/null; exit 0 ;;
+  load)
+    cat >/dev/null
+    # Another deploy's files arrive while this one runs.
+    if [[ -f "$state/arrives" ]]; then
+      other=$(cat "$state/arrives")
+      cp "${path.join(root, "staged", "image.tar.gz")}" "${path.join(root, "dev", "backend", "incoming")}/image-$other.tar.gz"
+      cp "${path.join(root, "staged", "scripts.sha256")}" "${path.join(root, "dev", "backend", "incoming")}/scripts-$other.sha256"
+    fi
+    exit 0
+    ;;
+  logs) echo "PANIC from the failed version"; exit 0 ;;
   image)
     commit=$(echo "$*" | grep -oE '[0-9a-f]{40}' | head -n 1)
     if [[ "$*" == *Labels* ]]; then
@@ -738,11 +747,13 @@ function deployFixture(root, options = {}) {
   chmodSync(path.join(installed, "db.env"), 0o600);
   chmodSync(path.join(installed, "backend.env"), 0o600);
   writeFileSync(path.join(installed, "setup-done"), "done\n");
-  writeFileSync(path.join(installed, "incoming", "image.tar.gz"), gzipSync(Buffer.from("image archive stand-in\n")));
+  const staged = path.join(root, "staged");
+  mkdirSync(staged, { recursive: true });
+  writeFileSync(path.join(staged, "image.tar.gz"), gzipSync(Buffer.from("image archive stand-in\n")));
   const manifest = ["backend-deploy.sh", "backend-backup.sh", "backend-restore.sh", "backend-env.sh", "backend.compose.yml"]
     .map((name) => `${createHash("sha256").update(readFileSync(path.join(installed, name))).digest("hex")}  ${name}\n`)
     .join("");
-  writeFileSync(path.join(installed, "incoming", "scripts.sha256"), manifest);
+  writeFileSync(path.join(staged, "scripts.sha256"), manifest);
   if (options.current) writeFileSync(path.join(installed, "current-commit"), `${options.current}\n`);
   if (options.previous) writeFileSync(path.join(installed, "previous-commit"), `${options.previous}\n`);
 
@@ -759,6 +770,7 @@ function deployFixture(root, options = {}) {
   }
   return {
     installed,
+    staged,
     state,
     env: {
       PATH: SAFE_PATH,
@@ -776,7 +788,20 @@ function deployFixture(root, options = {}) {
   };
 }
 
+const incoming = (fixture, commit) => [
+  path.join(fixture.installed, "incoming", `image-${commit}.tar.gz`),
+  path.join(fixture.installed, "incoming", `scripts-${commit}.sha256`),
+];
+
+// Puts the image archive and the manifest where CI puts them for one commit.
+function send(fixture, commit) {
+  const [image, manifest] = incoming(fixture, commit);
+  copyFileSync(path.join(fixture.staged, "image.tar.gz"), image);
+  copyFileSync(path.join(fixture.staged, "scripts.sha256"), manifest);
+}
+
 function deploy_(fixture, commit) {
+  send(fixture, commit);
   return spawnSync("bash", [path.join(fixture.installed, "backend-deploy.sh"), "dev", commit], { encoding: "utf8", env: fixture.env, timeout: LIMIT_MS });
 }
 
@@ -903,8 +928,7 @@ test("a deploy that fails before it reads the archive still removes the incoming
     const drift = deploy_(fixture, COMMIT.next);
     assert.notEqual(drift.status, 0);
     assert.match(drift.stderr, /backend-setup\.sh dev --apply/);
-    assert.equal(existsSync(path.join(fixture.installed, "incoming", "image.tar.gz")), false, "the archive is removed");
-    assert.equal(existsSync(path.join(fixture.installed, "incoming", "scripts.sha256")), false, "the manifest is removed too, as MEMORIES.md says");
+    assert.deepEqual(readdirSync(path.join(fixture.installed, "incoming")), [], "the archive and the manifest are removed");
   });
 });
 
@@ -1064,14 +1088,15 @@ test("a restore with the database container stopped says so, and does not call t
   });
 });
 
-for (const at of ["stop", "pg_restore", "RENAME TO \"axoflow_replaced_"]) {
+for (const at of ["stop", "CREATE DATABASE", "pg_restore", "RENAME TO \"axoflow_replaced_", "RENAME TO \"axoflow\""]) {
   test(`a restore signalled during "${at}" leaves the database in place and the backend running, and records it`, async () => {
     await withRoot((root) => {
       const fixture = deployFixture(root, running());
       const file = writeBackup(fixture, stamped("nightly", 1));
       mark(fixture, "signal-at", at);
-      restoreRun(fixture, file);
+      const result = restoreRun(fixture, file);
       assert.equal(existsSync(path.join(fixture.state, "signal-at")), false, "the signal was sent");
+      assert.match(result.stdout, /the backend was started again/, "the person is told, not only the log");
       assert.ok(databases(fixture).includes("axoflow"), databases(fixture).join(","));
       assert.ok(!databases(fixture).some((name) => name.startsWith("axoflow_restore_")), "no half-restored database is left");
       assert.ok(backendIsUp(fixture), "the backend runs");
@@ -1301,5 +1326,63 @@ test("the trial build context holds no ignored file, follows no link, and plants
     for (const folder of [".git", "node_modules", "target"]) {
       assert.ok(planted.some((file) => file.split("/").includes(folder) && existsSync(path.join(context, file))), folder);
     }
+  });
+});
+
+// ---- what the last review found -------------------------------------------------------------------------------------
+
+test("the token is in no argument of any command a deploy or a restore runs", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running({ healthy: [COMMIT.current, COMMIT.next] }));
+    assert.equal(deploy_(fixture, COMMIT.next).status, 0);
+    assert.equal(restoreRun(fixture, writeBackup(fixture, stamped("nightly", 1))).status, 0);
+    const calls = readFileSync(path.join(root, "docker.log"), "utf8");
+    assert.match(calls, /curl .*--config -/, "the answer check ran, so its arguments are in the log");
+    assert.doesNotMatch(calls, /t{48}|Authorization/, "the token goes through stdin only");
+  });
+});
+
+test("a deploy removes its own incoming files only, so a deploy that waits behind it still has them", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running({ healthy: [COMMIT.next] }));
+    mark(fixture, "arrives", COMMIT.older);
+    const result = deploy_(fixture, COMMIT.next);
+    assert.equal(result.status, 0, result.stderr);
+    for (const file of incoming(fixture, COMMIT.older)) assert.ok(existsSync(file), file);
+    for (const file of incoming(fixture, COMMIT.next)) assert.equal(existsSync(file), false, file);
+  });
+});
+
+test("a failed deploy keeps the failed version's logs on the server, out of CI's output, and records what happened", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    const result = deploy_(fixture, COMMIT.next);
+    assert.notEqual(result.status, 0);
+    const kept = path.join(fixture.installed, "backups", `failed-${COMMIT.next}.log`);
+    assert.match(readFileSync(kept, "utf8"), /PANIC from the failed version/);
+    assert.equal(statSync(kept).mode & 0o777, 0o600);
+    assert.ok(result.stderr.includes(kept), "the output names the file");
+    assert.doesNotMatch(result.stdout + result.stderr, /PANIC/);
+    const log = readFileSync(path.join(fixture.installed, "backups", "deploy.log"), "utf8");
+    assert.match(log, /did not answer/);
+    assert.match(log, /backend-restore\.sh dev .*pre-change-\d{8}T\d{6}Z\.dump/, "the backup to restore is recorded");
+    assert.match(log, /did not become healthy/);
+  });
+});
+
+test("a successful deploy is recorded on the server", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running({ healthy: [COMMIT.next] }));
+    assert.equal(deploy_(fixture, COMMIT.next).status, 0);
+    assert.match(readFileSync(path.join(fixture.installed, "backups", "deploy.log"), "utf8"), /running and checked/);
+  });
+});
+
+test("a restore with no database container gives the command that creates one", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running({ database: false }));
+    const result = restoreRun(fixture, writeBackup(fixture, stamped("nightly", 1)));
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /axoflow_compose "unit-backend:\$\(cat current-commit\)" up -d/);
   });
 });

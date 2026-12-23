@@ -103,8 +103,8 @@ jobs:
             exit 1
           fi
           (cd deploy && sha256sum backend-deploy.sh backend-backup.sh backend-restore.sh backend-env.sh backend.compose.yml) > "$RUNNER_TEMP/scripts.sha256"
-          docker save "axoflow-backend:${GITHUB_SHA}" | gzip -1 | ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "cat > ${remote}/image.tar.gz"
-          ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "cat > ${remote}/scripts.sha256" < "$RUNNER_TEMP/scripts.sha256"
+          docker save "axoflow-backend:${GITHUB_SHA}" | gzip -1 | ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "cat > ${remote}/image-${GITHUB_SHA}.tar.gz"
+          ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "cat > ${remote}/scripts-${GITHUB_SHA}.sha256" < "$RUNNER_TEMP/scripts.sha256"
       - name: Deploy the backend
         env:
           CEPHI_SSH_KEY: ${{ secrets.CEPHI_SSH_KEY }}

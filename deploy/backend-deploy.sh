@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Deploys one commit's backend image to the dev backend on cephi-server. CI runs it over SSH after it has sent the image
-# and the scripts' manifest to $AXOFLOW_DIR/incoming. Usage: backend-deploy.sh dev <commit>.
+# and the scripts' manifest to $AXOFLOW_DIR/incoming, named for the commit. Usage: backend-deploy.sh dev <commit>.
+# What happened, the backup it made and any rollback are also written to backups/deploy.log, so they can be read after a
+# dropped connection.
 #
 # In order: it refuses a setup that is missing or scripts that differ from the commit's copies; it loads the image; it
 # makes a pre-change backup when a database exists (the database container is started first when the data is there but
@@ -25,13 +27,27 @@ fi
 
 image="$AXOFLOW_IMAGE_REPO:$commit"
 backup_file=""
+failed_log=""
+log="$AXOFLOW_DIR/backups/deploy.log"
+incoming="$AXOFLOW_DIR/incoming"
+run_dir="$incoming/run.$$"
+
+record() {
+  (umask 077 && printf '%s %s\n' "$(axoflow_now)" "deploy $AXOFLOW_ENVIRONMENT $commit: $*" >>"$log") 2>/dev/null || true
+}
 
 say() {
+  record "$*"
   axoflow_say "deploy $AXOFLOW_ENVIRONMENT $commit: $*"
 }
 
+warn() {
+  record "$*"
+  axoflow_warn "$*"
+}
+
 fail() {
-  axoflow_warn "deploy failed: $*"
+  warn "deploy failed: $*"
   exit 1
 }
 
@@ -40,19 +56,28 @@ start() {
   axoflow_compose "$AXOFLOW_IMAGE_REPO:$1" up -d --remove-orphans >/dev/null
 }
 
-# The incoming files are removed when the script ends, however it ends, and the lock is released.
+# This run's files are removed when the script ends, however it ends, and the lock is released. Files that were sent
+# for another deploy are left for it. Anything over two days old belongs to no run that is still going.
 cleanup() {
-  rm -f "$AXOFLOW_DIR/incoming/image.tar.gz" "$AXOFLOW_DIR/incoming/scripts.sha256"
+  rm -rf "$run_dir"
+  find "$incoming" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf {} + 2>/dev/null || true
   axoflow_unlock
 }
 trap cleanup EXIT
 
+# Takes this commit's files before waiting for the lock, so that no other deploy can remove or replace them.
+if [[ -d "$incoming" ]]; then
+  mkdir -p "$run_dir"
+  mv "$incoming/image-$commit.tar.gz" "$run_dir/image.tar.gz" 2>/dev/null || true
+  mv "$incoming/scripts-$commit.sha256" "$run_dir/scripts.sha256" 2>/dev/null || true
+fi
+
 # Checks what the installed copies are before anything is loaded or started.
 [[ -f "$AXOFLOW_DIR/setup-done" && -f "$AXOFLOW_DIR/db.env" && -f "$AXOFLOW_DIR/backend.env" ]] ||
   fail "the setup is not applied in $AXOFLOW_DIR: run deploy/backend-setup.sh $AXOFLOW_ENVIRONMENT --apply from this commit"
-[[ -f "$AXOFLOW_DIR/incoming/image.tar.gz" && -f "$AXOFLOW_DIR/incoming/scripts.sha256" ]] ||
-  fail "the image and the scripts manifest were not received in $AXOFLOW_DIR/incoming"
-(cd "$AXOFLOW_DIR" && axoflow_sha256_check "$AXOFLOW_DIR/incoming/scripts.sha256") ||
+[[ -f "$run_dir/image.tar.gz" && -f "$run_dir/scripts.sha256" ]] ||
+  fail "the image and the scripts manifest of this commit were not received in $incoming"
+(cd "$AXOFLOW_DIR" && axoflow_sha256_check "$run_dir/scripts.sha256") ||
   fail "the installed scripts or compose file differ from commit $commit: run deploy/backend-setup.sh $AXOFLOW_ENVIRONMENT --apply from that commit"
 
 axoflow_lock || exit 1
@@ -61,7 +86,7 @@ previous=$(cat "$AXOFLOW_DIR/current-commit" 2>/dev/null || true)
 previous_kept=$(cat "$AXOFLOW_DIR/previous-commit" 2>/dev/null || true)
 
 say "loading the image"
-gunzip -c "$AXOFLOW_DIR/incoming/image.tar.gz" | "$AXOFLOW_DOCKER" load >/dev/null ||
+gunzip -c "$run_dir/image.tar.gz" | "$AXOFLOW_DOCKER" load >/dev/null ||
   fail "the image could not be loaded; the running version is untouched"
 revision=$("$AXOFLOW_DOCKER" image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image" 2>/dev/null || true)
 [[ "$revision" == "$commit" ]] || fail "the loaded image is not commit $commit"
@@ -84,6 +109,7 @@ if (( database_exists == 1 )); then
     fail "the backup before the change failed; the running version is untouched"
   backup_file=$(printf '%s\n' "$backup_out" | sed -n 's/^backup written: //p' | tail -n 1)
   [[ -n "$backup_file" ]] || fail "the backup before the change did not name its file; the running version is untouched"
+  record "backup written: $backup_file"
 fi
 
 # Points the next run's rollback at the version that ran before this one, but not when this commit replaces itself.
@@ -101,10 +127,22 @@ record_current() {
   mv "$AXOFLOW_DIR/current-commit.tmp" "$AXOFLOW_DIR/current-commit"
 }
 
+# Keeps what the failed version logged, before the previous version takes its container's place. The logs stay in a
+# file on the server: CI's output is public. Nothing is kept when the new version's container was never created.
+keep_failed_log() {
+  local file="$AXOFLOW_DIR/backups/failed-$commit.log" label
+  label=$("$AXOFLOW_DOCKER" inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+    "$AXOFLOW_BACKEND_CONTAINER" 2>/dev/null || true)
+  [[ "$label" == "$commit" ]] || return 0
+  (umask 077 && "$AXOFLOW_DOCKER" logs --tail 200 "$AXOFLOW_BACKEND_CONTAINER" >"$file" 2>&1) || return 0
+  failed_log=$file
+}
+
 # Starts the previous version again and checks it, then fails with what the user needs to act.
 rollback() {
   local reason=$1 back
   back=$(rollback_target)
+  keep_failed_log
   say "$reason; starting the previous version again"
   if [[ -n "$back" ]] && "$AXOFLOW_DOCKER" image inspect "$AXOFLOW_IMAGE_REPO:$back" >/dev/null 2>&1; then
     # A failed repeat deploy of the current commit goes back to another one, so the record follows what was started.
@@ -121,13 +159,18 @@ rollback() {
   else
     say "there is no previous version to start"
   fi
-  axoflow_warn "the database was NOT restored. If the old version cannot run on the migrated database, restore the pre-change backup:"
+  warn "the database was NOT restored. If the old version cannot run on the migrated database, restore the pre-change backup:"
   if [[ -n "$backup_file" ]]; then
-    axoflow_warn "  $AXOFLOW_DIR/backend-restore.sh $AXOFLOW_ENVIRONMENT $backup_file"
+    warn "  $AXOFLOW_DIR/backend-restore.sh $AXOFLOW_ENVIRONMENT $backup_file"
   else
-    axoflow_warn "  no pre-change backup was made in this run, so there is nothing to restore"
+    warn "  no pre-change backup was made in this run, so there is nothing to restore"
   fi
-  axoflow_warn "container logs: docker logs $AXOFLOW_BACKEND_CONTAINER and docker logs $AXOFLOW_DB_CONTAINER"
+  if [[ -n "$failed_log" ]]; then
+    warn "what the failed version logged is on the server in $failed_log"
+  else
+    warn "the failed version's container was not created, so it logged nothing"
+  fi
+  warn "database logs: docker logs $AXOFLOW_DB_CONTAINER"
   fail "commit $commit did not become healthy"
 }
 

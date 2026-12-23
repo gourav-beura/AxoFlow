@@ -324,10 +324,10 @@ async function main() {
   const manifest = SCRIPTS.map((name) => `${sha256(path.join(deployDir, name))}  ${name}\n`).join("");
   const deployScript = path.join(installed, "backend-deploy.sh");
   const deploy = async (commitToDeploy) => {
-    const archive = path.join(incoming, "image.tar.gz");
+    const archive = path.join(incoming, `image-${commitToDeploy}.tar.gz`);
     const saved = await run("bash", ["-c", `set -o pipefail; docker save "$0" | gzip -1 >"$1"`, repoTag(commitToDeploy), archive]);
     if (saved.status !== 0) throw new Error(`the image for ${commitToDeploy} could not be saved: ${saved.stderr}`);
-    writeFileSync(path.join(incoming, "scripts.sha256"), manifest);
+    writeFileSync(path.join(incoming, `scripts-${commitToDeploy}.sha256`), manifest);
     return run("bash", [deployScript, "dev", commitToDeploy], { env: setupEnv });
   };
   const restoreCommand = (file) => run("bash", [path.join(installed, "backend-restore.sh"), "dev", file], { env: setupEnv });

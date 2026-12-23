@@ -11,6 +11,8 @@
 set -euo pipefail
 # A reader that goes away must not stop the script halfway.
 trap '' PIPE
+# Kept so that the exit handler can speak even when a signal lands inside a command whose output is thrown away.
+exec 3>&1 4>&2
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=backend-env.sh
@@ -21,8 +23,13 @@ if [[ -z "$file" || ! -f "$file" || ! -r "$file" ]]; then
   axoflow_warn "usage: backend-restore.sh dev <backup file>: the file must exist and be readable"
   exit 2
 fi
+start_by_hand="cd $AXOFLOW_DIR && . ./backend-env.sh && axoflow_backend_load $AXOFLOW_ENVIRONMENT && axoflow_compose \"$AXOFLOW_IMAGE_REPO:\$(cat current-commit)\" up -d"
 if ! "$AXOFLOW_DOCKER" container inspect "$AXOFLOW_DB_CONTAINER" >/dev/null 2>&1; then
-  axoflow_warn "the database container $AXOFLOW_DB_CONTAINER does not exist: start the backend first"
+  if [[ -f "$AXOFLOW_DIR/current-commit" ]]; then
+    axoflow_warn "restore refused: the database container $AXOFLOW_DB_CONTAINER does not exist, so nothing was checked or changed. Start the backend first: $start_by_hand"
+  else
+    axoflow_warn "restore refused: the database container $AXOFLOW_DB_CONTAINER does not exist and no commit has been deployed yet: run the deploy-backend job in CI first"
+  fi
   exit 1
 fi
 if ! axoflow_database_running; then
@@ -80,8 +87,6 @@ start_backend() {
   axoflow_compose "$AXOFLOW_IMAGE_REPO:$commit" up -d --no-deps backend >/dev/null
 }
 
-start_by_hand="cd $AXOFLOW_DIR && . ./backend-env.sh && axoflow_backend_load $AXOFLOW_ENVIRONMENT && axoflow_compose \"$AXOFLOW_IMAGE_REPO:\$(cat current-commit)\" up -d"
-
 # What to do when the restored data is in place and something after that failed.
 ways_back() {
   warn "The database $AXOFLOW_DB_NAME now holds the data from $file. The data from before is kept as the database $replaced, and in the safety backup $safety"
@@ -125,6 +130,7 @@ settle() {
 
 finish() {
   local status=$?
+  exec 1>&3 2>&4
   set +e
   trap '' HUP INT TERM
   if (( changing == 1 )); then

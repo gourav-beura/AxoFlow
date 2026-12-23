@@ -7,7 +7,8 @@
 #
 # It checks first (the processor, the commands, the Compose plugin, the ports, Tailscale Serve and the crontab) and stops,
 # changing nothing, when something is in the way. It asks for the dashboard's one login on standard input when backend.env
-# has none, checks it, and keeps it in backend.env only: it is printed nowhere. It never touches the :443 Tailscale Serve
+# has no valid one, checks it, and keeps it in backend.env only: it is printed nowhere. A blank or malformed login line is
+# replaced; every other line is kept. It never touches the :443 Tailscale Serve
 # entry, the Forgejo nginx or the two site containers. It prints no secret. A second --apply keeps the existing secrets and volume and adds no second
 # cron entry. See docs/deploy.md and docs/adr/0040-backend-on-cephi-server.md.
 set -euo pipefail
@@ -103,10 +104,19 @@ finally:
 ' "$1"
 }
 
-# True when the dashboard's own refusal answers at its port: a 403 to a request with no login, which no other program on
-# this port is likely to give. Only a running dashboard passes.
+# The body of the dashboard's refusal, as apps/backend/src/access.rs writes it (the fast tests compare the two).
+dashboard_refusal='{"code":"forbidden","message":"This address may not use the dashboard."}'
+
+# True when the dashboard's own refusal answers at its port: a request with no login gets 403 and exactly that body.
+# A status alone is not enough, since another program may answer 403 too. Only a running dashboard passes.
 dashboard_port_is_ours() {
-  [[ "$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' "$dashboard_target/api/jobs" 2>/dev/null || true)" == 403 ]]
+  [[ "$(curl -s --max-time 3 -w '\n%{http_code}' "$dashboard_target/api/jobs" 2>/dev/null || true)" == "$dashboard_refusal"$'\n'403 ]]
+}
+
+# True when backend.env holds exactly one dashboard login line and `serve` accepts its value.
+dashboard_login_is_set() {
+  [[ "$(grep -c '^AXOFLOW_DASHBOARD_LOGIN=' "$1")" == 1 ]] &&
+    login_is_valid "$(sed -n 's/^AXOFLOW_DASHBOARD_LOGIN=//p' "$1")"
 }
 
 # True when nothing listens at this port on any address of this machine, the tailnet address included.
@@ -236,10 +246,15 @@ if (( have_db_env == 0 && volume_exists == 1 )); then
   stop "the database volume $AXOFLOW_DB_VOLUME exists but its secrets files are missing; new credentials would not open it"
 fi
 
-# The dashboard login: asked for only when backend.env has none, and checked before any change. Only --apply reads it.
+# The dashboard login: asked for only when backend.env has no valid one, and checked before any change. Only --apply
+# reads it.
 need_login=0
-if (( have_backend_env == 0 )) || ! grep -q '^AXOFLOW_DASHBOARD_LOGIN=' "$AXOFLOW_DIR/backend.env"; then
+if (( have_backend_env == 0 )) || ! dashboard_login_is_set "$AXOFLOW_DIR/backend.env"; then
   need_login=1
+fi
+replace_login=0
+if (( have_backend_env == 1 && need_login == 1 )) && grep -q '^AXOFLOW_DASHBOARD_LOGIN=' "$AXOFLOW_DIR/backend.env"; then
+  replace_login=1
 fi
 dashboard_login=""
 if (( apply == 1 && need_login == 1 )); then
@@ -269,7 +284,9 @@ if grep -qF -- "$cron_marker" <<<"$current_cron"; then
 else
   echo "  cron      add the nightly backup at 03:17: $cron_line"
 fi
-if (( need_login == 1 )); then
+if (( replace_login == 1 )); then
+  echo "  login     the login line in backend.env is blank, malformed or given twice: ask for the dashboard's one login on standard input (with --apply), and replace that line"
+elif (( need_login == 1 )); then
   echo "  login     ask for the dashboard's one login on standard input (with --apply), and keep it in backend.env"
 else
   echo "  login     keep the dashboard login already in backend.env"
@@ -321,17 +338,21 @@ if (( have_db_env == 0 )); then
   echo "generated the secrets files"
 fi
 if (( have_backend_env == 1 && need_login == 1 )); then
-  # The one line is added at the end, after every existing line, which are kept as they are. A last line with no newline
-  # gets one first.
-  {
-    cat "$AXOFLOW_DIR/backend.env"
-    if [[ -s "$AXOFLOW_DIR/backend.env" && -n "$(tail -c 1 "$AXOFLOW_DIR/backend.env")" ]]; then echo; fi
-    printf '%s\n' "AXOFLOW_DASHBOARD_LOGIN=$dashboard_login"
-  } >"$AXOFLOW_DIR/backend.env.tmp"
+  # The one line is added at the end, after every other line, which are kept as they are. A line that held no valid login
+  # is left out. A last line with no newline gets one first.
+  sed '/^AXOFLOW_DASHBOARD_LOGIN=/d' "$AXOFLOW_DIR/backend.env" >"$AXOFLOW_DIR/backend.env.tmp"
+  if [[ -s "$AXOFLOW_DIR/backend.env.tmp" && -n "$(tail -c 1 "$AXOFLOW_DIR/backend.env.tmp")" ]]; then
+    echo >>"$AXOFLOW_DIR/backend.env.tmp"
+  fi
+  printf '%s\n' "AXOFLOW_DASHBOARD_LOGIN=$dashboard_login" >>"$AXOFLOW_DIR/backend.env.tmp"
   chmod 600 "$AXOFLOW_DIR/backend.env.tmp"
   mv "$AXOFLOW_DIR/backend.env.tmp" "$AXOFLOW_DIR/backend.env"
   unset dashboard_login
-  echo "added the dashboard login to backend.env"
+  if (( replace_login == 1 )); then
+    echo "replaced the dashboard login in backend.env"
+  else
+    echo "added the dashboard login to backend.env"
+  fi
 fi
 
 install -m 755 "$script_dir/backend-deploy.sh" "$AXOFLOW_DIR/backend-deploy.sh"
@@ -377,11 +398,12 @@ date -u +%Y-%m-%dT%H:%M:%SZ >"$AXOFLOW_DIR/setup-done"
 cat <<EOI
 
 Setup is applied. Next steps, by hand, logged in as the cephi user who owns these files:
-  1. In the Tailscale admin page, let only the ZBook reach tag:axolab on TCP $AXOFLOW_TAILNET_PORT and $AXOFLOW_DASHBOARD_TAILNET_PORT,
-     and remove or narrow every wider rule that also covers those ports (docs/deploy.md has the example rule and how to
-     check for wider ones).
+  1. Check that the Tailscale policy step in docs/deploy.md is done (it comes before this setup): on tag:axolab, only
+     the ZBook reaches TCP $AXOFLOW_TAILNET_PORT, only the devices you open the dashboard from reach TCP $AXOFLOW_DASHBOARD_TAILNET_PORT,
+     and no wider rule covers either port.
   2. Merge the pull request into dev. CI builds the image and runs backend-deploy.sh.
   3. On the ZBook, copy AXOFLOW_TOOLS_TOKEN from $AXOFLOW_DIR/backend.env into Hermes' configuration, with the address
      https://$AXOFLOW_TAILNET_URL/mcp and a timeout above 240 seconds.
-  4. Run the server checks in docs/deploy.md, from the ZBook and from one other tailnet device.
+  4. Run the server checks in docs/deploy.md, for both addresses. Until the merge is deployed, $AXOFLOW_DASHBOARD_TAILNET_PORT
+     answers with a gateway error (502).
 EOI

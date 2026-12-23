@@ -1,6 +1,6 @@
 # Backend
 
-The dashboard listener (`127.0.0.1:8131`, `/api/jobs`, the built files from `AXOFLOW_DASHBOARD_FILES`) is in `dashboard.rs`, `access.rs` and `files.rs`. Each request passes the login and host check in `access.rs` before anything else. `add-test-jobs` (`test_jobs.rs`) adds the invented jobs for the board and is idempotent by link.
+The dashboard listener (`127.0.0.1:8788` by default and `127.0.0.1:8131` on the server, `/api/jobs`, the built files from `AXOFLOW_DASHBOARD_FILES`) is in `dashboard.rs`, `access.rs` and `files.rs`. Each request passes the login and host check in `access.rs` before anything else. `add-test-jobs` (`test_jobs.rs`) adds the invented jobs for the board and is idempotent by link.
 
 The tools server: the MCP endpoint that agent loops call (`board` and `step`), the step runner that runs one station and reports it through the core's rules, the stand-in stations, and the commands. It is the crate `axoflow-backend`, layer `app` (`Cargo.toml`). It connects the core (`axoflow-pipeline`) and the adapter (`axoflow-db`) and nothing else. The design is in [ADR-0036](../../docs/adr/0036-job-leases.md) (leases) and [ADR-0037](../../docs/adr/0037-tools-server-and-grpc.md) (the endpoint and gRPC).
 

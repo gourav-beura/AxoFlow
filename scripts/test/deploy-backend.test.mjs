@@ -3,7 +3,7 @@
 // The one exception is the Compose file, which `docker compose config` renders without starting anything. The slow
 // container checks are in scripts/check-deploy.mjs (`npm run check:deploy`).
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import {
@@ -300,7 +300,7 @@ test("setup --apply writes the secrets, the scripts, the volume, one cron entry 
     const tailscale = readFileSync(path.join(root, "tailscale.log"), "utf8");
     assert.match(tailscale, new RegExp(`serve --bg --https=8444 http://127\\.0\\.0\\.1:${backend}`));
     assert.match(tailscale, /serve --bg --https=8446 http:\/\/127\.0\.0\.1:8131/);
-    assert.doesNotMatch(tailscale, /https=443 /);
+    assert.doesNotMatch(tailscale, /(?<!\d)443(?!\d)/, "setup never names port 443, in any form");
     assert.ok(readFileSync(path.join(root, "docker.log"), "utf8").includes("volume create"));
     assert.ok(existsSync(path.join(installed, "setup-done")));
     assert.match(first.stdout, /https:\/\/cephilab\.tail6bc98a\.ts\.net:8444\/mcp/, "the next steps give the address");
@@ -682,7 +682,14 @@ case "$1" in
       running=$(cat "$state/running" 2>/dev/null || true)
       if [[ ! -f "$state/stopped" ]] && grep -qx "$running" "$state/healthy" 2>/dev/null; then
         if [[ "$*" == *"%{http_code}"* ]]; then
-          if [[ "$config" == *Tailscale-User-Login* ]]; then echo 200; else echo 403; fi
+          # A line "<commit> <fault>" in the dashboard file makes that commit's dashboard answer wrongly: "open" lets
+          # anyone in, "closed" refuses the login too, and "absent" is an image from before the dashboard.
+          case "$(sed -n "s/^$running //p" "$state/dashboard" 2>/dev/null)" in
+            open) echo 200 ;;
+            closed) echo 403 ;;
+            absent) exit 7 ;;
+            *) if [[ "$config" == *Tailscale-User-Login* ]]; then echo 200; else echo 403; fi ;;
+          esac
           exit 0
         fi
         echo '{"result":{"tools":[{"name":"board"},{"name":"step"}]}}'
@@ -839,6 +846,34 @@ test("a new version that cannot be started is replaced by the previous one, whic
     assert.ok(backup, "the pre-change backup was written");
     assert.match(result.stderr, new RegExp(`backend-restore\\.sh dev .*${backup}`), "the restore command names the backup of this run");
     assert.equal(readFileSync(path.join(fixture.installed, "current-commit"), "utf8").trim(), COMMIT.current);
+  });
+});
+
+// AC15: the deploy judges the new version by its dashboard too, and an older image only by board and step.
+for (const [fault, meaning] of [
+  ["open", "answers 200 without the login"],
+  ["closed", "answers 403 with the login"],
+  ["absent", "has no dashboard"],
+]) {
+  test(`a new version whose dashboard ${meaning} fails the deploy, and an older one with no dashboard is restored`, async () => {
+    await withRoot((root) => {
+      const fixture = deployFixture(root, running({ healthy: [COMMIT.current, COMMIT.next] }));
+      writeFileSync(path.join(fixture.state, "dashboard"), `${COMMIT.current} absent\n${COMMIT.next} ${fault}\n`);
+      const result = deploy_(fixture, COMMIT.next);
+      assert.notEqual(result.status, 0, "the deploy fails");
+      assert.match(result.stdout, /the new version did not answer; starting the previous version again/);
+      assert.match(result.stdout, new RegExp(`the previous version \\(${COMMIT.current}\\) is running again and answers`));
+      assert.equal(readFileSync(path.join(fixture.state, "running"), "utf8").trim(), COMMIT.current);
+    });
+  });
+}
+
+test("a restore of a version with no dashboard succeeds on board and step alone", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    writeFileSync(path.join(fixture.state, "dashboard"), `${COMMIT.current} absent\n`);
+    const result = restoreRun(fixture, writeBackup(fixture, stamped("nightly", 1)));
+    assert.equal(result.status, 0, result.stderr);
   });
 });
 
@@ -1490,4 +1525,77 @@ test("the image builds the dashboard with a digest-pinned Node image and serves 
   assert.match(compose, /AXOFLOW_DASHBOARD_FILES: "\/app\/dashboard"/);
   assert.match(compose, /AXOFLOW_DASHBOARD_ADDR: "127\.0\.0\.1:\$\{AXOFLOW_DASHBOARD_PORT\}"/);
   assert.match(compose, /AXOFLOW_DASHBOARD_HOSTS: "\$\{AXOFLOW_DASHBOARD_TAILNET_URL\}"/);
+});
+
+// A program in its own process, because runSetup blocks this one. It answers every request with 403 and the body given.
+async function withForbiddingServer(port, body, fn) {
+  const code = `require("node:http").createServer((_, res) => { res.writeHead(403); res.end(process.argv[2]); }).listen(Number(process.argv[1]), "127.0.0.1", () => console.log("up"));`;
+  const child = spawn(process.execPath, ["-e", code, String(port), body], { stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise((resolve, reject) => {
+      child.stdout.once("data", resolve);
+      child.once("exit", () => reject(new Error("the stand-in server did not start")));
+    });
+    return await fn();
+  } finally {
+    child.kill();
+  }
+}
+
+const REFUSAL = '{"code":"forbidden","message":"This address may not use the dashboard."}';
+
+test("setup takes the dashboard port for its own only when the dashboard's refusal answers there", async () => {
+  const rust = read("apps/backend/src/access.rs").match(/FORBIDDEN_BODY: &str =\s*"((?:\\.|[^"\\])*)";/);
+  assert.ok(rust, "the refusal is found in access.rs");
+  assert.equal(JSON.parse(`"${rust[1]}"`), REFUSAL);
+  assert.ok(read("deploy/backend-setup.sh").includes(`dashboard_refusal='${REFUSAL}'`), "setup compares the same body");
+
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const dashboard = await freePort();
+    const env = setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend), AXOFLOW_DASHBOARD_PORT: String(dashboard) });
+    const other = await withForbiddingServer(dashboard, "Forbidden", () => runSetup(["dev", "--apply"], env));
+    assert.notEqual(other.status, 0, "another program that answers 403 is not the dashboard");
+    assert.match(other.stderr, new RegExp(`port ${dashboard} \\(the dashboard`));
+    assert.equal(existsSync(path.join(root, "dev")), false, "nothing was changed");
+
+    const ours = await withForbiddingServer(dashboard, REFUSAL, () => runSetup(["dev", "--apply"], env));
+    assert.equal(ours.status, 0, ours.stderr);
+  });
+});
+
+test("setup replaces a blank or malformed login line, and keeps every other line", async () => {
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const env = setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend) });
+    assert.equal(runSetup(["dev", "--apply"], env).status, 0);
+    const file = path.join(root, "dev", "backend", "backend.env");
+    const others = readFileSync(file, "utf8").replace(/^AXOFLOW_DASHBOARD_LOGIN=.*\n/m, "");
+    for (const bad of ["AXOFLOW_DASHBOARD_LOGIN=", "AXOFLOW_DASHBOARD_LOGIN=  ", "AXOFLOW_DASHBOARD_LOGIN=dev", 'AXOFLOW_DASHBOARD_LOGIN="a@example.com"', "AXOFLOW_DASHBOARD_LOGIN=a@example.com\nAXOFLOW_DASHBOARD_LOGIN="]) {
+      const broken = `${bad}\n${others}`;
+      writeFileSync(file, broken);
+      const plan = runSetup(["dev"], env, "");
+      assert.match(plan.stdout, /replace that line/, JSON.stringify(bad));
+      const refused = runSetup(["dev", "--apply"], env, "\n");
+      assert.notEqual(refused.status, 0, JSON.stringify(bad));
+      assert.equal(readFileSync(file, "utf8"), broken, "a refused login changes nothing");
+
+      const fixed = runSetup(["dev", "--apply"], env, "name@github\n");
+      assert.equal(fixed.status, 0, fixed.stderr);
+      assert.match(fixed.stdout, /replaced the dashboard login/);
+      assert.equal(readFileSync(file, "utf8"), `${others}AXOFLOW_DASHBOARD_LOGIN=name@github\n`);
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+    }
+  });
+});
+
+test("the next steps of setup do not leave the dashboard to the ZBook alone", async () => {
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const result = runSetup(["dev", "--apply"], setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend) }));
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /only the devices you open the dashboard from reach TCP 8446/);
+    assert.doesNotMatch(result.stdout, /only\s+the ZBook reach\S*[^,.]*8446/);
+    assert.match(result.stdout, /gateway error/);
+  });
 });

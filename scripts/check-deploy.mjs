@@ -160,16 +160,17 @@ async function answers(container, token, commit) {
   return JSON.stringify(names) === JSON.stringify(["board", "step"]);
 }
 
-// The dashboard, from inside the container: /api/jobs with the tailnet host name, and the login (when given) through
-// standard input, never an argument. Returns the status and the body.
-async function dashboardGet(container, login, port) {
+// The dashboard, from inside the container: one path (/api/jobs by default) with the tailnet host name, and the login
+// (when given) through standard input, never an argument. Returns the status, the content type and the body.
+async function dashboardGet(container, login, port, route = "/api/jobs") {
   const config = `header = "Host: cephilab.tail6bc98a.ts.net:8446"\n${login ? `header = "Tailscale-User-Login: ${login}"\n` : ""}`;
   const result = await docker(
-    ["exec", "-i", container, "curl", "-sS", "--max-time", "10", "--config", "-", "-w", "\n%{http_code}", `http://127.0.0.1:${port}/api/jobs`],
+    ["exec", "-i", container, "curl", "-sS", "--max-time", "10", "--config", "-", "-w", "\n%{http_code} %{content_type}", `http://127.0.0.1:${port}${route}`],
     { input: config },
   );
   const at = result.stdout.lastIndexOf("\n");
-  return { status: Number(result.stdout.slice(at + 1)), body: result.stdout.slice(0, Math.max(at, 0)) };
+  const [status, ...type] = result.stdout.slice(at + 1).split(" ");
+  return { status: Number(status), type: type.join(" "), body: result.stdout.slice(0, Math.max(at, 0)) };
 }
 
 // What the trial build plants in the admitted folders: each of these must stay out of the image's build context.
@@ -518,6 +519,24 @@ async function main() {
   check(contract.status === 0, "the dashboard's /api/jobs matches JobsResponse in openapi.json", contract.stderr);
   const jobs = JSON.parse(list.body || "{\"jobs\":[]}").jobs ?? [];
   check(jobs.length === 10, `the list holds the two earlier jobs and the eight test jobs (${jobs.length})`);
+
+  // The built files, from the image itself, on the same origin as the API.
+  const get = (route) => dashboardGet(names.backend, login, dashboardPort, route);
+  const page = await get("/");
+  check(page.status === 200 && page.type.startsWith("text/html") && page.body.includes('id="root"'), `/ is the built page (${page.status} ${page.type})`);
+  const assets = [...page.body.matchAll(/(?:src|href)="([^"]*)"/g)].map((match) => match[1]);
+  check(assets.length > 0 && assets.every((url) => url.startsWith("/assets/")), `the page's asset URLs start at /assets/, not /job-dev/ (${assets.join(", ")})`);
+  for (const url of assets) {
+    const asset = await get(url);
+    const wanted = url.endsWith(".js") ? "text/javascript" : url.endsWith(".css") ? "text/css" : "";
+    check(asset.status === 200 && asset.type.startsWith(wanted) && asset.body !== page.body, `${url} is served with its content type (${asset.status} ${asset.type})`);
+  }
+  const route = await get("/jobs/12");
+  check(route.status === 200 && route.body === page.body, `a client route gets the page (${route.status})`);
+  const noAsset = await get("/assets/missing.js");
+  check(noAsset.status === 404, `a missing asset is 404 (${noAsset.status})`);
+  const noApi = await get("/api/unknown");
+  check(noApi.status === 404 && noApi.type.startsWith("application/json") && noApi.body.includes('"not_found"'), `an unknown API path is a JSON 404 (${noApi.status} ${noApi.type})`);
   check(!list.body.includes(login), "the list does not contain the login");
 
   // ---- the prod environment is refused -----------------------------------------------------------------------------

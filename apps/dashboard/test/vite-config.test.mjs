@@ -1,4 +1,4 @@
-// AC13: the development proxy sends /api to the local dashboard listener with the development login, and a production
+// AC9 and AC13: the built page's asset URLs start at the root, the development proxy sends /api to the local dashboard listener with the development login, and a production
 // build holds neither the proxy nor the login.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -38,6 +38,11 @@ test("a production build contains neither the proxy nor the development login", 
     );
     const text = readAll(outDir);
     assert.ok(text.includes("<div id=\"root\""), "the build wrote an index page");
+    // The backend serves this build at the origin's root, as the image builds it: no /job-dev/ or /jobs/ prefix.
+    const page = readFileSync(path.join(outDir, "index.html"), "utf8");
+    const assets = [...page.matchAll(/(?:src|href)="([^"]*)"/g)].map((match) => match[1]);
+    assert.ok(assets.length > 0, "the page names its assets");
+    for (const url of assets) assert.match(url, /^\/(?!job-dev\/|jobs\/)/, url);
     assert.ok(!text.includes("Tailscale-User-Login"), "the build names the login header");
     assert.ok(!text.includes("dev@example.com"), "the build holds the development login");
     assert.ok(!text.includes("127.0.0.1:8788"), "the build holds the development proxy target");

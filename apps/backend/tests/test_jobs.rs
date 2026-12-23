@@ -1,4 +1,5 @@
-//! AC12: `add-test-jobs` adds the fixed set, reaches each stage through the rules, and a second run changes nothing.
+//! AC12: `add-test-jobs` adds the fixed set, reaches each stage through the rules, and a second run changes nothing. The
+//! command itself refuses, and writes nothing, unless the stand-in stations are set.
 
 #![allow(
     clippy::unwrap_used,
@@ -91,7 +92,7 @@ async fn the_test_set_covers_every_stage_the_board_shows_and_a_second_run_change
         let detail = store.job_detail(view.job.id).await.unwrap().unwrap();
         for row in &detail.history {
             assert!(
-                row.who == TEST_STATION || row.who == "you" || row.who == "scout",
+                row.who == TEST_STATION || row.who == "you",
                 "unexpected actor {}",
                 row.who
             );
@@ -113,4 +114,37 @@ async fn the_test_set_covers_every_stage_the_board_shows_and_a_second_run_change
     assert_eq!(store.list_jobs().await.unwrap().jobs.len(), 8);
     assert_eq!(counted(pool).await, history_before);
     assert!(rows.iter().all(|count| *count >= 1));
+}
+
+/// The program itself, as it is run on the server: `add-test-jobs` with another station set, or none, writes nothing.
+#[tokio::test]
+async fn the_command_writes_nothing_unless_the_stand_in_stations_are_set() {
+    let (store, options) = fresh("test jobs command").await;
+    let run = |stations: Option<&str>| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_axoflow-backend"));
+        command
+            .arg("add-test-jobs")
+            .env_clear()
+            .env("DATABASE_URL", support::db::url_of(&options));
+        if let Some(value) = stations {
+            command.env("AXOFLOW_STATIONS", value);
+        }
+        command.output().unwrap()
+    };
+
+    for stations in [Some("real"), Some(""), None] {
+        let output = run(stations);
+        assert!(!output.status.success(), "{stations:?}");
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(message.starts_with("AXOFLOW_STATIONS "), "{message}");
+        assert!(store.list_jobs().await.unwrap().jobs.is_empty());
+    }
+
+    let output = run(Some("stand-in"));
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "added 8 test jobs; 0 were already there"
+    );
+    assert_eq!(store.list_jobs().await.unwrap().jobs.len(), 8);
 }

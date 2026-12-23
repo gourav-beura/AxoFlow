@@ -12,7 +12,9 @@ mod support;
 
 use std::time::Duration;
 
-use axoflow_backend::server::{run, shutdown_signal};
+use axoflow_backend::access::Access;
+use axoflow_backend::server::{DashboardEndpoint, run, run_all, serve_with, shutdown_signal};
+use axoflow_backend::settings::{Config, Dashboard};
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_pipeline::stage::{Stage, Step};
 use serde_json::json;
@@ -232,4 +234,95 @@ async fn the_listener_answers_with_the_token() {
         .unwrap();
     assert_eq!(answer["queue"], "prepare");
     server.abort();
+}
+
+/// The settings `serve` takes, for a test database. Both addresses are free loopback ports the system picks.
+fn config(options: &sqlx::postgres::PgConnectOptions) -> Config {
+    let url = support::db::url_of(options);
+    Config {
+        database_url: url,
+        addr: "127.0.0.1:0".parse().unwrap(),
+        token: TOKEN.to_string(),
+        hosts: Vec::new(),
+        dashboard: Dashboard {
+            login: "dev@example.com".to_string(),
+            addr: "127.0.0.1:0".parse().unwrap(),
+            hosts: Vec::new(),
+            files: None,
+        },
+    }
+}
+
+/// A dashboard address that another program holds stops `serve`, and the message names the address.
+#[tokio::test]
+async fn serve_fails_and_names_a_dashboard_address_it_cannot_bind() {
+    let (_store, options) = fresh("serve bind").await;
+    let taken = listener().await;
+    let mut config = config(&options);
+    config.dashboard.addr = taken.local_addr().unwrap();
+    let error = serve_with(config.clone(), StandIns, std::future::ready(()))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        format!("could not listen on {}", config.dashboard.addr)
+    );
+}
+
+/// A files folder with no `index.html` stops `serve`, and the message names the setting.
+#[tokio::test]
+async fn serve_names_the_files_setting_for_a_folder_with_no_index_page() {
+    let (_store, options) = fresh("serve files").await;
+    let folder = std::env::temp_dir().join(format!("axoflow-serve-files-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut config = config(&options);
+    config.dashboard.files = Some(folder.clone());
+    let error = serve_with(config, StandIns, std::future::ready(()))
+        .await
+        .unwrap_err();
+    assert!(error.starts_with("AXOFLOW_DASHBOARD_FILES "), "{error}");
+    let _ = std::fs::remove_dir(folder);
+}
+
+/// One stop signal closes both listeners.
+#[tokio::test]
+async fn the_stop_signal_stops_both_listeners() {
+    let (store, _options) = fresh("both stop").await;
+    let tools = listener().await;
+    let dashboard = listener().await;
+    let addresses = [tools.local_addr().unwrap(), dashboard.local_addr().unwrap()];
+    let access = Access::new(&Dashboard {
+        login: "dev@example.com".to_string(),
+        addr: addresses[1],
+        hosts: Vec::new(),
+        files: None,
+    });
+    let (stop, stopping) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(run_all(
+        store,
+        tools,
+        TOKEN.to_string(),
+        Vec::new(),
+        Some(DashboardEndpoint {
+            listener: dashboard,
+            access,
+            files: None,
+        }),
+        StandIns,
+        async move {
+            let _ = stopping.await;
+        },
+        Duration::from_secs(1),
+    ));
+    for address in addresses {
+        assert!(tokio::net::TcpStream::connect(address).await.is_ok());
+    }
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    for address in addresses {
+        assert!(
+            tokio::net::TcpStream::connect(address).await.is_err(),
+            "{address} still listens"
+        );
+    }
 }

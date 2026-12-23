@@ -18,7 +18,10 @@ Tailscale Serve sets the caller's login. The browser code sends no login, no tok
 - `GET /api/jobs` returns `{"jobs": [Job]}`, newest update first. It does not page.
 - `GET /api/jobs/{id}` returns one `Application`. `id` is the decimal text the board gives, such as `"12"`. Any other text (`j_001`, `0`, `007`, a number beyond 64 bits) is 404.
 
-Not built, so they answer 405 and change nothing: `POST /api/jobs`, the approvals, send-back, skip, save, pause and resume, and `GET /api/events`.
+Not built yet:
+
+- `POST /api/jobs`, the approvals, send-back, skip, save, pause and resume answer 405 with an empty body and change nothing.
+- `GET /api/events` (live events) answers 404 `not_found`.
 
 ## Fields that are empty for now
 
@@ -33,7 +36,7 @@ The database does not hold these yet, so they come back empty:
 
 ## Errors
 
-Every error has the contract's shape: `{"code": ..., "message": ...}`.
+An error has the contract's shape, `{"code": ..., "message": ...}`, except the 405 above, which has no body.
 
 - 403, `forbidden`: the login or the host is not allowed. The message names nothing.
 - 404, `not_found`: no job has this ID, or the ID is not in the canonical form.
@@ -57,10 +60,11 @@ export AXOFLOW_STATIONS=stand-in
 export AXOFLOW_DASHBOARD_LOGIN=dev@example.com
 export AXOFLOW_DASHBOARD_ADDR=127.0.0.1:8788
 
-# 3. Invented jobs for the board (added once; a second run adds nothing).
+# 3. Invented jobs for the board (added once; a second run adds nothing). On dev, the Hermes loop may pick up and
+#    move them.
 cargo run -q -p axoflow-backend -- add-test-jobs
 
-# 4. The backend, in its own terminal (it stays in the foreground).
+# 4. The backend, in this same terminal, which has the settings of step 2. It stays in the foreground.
 cargo run -q -p axoflow-backend -- serve
 
 # 5. In another terminal: the list, and one job. The login header is what Tailscale Serve sends.

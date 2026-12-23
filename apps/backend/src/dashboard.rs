@@ -10,6 +10,7 @@ use std::sync::Arc;
 use axoflow_db::{HistoryRow, Job, JobDetail, JobView, Posting, Store};
 use axoflow_pipeline::Salary;
 use axoflow_pipeline::stage::Stage;
+use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware;
@@ -69,8 +70,12 @@ async fn list_jobs(State(state): State<Arc<Shared>>) -> Response {
     }
 }
 
-async fn get_job(State(state): State<Arc<Shared>>, Path(text): Path<String>) -> Response {
-    let Some(id) = canonical_id(&text) else {
+async fn get_job(
+    State(state): State<Arc<Shared>>,
+    path: Result<Path<String>, PathRejection>,
+) -> Response {
+    // A rejected path (not UTF-8 once decoded) is one more ID that no job has, not axum's own 400.
+    let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
         return not_found();
     };
     match state.store.job_detail(id).await {
@@ -249,7 +254,8 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 }
 
 /// The URL as the contract takes it: the scheme in lower case, and white space and control characters
-/// percent-encoded. None when the result is not an http or https link with something after the scheme, or is longer
+/// percent-encoded. U+FEFF counts as white space here, because it does in the contract's URL pattern (JavaScript's `\s`)
+/// and not in Rust. None when the result is not an http or https link with something after the scheme, or is longer
 /// than the contract allows.
 pub fn public_url(url: &str) -> Option<String> {
     let rest = if url
@@ -267,7 +273,7 @@ pub fn public_url(url: &str) -> Option<String> {
     };
     let mut encoded = String::with_capacity(rest.len());
     for character in rest.chars() {
-        if character.is_whitespace() || character.is_control() {
+        if character.is_whitespace() || character.is_control() || character == '\u{feff}' {
             let mut buffer = [0_u8; 4];
             for byte in character.encode_utf8(&mut buffer).bytes() {
                 encoded.push_str(&format!("%{byte:02X}"));
@@ -391,6 +397,10 @@ mod tests {
         assert_eq!(
             public_url("HTTPS://example.com/a b").as_deref(),
             Some("https://example.com/a%20b")
+        );
+        assert_eq!(
+            public_url("https://example.com/a\u{feff}b").as_deref(),
+            Some("https://example.com/a%EF%BB%BFb")
         );
         assert_eq!(public_url("ftp://example.com/a"), None);
         assert_eq!(public_url("https://"), None);

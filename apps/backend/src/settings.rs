@@ -7,8 +7,9 @@ use std::path::PathBuf;
 /// The address when `AXOFLOW_TOOLS_ADDR` is not set. Loopback only.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:8787";
 
-/// The address when `AXOFLOW_DASHBOARD_ADDR` is not set. Loopback only, and separate from the tools address.
-pub const DEFAULT_DASHBOARD_ADDR: &str = "127.0.0.1:8131";
+/// The address when `AXOFLOW_DASHBOARD_ADDR` is not set: the local one, which Vite's development proxy calls. The server
+/// sets its own (8131) in the Compose file. Loopback only, and separate from the tools address.
+pub const DEFAULT_DASHBOARD_ADDR: &str = "127.0.0.1:8788";
 
 /// The shortest token the endpoint accepts.
 pub const MIN_TOKEN_CHARS: usize = 32;
@@ -138,7 +139,7 @@ impl Dashboard {
             get("AXOFLOW_DASHBOARD_ADDR").unwrap_or_else(|| DEFAULT_DASHBOARD_ADDR.to_string());
         let addr: SocketAddr = addr_text.parse().map_err(|_| ConfigError::Invalid {
             name: "AXOFLOW_DASHBOARD_ADDR",
-            reason: "must be an address and a port, such as 127.0.0.1:8131",
+            reason: "must be an address and a port, such as 127.0.0.1:8788",
         })?;
         if !addr.ip().is_loopback() {
             return Err(ConfigError::Invalid {

@@ -85,16 +85,56 @@ test("an empty list is a success: the columns stay, with the count at zero", asy
   assert.doesNotMatch(visibleText(html), /Couldn't load/);
 });
 
-test("a failed first load shows its message with a Retry button, and the forbidden message names no one", async () => {
-  const message = await live.component("/src/components/LoadStatus.tsx", "FailureMessage", {
-    message: "Couldn't load jobs.",
-    onRetry: () => undefined,
-  });
-  assert.match(message, /role="alert"/);
-  assert.match(visibleText(message), /Couldn't load jobs\./);
-  assert.match(message, />Retry</);
-  const status = readFileSync(new URL("../src/components/LoadStatus.tsx", import.meta.url), "utf8");
-  assert.match(status, /This login or address is not allowed to use the dashboard\./);
+test("a failed first load on the board shows its message with Retry, and a 403 gets the forbidden message", async () => {
+  const board = "/src/features/board/BoardPage.tsx";
+  const failed = await live.component(board, "BoardStateView", { state: { status: "failed", failure: "failed" }, retry: () => undefined });
+  assert.match(failed, /role="alert"/);
+  assert.match(visibleText(failed), /Couldn.t load jobs\./);
+  assert.match(failed, />Retry</);
+  assert.doesNotMatch(failed, /id="bview"/);
+  const forbidden = await live.component(board, "BoardStateView", { state: { status: "failed", failure: "forbidden" }, retry: () => undefined });
+  assert.match(visibleText(forbidden), /This login or address is not allowed to use the dashboard\./);
+  assert.doesNotMatch(visibleText(forbidden), /Couldn.t load jobs/);
+  assert.match(forbidden, />Retry</);
+});
+
+test("the board and the job page keep one polite status line that carries Loading jobs, so the text is announced", async () => {
+  const board = await live.component("/src/features/board/BoardPage.tsx", "BoardStateView", { state: { status: "loading" }, retry: () => undefined });
+  assert.match(board, /<p role="status"[^>]*>Loading jobs<\/p>/);
+  const failed = await live.component("/src/features/board/BoardPage.tsx", "BoardStateView", { state: { status: "failed", failure: "failed" }, retry: () => undefined });
+  assert.match(failed, /<p role="status"[^>]*><\/p>/, "the same region stays in the page when loading ends in a failure");
+  const job = await live.component("/src/features/application/ApplicationPage.tsx", "ApplicationStateView", { state: { status: "loading" }, retry: () => undefined }, "/jobs/12");
+  assert.match(job, /<p role="status"[^>]*>Loading jobs<\/p>/);
+});
+
+test("a failed first load on the job page shows its message, Retry and the Jobs link, for each failure", async () => {
+  const page = "/src/features/application/ApplicationPage.tsx";
+  const cases = [
+    ["failed", "Couldn.t load this job\\."],
+    ["not-found", "No job has this id\\."],
+    ["forbidden", "This login or address is not allowed to use the dashboard\\."],
+  ];
+  for (const [failure, message] of cases) {
+    const html = await live.component(page, "ApplicationStateView", { state: { status: "failed", failure }, retry: () => undefined }, "/jobs/12");
+    assert.match(visibleText(html), new RegExp(message), failure);
+    assert.match(html, /role="alert"/, failure);
+    assert.match(html, />Retry</, failure);
+    assert.match(html, />Jobs</, failure);
+  }
+});
+
+test("the Jobs link sits in its own row on the job page, so the button is not stretched across the column", async () => {
+  const page = "/src/features/application/ApplicationPage.tsx";
+  const loading = await live.component(page, "ApplicationStateView", { state: { status: "loading" }, retry: () => undefined }, "/jobs/12");
+  assert.match(loading, /<div class="row[^"]*"><a [^>]*class="btn ghost"[^>]*>Jobs<\/a><\/div>/);
+  const failed = await live.component(page, "ApplicationStateView", { state: { status: "failed", failure: "failed" }, retry: () => undefined }, "/jobs/12");
+  assert.match(failed, /<div class="row[^"]*"><a [^>]*class="btn ghost"[^>]*>Jobs<\/a><\/div>/);
+});
+
+test("the live job page asks for the id in its URL and reports its heading only when the job is loaded", () => {
+  const source = readFileSync(new URL("../src/features/application/ApplicationPage.tsx", import.meta.url), "utf8");
+  assert.match(source, /useLiveResource<Application, Failure>\(\{\s*cacheKey: `application:\$\{id\}`,\s*load: applicationLoad\(id\),/);
+  assert.match(source, /useReportJobHeading\(\s*applicationHeading\(state\)\s*\)/);
 });
 
 test("the application body names null fields and says no replies or history yet, not in a sample", async () => {

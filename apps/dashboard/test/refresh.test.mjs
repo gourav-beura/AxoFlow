@@ -2,64 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatLoadedAt, startRefresh } from "../src/components/refresh.ts";
+import { fakeClock, fakeVisibility, flush } from "./fakes.mjs";
 
 const INTERVAL = 30_000;
 const TIMEOUT = 10_000;
-
-function fakeClock() {
-  let now = 0;
-  let nextId = 1;
-  const timers = new Map();
-  return {
-    now: () => now,
-    setTimeout(run, ms) {
-      const id = nextId++;
-      timers.set(id, { at: now + ms, run, every: undefined });
-      return id;
-    },
-    clearTimeout: (id) => timers.delete(id),
-    setInterval(run, ms) {
-      const id = nextId++;
-      timers.set(id, { at: now + ms, run, every: ms });
-      return id;
-    },
-    clearInterval: (id) => timers.delete(id),
-    timerCount: () => timers.size,
-    advance(ms) {
-      const end = now + ms;
-      for (;;) {
-        let next;
-        for (const [id, timer] of timers) {
-          if (timer.at <= end && (next === undefined || timer.at < timers.get(next).at)) next = id;
-        }
-        if (next === undefined) break;
-        const timer = timers.get(next);
-        now = timer.at;
-        if (timer.every === undefined) timers.delete(next);
-        else timer.at += timer.every;
-        timer.run();
-      }
-      now = end;
-    },
-  };
-}
-
-function fakeVisibility(initial = true) {
-  let visible = initial;
-  const listeners = new Set();
-  return {
-    visible: () => visible,
-    onChange(run) {
-      listeners.add(run);
-      return () => listeners.delete(run);
-    },
-    listeners: () => listeners.size,
-    set(next) {
-      visible = next;
-      for (const run of [...listeners]) run();
-    },
-  };
-}
 
 // Each call to load is a request the test answers by hand.
 function scriptedLoader() {
@@ -73,8 +19,6 @@ function scriptedLoader() {
     },
   };
 }
-
-const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function setup({ initial, visible = true } = {}) {
   const clock = fakeClock();
@@ -272,4 +216,19 @@ test("the refresh time reads as a clock time on the same day and includes the da
   assert.doesNotMatch(sameDay, /22/);
   assert.match(earlier, /22/);
   assert.match(earlier, /\d:\d\d/);
+});
+
+test("Retry after a failed first load shows loading at once, even while a timed reload is running", async () => {
+  const { clock, loader, states, refresh } = setup();
+  loader.calls[0].reject(new TypeError("network"));
+  await flush();
+  assert.deepEqual(states.at(-1), { status: "failed", failure: "failed" });
+  clock.advance(INTERVAL);
+  assert.equal(loader.calls.length, 2, "the timed reload is running");
+  refresh.retry();
+  assert.equal(states.at(-1).status, "loading", "the press gives feedback before the timed reload answers");
+  assert.equal(loader.calls.length, 2, "it does not start a second request");
+  loader.calls[1].resolve(ok("data"));
+  await flush();
+  assert.equal(states.at(-1).status, "ready");
 });

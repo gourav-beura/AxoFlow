@@ -349,6 +349,15 @@ a {
   line-height: 16px;
   color: var(--sec);
 }
+/* The page's status line stays in the page with no text, so a change of text is announced. Empty, it takes no space. */
+.status:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .note {
   display: flex;
   align-items: flex-start;

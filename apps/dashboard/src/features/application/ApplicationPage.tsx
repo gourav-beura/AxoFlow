@@ -1,5 +1,5 @@
 import { Link, useLocation, useParams } from "react-router";
-import { getApplication, type Failure } from "../../api/client.ts";
+import type { Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { applicationView, type ApplicationView } from "../../api/load.ts";
 import type { Application, Job } from "../../api/load.ts";
@@ -12,10 +12,12 @@ import { PlainText } from "../../components/PlainText.tsx";
 import {
   FailureMessage,
   FORBIDDEN_MESSAGE,
-  LoadingLine,
-  RefreshLine,
+  refreshText,
+  StatusLine,
 } from "../../components/LoadStatus.tsx";
+import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
+import { applicationHeading, applicationLoad } from "./liveApplication.ts";
 import { jobFields, text } from "./jobFields.ts";
 
 function JobsBack() {
@@ -71,7 +73,9 @@ export function ApplicationBody({
   return (
     <div className="jgrid pad">
       <div className="jmain stack">
-        {notice !== undefined ? <RefreshLine loadedAt={notice} /> : null}
+        {sample ? null : (
+          <StatusLine text={notice !== undefined ? refreshText(notice) : undefined} />
+        )}
         <JobHeader job={job} />
         <JobSection job={job} />
         <section className="card cardp stack">
@@ -235,7 +239,9 @@ export function ApplicationBody({
 function BackOnly() {
   return (
     <div className="pad stack">
-      <JobsBack />
+      <div className="row">
+        <JobsBack />
+      </div>
     </div>
   );
 }
@@ -291,41 +297,48 @@ function SampleContent({
 function LiveApplication({ id }: { readonly id: string }) {
   const { state, retry } = useLiveResource<Application, Failure>({
     cacheKey: `application:${id}`,
-    load: (signal) => getApplication(id, { signal }),
+    load: applicationLoad(id),
     failed: "failed",
   });
-  useReportJobHeading(
-    state.status === "ready" ? jobHeading(state.value.job) : undefined,
-  );
-  if (state.status === "loading") {
+  useReportJobHeading(applicationHeading(state));
+  return <ApplicationStateView state={state} retry={retry} />;
+}
+
+// The job page's loading, failed and loaded states. The status line and the Jobs link are in the same place for
+// loading and failure, so the page keeps the status line and its text change is announced.
+export function ApplicationStateView({
+  state,
+  retry,
+}: {
+  readonly state: LoadState<Application, Failure>;
+  readonly retry: () => void;
+}) {
+  if (state.status === "ready") {
     return (
-      <div className="pad stack">
-        <JobsBack />
-        <LoadingLine text="Loading jobs" />
-      </div>
-    );
-  }
-  if (state.status === "failed") {
-    const message =
-      state.failure === "forbidden"
-        ? FORBIDDEN_MESSAGE
-        : state.failure === "not-found"
-          ? "No job has this id."
-          : "Couldn't load this job.";
-    return (
-      <div className="pad stack">
-        <JobsBack />
-        <FailureMessage message={message} onRetry={retry} />
-      </div>
+      <ApplicationBody
+        application={state.value}
+        sample={false}
+        notice={state.refreshFailed ? state.loadedAt : undefined}
+      />
     );
   }
   return (
-    <ApplicationBody
-      application={state.value}
-      sample={false}
-      notice={state.refreshFailed ? state.loadedAt : undefined}
-    />
+    <div className="pad stack">
+      <div className="row">
+        <JobsBack />
+      </div>
+      <StatusLine text={state.status === "loading" ? "Loading jobs" : undefined} />
+      {state.status === "failed" ? (
+        <FailureMessage message={failureMessage(state.failure)} onRetry={retry} />
+      ) : null}
+    </div>
   );
+}
+
+function failureMessage(failure: Failure): string {
+  if (failure === "forbidden") return FORBIDDEN_MESSAGE;
+  if (failure === "not-found") return "No job has this id.";
+  return "Couldn't load this job.";
 }
 
 export function ApplicationPage() {

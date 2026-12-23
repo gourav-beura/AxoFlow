@@ -96,6 +96,8 @@ test("both sites are packed with the labelled samples and no API request, whatev
         const js = packedJs(out);
         assert.match(js, /Sample data/, `${environment} must show the sample label`);
         assert.match(js, /Northwind Analytics/, `${environment} must hold the samples`);
+        // The request code is left out of the sample build, so no /api request can be sent from it.
+        assert.doesNotMatch(js, /cache:`no-store`/, `${environment} must send no API request`);
       });
     }
   } finally {

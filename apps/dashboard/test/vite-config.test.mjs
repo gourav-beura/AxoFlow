@@ -60,7 +60,8 @@ test("a default production build holds no sample job and no sample label, and as
     const text = readAll(outDir);
     assert.equal(text.includes("Northwind Analytics"), false, "the build holds a sample job");
     assert.equal(text.includes("Sample data"), false, "the build holds the sample label");
-    assert.ok(text.includes("/api/jobs"), "the build asks the API");
+    // The request code is the only place that sends "no-store" requests; "/api/jobs" also appears in the bundled contract.
+    assert.match(text, /cache:`no-store`,signal:/, "the build holds the request code");
   } finally {
     rmSync(outDir, { recursive: true, force: true });
   }

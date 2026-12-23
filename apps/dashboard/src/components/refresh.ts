@@ -93,9 +93,8 @@ export function startRefresh<T, F extends string>(
     }
   }
 
-  function request(manual: boolean): void {
+  function request(): void {
     if (stopped || inFlight !== undefined) return;
-    if (manual && current.status === "failed") set({ status: "loading" });
     const abort = new AbortController();
     const entry = {
       abort,
@@ -114,7 +113,7 @@ export function startRefresh<T, F extends string>(
   }
 
   function schedule(): void {
-    timer ??= clock.setInterval(() => { request(false); }, options.intervalMs);
+    timer ??= clock.setInterval(() => { request(); }, options.intervalMs);
   }
 
   function unschedule(): void {
@@ -123,7 +122,13 @@ export function startRefresh<T, F extends string>(
   }
 
   const refresh: Refresh = {
-    retry: () => { request(true); },
+    // Retry shows loading at once after a failed first load, even when a timed reload is already running; that
+    // request then answers the press, and a second press starts nothing.
+    retry: () => {
+      if (stopped) return;
+      if (current.status === "failed") set({ status: "loading" });
+      request();
+    },
     stop: () => {
       stopped = true;
       unschedule();
@@ -138,12 +143,12 @@ export function startRefresh<T, F extends string>(
     },
   };
 
-  request(false);
+  request();
   if (visibility.visible()) schedule();
   unlisten = visibility.onChange(() => {
     if (stopped) return;
     if (visibility.visible()) {
-      request(false);
+      request();
       schedule();
     } else {
       unschedule();

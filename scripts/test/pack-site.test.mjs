@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,18 +19,26 @@ function packedCss(out) {
   return readFileSync(path.join(assets, name), "utf8");
 }
 
-test("packSite copies the prototype and writes the release stamp for prod", () => {
+test("packSite packs the Vite production dashboard for prod", () => {
   withTempDir((dir) => {
     const out = path.join(dir, "site");
     const packed = packSite({ root, environment: "prod", commit: "abc123", out });
     assert.deepEqual(packed, environments.prod);
-    assert.equal(existsSync(path.join(out, "index.html")), true);
-    assert.equal(existsSync(path.join(out, "assets/favicon.png")), true);
-    assert.match(packedHtml(out), /AxoFlow working prototype/);
+    assert.equal(environments.prod.path, "/jobs/");
+    const html = packedHtml(out);
+    assert.match(html, /id="root"/);
+    assert.doesNotMatch(html, /AxoFlow working prototype/);
+    assert.match(html, /<script[^>]+src="\/jobs\//);
+    assert.match(html, /href="\/jobs\/[^"]+\.css"/);
+    assert.match(html, /rel="icon"[^>]+href="\/jobs\//);
+    const assets = readdirSync(path.join(out, "assets"));
+    assert.ok(assets.some((file) => file.endsWith(".js")));
+    assert.ok(assets.some((file) => file.endsWith(".css")));
+    assert.match(packedCss(out), /url\([^)]*\/jobs\/[^)]*axoflow-icon-64[^)]*\)/);
     assert.deepEqual(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")), {
       environment: "prod",
       commit: "abc123",
-      site: "prototype",
+      site: "dashboard",
     });
   });
 });
@@ -64,28 +72,21 @@ test("packSite replaces a previous pack and rejects an unknown environment", () 
     packSite({ root, environment: "dev", commit: "one", out });
     packSite({ root, environment: "prod", commit: "two", out });
     assert.equal(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")).commit, "two");
-    assert.equal(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")).site, "prototype");
+    assert.equal(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")).site, "dashboard");
     assert.throws(() => packSite({ root, environment: "staging", commit: "x", out }), /unknown environment/);
   });
 });
 
-test("packSite requires commit and fails prod when the prototype index.html is missing", () => {
+test("packSite requires commit and fails when the dashboard production build cannot be produced", () => {
   withTempDir((dir) => {
     const out = path.join(dir, "site");
     assert.throws(() => packSite({ root, environment: "prod", commit: "", out }), /commit is required/);
     assert.throws(() => packSite({ root, environment: "dev", commit: "", out }), /commit is required/);
-    mkdirSync(path.join(dir, "apps/dashboard/design/prototype"), { recursive: true });
+    mkdirSync(path.join(dir, "apps/dashboard"), { recursive: true });
     assert.throws(
       () => packSite({ root: dir, environment: "prod", commit: "x", out }),
-      /prototype index.html is missing/,
+      /dashboard production build/,
     );
-  });
-});
-
-test("packSite fails packing dev when the dashboard production build cannot be produced", () => {
-  withTempDir((dir) => {
-    const out = path.join(dir, "site");
-    mkdirSync(path.join(dir, "apps/dashboard"), { recursive: true });
     assert.throws(
       () => packSite({ root: dir, environment: "dev", commit: "x", out }),
       /dashboard production build/,

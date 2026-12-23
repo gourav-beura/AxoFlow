@@ -1,12 +1,12 @@
-// Pack a static site folder: the React dashboard for `dev`, the design prototype for `prod`.
+// Pack a static site folder: the React dashboard for `dev` and `prod`.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const environments = {
   dev: { httpPort: 8101, path: "/job-dev/", site: "dashboard" },
-  prod: { httpPort: 8102, path: "/jobs/", site: "prototype" },
+  prod: { httpPort: 8102, path: "/jobs/", site: "dashboard" },
 };
 
 function viteCli(root) {
@@ -15,16 +15,6 @@ function viteCli(root) {
     path.join(root, "node_modules/vite/bin/vite.js"),
   ];
   return candidates.find((file) => existsSync(file));
-}
-
-function packPrototype({ root, out }) {
-  const source = path.join(root, "apps/dashboard/design/prototype");
-  if (!existsSync(path.join(source, "index.html"))) {
-    throw new Error("prototype index.html is missing");
-  }
-  rmSync(out, { recursive: true, force: true });
-  mkdirSync(out, { recursive: true });
-  cpSync(source, out, { recursive: true });
 }
 
 function packDashboard({ root, out, base }) {
@@ -53,11 +43,7 @@ export function packSite({ root, environment, commit, out }) {
   if (!target) throw new Error(`unknown environment ${environment}`);
   if (!commit) throw new Error("commit is required");
 
-  if (environment === "prod") {
-    packPrototype({ root, out });
-  } else {
-    packDashboard({ root, out, base: target.path });
-  }
+  packDashboard({ root, out, base: target.path });
   writeRelease({ out, environment, commit, site: target.site });
   return target;
 }

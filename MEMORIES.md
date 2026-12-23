@@ -16,6 +16,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - macOS has no `timeout` command. Use the Bash tool's timeout, or redirect the output to a file in the scratchpad and read it after.
 
 **Deploy**
+- Forgejo nginx also strips `/jobs/` before the prod container, which serves files from `/`. A prod React pack therefore sets Vite `base` to `/jobs/` so the browser still requests `/jobs/assets/...`. Client routes use React Router `basename` from that same `BASE_URL`; `useLocation().pathname` stays `/` and `/jobs/:id`. A prod job page is `/jobs/jobs/:id`.
 - Forgejo nginx strips `/job-dev/` before the site container, which serves files from `/`. A React pack therefore sets Vite `base` to `/job-dev/` so the browser still requests `/job-dev/assets/...`. Client routes use React Router `basename` from that same `BASE_URL`; `useLocation().pathname` stays `/` and `/jobs/:id`.
 - The second server is cephi-server, Tailscale name `cephilab`. Its `:443` address already serves Forgejo, GlitchTip and Umami, so AxoFlow uses `/job-dev/` and `/jobs/` on that same address.
 - Forgejo nginx runs in Docker, so it reaches the AxoFlow sites by container name on the `forgejo_forgejo` network. A proxy to `127.0.0.1` from that container would miss the host.

@@ -11,7 +11,7 @@ An agent-driven job application pipeline.
 | [docs/deploy.md](docs/deploy.md) | Pull request checks, and the dev and prod sites |
 | [AGENTS.md](AGENTS.md) | Working in this repo with a coding agent |
 
-Needs Node 22.18 or later, Cargo (Rust) and Docker, because the gate runs the Rust checks and the database tests. On macOS, start Docker Desktop first: the tests start a throwaway Postgres container, and the gate fails with a message if Docker is not running. The first run downloads the Postgres image.
+To check committed work, run `npm run check:remote`. It runs on cephi-server and needs only Node 22.18 or later, git, SSH and Tailscale on this machine ([ADR-0043](docs/adr/0043-remote-check.md)). `npm run check`, which CI runs, also needs Cargo and Docker.
 
 `npm run advisories` also needs `cargo-deny` (`brew install cargo-deny`) and the network. Nothing else needs it.
 

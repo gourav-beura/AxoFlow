@@ -3,7 +3,7 @@
 Postgres schema, migrations and seed data.
 
 - The only source of truth for jobs, applications, answers and status.
-- `listing.rs` holds the two reads the dashboard API uses: the board list (no description, read-only transaction) and one job with its history. A job that the stage rules cannot read is listed as unreadable, not dropped silently.
+- `listing.rs` holds the two reads the dashboard API uses: the board list (no description, one query) and one job with its history (read in one read-only transaction). A job that the stage rules cannot read is listed as unreadable, not dropped silently.
 - One row per job, unique on platform, company and requisition ID.
 - Change the schema through a new migration. Never edit an applied one. `sqlx` refuses to run when an applied file's checksum has changed.
 - The claims, the settings row and the board are in `src/claim.rs`, `src/settings.rs` and `src/board.rs` ([ADR-0036](../../docs/adr/0036-job-leases.md)). A claim takes a row lock in the order settings, job, work row, and the pickups and the expiry sweep skip rows they cannot lock. The work row is created by a trigger, so every stored job has one.

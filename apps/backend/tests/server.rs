@@ -13,7 +13,9 @@ mod support;
 use std::time::Duration;
 
 use axoflow_backend::access::Access;
-use axoflow_backend::server::{DashboardEndpoint, run, run_all, serve_with, shutdown_signal};
+use axoflow_backend::server::{
+    DashboardEndpoint, SHUTDOWN_GRACE, run, run_all, serve_with, shutdown_signal,
+};
 use axoflow_backend::settings::{Config, Dashboard};
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_pipeline::stage::{Stage, Step};
@@ -112,7 +114,11 @@ async fn a_step_running_at_the_stop_signal_finishes_within_the_grace() {
         answer["result"], "moved",
         "the running step gets its answer"
     );
-    server.await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the server stops when the step is done, not at the end of the grace")
+        .unwrap()
+        .unwrap();
     assert_eq!(
         store.job(id).await.unwrap().state.stage(),
         Stage::Shortlisted
@@ -148,13 +154,66 @@ async fn a_step_whose_client_left_before_the_stop_finishes_within_the_grace() {
     wait_until_claimed(&store, id).await;
     drop(socket);
     tokio::time::sleep(Duration::from_millis(100)).await;
+    let stopped = std::time::Instant::now();
     stop.send(()).unwrap();
 
     server.await.unwrap().unwrap();
+    assert!(
+        stopped.elapsed() < Duration::from_secs(6),
+        "the server stopped when the step was done, not at the end of the grace"
+    );
     assert_eq!(
         store.job(id).await.unwrap().state.stage(),
         Stage::Shortlisted,
         "the server waited for the step that its client had left"
+    );
+}
+
+/// The same on the path `serve` takes, with the dashboard's listener running: a running step gets the 10 seconds, and the
+/// server stops as soon as the step is saved.
+#[tokio::test]
+async fn serve_waits_for_a_running_step_and_stops_when_it_is_saved() {
+    assert_eq!(SHUTDOWN_GRACE, Duration::from_secs(10));
+    let (store, options) = fresh("serve grace").await;
+    let id = store
+        .add(new_job("https://example.com/serve-grace"))
+        .await
+        .unwrap()
+        .id;
+    let slow = Script::with(Stage::Found, Ok(verdict(4.5, &[]))).slow(Duration::from_millis(3000));
+    // `serve_with` binds the address itself, so a free port is picked here and released for it.
+    let mut config = config(&options);
+    config.addr = listener().await.local_addr().unwrap();
+    let url = format!("http://{}/mcp", config.addr);
+    let address = config.addr;
+    let (stop, stopping) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(serve_with(config, slow, async move {
+        let _ = stopping.await;
+    }));
+    let started = std::time::Instant::now();
+    while tokio::net::TcpStream::connect(address).await.is_err() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "serve did not start listening"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let socket = send_step_and_keep_socket(&url, id).await;
+    wait_until_claimed(&store, id).await;
+    drop(socket);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let stopped = std::time::Instant::now();
+    stop.send(()).unwrap();
+
+    server.await.unwrap().unwrap();
+    assert!(
+        stopped.elapsed() < Duration::from_secs(8),
+        "the server stopped when the step was done, not at the end of the grace"
+    );
+    assert_eq!(
+        store.job(id).await.unwrap().state.stage(),
+        Stage::Shortlisted,
+        "the server waited for the step"
     );
 }
 
@@ -312,13 +371,18 @@ async fn the_stop_signal_stops_both_listeners() {
         async move {
             let _ = stopping.await;
         },
-        Duration::from_secs(1),
+        // Far longer than the wait below, so a listener that ignores the signal cannot be ended by the grace.
+        Duration::from_secs(60),
     ));
     for address in addresses {
         assert!(tokio::net::TcpStream::connect(address).await.is_ok());
     }
     stop.send(()).unwrap();
-    server.await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("both listeners stop on the signal, well before the grace ends")
+        .unwrap()
+        .unwrap();
     for address in addresses {
         assert!(
             tokio::net::TcpStream::connect(address).await.is_err(),

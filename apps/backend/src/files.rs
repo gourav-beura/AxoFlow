@@ -87,7 +87,8 @@ fn segments_of(request_path: &str) -> Option<Vec<String>> {
     if trimmed.is_empty() {
         return Some(Vec::new());
     }
-    let decoded = percent_decode(trimmed)?;
+    // One trailing slash names the same page: `/jobs/12/` is `/jobs/12`. It is removed before decoding, so `%2F` stays.
+    let decoded = percent_decode(trimmed.strip_suffix('/').unwrap_or(trimmed))?;
     let mut segments = Vec::new();
     for segment in decoded.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." {

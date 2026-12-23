@@ -180,7 +180,7 @@ if ! start "$commit"; then
   rollback "compose could not start commit $commit"
 fi
 if ! axoflow_wait_for_answer "$commit" dashboard; then
-  rollback "the new version did not answer"
+  rollback "$AXOFLOW_FAILED_CHECK"
 fi
 
 # Success: record the commit, and keep this image and the one before it. Remove this app's other images.

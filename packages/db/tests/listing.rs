@@ -51,6 +51,36 @@ async fn the_list_is_newest_update_first_and_carries_the_pause_flag() {
 }
 
 #[tokio::test]
+async fn jobs_with_the_same_update_time_are_listed_highest_id_first() {
+    let (store, options) = fresh("listing tie").await;
+    let mut added = Vec::new();
+    for url in ["tie-first", "tie-second", "tie-third"] {
+        let job = store
+            .add(new_job(&format!("https://example.com/list-{url}")))
+            .await
+            .unwrap();
+        added.push(job.id);
+    }
+    // One statement, so every row gets the same update time.
+    let pool = server_pool(options).await;
+    sqlx::query("UPDATE jobs SET updated_at = statement_timestamp()")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let listing = store.list_jobs().await.unwrap();
+    assert!(
+        listing
+            .jobs
+            .windows(2)
+            .all(|pair| pair[0].updated_at_ms == pair[1].updated_at_ms)
+    );
+    let ids: Vec<i64> = listing.jobs.iter().map(|view| view.job.id).collect();
+    added.reverse();
+    assert_eq!(ids, added);
+}
+
+#[tokio::test]
 async fn the_list_reads_no_description_but_the_page_does() {
     let (store, _) = fresh("listing description").await;
     let mut new = new_job("https://example.com/list-description");

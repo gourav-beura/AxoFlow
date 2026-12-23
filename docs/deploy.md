@@ -51,7 +51,9 @@ Nobody else does these steps. CI does not create secrets, change Tailscale, inst
 
 #### 1. Change the Tailscale policy
 
-In the Tailscale admin page, before the server listens on anything new:
+First, before you change anything, note what `/job-dev/`, `/jobs/`, `/git/`, `/errors/` and `/analytics` on `https://cephilab.tail6bc98a.ts.net` answer. The [server checks](#server-checks-with-the-expected-answers) compare with these answers.
+
+Then, in the Tailscale admin page, before the server listens on anything new:
 
 1. Take TCP 8446 out of the wide rule that covers every port of `tag:axolab` but 8444. In that rule's `ip` list, the two TCP entries become the three below. Keep its other entries, its sources and its destinations.
 
@@ -81,8 +83,6 @@ Add these to the policy's `hosts` and `tests`, so the admin page refuses a later
   { "src": "tag:ci", "proto": "tcp", "deny": ["tag:axolab:8446"] }
 ]
 ```
-
-Before you go on, note what `/job-dev/`, `/jobs/`, `/git/`, `/errors/` and `/analytics` on `https://cephilab.tail6bc98a.ts.net` answer, so the checks below have something to compare with.
 
 #### 2. Run the setup from the pull request's commit
 
@@ -123,7 +123,7 @@ After `npm run check` and `npm run check:deploy` pass, the `deploy-backend` job 
 - loads the image and checks that it carries the commit;
 - makes a pre-change backup when the database exists, which means its data is in the volume: the database container is started first if it is not running, and a container that exists is not replaced before the backup. A failed backup stops the deploy and leaves the running version alone;
 - starts the new image, and succeeds only when the container carries the commit and an authenticated `tools/list`, sent with the tailnet host name, returns exactly `board` and `step`, and `/api/jobs` on the dashboard listener answers 403 without the login and 200 with it;
-- on failure, whether the new version cannot start or does not answer, starts the previous version again and checks it by `board` and `step` alone (an image from before the dashboard has none), and says whether that worked. It never restores the database. If the old version cannot run on the migrated database, the output names this run's pre-change backup and the restore command; when no backup was made in the run, it says so. It records the version it started again, so a later restore starts that one.
+- on failure, whether the new version cannot start or fails a check, says which check failed (for the dashboard, with the two HTTP codes it got), starts the previous version again and checks it by `board` and `step` alone (an image from before the dashboard has none), and says whether that worked. It never restores the database. If the old version cannot run on the migrated database, the output names this run's pre-change backup and the restore command; when no backup was made in the run, it says so. It records the version it started again, so a later restore starts that one.
 - goes on if the SSH session drops or the job is cancelled, so it still checks the new version and goes back if it has to.
 - keeps the current image and the one before it, and removes this app's other images.
 

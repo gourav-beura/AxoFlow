@@ -169,7 +169,8 @@ where
                 .into_future()
                 .await
                 .map_err(|error| format!("the dashboard stopped: {error}")),
-            None => std::future::pending().await,
+            // No dashboard: nothing to wait for, so the join ends when the tools server does.
+            None => Ok(()),
         }
     };
     let both = async { tokio::try_join!(tools_serving, dashboard_serving).map(|_| ()) };

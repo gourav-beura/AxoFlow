@@ -751,6 +751,14 @@ async fn ac9_the_built_files_are_on_the_same_origin_and_stay_inside_the_folder()
     assert_eq!(client_route.status, 200);
     assert!(client_route.body.contains("board"));
 
+    for path in ["/jobs/12/", "/review/"] {
+        let with_slash = owner(path).await;
+        assert_eq!(with_slash.status, 200, "{path}");
+        assert!(with_slash.body.contains("board"), "{path}");
+    }
+    let two_slashes = owner("/jobs/12//").await;
+    assert_eq!(two_slashes.status, 404);
+
     let missing = owner("/assets/missing.js").await;
     assert_eq!(missing.status, 404);
 

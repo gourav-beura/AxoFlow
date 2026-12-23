@@ -850,10 +850,10 @@ test("a new version that cannot be started is replaced by the previous one, whic
 });
 
 // AC15: the deploy judges the new version by its dashboard too, and an older image only by board and step.
-for (const [fault, meaning] of [
-  ["open", "answers 200 without the login"],
-  ["closed", "answers 403 with the login"],
-  ["absent", "has no dashboard"],
+for (const [fault, meaning, codes] of [
+  ["open", "answers 200 without the login", "200 without the login and 200 with it"],
+  ["closed", "answers 403 with the login", "403 without the login and 403 with it"],
+  ["absent", "has no dashboard", "000 without the login and 000 with it"],
 ]) {
   test(`a new version whose dashboard ${meaning} fails the deploy, and an older one with no dashboard is restored`, async () => {
     await withRoot((root) => {
@@ -861,7 +861,10 @@ for (const [fault, meaning] of [
       writeFileSync(path.join(fixture.state, "dashboard"), `${COMMIT.current} absent\n${COMMIT.next} ${fault}\n`);
       const result = deploy_(fixture, COMMIT.next);
       assert.notEqual(result.status, 0, "the deploy fails");
-      assert.match(result.stdout, /the new version did not answer; starting the previous version again/);
+      assert.match(
+        result.stdout,
+        new RegExp(`the new version answers board and step, but its dashboard check failed: /api/jobs answered HTTP ${codes} \\(expected 403 and 200\\); starting the previous version again`),
+      );
       assert.match(result.stdout, new RegExp(`the previous version \\(${COMMIT.current}\\) is running again and answers`));
       assert.equal(readFileSync(path.join(fixture.state, "running"), "utf8").trim(), COMMIT.current);
     });

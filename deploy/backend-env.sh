@@ -220,25 +220,35 @@ sys.exit(0 if sorted(tool["name"] for tool in tools) == ["board", "step"] else 1
 axoflow_dashboard_answers() {
   local login code_without code_with
   login=$(sed -n 's/^AXOFLOW_DASHBOARD_LOGIN=//p' "$AXOFLOW_DIR/backend.env" | head -n 1)
-  [[ -n "$login" ]] || return 1
+  if [[ -z "$login" ]]; then
+    AXOFLOW_DASHBOARD_FAILURE="backend.env has no dashboard login"
+    return 1
+  fi
   code_without=$({
     printf 'header = "Host: %s"\n' "$AXOFLOW_DASHBOARD_TAILNET_URL"
   } | "$AXOFLOW_DOCKER" exec -i "$AXOFLOW_BACKEND_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
-    --config - "http://127.0.0.1:$AXOFLOW_DASHBOARD_PORT/api/jobs" 2>/dev/null) || return 1
+    --config - "http://127.0.0.1:$AXOFLOW_DASHBOARD_PORT/api/jobs" 2>/dev/null) || true
   code_with=$({
     printf 'header = "Host: %s"\n' "$AXOFLOW_DASHBOARD_TAILNET_URL"
     printf 'header = "Tailscale-User-Login: %s"\n' "$login"
   } | "$AXOFLOW_DOCKER" exec -i "$AXOFLOW_BACKEND_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
-    --config - "http://127.0.0.1:$AXOFLOW_DASHBOARD_PORT/api/jobs" 2>/dev/null) || return 1
-  [[ "$code_without" == 403 && "$code_with" == 200 ]]
+    --config - "http://127.0.0.1:$AXOFLOW_DASHBOARD_PORT/api/jobs" 2>/dev/null) || true
+  [[ "$code_without" == 403 && "$code_with" == 200 ]] && return 0
+  AXOFLOW_DASHBOARD_FAILURE="/api/jobs answered HTTP ${code_without:-000} without the login and ${code_with:-000} with it (expected 403 and 200)"
+  return 1
 }
 
 # Waits up to AXOFLOW_PROBE_SECONDS (120 by default) for a commit to answer. With a second argument, "dashboard", the
 # dashboard check must pass too. Returns 1 when it does not.
+# On failure, AXOFLOW_FAILED_CHECK says which check the last try failed.
 axoflow_wait_for_answer() {
   local want=$1 limit=${AXOFLOW_PROBE_SECONDS:-120} waited=0 dashboard=${2:-}
   while (( waited < limit )); do
-    if axoflow_answers_as "$want" && { [[ "$dashboard" != dashboard ]] || axoflow_dashboard_answers; }; then
+    if ! axoflow_answers_as "$want"; then
+      AXOFLOW_FAILED_CHECK="the new version did not answer"
+    elif [[ "$dashboard" == dashboard ]] && ! axoflow_dashboard_answers; then
+      AXOFLOW_FAILED_CHECK="the new version answers board and step, but its dashboard check failed: $AXOFLOW_DASHBOARD_FAILURE"
+    else
       return 0
     fi
     sleep 2

@@ -46,7 +46,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 **Database and stage rules**
 - A `CHECK` constraint passes when it evaluates to NULL. `left_for_saved = 'needs_you'` is NULL when the column is NULL, so a check written that way passes a bad row. The migration writes these with `IS NOT DISTINCT FROM`.
-- `sqlx` 0.9 takes a query string only as a `'static` literal, or wrapped in `AssertSqlSafe` for a built string. The one dynamic statement is `CREATE DATABASE` in the test support.
+- `sqlx` 0.9 takes a query string only as a `'static` literal, or wrapped in `AssertSqlSafe` for a built string. The built statements are `CREATE DATABASE` in the test support and the two job reads in `packages/db/src/listing.rs`, which insert only fixed fragments and bind the ID.
 - The stage tests use the actor name `you` only as `Actor::You`: `Actor::station("you")` returns None, so a test that wrote it panicked.
 - `docker run --publish 127.0.0.1::5432` gives a random host port, and `docker port` reads it. The first `pg_isready` over TCP succeeds only once the real server is up, because the start-up server listens on the socket alone.
 - Context7 hit its monthly quota during the database job, so the `sqlx` API was read from the crate source in `~/.cargo/registry`.

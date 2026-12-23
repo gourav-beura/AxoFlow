@@ -1,0 +1,52 @@
+# The dev backend and its Postgres on cephi-server. The values come from deploy/backend-env.sh, which the scripts export
+# before they run docker compose. Secrets are in db.env and backend.env, beside this file, and are never in this file.
+# The backend shares the host network (network_mode) so it listens on the server's loopback only, and it publishes no
+# port. Postgres publishes on 127.0.0.1 only. Neither container joins the Forgejo network.
+
+services:
+  db:
+    image: ${AXOFLOW_DB_IMAGE}
+    container_name: ${AXOFLOW_DB_CONTAINER}
+    restart: unless-stopped
+    env_file: db.env
+    ports:
+      - "127.0.0.1:${AXOFLOW_DB_PORT}:5432"
+    volumes:
+      # The volume is external, so `docker compose down -v` does not delete the data.
+      - axoflow-db:/var/lib/postgresql
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  backend:
+    image: ${AXOFLOW_BACKEND_IMAGE}
+    container_name: ${AXOFLOW_BACKEND_CONTAINER}
+    restart: unless-stopped
+    depends_on:
+      - db
+    network_mode: ${AXOFLOW_BACKEND_NETWORK_MODE}
+    env_file: backend.env
+    environment:
+      AXOFLOW_TOOLS_ADDR: "127.0.0.1:${AXOFLOW_BACKEND_PORT}"
+      AXOFLOW_STATIONS: "stand-in"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  axoflow-db:
+    external: true
+    name: ${AXOFLOW_DB_VOLUME}

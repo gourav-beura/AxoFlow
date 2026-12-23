@@ -28,5 +28,5 @@ Status: Accepted (2026-12-22)
 ## Consequences
 
 - The tools server is the only way a loop changes a job. The database is not reachable from Hermes.
-- The endpoint is loopback only. Reaching it from another machine needs a decision about the network and the proxy, which belongs to the server job ([ADR-0034](0034-mac-for-development.md)).
+- The endpoint listens on loopback only. Reaching it from another machine is decided in [ADR-0040](0040-backend-on-cephi-server.md): a Tailscale Serve port on cephi-server, with the tailnet host name in `AXOFLOW_TOOLS_HOSTS`.
 - A second backend service will need its own gRPC decision. This ADR does not settle it.

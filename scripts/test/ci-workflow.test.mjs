@@ -34,3 +34,36 @@ test("the deploy job installs npm dependencies before packing", () => {
   assert.ok(packIndex !== -1, "deploy job must pack the site");
   assert.ok(ciIndex < packIndex, "npm ci must run before pack-site");
 });
+
+test("the container checks run in the check job, so a pull request cannot pass without them", () => {
+  const check = workflow.split(/^ {2}deploy:/m)[0];
+  assert.match(check, /npm run check:deploy/);
+  assert.match(check, /npm run check\n/);
+});
+
+test("deploy-backend runs only for a push to dev or a manual run on dev, after the check, and waits for nothing else", () => {
+  const job = workflow.split(/^ {2}deploy-backend:/m)[1]?.split(/^ {2}deploy:/m)[0] ?? "";
+  assert.ok(job.length > 0, "deploy-backend job exists");
+  assert.match(job, /if: github\.ref == 'refs\/heads\/dev' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)/);
+  assert.doesNotMatch(job, /pull_request|refs\/heads\/main/);
+  assert.match(job, /needs: check/);
+  assert.match(job, /runs-on: ubuntu-latest/);
+  assert.match(job, /environment: dev/);
+  assert.match(job, /cancel-in-progress: false/);
+  assert.doesNotMatch(job, /self-hosted/);
+  assert.doesNotMatch(job, /docker push|registry|ghcr\.io/i, "the image is sent over SSH, with no registry");
+  assert.match(job, /StrictHostKeyChecking=yes/);
+  assert.doesNotMatch(job, /StrictHostKeyChecking=no|accept-new/);
+  assert.match(job, /deploy\/backend\.Dockerfile/);
+  assert.match(job, /backend-deploy\.sh dev \$\{GITHUB_SHA\}/);
+  assert.match(job, /tags: tag:ci/);
+  assert.match(job, /tailscale\/github-action@v4/);
+  assert.doesNotMatch(job, /TOKEN=|POSTGRES_PASSWORD=/);
+});
+
+test("the site deploy keeps its behavior and does not wait for the backend", () => {
+  const site = workflow.split(/^ {2}deploy:/m)[1] ?? "";
+  assert.match(site, /needs: check/);
+  assert.doesNotMatch(site, /deploy-backend/);
+  assert.match(site, /ensure\.sh \$\{\{ steps\.target\.outputs\.name \}\}/);
+});

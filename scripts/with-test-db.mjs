@@ -37,7 +37,7 @@ export function isLocalEndpoint(host) {
 }
 
 // The Docker endpoint the commands will use: DOCKER_HOST, or else the current context's endpoint.
-function dockerEndpoint(env) {
+export function dockerEndpoint(env) {
   if (env.DOCKER_HOST) return env.DOCKER_HOST;
   const context = spawnSync("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], {
     encoding: "utf8",
@@ -52,7 +52,7 @@ function docker(args, env, options = {}) {
 }
 
 // Throws with a message a person can act on. The message names Docker Desktop, the one thing to start or install.
-function checkDocker(env) {
+export function checkDocker(env) {
   const probe = docker(["info", "--format", "{{.ServerVersion}}"], env);
   if (probe.error && probe.error.code === "ENOENT") {
     throw new Error("the docker command is not installed: install Docker Desktop, start it, and run the check again");

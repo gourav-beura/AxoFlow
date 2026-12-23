@@ -17,7 +17,8 @@ use serde_json::json;
 use std::time::Duration;
 use support::{
     Script, TOKEN, act, call, fresh, new_job, rpc, send_step_and_keep_socket, serve_with,
-    server_pool, station, to_awaiting, verdict, wait_for_stage, wait_until_claimed, you,
+    serve_with_hosts, server_pool, station, to_awaiting, verdict, wait_for_stage,
+    wait_until_claimed, you,
 };
 
 const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"#;
@@ -419,4 +420,89 @@ async fn the_apply_queue_says_nothing_waiting_and_a_ready_job_says_cap_reached_o
         .unwrap();
     let freed = call(&url, "step", json!({"job_id": id})).await.unwrap();
     assert_eq!(freed["result"], "no_apply_worker");
+}
+
+/// One raw POST to the endpoint with the `Host` header given, and the token if one is given. Returns the status. The
+/// client sets no `Host` of its own, so the header is exactly the one the test names.
+async fn status_with_host(url: &str, host: &str, token: Option<&str>) -> u16 {
+    let address = url
+        .trim_start_matches("http://")
+        .trim_end_matches("/mcp")
+        .to_string();
+    let authorization = token
+        .map(|token| format!("Authorization: Bearer {token}\r\n"))
+        .unwrap_or_default();
+    let body = INIT;
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\n{authorization}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    tokio::task::spawn_blocking(move || {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        std::io::Write::write_all(&mut stream, request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        std::io::Read::read_to_string(&mut stream, &mut answer).unwrap();
+        let line = answer.lines().next().unwrap_or_default();
+        line.split_whitespace()
+            .nth(1)
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(0)
+    })
+    .await
+    .unwrap()
+}
+
+const TAILNET_HOST: &str = "cephilab.tail6bc98a.ts.net:8444";
+
+#[tokio::test]
+async fn ac1_the_tailnet_name_and_loopback_names_are_answered_and_other_hosts_are_refused() {
+    let (store, _options) = fresh("ac1 hosts").await;
+    let url = serve_with_hosts(
+        store.clone(),
+        StandIns,
+        Duration::from_secs(240),
+        vec![TAILNET_HOST.to_string()],
+    )
+    .await;
+
+    assert_eq!(status_with_host(&url, TAILNET_HOST, Some(TOKEN)).await, 200);
+    assert_eq!(
+        status_with_host(&url, "127.0.0.1:8111", Some(TOKEN)).await,
+        200
+    );
+    assert_eq!(status_with_host(&url, "localhost", Some(TOKEN)).await, 200);
+
+    assert_eq!(
+        status_with_host(&url, "evil.example.net:8444", Some(TOKEN)).await,
+        403
+    );
+    assert_eq!(
+        status_with_host(&url, "cephilab.tail6bc98a.ts.net:9443", Some(TOKEN)).await,
+        403,
+        "the name on another port is refused"
+    );
+    assert_eq!(
+        status_with_host(&url, "cephilab.tail6bc98a.ts.net", Some(TOKEN)).await,
+        403,
+        "the name without a port does not match the port the entry names"
+    );
+
+    assert_eq!(status_with_host(&url, TAILNET_HOST, None).await, 401);
+    assert_eq!(
+        status_with_host(&url, "evil.example.net:8444", None).await,
+        401,
+        "the token check comes first for any host"
+    );
+}
+
+#[tokio::test]
+async fn ac2_with_no_extra_hosts_only_loopback_names_are_answered() {
+    let (store, _options) = fresh("ac2 hosts").await;
+    let url = serve_with(store, StandIns, Duration::from_secs(240)).await;
+
+    assert_eq!(
+        status_with_host(&url, "127.0.0.1:8787", Some(TOKEN)).await,
+        200
+    );
+    assert_eq!(status_with_host(&url, TAILNET_HOST, Some(TOKEN)).await, 403);
 }

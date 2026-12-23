@@ -16,6 +16,13 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - macOS has no `timeout` command. Use the Bash tool's timeout, or redirect the output to a file in the scratchpad and read it after.
 
 **Deploy**
+- rmcp's `StreamableHttpServerConfig::default()` accepts only `localhost`, `127.0.0.1` and `::1` as `Host`. `with_allowed_hosts` replaces that list, so `router` always adds the loopback names back. An empty list turns the check off in rmcp.
+- `docker buildx imagetools inspect <image>` reads a registry's digests without pulling, which is how the pinned base images in `deploy/backend.Dockerfile` were found.
+- Docker Desktop's `--network host` is not the server's host networking, so the container check uses `network_mode: container:<database>` instead. Its backend cannot reach the host's loopback, so the health probe runs `curl` inside the backend container; the image installs `curl` for that.
+- The probe hands the token to `curl --config -` on stdin, and the deploy script does the same, so the token is in no command's arguments.
+- macOS has no `flock` and no `sha256sum` by default. The lock is a `mkdir` folder, and the manifest check falls back to `shasum -a 256 -c`.
+- Each deploy needs the image archive and the manifest sent again: the deploy script removes both when it finishes.
+- A Docker stub in a fast test must have its own file name. A later stub written under the same name replaces the earlier one that a test still runs.
 - Forgejo nginx also strips `/jobs/` before the prod container, which serves files from `/`. A prod React pack therefore sets Vite `base` to `/jobs/` so the browser still requests `/jobs/assets/...`. Client routes use React Router `basename` from that same `BASE_URL`; `useLocation().pathname` stays `/` and `/jobs/:id`. A prod job page is `/jobs/jobs/:id`.
 - Forgejo nginx strips `/job-dev/` before the site container, which serves files from `/`. A React pack therefore sets Vite `base` to `/job-dev/` so the browser still requests `/job-dev/assets/...`. Client routes use React Router `basename` from that same `BASE_URL`; `useLocation().pathname` stays `/` and `/jobs/:id`.
 - The second server is cephi-server, Tailscale name `cephilab`. Its `:443` address already serves Forgejo, GlitchTip and Umami, so AxoFlow uses `/job-dev/` and `/jobs/` on that same address.

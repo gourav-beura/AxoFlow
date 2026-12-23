@@ -11,6 +11,7 @@ Target: a working first version in 2 to 3 days.
 - [x] **Day 1, done:** the four company feeds read in Rust, in an adapter crate ([feeds](../packages/feeds/AGENTS.md), [ADR-0031](adr/0031-feed-reader.md)).
 - [x] **Day 1, done:** the Postgres adapter and the stage rules, with restore of skipped and failed jobs ([ADR-0033](adr/0033-postgres-adapter-and-stage-rules.md), [ADR-0032](adr/0032-restoring-jobs.md)).
 - [x] **Day 1, done:** the tools server (`board` and `step` over MCP), job leases, and the prepare loop run with stand-in stations to `awaiting_approval` ([ADR-0036](adr/0036-job-leases.md), [ADR-0037](adr/0037-tools-server-and-grpc.md)).
+- [x] **Day 1, code merged:** the dev backend on cephi-server, with its Postgres, nightly backups and a deploy from `dev`, reachable from Hermes on tailnet port 8444 ([ADR-0040](adr/0040-backend-on-cephi-server.md)). Still open: the user's one-time setup on the server, the Tailscale rule, and the Hermes token ([deploy](deploy.md)).
 - [ ] **Day 1, still open:** a job list. The Kanban board, reading from Postgres.
 - [ ] **Day 2:** the writing, answering and review [skills](skills.md), web search, Scout, Writer and Reviewer on real providers, brief approval in the dashboard, link intake with guided mode, cold-email drafts, Sheet sync.
 - [ ] **Day 3:** filler and gate for Greenhouse in dry run, the live card, then the first real submissions.

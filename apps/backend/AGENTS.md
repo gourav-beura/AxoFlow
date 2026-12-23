@@ -2,8 +2,8 @@
 
 The tools server: the MCP endpoint that agent loops call (`board` and `step`), the step runner that runs one station and reports it through the core's rules, the stand-in stations, and the commands. It is the crate `axoflow-backend`, layer `app` (`Cargo.toml`). It connects the core (`axoflow-pipeline`) and the adapter (`axoflow-db`) and nothing else. The design is in [ADR-0036](../../docs/adr/0036-job-leases.md) (leases) and [ADR-0037](../../docs/adr/0037-tools-server-and-grpc.md) (the endpoint and gRPC).
 
-- `src/settings.rs`: the settings from the environment, read in one place. `serve` refuses a missing or invalid one and names it without its value.
-- `src/http.rs`: the endpoint at `/mcp` and the bearer-token check (constant time).
+- `src/settings.rs`: the settings from the environment, read in one place. `serve` refuses a missing or invalid one and names it without its value. `AXOFLOW_TOOLS_HOSTS` adds `Host` names to the loopback names; an empty entry, a scheme, a path, a wildcard or a bad port is refused.
+- `src/http.rs`: the endpoint at `/mcp`, the `Host` check (the loopback names plus the configured ones; the SDK's list is replaced, so it cannot be emptied) and the bearer-token check (constant time).
 - `src/tools.rs`: the two MCP tools. Nothing else is exposed. Untrusted text (company, title, platform, reason) is cleaned and cut before it is returned, and a job's description is never returned.
 - `src/runner.rs`: runs one station on a claim with a time limit, renews the claim at the renewal interval while it works, and reports the result as one move. A refused renewal stops the station and returns `claim_lost`.
 - `src/stations/`: the station trait, and `stand_in.rs`, the three stand-ins (Scout, Writer, Reviewer) that answer the same way every time. Their history names start with `stand-in-`.

@@ -49,6 +49,7 @@ async fn ac9_an_expired_submit_is_swept_by_the_running_server_with_no_tool_call(
         store.clone(),
         listener,
         TOKEN.to_string(),
+        Vec::new(),
         StandIns,
         std::future::pending::<()>(),
         Duration::from_secs(5),
@@ -92,6 +93,7 @@ async fn a_step_running_at_the_stop_signal_finishes_within_the_grace() {
         store.clone(),
         listener,
         TOKEN.to_string(),
+        Vec::new(),
         slow,
         async move {
             let _ = stopping.await;
@@ -133,6 +135,7 @@ async fn a_step_whose_client_left_before_the_stop_finishes_within_the_grace() {
         store.clone(),
         listener,
         TOKEN.to_string(),
+        Vec::new(),
         slow,
         async move {
             let _ = stopping.await;
@@ -171,6 +174,7 @@ async fn a_step_still_running_when_the_grace_ends_is_not_waited_for() {
         store.clone(),
         listener,
         TOKEN.to_string(),
+        Vec::new(),
         slow,
         async move {
             let _ = stopping.await;
@@ -218,6 +222,7 @@ async fn the_listener_answers_with_the_token() {
         store,
         listener,
         TOKEN.to_string(),
+        Vec::new(),
         StandIns,
         std::future::pending::<()>(),
         Duration::from_secs(1),

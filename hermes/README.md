@@ -22,7 +22,7 @@ skills:
     - /path/to/AxoFlow/hermes/skills
 ```
 
-The AxoFlow tools server is the MCP endpoint at `http://127.0.0.1:8787/mcp` (set `AXOFLOW_TOOLS_ADDR` if it differs). Add it under `mcp_servers`, send the token from `AXOFLOW_TOOLS_TOKEN` as a `Bearer` header, and raise its timeout above 240 seconds. Check the key names against Hermes' MCP documentation. Give the cron jobs no shell.
+The AxoFlow tools server is the MCP endpoint. The dev backend on cephi-server is at `https://cephilab.tail6bc98a.ts.net:8444/mcp`, reached through Tailscale, and only the ZBook may connect to that port ([ADR-0040](../docs/adr/0040-backend-on-cephi-server.md)). On the Mac it is `http://127.0.0.1:8787/mcp` (set `AXOFLOW_TOOLS_ADDR` if it differs). Add it under `mcp_servers`, send the token from `AXOFLOW_TOOLS_TOKEN` as a `Bearer` header, and raise its timeout above 240 seconds. Check the key names against Hermes' MCP documentation. Give the cron jobs no shell.
 
 ## Running the tools server
 
@@ -33,6 +33,7 @@ The program is `apps/backend` (`axoflow-backend`). Run it from the repo root on 
 | `DATABASE_URL` | Postgres at an IP address, such as `postgres://user:password@127.0.0.1:5432/axoflow` |
 | `AXOFLOW_TOOLS_TOKEN` | At least 32 characters. Hermes sends it as `Bearer` |
 | `AXOFLOW_TOOLS_ADDR` | Loopback only. Default `127.0.0.1:8787` |
+| `AXOFLOW_TOOLS_HOSTS` | Extra `Host` names to accept, comma-separated, each with an optional port. The dev server uses `cephilab.tail6bc98a.ts.net:8444`. Empty keeps only the loopback names |
 | `AXOFLOW_STATIONS` | Must be `stand-in` for now |
 
 ```bash

@@ -1,0 +1,15 @@
+# The image's build context: only what the Cargo workspace builds. Everything else stays out, so .env, private/, .git,
+# .cephi, node_modules and target/ never enter the build. The check in scripts/test/deploy-backend.test.mjs reads this.
+*
+!Cargo.toml
+!Cargo.lock
+!packages
+!packages/pipeline
+!packages/pipeline/**
+!packages/feeds
+!packages/feeds/**
+!packages/db
+!packages/db/**
+!apps
+!apps/backend
+!apps/backend/**

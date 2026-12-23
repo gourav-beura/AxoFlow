@@ -1,6 +1,6 @@
 # ADR-0038: Dev site serves the React dashboard; prod stays on the prototype
 
-Status: Accepted (2026-12-22)
+Status: Superseded by [ADR-0039](0039-both-sites-react-dashboard.md) (2026-12-22)
 
 ## Decision
 

@@ -80,7 +80,8 @@ export function jobCards(html) {
   for (const match of html.matchAll(/<a\b([^>]*)class="kc"([^>]*)>([\s\S]*?)<\/a>/g)) {
     const attrs = `${match[1]}${match[2]}`;
     const href = /href="([^"]*)"/.exec(attrs)?.[1] ?? "";
-    const id = /\/jobs\/([^/?#]+)/.exec(href)?.[1];
+    const path = href.split(/[?#]/, 1)[0] ?? "";
+    const id = /\/jobs\/([^/]+)\/?$/.exec(path)?.[1];
     cards.push({ id, href, html: match[3], text: visibleText(match[3]) });
   }
   return cards;

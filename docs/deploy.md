@@ -4,8 +4,8 @@ CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md).
 
 | Event | What runs | Where |
 |---|---|---|
-| Pull request | `npm run check` | GitHub-hosted Ubuntu runner |
-| Push to `dev` | Check, then deploy | [dev](https://cephilab.tail6bc98a.ts.net/job-dev/) |
+| Pull request | `npm run check` and `npm run check:deploy` | GitHub-hosted Ubuntu runner |
+| Push to `dev` | Check, then deploy the site and the dev backend (below) | [dev](https://cephilab.tail6bc98a.ts.net/job-dev/) |
 | Push to `main` | Check, then deploy | [prod](https://cephilab.tail6bc98a.ts.net/jobs/) |
 
 Both URLs work only on the tailnet. `/job-dev` and `/jobs` redirect to those trailing-slash addresses. The `dev` site at `/job-dev/` and the `prod` site at `/jobs/` both serve the sample-data [React dashboard](../apps/dashboard/AGENTS.md) built so far (`packSite` stamps `site: "dashboard"`). A pack runs the Vite production build with `base` set to that environment's path so assets and client routes match the browser path after Forgejo nginx strips the prefix. Local `npm run dev --workspace @axoflow/dashboard` stays at `/`.
@@ -29,3 +29,122 @@ That starts the two site containers, joins them to the Forgejo Docker network, a
 5. Create GitHub environments `dev` and `prod`.
 
 The deploy job fails until those secrets exist. Pull request checks do not need them.
+
+## Dev backend on cephi-server
+
+The tools server and its Postgres run on cephi-server for `dev` only. Hermes on the ZBook calls `board` and `step` at `https://cephilab.tail6bc98a.ts.net:8444/mcp` with the dev token. The decision and the values are in [ADR-0040](adr/0040-backend-on-cephi-server.md) and `deploy/backend-env.sh`. Prod is not set up yet.
+
+| Piece | Dev |
+|---|---|
+| Tailnet address (Tailscale Serve, not Funnel) | HTTPS port 8444 |
+| Backend, on the server's loopback | `127.0.0.1:8111` |
+| Postgres, on the server's loopback | `127.0.0.1:8121` |
+| Containers | `axoflow-backend-dev`, `axoflow-db-dev` |
+| Database volume (external, kept by `docker compose down -v`) | `axoflow-db-dev` |
+| Folder | `/home/cephi/axoflow/dev/backend/` |
+
+### The one-time setup, by hand
+
+Nobody else does these steps. CI does not create secrets, change Tailscale, install the scripts or add the cron entry.
+
+1. On cephi-server, logged in as `cephi` (the user that owns these files and that CI connects as), from a checkout of the branch, run `bash deploy/backend-setup.sh dev`. It prints the plan and changes nothing. Read it.
+2. Run `bash deploy/backend-setup.sh dev --apply`, still as `cephi`. That is the approval for the server changes it listed. It generates the token and the database password, writes `db.env` and `backend.env` (mode 600), copies the scripts, creates the volume, adds the nightly cron entry and asks Tailscale for HTTPS 8444. It prints no secret. Run it again to see that it keeps the secrets and adds no second cron entry.
+   Setup stops, changing nothing, when 8111 or 8121 is used by anything but its own running container, or when 8444 is used by anything but an HTTPS Serve entry that goes only to the backend: a TCP forward, another path, Funnel, or a program listening on any address. If Tailscale refuses the Serve change at the end, setup says that it is not complete and what was done; run `--apply` again after fixing it.
+3. In the Tailscale admin page, let only the ZBook reach `tag:axolab` on TCP 8444, and remove or narrow every wider rule that also covers that port. Rules only add access, so a new narrow rule does not cancel a wide one. Do not give `tag:ci` this port.
+
+   ```json
+   {
+     "src": ["<ZBOOK_TAILSCALE_IP_OR_NAME>"],
+     "dst": ["tag:axolab"],
+     "ip": ["tcp:8444"]
+   }
+   ```
+
+   To confirm that no wider rule remains, read every grant and ACL rule in the access controls, not only the ones that show `8444`. A rule matches TCP 8444 when its port list has 8444, a range that covers it such as `tcp:8000-9000` or `tcp:1-65535`, or `*`. A rule whose source is `*` or `autogroup:member` and whose destination covers `tag:axolab` also matches. Each rule that matches must name only the ZBook as its source. Searching the text for `8444` misses ranges, so read the port fields. The server checks below prove the rule from the other side, but a ZBook answer says nothing about other devices, so run the second-device check as well.
+4. Merge the pull request into `dev`, after steps 1 to 3. CI runs the deploy.
+5. On the ZBook, copy `AXOFLOW_TOOLS_TOKEN` from `/home/cephi/axoflow/dev/backend/backend.env` into Hermes' own configuration. `hermes/README.md` has the entry: the address above, an `Authorization: Bearer` header carrying the token, and `timeout` above 240 seconds (Hermes times out a slow MCP tool after 300 seconds by default). Do not paste the token into a chat or a commit.
+6. Run the server checks in the table below, from the ZBook and from one other tailnet device.
+
+### What CI does on a push to `dev`
+
+After `npm run check` and `npm run check:deploy` pass, the `deploy-backend` job builds the image on the GitHub-hosted runner, joins the tailnet as `tag:ci`, and checks over the existing SSH connection that the server's setup marker and incoming folder exist. If they do not, the job fails and prints the command to run; if the SSH command itself fails, the job says so and shows SSH's message. Otherwise it sends the image (`docker save`, gzipped) and a SHA-256 manifest of the five deploy scripts, both named for the commit, with the host key checked strictly, and runs `backend-deploy.sh dev <commit>` on the server. That script:
+
+- refuses to run when the setup is not applied, or when the installed scripts or Compose file differ from the commit's copies (it then says to run `deploy/backend-setup.sh dev --apply` from that commit);
+- loads the image and checks that it carries the commit;
+- makes a pre-change backup when the database exists, which means its data is in the volume: the database container is started first if it is not running, and a container that exists is not replaced before the backup. A failed backup stops the deploy and leaves the running version alone;
+- starts the new image, and succeeds only when the container carries the commit and an authenticated `tools/list`, sent with the tailnet host name, returns exactly `board` and `step`;
+- on failure, whether the new version cannot start or does not answer, starts the previous version again and checks it, and says whether that worked. It never restores the database. If the old version cannot run on the migrated database, the output names this run's pre-change backup and the restore command; when no backup was made in the run, it says so. It records the version it started again, so a later restore starts that one.
+- goes on if the SSH session drops or the job is cancelled, so it still checks the new version and goes back if it has to.
+- keeps the current image and the one before it, and removes this app's other images.
+
+The site's `deploy` job is unchanged and does not wait for the backend.
+
+Deploys, backups and restores take one lock, so only one runs at a time. A second one prints which process it waits for, and gives up after 10 minutes.
+
+Docker Compose's messages can quote lines of `backend.env` and `db.env`, so the scripts show them only in a terminal. A CI log gets the exit status and the command to run on the server. After editing either file by hand, check it there with `axoflow_compose "axoflow-backend:$(cat current-commit)" config --quiet` (the first line of the block below loads it). Without `--quiet` the command prints the secrets.
+
+Changing the Postgres image to another major version is not an ordinary deploy: the new server does not read the old data directory, so it needs a dump and a restore planned for it.
+
+### Secrets, and how to replace one
+
+- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, the listen address and the station setting. Both are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
+- The database container does not receive the token. The token is not in the repo, the image, GitHub, a log or a command's arguments.
+- The existing CI deploy key logs in as `cephi`, so whoever holds it can read these files. Restricting that key is a separate decision.
+- To replace the token: edit `AXOFLOW_TOOLS_TOKEN` in `backend.env` to a new value of at least 32 letters and digits. The backend reads its environment file only when its container is created, so recreate it on the commit it runs:
+
+  ```bash
+  cd /home/cephi/axoflow/dev/backend && . ./backend-env.sh && axoflow_backend_load dev
+  axoflow_compose "axoflow-backend:$(cat current-commit)" up -d
+  ```
+
+  Then update Hermes. The same recreate applies after any change to `backend.env`. It also replaces the database container when its image, `db.env` or the Compose file changed, so run `./backend-backup.sh dev pre-change` first.
+- A database password cannot be changed by editing `db.env` alone: the volume keeps the old one. Change it inside Postgres without putting the value in a command or in psql's history: run `docker exec -it axoflow-db-dev psql -U axoflow -d postgres`, then at its prompt type `\password axoflow` and enter the new password twice. psql sends only a hash. Then put the same value in `db.env` and in `DATABASE_URL` in `backend.env`, and recreate the containers as above.
+- The backups hold database dumps only, not these two files. If a file is lost while the volume exists, setup stops, because new credentials would not open the existing database. Recover by hand instead:
+  - Lost `backend.env` only: write the file again, mode 600, with three lines, then recreate the backend as above and update Hermes:
+    - `AXOFLOW_TOOLS_TOKEN=` a new value of at least 32 letters and digits
+    - `AXOFLOW_TOOLS_HOSTS=cephilab.tail6bc98a.ts.net:8444`, without which the backend answers Hermes with 403 and a deploy fails its check
+    - `DATABASE_URL=postgres://axoflow:<current database password>@127.0.0.1:8121/axoflow`
+  - Lost `db.env`: set a new password as in the bullet above. The container's own socket connection needs no password, so `docker exec -it axoflow-db-dev psql -U axoflow -d postgres` works without one. Then write `db.env` and `DATABASE_URL` with the new value and recreate the containers.
+
+### Backups and restore
+
+- `backend-backup.sh dev nightly` runs from `cephi`'s crontab at 03:17. Each deploy and each restore runs `pre-change` first. Files go to `/home/cephi/axoflow/dev/backend/backups/` (folder mode 700, files mode 600) in custom format.
+- A file appears under its final name only when it is complete and `pg_restore --list` reads it. A failure removes the partial file and removes no older backup. A backup never takes the name of an earlier one.
+- A deploy writes what it did, the backup it made and any rollback to `backups/deploy.log`. Look there when CI lost the connection or was cancelled, because the deploy carries on. What a version that failed to start logged is kept in `backups/failed-<commit>.log`, mode 600, and is not shown in CI.
+- The nightly run writes to `/home/cephi/axoflow/dev/backend/backups/backup.log`, failures with their time. Look there when a morning has no new `nightly-` file.
+- The newest 14 nightly and 10 pre-change files are kept. Older ones are removed only after the new one succeeded. Only files named `<kind>-<UTC stamp>.dump` are counted or removed, so a copy you rename stays.
+- Restore: `/home/cephi/axoflow/dev/backend/backend-restore.sh dev /home/cephi/axoflow/dev/backend/backups/<file>`, with the database container running. A stopped container starts with `docker start axoflow-db-dev`. If the container does not exist, the script prints the command that creates it. The script checks the file first: a missing or unreadable file stops it with nothing changed. Before it changes anything it takes a safety backup, which removes no older backup. It then stops the backend and restores into a new database. If that fails, it drops the unfinished database, and the current data and your backup file stay. If it succeeds, it renames the current database to `axoflow_replaced_<stamp>` (kept, so drop it by hand when it is no longer needed), and starts the backend. It reports success only when the backend answers `board` and `step` on the restored database. A failure after the swap names the kept database, the safety backup and the commands to go back or to start the backend.
+- An interrupted restore (Ctrl-C or a dropped SSH session) puts the databases in order, starts the backend again and writes what it did to `backups/restore.log`. A power cut cannot be handled that way: if the backend then fails because the database `axoflow` is missing, list the databases with `docker exec axoflow-db-dev psql -U axoflow -d postgres -l`, and rename the `axoflow_replaced_<stamp>` one with `docker exec axoflow-db-dev psql -U axoflow -d postgres -c 'ALTER DATABASE "axoflow_replaced_<stamp>" RENAME TO "axoflow"'`.
+- The backups sit on the same server as the database. They cover a bad migration or a mistake, but not losing the server or its disk. That is accepted for dev, which holds test data only. Before prod holds real applications, a copy must go to another machine.
+
+### Turning the address off
+
+Run `tailscale serve --https=8444 off` on cephi-server, and remove the Tailscale rule for port 8444. The site and the Forgejo entries on `:443` are not touched by any of these steps.
+
+### Server checks, with the expected answers
+
+Run from the ZBook unless it says otherwise. The token is read into a shell variable without echoing, so it is in neither the command's arguments nor the history:
+
+```bash
+read -rs -p "dev token: " TOKEN; echo
+```
+
+The check sends the header through `curl --config -`, on stdin. Run it from a terminal, and do not paste the output of a command that shows the token.
+
+| Check | Command | Expected |
+|---|---|---|
+| The endpoint answers with the token | `printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" \| curl -sS -w '\nHTTP %{http_code}\n' --config - -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" --data '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' https://cephilab.tail6bc98a.ts.net:8444/mcp` | A JSON answer naming `board` and `step`, then `HTTP 200` |
+| Without the token | the same command with `--config` left out and no `Authorization` header: `curl -sS -w '\nHTTP %{http_code}\n' -H "Content-Type: application/json" --data '{}' https://cephilab.tail6bc98a.ts.net:8444/mcp` | `HTTP 401` on its own line, so the empty body is still visible |
+| Another device is refused | on a second tailnet device that is not the ZBook, which never gets the token: `curl -sS -m 20 -w '\nHTTP %{http_code}\n' https://cephilab.tail6bc98a.ts.net:8444/mcp` | `HTTP 000` with curl's connection error (`Failed to connect` or a timeout). Any other HTTP code means that device reached port 8444, and the Tailscale rule is wrong |
+| Hermes sees the tools | Hermes' MCP tool list | `board` and `step` |
+| One step completes | `step` with `{"queue":"prepare"}` from Hermes | `result` is `moved` or `nothing_waiting` |
+| The containers are up (cephi-server) | `docker ps --filter name=axoflow-` | `axoflow-backend-dev` and `axoflow-db-dev`, both Up |
+| The nightly backup ran (cephi-server, next morning) | `ls -l /home/cephi/axoflow/dev/backend/backups/` | a `nightly-...dump` file, mode `-rw-------` |
+| The containers return after a reboot (cephi-server) | reboot, then `docker ps` | both containers Up again |
+| The :443 entry is unchanged (cephi-server) | `tailscale serve status` | the Forgejo, GlitchTip and Umami entries as before, and the new 8444 entry |
+
+### What the tests prove, and where
+
+The Mac runs the fast tests in `npm run check` and the container checks in `npm run check:deploy`. They prove the host setting and its refusals, the image's user, label and build, that the backend answers `board` and `step` with the tailnet host name, that data survives replacing the containers, the backup, the pruning, the restore, the failed-deploy rollback and the failed-backup refusal, and that setup prints a plan without `--apply`. The container checks run the backend in the database container's network, because Docker Desktop's host mode is not the server's.
+
+Only the server proves the rest: the image on the server's processor, Tailscale Serve passing 8444 to the backend and keeping the host name, the ZBook getting an answer with the token and 401 without it, another tailnet device being refused, Hermes listing the tools, the cron entry producing a file, and the containers returning after a reboot. The table above lists them.

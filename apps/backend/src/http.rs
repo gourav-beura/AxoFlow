@@ -16,13 +16,28 @@ use crate::tools::Tools;
 /// The endpoint's path. MCP's streamable HTTP transport answers POST and GET here.
 pub const MCP_PATH: &str = "/mcp";
 
+/// The `Host` names the endpoint always accepts. They are the names a process on this machine uses.
+pub const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
+
 /// The router: the MCP endpoint, behind the token check. A request without the token, or with another one, gets 401
-/// and no tool runs.
-pub fn router<S: Stations>(tools: Tools<S>, token: String) -> axum::Router {
+/// and no tool runs. A request whose `Host` is not a loopback name, nor one of `extra_hosts`, gets 403 and no tool runs.
+/// `extra_hosts` only adds to the loopback names: the default list of the SDK is replaced, so it cannot be emptied
+/// to switch the check off.
+pub fn router<S: Stations>(
+    tools: Tools<S>,
+    token: String,
+    extra_hosts: Vec<String>,
+) -> axum::Router {
+    let allowed_hosts: Vec<String> = LOOPBACK_HOSTS
+        .iter()
+        .map(|host| (*host).to_string())
+        .chain(extra_hosts)
+        .collect();
     let service = StreamableHttpService::new(
         move || Ok(tools.clone()),
         Arc::new(LocalSessionManager::default()),
         StreamableHttpServerConfig::default()
+            .with_allowed_hosts(allowed_hosts)
             .with_legacy_session_mode(false)
             .with_json_response(true),
     );

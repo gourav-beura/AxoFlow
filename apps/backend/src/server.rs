@@ -40,6 +40,7 @@ where
         store,
         listener,
         config.token,
+        config.hosts,
         stations,
         shutdown,
         SHUTDOWN_GRACE,
@@ -53,6 +54,7 @@ pub async fn run<S, F>(
     store: Store,
     listener: tokio::net::TcpListener,
     token: String,
+    hosts: Vec<String>,
     stations: S,
     shutdown: F,
     grace: Duration,
@@ -66,7 +68,7 @@ where
         .map_err(|_| "the listener has no address".to_string())?;
     let tools = Tools::new(store.clone(), stations, STATION_LIMIT);
     let in_flight = tools.in_flight();
-    let app = router(tools, token);
+    let app = router(tools, token, hosts);
     let sweep = tokio::spawn(sweep_leases(store));
 
     // The stop signal is seen by the server (which stops taking connections) and by the grace timer.

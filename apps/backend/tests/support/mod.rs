@@ -88,8 +88,18 @@ pub fn verdict(score: f64, stops: &[&str]) -> Reply {
 
 /// Starts the endpoint on a free loopback port with the stand-ins. Returns its URL.
 pub async fn serve_with<S: Stations>(store: Store, stations: S, limit: Duration) -> String {
+    serve_with_hosts(store, stations, limit, Vec::new()).await
+}
+
+/// Starts the endpoint as `serve_with`, and with the extra `Host` names given.
+pub async fn serve_with_hosts<S: Stations>(
+    store: Store,
+    stations: S,
+    limit: Duration,
+    hosts: Vec<String>,
+) -> String {
     let tools = Tools::new(store, stations, limit);
-    let app = router(tools, TOKEN.to_string());
+    let app = router(tools, TOKEN.to_string(), hosts);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {

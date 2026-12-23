@@ -33,6 +33,86 @@ jobs:
       - name: Require Docker
         run: docker info
       - run: npm run check
+      - name: Check the dev backend's container image and scripts
+        run: npm run check:deploy
+
+  deploy-backend:
+    # The dev backend on cephi-server. Only a push to dev, or a manual run on dev, sends the image; a pull request and
+    # main never do. The site's deploy job below does not wait for this one.
+    if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    environment: dev
+    concurrency:
+      group: deploy-backend-dev
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build the backend image
+        run: docker build --file deploy/backend.Dockerfile --build-arg "COMMIT=${GITHUB_SHA}" --tag "axoflow-backend:${GITHUB_SHA}" .
+      - name: Require deploy secrets
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+          CEPHI_SSH_KEY: ${{ secrets.CEPHI_SSH_KEY }}
+          CEPHI_KNOWN_HOSTS: ${{ secrets.CEPHI_KNOWN_HOSTS }}
+        run: |
+          missing=0
+          for name in TS_OAUTH_CLIENT_ID TS_AUDIENCE CEPHI_SSH_KEY CEPHI_KNOWN_HOSTS; do
+            if [[ -z "${!name}" ]]; then
+              echo "missing secret ${name}"
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - name: Join the tailnet
+        uses: tailscale/github-action@v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+          ping: cephilab
+      - name: Send the image and the scripts' manifest
+        env:
+          CEPHI_SSH_KEY: ${{ secrets.CEPHI_SSH_KEY }}
+          CEPHI_KNOWN_HOSTS: ${{ secrets.CEPHI_KNOWN_HOSTS }}
+          CEPHI_HOST: cephilab.tail6bc98a.ts.net
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$CEPHI_SSH_KEY" > ~/.ssh/cephi
+          chmod 600 ~/.ssh/cephi
+          printf '%s\n' "$CEPHI_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh_opts=(-i "$HOME/.ssh/cephi" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+          base="/home/cephi/axoflow/dev/backend"
+          remote="$base/incoming"
+          # Before anything is sent: the server must have had its one-time setup, which creates the folder and the marker.
+          # The server answers "ready" or "missing"; a failed SSH command is its own failure, not a missing setup.
+          status=0
+          state=$(ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "if test -f $base/setup-done && test -d $remote; then echo ready; else echo missing; fi") || status=$?
+          if [[ "$status" != 0 ]]; then
+            echo "The server could not be checked over SSH (exit ${status}); SSH's message is above. Nothing was sent." >&2
+            exit 1
+          fi
+          # Only the last line is the answer: a shell start-up file on the server may print before it.
+          if [[ "${state##*$'\n'}" != ready ]]; then
+            echo "The dev backend is not set up on cephi-server: $base/setup-done or $remote is missing." >&2
+            echo "Run deploy/backend-setup.sh dev --apply from commit ${GITHUB_SHA} on the server, as cephi (docs/deploy.md), then run this job again." >&2
+            exit 1
+          fi
+          (cd deploy && sha256sum backend-deploy.sh backend-backup.sh backend-restore.sh backend-env.sh backend.compose.yml) > "$RUNNER_TEMP/scripts.sha256"
+          docker save "axoflow-backend:${GITHUB_SHA}" | gzip -1 | ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "cat > ${remote}/image-${GITHUB_SHA}.tar.gz"
+          ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "cat > ${remote}/scripts-${GITHUB_SHA}.sha256" < "$RUNNER_TEMP/scripts.sha256"
+      - name: Deploy the backend
+        env:
+          CEPHI_SSH_KEY: ${{ secrets.CEPHI_SSH_KEY }}
+          CEPHI_KNOWN_HOSTS: ${{ secrets.CEPHI_KNOWN_HOSTS }}
+          CEPHI_HOST: cephilab.tail6bc98a.ts.net
+        run: |
+          ssh_opts=(-i "$HOME/.ssh/cephi" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+          ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "/home/cephi/axoflow/dev/backend/backend-deploy.sh dev ${GITHUB_SHA}"
 
   deploy:
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')

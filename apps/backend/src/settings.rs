@@ -18,6 +18,9 @@ pub struct Config {
     pub database_url: String,
     pub addr: SocketAddr,
     pub token: String,
+    /// The extra `Host` names the endpoint accepts, from `AXOFLOW_TOOLS_HOSTS`. The loopback names are always
+    /// accepted as well, so this list only adds to them.
+    pub hosts: Vec<String>,
 }
 
 /// A setting that is missing or invalid. The name is the variable's; the value is never in it.
@@ -71,10 +74,12 @@ impl Config {
                 reason: "must be stand-in",
             });
         }
+        let hosts = parse_hosts(&get("AXOFLOW_TOOLS_HOSTS").unwrap_or_default())?;
         Ok(Config {
             database_url,
             addr,
             token,
+            hosts,
         })
     }
 
@@ -97,6 +102,52 @@ impl Config {
         check_database_url(&url)?;
         Ok(url)
     }
+}
+
+/// Reads `AXOFLOW_TOOLS_HOSTS`: a comma-separated list of host names, each with an optional port, such as
+/// `cephilab.tail6bc98a.ts.net:8444`. Blank means none. An entry without a port matches any port. An empty entry, a
+/// scheme, a path, a wildcard, user information, white space or a bad port is refused, and the message gives the rule,
+/// never the value.
+pub fn parse_hosts(text: &str) -> Result<Vec<String>, ConfigError> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    text.split(',')
+        .map(|entry| {
+            let entry = entry.to_ascii_lowercase();
+            if valid_host_entry(&entry) {
+                Ok(entry)
+            } else {
+                Err(ConfigError::Invalid {
+                    name: "AXOFLOW_TOOLS_HOSTS",
+                    reason: "must be host names separated by commas, each with an optional port such as name.example.net:8444; an entry must not be empty and must not have a scheme, a path, a wildcard, user information or white space, and a port must be 1 to 65535",
+                })
+            }
+        })
+        .collect()
+}
+
+/// One entry: a host name made of letters, digits, hyphens and dots, and at most one port.
+fn valid_host_entry(entry: &str) -> bool {
+    let (host, port) = match entry.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (entry, None),
+    };
+    if let Some(port) = port {
+        let digits = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
+        let in_range = port.parse::<u16>().is_ok_and(|number| number != 0);
+        if !digits || !in_range {
+            return false;
+        }
+    }
+    !host.is_empty()
+        && host.len() <= 253
+        && !host.contains("..")
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'.')
 }
 
 /// The database URL must have the shape the store accepts. The message names the setting and the rule, never the URL.

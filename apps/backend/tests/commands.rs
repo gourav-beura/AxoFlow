@@ -142,6 +142,58 @@ fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
     }
 }
 
+/// AC3 through `Config::from_lookup`, the path `serve` takes: a bad `AXOFLOW_TOOLS_HOSTS` stops the start with the
+/// setting's name and no value, so a parse error cannot be dropped on the way in.
+#[test]
+fn ac3_serve_refuses_a_bad_host_list_through_the_config_and_names_the_setting_only() {
+    let base = [
+        (
+            "DATABASE_URL",
+            "postgres://axoflow:secret-password@127.0.0.1:5432/axoflow",
+        ),
+        ("AXOFLOW_TOOLS_TOKEN", TOKEN),
+        ("AXOFLOW_STATIONS", "stand-in"),
+    ];
+    let with_hosts = |value: &'static str| {
+        let mut pairs = base.to_vec();
+        pairs.push(("AXOFLOW_TOOLS_HOSTS", value));
+        pairs
+    };
+
+    let good = Config::from_lookup(env(&with_hosts("cephilab.tail6bc98a.ts.net:8444"))).unwrap();
+    assert_eq!(
+        good.hosts,
+        vec!["cephilab.tail6bc98a.ts.net:8444".to_string()]
+    );
+
+    for value in [
+        "a.example.net:8444,",
+        "https://a.example.net:8444",
+        "*.example.net",
+        "a example.net",
+        "a.example.net:65536",
+        "a.example.net,,b.example.net",
+    ] {
+        let error = Config::from_lookup(env(&with_hosts(value))).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ConfigError::Invalid {
+                    name: "AXOFLOW_TOOLS_HOSTS",
+                    ..
+                }
+            ),
+            "{value}: {error}"
+        );
+        let text = error.to_string();
+        assert!(text.starts_with("AXOFLOW_TOOLS_HOSTS "), "{text}");
+        assert!(
+            !text.contains(value),
+            "the message must not print the value: {text}"
+        );
+    }
+}
+
 #[test]
 fn ac16_serve_refuses_a_missing_or_bad_setting_and_names_it_without_its_value() {
     let good = [
@@ -298,4 +350,44 @@ fn bad_input_exits_non_zero_with_a_message_that_says_what_to_fix() {
     let unknown = run("bogus");
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stderr).starts_with("usage:"));
+}
+
+#[test]
+fn ac3_the_host_list_is_read_strictly_and_a_bad_entry_names_the_setting_only() {
+    use axoflow_backend::settings::parse_hosts;
+
+    assert_eq!(parse_hosts("").unwrap(), Vec::<String>::new());
+    assert_eq!(parse_hosts("   ").unwrap(), Vec::<String>::new());
+    assert_eq!(
+        parse_hosts("CephiLab.tail6bc98a.ts.net:8444,other.example.net").unwrap(),
+        vec![
+            "cephilab.tail6bc98a.ts.net:8444".to_string(),
+            "other.example.net".to_string()
+        ]
+    );
+
+    let bad = [
+        "a.example.net:8444,",
+        ",a.example.net",
+        "a.example.net,,b.example.net",
+        "https://a.example.net:8444",
+        "a.example.net/path",
+        "*.example.net",
+        "user@a.example.net",
+        "a example.net",
+        "a.example.net:",
+        "a.example.net:0",
+        "a.example.net:65536",
+        "a.example.net:8444:8444",
+        "a.example.net:http",
+        "a..example.net",
+    ];
+    for value in bad {
+        let error = parse_hosts(value).unwrap_err().to_string();
+        assert!(error.starts_with("AXOFLOW_TOOLS_HOSTS "), "{error}");
+        assert!(
+            !error.contains(value),
+            "the message must not print the value: {error}"
+        );
+    }
 }

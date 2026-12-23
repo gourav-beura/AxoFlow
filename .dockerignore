@@ -1,0 +1,27 @@
+# The image's build context: only what the Cargo workspace builds. Everything else stays out, so .env, private/, .git,
+# .cephi, node_modules and target/ never enter the build. The rules at the end take back what the admitting lines let in
+# (Docker's last matching rule wins), so a secret or a personal file inside a folder that is admitted stays out too. The
+# checks in scripts/test/deploy-backend.test.mjs and scripts/check-deploy.mjs read this file.
+*
+!Cargo.toml
+!Cargo.lock
+!packages
+!packages/pipeline
+!packages/pipeline/**
+!packages/feeds
+!packages/feeds/**
+!packages/db
+!packages/db/**
+!apps
+!apps/backend
+!apps/backend/**
+
+**/.env
+**/.env.*
+**/private
+**/private/**
+**/.git
+**/.cephi
+**/node_modules
+**/target
+**/*.dump

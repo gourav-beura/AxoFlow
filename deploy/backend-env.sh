@@ -69,49 +69,85 @@ axoflow_boot_id() {
   cat /proc/sys/kernel/random/boot_id 2>/dev/null || true
 }
 
-# True when the lock folder's owner is gone: its process is not running, or the machine has rebooted since. A lock whose
-# owner file is not written yet is not stale; its holder may still be writing it.
+# The time, for messages that end up in a log.
+axoflow_now() {
+  date -u +%Y-%m-%dT%H:%M:%SZ
+}
+
+# Messages that must never stop a script. When an SSH session drops, the reader of the output goes away; a script that
+# has ignored SIGPIPE then gets a failed write, which `set -e` would otherwise turn into an exit halfway through.
+axoflow_say() {
+  echo "$*" 2>/dev/null || true
+}
+
+axoflow_warn() {
+  echo "$*" >&2 || true
+}
+
+# True when a process with this ID runs, whoever owns it. `kill -0` alone also fails for another user's live process.
+axoflow_process_is_alive() {
+  kill -0 "$1" 2>/dev/null || [[ -d "/proc/$1" ]] || ps -p "$1" >/dev/null 2>&1
+}
+
+# True when the lock folder's owner is gone: its process is not running, or the machine has rebooted since. A lock with
+# no owner file is stale only once it is over a minute old, because its holder may still be writing it.
 axoflow_lock_is_stale() {
   local owner="$1/owner" pid boot now_boot
-  [[ -f "$owner" ]] || return 1
+  if [[ ! -f "$owner" ]]; then
+    [[ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]]
+    return
+  fi
   pid=$(sed -n 's/^pid=//p' "$owner" | head -n 1)
   boot=$(sed -n 's/^boot=//p' "$owner" | head -n 1)
   now_boot=$(axoflow_boot_id)
   if [[ -n "$boot" && -n "$now_boot" && "$boot" != "$now_boot" ]]; then
     return 0
   fi
-  [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null
+  [[ -n "$pid" ]] && ! axoflow_process_is_alive "$pid"
+}
+
+# Removes a stale lock. Only the holder of the claim folder removes locks, and it judges the lock again once it holds the
+# claim: another waiter may have removed the dead lock and taken a new one since the first judgement.
+axoflow_remove_stale_lock() {
+  local lock=$1 claim="$1.claim" stale="$1.stale.$$"
+  mkdir "$claim" 2>/dev/null || return 1
+  if axoflow_lock_is_stale "$lock" && mv "$lock" "$stale" 2>/dev/null; then
+    axoflow_warn "$(axoflow_now) removed a lock left by a job that is no longer running: $lock"
+    rm -rf "$stale" || true
+  fi
+  rmdir "$claim" 2>/dev/null || true
 }
 
 # Takes the lock: a folder made with mkdir, which macOS and Ubuntu both have. A lock whose owner is gone is removed at
-# once. Otherwise a second holder waits for up to 10 minutes and then fails with a message. Returns 1 when the lock is
-# not got.
+# once. Otherwise a second holder says that it waits, waits for up to 10 minutes and then fails with a message. Returns 1
+# when the lock is not got.
 axoflow_lock() {
-  local lock="$AXOFLOW_DIR/.lock" waited=0 stale
+  local lock="$AXOFLOW_DIR/.lock" waited=0 limit=${AXOFLOW_LOCK_WAIT_SECONDS:-600} holder
   if [[ ! -d "$AXOFLOW_DIR" ]]; then
-    echo "the backend folder $AXOFLOW_DIR does not exist: run deploy/backend-setup.sh $AXOFLOW_ENVIRONMENT --apply first" >&2
+    axoflow_warn "the backend folder $AXOFLOW_DIR does not exist: run deploy/backend-setup.sh $AXOFLOW_ENVIRONMENT --apply first"
     return 1
   fi
   while ! mkdir "$lock" 2>/dev/null; do
-    if axoflow_lock_is_stale "$lock"; then
-      stale="$lock.stale.$$"
-      if mv "$lock" "$stale" 2>/dev/null; then
-        echo "removed a lock left by a job that is no longer running: $lock" >&2
-        rm -rf "$stale"
-      fi
+    if axoflow_lock_is_stale "$lock" && axoflow_remove_stale_lock "$lock" && [[ ! -d "$lock" ]]; then
       continue
     fi
-    if (( waited >= 600 )); then
-      echo "another deploy, backup or restore has held the lock for 10 minutes: $lock (remove it only if no such job runs)" >&2
+    if (( waited >= limit )); then
+      axoflow_warn "$(axoflow_now) another deploy, backup or restore has held the lock for $limit seconds: $lock (remove it, and $lock.claim if it is there, only if no such job runs)"
       return 1
+    fi
+    if (( waited % 60 == 0 )); then
+      holder=$(sed -n 's/^pid=//p' "$lock/owner" 2>/dev/null | head -n 1)
+      axoflow_warn "$(axoflow_now) waiting for the lock held by process ${holder:-unknown} (a deploy, backup or restore), for up to $limit seconds: $lock"
     fi
     sleep 1
     waited=$((waited + 1))
   done
-  {
-    printf 'pid=%s\n' "$$"
-    printf 'boot=%s\n' "$(axoflow_boot_id)"
-  } >"$lock/owner"
+  # Readable by everyone, so a lock taken with sudo can still be judged by cephi.
+  if ! { printf 'pid=%s\nboot=%s\n' "$$" "$(axoflow_boot_id)" >"$lock/owner" && chmod 755 "$lock" && chmod 644 "$lock/owner"; }; then
+    rm -rf "$lock"
+    axoflow_warn "the lock's owner file could not be written (is the disk full?): $lock"
+    return 1
+  fi
   AXOFLOW_LOCKED_BY_US=1
   return 0
 }
@@ -121,6 +157,11 @@ axoflow_unlock() {
     rm -rf "$AXOFLOW_DIR/.lock"
     AXOFLOW_LOCKED_BY_US=0
   fi
+}
+
+# True when the database container is running.
+axoflow_database_running() {
+  [[ "$("$AXOFLOW_DOCKER" inspect --format '{{.State.Running}}' "$AXOFLOW_DB_CONTAINER" 2>/dev/null || echo false)" == true ]]
 }
 
 # Waits up to 60 seconds for Postgres to answer on its TCP port inside the database container. The image's first start
@@ -181,11 +222,22 @@ axoflow_wait_for_answer() {
   return 1
 }
 
-# Runs docker compose for the dev backend, with the values above exported for the compose file.
+# Runs docker compose for the dev backend, with the values above exported for the compose file. Compose's own messages
+# can quote lines of backend.env and db.env (a parse error, a `$` in a value), so they are shown only in a terminal: the
+# output of a CI job or of cron gets the exit status and the command that shows them on the server.
 axoflow_compose() {
   AXOFLOW_BACKEND_IMAGE="$1"
   shift
   export AXOFLOW_BACKEND_IMAGE AXOFLOW_BACKEND_CONTAINER AXOFLOW_DB_CONTAINER AXOFLOW_DB_VOLUME AXOFLOW_DB_IMAGE
   export AXOFLOW_BACKEND_PORT AXOFLOW_DB_PORT AXOFLOW_BACKEND_NETWORK_MODE
-  (cd "$AXOFLOW_DIR" && "$AXOFLOW_DOCKER" compose -p "$AXOFLOW_PROJECT" -f backend.compose.yml "$@")
+  if [[ -t 2 ]]; then
+    (cd "$AXOFLOW_DIR" && "$AXOFLOW_DOCKER" compose -p "$AXOFLOW_PROJECT" -f backend.compose.yml "$@")
+    return
+  fi
+  local status=0
+  (cd "$AXOFLOW_DIR" && "$AXOFLOW_DOCKER" compose -p "$AXOFLOW_PROJECT" -f backend.compose.yml "$@") 2>/dev/null || status=$?
+  if (( status != 0 )); then
+    axoflow_warn "docker compose failed (exit $status). Its messages are not shown, because they can quote backend.env or db.env. To see what it says about the files, run in a terminal on the server: cd $AXOFLOW_DIR && . ./backend-env.sh && axoflow_backend_load $AXOFLOW_ENVIRONMENT && axoflow_compose $AXOFLOW_BACKEND_IMAGE config --quiet"
+  fi
+  return "$status"
 }

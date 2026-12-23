@@ -10,7 +10,7 @@
 // interrupt is seen while a command is running, and the cleanup then runs with synchronous calls before the exit.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -160,6 +160,42 @@ async function answers(container, token, commit) {
   return JSON.stringify(names) === JSON.stringify(["board", "step"]);
 }
 
+// What the trial build plants in the admitted folders: each of these must stay out of the image's build context.
+const PLANTED = [
+  ".env",
+  "packages/db/.env",
+  "apps/backend/.env",
+  "packages/db/private/resume.txt",
+  ".cephi/jobs/secret.txt",
+  "packages/db/.git/config",
+  "apps/backend/node_modules/planted.js",
+  "packages/db/target/planted",
+];
+
+// Makes a copy of the checkout for the trial build and plants the files above in it. Only files Git does not ignore are
+// copied, never a link and never a personal folder, so no real secret reaches the temporary folder and no planted write
+// goes through a link into the checkout. Returns the planted paths.
+export function makeTrialContext(source, context) {
+  const listed = spawnSync("git", ["-C", source, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (listed.status !== 0) throw new Error(`the checkout's files could not be listed: ${listed.stderr}`);
+  mkdirSync(context, { recursive: true });
+  for (const file of listed.stdout.split("\0").filter(Boolean)) {
+    if (/(^|\/)(private|\.cephi)\/|(^|\/)\.env$/.test(file)) continue;
+    const from = path.join(source, file);
+    if (!lstatSync(from, { throwIfNoEntry: false })?.isFile()) continue;
+    mkdirSync(path.dirname(path.join(context, file)), { recursive: true });
+    copyFileSync(from, path.join(context, file));
+  }
+  for (const planted of PLANTED) {
+    mkdirSync(path.dirname(path.join(context, planted)), { recursive: true });
+    writeFileSync(path.join(context, planted), "planted secret\n");
+  }
+  return PLANTED;
+}
+
 async function main() {
   const endpoint = dockerEndpoint(process.env);
   if (!isLocalEndpoint(endpoint)) {
@@ -187,7 +223,7 @@ async function main() {
   const bin = path.join(root, "bin");
   mkdirSync(bin);
   const tailscaleLog = path.join(root, "tailscale.log");
-  writeFileSync(path.join(bin, "tailscale"), `#!/usr/bin/env bash\necho "$@" >>"${tailscaleLog}"\nexit 0\n`);
+  writeFileSync(path.join(bin, "tailscale"), `#!/usr/bin/env bash\necho "$@" >>"${tailscaleLog}"\n[[ "$*" == "serve status --json" ]] && echo "{}"\nexit 0\n`);
   chmodSync(path.join(bin, "tailscale"), 0o755);
   const cronFile = path.join(root, "crontab.txt");
   writeFileSync(cronFile, "");
@@ -241,14 +277,7 @@ async function main() {
   // ---- what goes into the build: a trial context with secrets planted in the admitted folders ----------------------
   say("checking the build context");
   const context = path.join(root, "context");
-  cpSync(repo, context, {
-    recursive: true,
-    filter: (source) => !/[\\/](node_modules|target|\.git)([\\/]|$)/.test(source),
-  });
-  for (const planted of [".env", "packages/db/.env", "apps/backend/.env", "packages/db/private/resume.txt", ".cephi/jobs/secret.txt"]) {
-    mkdirSync(path.dirname(path.join(context, planted)), { recursive: true });
-    writeFileSync(path.join(context, planted), "planted secret\n");
-  }
+  const planted = makeTrialContext(repo, context);
   const contextDockerfile = path.join(root, "Dockerfile.context");
   writeFileSync(contextDockerfile, "FROM scratch\nCOPY . /ctx/\nCMD [\"/none\"]\n");
   const contextTag = `${names.repo}-context:${commit.slice(0, 12)}`;
@@ -261,10 +290,10 @@ async function main() {
   const listing = await run("bash", ["-c", 'docker export "$0" | tar -tf -', contextName]);
   const entries = listing.stdout.split("\n");
   check(created.status === 0 && entries.some((entry) => entry === "ctx/Cargo.toml"), "the trial image holds the workspace files", listing.stderr);
-  for (const secret of [".env", "packages/db/.env", "apps/backend/.env", "packages/db/private/resume.txt", ".cephi/jobs/secret.txt"]) {
+  for (const secret of planted) {
     check(!entries.some((entry) => entry === `ctx/${secret}`), `${secret} does not enter the build`);
   }
-  check(!entries.some((entry) => entry.startsWith("ctx/.git/") || entry.includes("/node_modules/") || entry.includes("/target/")), "no .git, node_modules or target folder enters the build");
+  check(!entries.some((entry) => /^ctx\/(.*\/)?(\.git|node_modules|target)\//.test(entry)), "no .git, node_modules or target folder enters the build");
 
   // ---- setup, with stubs for Tailscale and the crontab ---------------------------------------------------------
   const setupEnv = { ...env };
@@ -361,6 +390,24 @@ async function main() {
   const databases = await docker(["exec", names.db, "psql", "-U", "axoflow", "-d", "postgres", "-Atc", "SELECT datname FROM pg_database"]);
   check(databases.status === 0 && !/axoflow_restore_/.test(databases.stdout), "no restore database is left behind", databases.stderr);
 
+  // ---- a restore that loses its session halfway -------------------------------------------------------------------
+  say("interrupted restore");
+  const interrupted = await new Promise((resolve) => {
+    const child = spawn("bash", [path.join(installed, "backend-restore.sh"), "dev", backupFile], { env: setupEnv, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    let sent = false;
+    const read = (chunk) => {
+      output += chunk;
+      if (!sent && output.includes("stopping the backend")) sent = child.kill("SIGHUP");
+    };
+    child.stdout.on("data", read);
+    child.stderr.on("data", read);
+    child.on("close", (code) => resolve({ status: code, output, sent }));
+  });
+  check(interrupted.sent && interrupted.status !== 0, "a restore signalled after it stopped the backend exits non-zero", interrupted.output);
+  check(await answers(names.backend, token, commit), "after the interrupted restore the backend runs and answers", interrupted.output);
+  check((await totalJobs(names.backend, token)) === 2, "after the interrupted restore the current data is unchanged", interrupted.output);
+
   // ---- the containers are removed and the volume kept: the deploy takes a backup and keeps the data ----------------
   say("container removal");
   await docker(["rm", "-f", names.backend, names.db]);
@@ -404,10 +451,18 @@ async function main() {
   // ---- a failed backup leaves the running version and its data alone ----------------------------------------------
   say("failures");
   const backups = path.join(installed, "backups");
+  // A changed db.env makes Compose want to replace the database container, which must not happen before the backup.
+  const dbEnv = path.join(installed, "db.env");
+  const dbEnvBefore = readFileSync(dbEnv, "utf8");
+  writeFileSync(dbEnv, `${dbEnvBefore}AXOFLOW_CHECK_CHANGED=1\n`);
+  const databaseId = async () => (await docker(["inspect", "--format", "{{.Id}}", names.db])).stdout.trim();
+  const idBefore = await databaseId();
   chmodSync(backups, 0o500);
   const badBackup = await deploy(third);
   chmodSync(backups, 0o700);
   check(badBackup.status !== 0 && /the running version is untouched/.test(badBackup.stderr), "a failed backup stops the deploy and says the running version is untouched", `${badBackup.stdout}${badBackup.stderr}`);
+  check(idBefore !== "" && (await databaseId()) === idBefore, "after the failed backup the database container was not replaced");
+  writeFileSync(dbEnv, dbEnvBefore);
   check(await answers(names.backend, token, third), "after the failed backup the same version still runs and answers");
   check((await totalJobs(names.backend, token)) === 2, "after the failed backup the data is still there");
 
@@ -451,25 +506,29 @@ function cleanupAll() {
   }
 }
 
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-  process.on(signal, () => {
-    say(`interrupted by ${signal}: removing what this check made`);
-    cleanupAll();
-    process.exit(signal === "SIGINT" ? 130 : 143);
-  });
-}
+// Imported by the fast tests for makeTrialContext, which must not start the check.
+const invokedDirectly = process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+if (invokedDirectly) {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(signal, () => {
+      say(`interrupted by ${signal}: removing what this check made`);
+      cleanupAll();
+      process.exit(signal === "SIGINT" ? 130 : 143);
+    });
+  }
 
-main()
-  .catch((error) => {
-    failures += 1;
-    say(`FAIL: ${error.message}`);
-  })
-  .finally(() => {
-    cleanupAll();
-    if (failures > 0) {
-      say(`${failures} deploy check(s) failed`);
-      process.exitCode = 1;
-    } else {
-      say("deploy checks passed");
-    }
-  });
+  main()
+    .catch((error) => {
+      failures += 1;
+      say(`FAIL: ${error.message}`);
+    })
+    .finally(() => {
+      cleanupAll();
+      if (failures > 0) {
+        say(`${failures} deploy check(s) failed`);
+        process.exitCode = 1;
+      } else {
+        say("deploy checks passed");
+      }
+    });
+}

@@ -52,16 +52,17 @@ read_cron() {
     fi
     return 0
   fi
-  local out status=0
-  out=$(crontab -l 2>&1) || status=$?
-  if (( status == 0 )); then
+  # Only the standard output is the crontab: a warning on stderr must not be written back into it.
+  local out message
+  if out=$(crontab -l 2>/dev/null); then
     printf '%s\n' "$out"
     return 0
   fi
-  if [[ "$out" == *"no crontab for"* ]]; then
+  message=$(crontab -l 2>&1 >/dev/null) || true
+  if [[ "$message" == *"no crontab for"* ]]; then
     return 0
   fi
-  printf '%s\n' "$out" >&2
+  printf '%s\n' "$message" >&2
   return 1
 }
 
@@ -87,21 +88,56 @@ finally:
 ' "$1"
 }
 
-container_exists() {
-  "$AXOFLOW_DOCKER" container inspect "$1" >/dev/null 2>&1
+# True when nothing listens at this port on any address of this machine, the tailnet address included.
+port_is_free_everywhere() {
+  python3 -c '
+import errno, socket, sys
+for family, address in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+    try:
+        s = socket.socket(family)
+    except OSError:
+        continue
+    try:
+        if family == socket.AF_INET6:
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        s.bind((address, int(sys.argv[1])))
+    except OSError as error:
+        if error.errno == errno.EADDRINUSE:
+            sys.exit(1)
+    finally:
+        s.close()
+' "$1"
 }
 
-# The lines of `tailscale serve status` that belong to one HTTPS port: the header line of each entry and its proxy lines.
-# A header with no port is port 443.
-serve_block() {
-  printf '%s\n' "$serve_status" | awk -v want="$1" '
-    /^https?:\/\// {
-      split($1, parts, ":")
-      port = parts[3]
-      if (port == "") port = (parts[1] == "http") ? 80 : 443
-      inside = (port == want)
-    }
-    inside { print }'
+# True when the container is running, and so is the one that holds its port. A stopped or restarting one does not.
+container_running() {
+  [[ "$("$AXOFLOW_DOCKER" inspect --format '{{.State.Status}}' "$1" 2>/dev/null || true)" == running ]]
+}
+
+# Reads `tailscale serve status --json` on stdin and says how one port is used: free, ours (one HTTPS entry whose only
+# path goes to the backend, not on Funnel) or other (a TCP forward, another target or path, Funnel, a foreground serve).
+serve_use() {
+  python3 -c '
+import json, sys
+port, target = sys.argv[1], sys.argv[2]
+config = json.load(sys.stdin) or {}
+
+def parts(entry):
+    tcp = (entry.get("TCP") or {}).get(port)
+    web = [value for name, value in (entry.get("Web") or {}).items() if name.rsplit(":", 1)[-1] == port]
+    funnel = [name for name, on in (entry.get("AllowFunnel") or {}).items() if on and name.rsplit(":", 1)[-1] == port]
+    return tcp, web, funnel
+
+tcp, web, funnel = parts(config)
+foreground = any(any(parts(entry)) for entry in (config.get("Foreground") or {}).values())
+if not (tcp or web or funnel or foreground):
+    print("free")
+elif (tcp == {"HTTPS": True} and web and not funnel and not foreground
+      and all(value.get("Handlers") == {"/": {"Proxy": target}} for value in web)):
+    print("ours")
+else:
+    print("other")
+' "$1" "$2"
 }
 
 # ---- checks: every one stops the setup before any change --------------------------------------------------------
@@ -119,25 +155,28 @@ fi
 "$AXOFLOW_DOCKER" info >/dev/null 2>&1 || stop "Docker is not running"
 "$AXOFLOW_DOCKER" compose version >/dev/null 2>&1 || stop "the Docker Compose plugin is not installed or not working"
 
-# The ports: a port this setup's own containers already hold is fine; another program's is not.
-if ! container_exists "$AXOFLOW_DB_CONTAINER" && ! port_is_free "$AXOFLOW_DB_PORT"; then
+# The ports: a port this setup's own running container holds is fine; another program's is not.
+if ! container_running "$AXOFLOW_DB_CONTAINER" && ! port_is_free "$AXOFLOW_DB_PORT"; then
   stop "port $AXOFLOW_DB_PORT (Postgres on 127.0.0.1) is used by something else"
 fi
-if ! container_exists "$AXOFLOW_BACKEND_CONTAINER" && ! port_is_free "$AXOFLOW_BACKEND_PORT"; then
+if ! container_running "$AXOFLOW_BACKEND_CONTAINER" && ! port_is_free "$AXOFLOW_BACKEND_PORT"; then
   stop "port $AXOFLOW_BACKEND_PORT (the backend on 127.0.0.1) is used by something else"
 fi
 
-# Tailscale Serve: its status must be readable. The HTTPS port is ours when its entry already points at the backend.
-# An entry that points elsewhere, or a program listening on the port without a Serve entry, stops the setup.
-serve_status=$("$AXOFLOW_TAILSCALE" serve status 2>/dev/null) ||
+# Tailscale Serve: its status must be readable. The HTTPS port is ours when its entry already goes to the backend and to
+# nothing else. Any other use of it, or a program listening on the port without a Serve entry, stops the setup.
+serve_status=$("$AXOFLOW_TAILSCALE" serve status --json 2>/dev/null) ||
   stop "Tailscale Serve status could not be read: Tailscale must be running and this user allowed to use it"
-tailnet_block=$(serve_block "$AXOFLOW_TAILNET_PORT")
-if [[ -n "$tailnet_block" ]]; then
-  printf '%s\n' "$tailnet_block" | grep -Eq "proxy ${tailscale_target}( |\$)" ||
-    stop "Tailscale Serve already uses HTTPS port $AXOFLOW_TAILNET_PORT for something else"
-elif ! port_is_free "$AXOFLOW_TAILNET_PORT"; then
-  stop "port $AXOFLOW_TAILNET_PORT is used by something else on this machine"
-fi
+tailnet_use=$(serve_use "$AXOFLOW_TAILNET_PORT" "$tailscale_target" <<<"$serve_status" 2>/dev/null) ||
+  stop "Tailscale Serve status could not be understood, so HTTPS port $AXOFLOW_TAILNET_PORT cannot be checked"
+case "$tailnet_use" in
+  ours) ;;
+  free)
+    port_is_free_everywhere "$AXOFLOW_TAILNET_PORT" ||
+      stop "port $AXOFLOW_TAILNET_PORT is used by something else on this machine"
+    ;;
+  *) stop "Tailscale Serve already uses HTTPS port $AXOFLOW_TAILNET_PORT for something else" ;;
+esac
 
 current_cron=$(read_cron) ||
   stop "the crontab could not be read, so no entry was changed (writing back a partial crontab would remove other entries)"
@@ -174,7 +213,7 @@ if (( volume_exists == 1 )); then
 else
   echo "  volume    create the external volume $AXOFLOW_DB_VOLUME"
 fi
-if printf '%s\n' "$current_cron" | grep -qF "$cron_marker"; then
+if grep -qF -- "$cron_marker" <<<"$current_cron"; then
   echo "  cron      keep the nightly backup entry (already there)"
 else
   echo "  cron      add the nightly backup at 03:17: $cron_line"
@@ -191,6 +230,8 @@ fi
 # ---- apply ---------------------------------------------------------------------------------------------------------
 
 umask 077
+# The setup counts as applied only when this run finishes.
+rm -f "$AXOFLOW_DIR/setup-done"
 mkdir -p "$AXOFLOW_DIR/backups" "$AXOFLOW_DIR/incoming"
 chmod 700 "$AXOFLOW_DIR/backups" "$AXOFLOW_DIR/incoming"
 
@@ -209,8 +250,11 @@ if (( have_db_env == 0 )); then
     "AXOFLOW_TOOLS_TOKEN=$token" \
     "AXOFLOW_STATIONS=stand-in" >"$AXOFLOW_DIR/backend.env.tmp"
   chmod 600 "$AXOFLOW_DIR/db.env.tmp" "$AXOFLOW_DIR/backend.env.tmp"
+  # The two files are put in place together: one without the other would stop every later run.
+  trap '' HUP INT TERM
   mv "$AXOFLOW_DIR/db.env.tmp" "$AXOFLOW_DIR/db.env"
   mv "$AXOFLOW_DIR/backend.env.tmp" "$AXOFLOW_DIR/backend.env"
+  trap - HUP INT TERM
   unset db_password token
   echo "generated the secrets files"
 fi
@@ -226,12 +270,21 @@ if (( volume_exists == 0 )); then
   echo "created the volume $AXOFLOW_DB_VOLUME"
 fi
 
-if ! printf '%s\n' "$current_cron" | grep -qF "$cron_marker"; then
-  { printf '%s\n' "$current_cron" | sed '/^$/d'; printf '%s\n' "$cron_line"; } | write_cron
+if ! grep -qF -- "$cron_marker" <<<"$current_cron"; then
+  {
+    if [[ -n "$current_cron" ]]; then printf '%s\n' "$current_cron"; fi
+    printf '%s\n' "$cron_line"
+  } | write_cron
   echo "added the nightly backup entry"
 fi
 
-"$AXOFLOW_TAILSCALE" serve --bg --https="$AXOFLOW_TAILNET_PORT" "$tailscale_target" >/dev/null
+# Tailscale's own output is shown: it may ask for HTTPS to be turned on for the tailnet, with a link to follow.
+if ! "$AXOFLOW_TAILSCALE" serve --bg --https="$AXOFLOW_TAILNET_PORT" "$tailscale_target"; then
+  echo "setup is NOT complete: Tailscale refused the Serve change (its message is above)." >&2
+  echo "Done already: the folders, secrets, scripts, volume and cron entry. Not done: HTTPS $AXOFLOW_TAILNET_PORT and the setup-done marker, so CI does not deploy yet." >&2
+  echo "Fix what Tailscale says (for access denied: sudo tailscale set --operator=$(id -un)), then run bash deploy/backend-setup.sh $AXOFLOW_ENVIRONMENT --apply again. It keeps the secrets and the volume and adds no second cron entry." >&2
+  exit 1
+fi
 echo "Tailscale Serve: HTTPS $AXOFLOW_TAILNET_PORT now passes to the backend"
 
 date -u +%Y-%m-%dT%H:%M:%SZ >"$AXOFLOW_DIR/setup-done"

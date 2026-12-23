@@ -16,6 +16,10 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - macOS has no `timeout` command. Use the Bash tool's timeout, or redirect the output to a file in the scratchpad and read it after.
 
 **Deploy**
+- `cat dump | docker exec -i ... pg_restore --list` fails under `pipefail` once the dump is larger than a pipe holds, because `pg_restore` reads only the head and `cat` dies of SIGPIPE. Redirect the file instead (`<"$file"`). A stub that reads all of stdin hides this.
+- Docker Compose can quote lines of an env file in its errors and warnings, so the scripts show its stderr only in a terminal.
+- A test that closes a script's output before its first message passes without testing anything. Close it after the step under test.
+- The shape of `tailscale serve status --json` in `backend-setup.sh` was written from memory of Tailscale's `ServeConfig` (Context7 quota was used up). Setup stops when it cannot parse it.
 - rmcp's `StreamableHttpServerConfig::default()` accepts only `localhost`, `127.0.0.1` and `::1` as `Host`. `with_allowed_hosts` replaces that list, so `router` always adds the loopback names back. An empty list turns the check off in rmcp.
 - `docker buildx imagetools inspect <image>` reads a registry's digests without pulling, which is how the pinned base images in `deploy/backend.Dockerfile` were found.
 - Docker Desktop's `--network host` is not the server's host networking, so the container check uses `network_mode: container:<database>` instead. Its backend cannot reach the host's loopback, so the health probe runs `curl` inside the backend container; the image installs `curl` for that.

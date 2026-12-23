@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -76,4 +78,48 @@ test("the deploy-backend job checks that setup was applied before it sends the i
   assert.ok(check < send, "the test runs before anything is sent");
   assert.match(job, /backend-setup\.sh dev --apply/, "the message names the command to run");
   assert.match(job, /test -d \$remote/, "the incoming folder is checked too");
+});
+
+// Runs the send step's script with stubs for ssh, docker and sha256sum, in a temporary home.
+function runSendStep(sshBody) {
+  const step = workflow.split("- name: Send the image and the scripts' manifest")[1].split("- name: Deploy the backend")[0];
+  const script = step.split("run: |\n")[1].replace(/^ {10}/gm, "");
+  const root = mkdtempSync(path.join(os.tmpdir(), "axoflow ci step "));
+  try {
+    const bin = path.join(root, "bin");
+    mkdirSync(bin);
+    for (const [name, body] of [["ssh", sshBody], ["docker", "echo image"], ["sha256sum", "echo sum"]]) {
+      writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\n${body}\n`);
+      chmodSync(path.join(bin, name), 0o755);
+    }
+    mkdirSync(path.join(root, "deploy"));
+    writeFileSync(path.join(root, "step.sh"), `[[ "$(command -v ssh)" == "${bin}/ssh" ]] || exit 99\n${script}`);
+    return spawnSync("bash", ["-e", "step.sh"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, RUNNER_TEMP: root, GITHUB_SHA: "a".repeat(40), CEPHI_HOST: "host.invalid", CEPHI_SSH_KEY: "k", CEPHI_KNOWN_HOSTS: "h" },
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("a failed SSH connection is reported as one, not as a missing setup", () => {
+  const result = runSendStep('echo "ssh: connect to host: Connection refused" >&2; exit 255');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /over SSH/);
+  assert.doesNotMatch(result.stderr, /not set up|backend-setup\.sh/);
+});
+
+test("a server without the setup marker is told what to run, and a ready one is sent the image", () => {
+  // The stub runs the remote test against a folder that does not exist.
+  const missing = runSendStep('cmd="${@: -1}"; bash -c "$cmd"');
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /backend-setup\.sh dev --apply/);
+  const ready = runSendStep('cmd="${@: -1}"; [[ "$cmd" == cat* ]] && { cat >/dev/null; exit 0; }; echo ready');
+  assert.equal(ready.status, 0, ready.stderr);
+  // A shell start-up file on the server may print before the answer.
+  const noisy = runSendStep('cmd="${@: -1}"; [[ "$cmd" == cat* ]] && { cat >/dev/null; exit 0; }; echo welcome; echo ready');
+  assert.equal(noisy.status, 0, noisy.stderr);
 });

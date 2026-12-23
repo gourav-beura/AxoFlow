@@ -16,12 +16,14 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { IMAGE as POSTGRES_IMAGE } from "../with-test-db.mjs";
 
@@ -30,6 +32,14 @@ const deploy = path.join(repo, "deploy");
 const read = (file) => readFileSync(path.join(repo, file), "utf8");
 // A test that waits on a lock must fail in a minute, not in the ten minutes the lock allows.
 const LIMIT_MS = 60_000;
+
+const guard = mkdtempSync(path.join(os.tmpdir(), "axoflow guard "));
+for (const name of ["docker", "tailscale", "crontab", "ssh"]) {
+  writeFileSync(path.join(guard, name), `#!/usr/bin/env bash\necho "a test reached ${name} without a stub" >&2\nexit 97\n`);
+  chmodSync(path.join(guard, name), 0o755);
+}
+const SAFE_PATH = `${guard}:${process.env.PATH}`;
+after(() => rmSync(guard, { recursive: true, force: true }));
 
 async function withRoot(fn) {
   const root = mkdtempSync(path.join(os.tmpdir(), "axoflow deploy test "));
@@ -52,7 +62,7 @@ function stub(root, name, body, logName = name) {
 let stubCount = 0;
 
 // Each call makes its own stub file, so a later call cannot replace an earlier one that a test still uses.
-function dockerStub(root, { volumeExists = false, dumpFails = false, containerExists = false, composeFails = false, dockerDown = false } = {}) {
+function dockerStub(root, { volumeExists = false, dumpFails = false, containerExists = false, containerStatus = "running", composeFails = false, dockerDown = false } = {}) {
   stubCount += 1;
   return stub(
     root,
@@ -62,6 +72,7 @@ function dockerStub(root, { volumeExists = false, dumpFails = false, containerEx
   "compose version"*) exit ${composeFails ? 1 : 0} ;;
   "volume inspect"*) exit ${volumeExists ? 0 : 1} ;;
   "container inspect"*) exit ${containerExists ? 0 : 1} ;;
+  inspect*State.Status*) ${containerExists ? `echo ${containerStatus}` : "exit 1"} ;;
   *pg_dump*) ${dumpFails ? "echo dump failed >&2; exit 1" : "echo DUMP-BYTES"} ;;
   *pg_restore*) cat >/dev/null; exit 0 ;;
   *) exit 0 ;;
@@ -70,18 +81,29 @@ esac`,
   );
 }
 
-const tailscaleStub = (root) => stub(root, "tailscale", "exit 0", "tailscale");
+const tailscaleStub = (root) => tailscaleWithStatus(root, {}, { name: "tailscale" });
 
-// A Tailscale stub whose `serve status` prints the given text and exits with the given code.
-function tailscaleWithStatus(root, text, exitCode = 0) {
-  writeFileSync(path.join(root, "serve-status.txt"), text);
+// A Tailscale stub whose `serve status --json` prints the given configuration and exits with the given code. With
+// `refuseServe` it refuses the change to Serve.
+function tailscaleWithStatus(root, config, { exitCode = 0, refuseServe = false, name = "tailscale-status" } = {}) {
+  const status = path.join(root, `${name}-serve.json`);
+  writeFileSync(status, JSON.stringify(config));
   return stub(
     root,
-    "tailscale-status",
-    `if [[ "$*" == "serve status" ]]; then cat "${path.join(root, "serve-status.txt")}"; exit ${exitCode}; fi\nexit 0`,
+    name,
+    `if [[ "$*" == "serve status --json" ]]; then cat "${status}"; exit ${exitCode}; fi
+if [[ "$*" == "serve status" ]]; then exit ${exitCode}; fi
+${refuseServe ? 'if [[ "$1" == serve ]]; then echo "Access denied: serve config denied" >&2; exit 1; fi' : ""}
+exit 0`,
     "tailscale",
   );
 }
+
+// What `serve status --json` holds for one HTTPS entry.
+const httpsEntry = (port, handlers) => ({
+  TCP: { [port]: { HTTPS: true } },
+  Web: { [`cephilab.tail6bc98a.ts.net:${port}`]: { Handlers: handlers } },
+});
 
 // A crontab stub: `mode` is how `crontab -l` answers, and `crontab -` writes its input to a file in the root.
 function crontabStub(root, mode) {
@@ -89,6 +111,7 @@ function crontabStub(root, mode) {
     empty: `echo "no crontab for $(id -un)" >&2; exit 1`,
     io: `echo "crontab: I/O error" >&2; exit 1`,
     entries: `printf 'MAILTO=ops@example.invalid\\n0 1 * * * /usr/bin/other-job\\n'`,
+    warns: `echo "crontab: warning: something on stderr" >&2; printf '0 1 * * * /usr/bin/other-job\\n'; exit 0`,
   }[mode];
   const file = path.join(root, "cronbin", "crontab");
   mkdirSync(path.dirname(file), { recursive: true });
@@ -113,7 +136,7 @@ function freePort() {
 
 function setupEnv(root, extra = {}) {
   const base = {
-    PATH: process.env.PATH,
+    PATH: SAFE_PATH,
     HOME: root,
     AXOFLOW_ROOT: root,
     AXOFLOW_MACHINE: "x86_64",
@@ -190,30 +213,24 @@ test("the Compose file, rendered for dev, resolves to loopback ports, host netwo
     copyFileSync(path.join(deploy, "backend.compose.yml"), path.join(folder, "backend.compose.yml"));
     writeFileSync(path.join(folder, "db.env"), "");
     writeFileSync(path.join(folder, "backend.env"), "");
+    // Nothing is typed in here: the values are the defaults axoflow_backend_load gives dev, as on the server. Only the
+    // folder is moved, so the test renders a copy.
     const rendered = spawnSync(
-      "docker",
-      ["compose", "-p", "axoflow-backend-dev", "-f", "backend.compose.yml", "config", "--format", "json"],
-      {
-        cwd: folder,
-        encoding: "utf8",
-        timeout: LIMIT_MS,
-        env: {
-          PATH: process.env.PATH,
-          HOME: process.env.HOME,
-          AXOFLOW_DB_IMAGE: POSTGRES_IMAGE,
-          AXOFLOW_BACKEND_IMAGE: "axoflow-backend:0000000000000000000000000000000000000000",
-          AXOFLOW_DB_CONTAINER: "axoflow-db-dev",
-          AXOFLOW_BACKEND_CONTAINER: "axoflow-backend-dev",
-          AXOFLOW_DB_VOLUME: "axoflow-db-dev",
-          AXOFLOW_DB_PORT: "8121",
-          AXOFLOW_BACKEND_PORT: "8111",
-          AXOFLOW_BACKEND_NETWORK_MODE: "host",
-        },
-      },
+      "bash",
+      [
+        "-c",
+        `source "$0"; axoflow_backend_load dev || exit 1; axoflow_compose "axoflow-backend:${"0".repeat(40)}" config --format json`,
+        path.join(deploy, "backend-env.sh"),
+      ],
+      { encoding: "utf8", timeout: LIMIT_MS, env: { PATH: process.env.PATH, HOME: process.env.HOME, AXOFLOW_DIR: folder } },
     );
     assert.equal(rendered.status, 0, rendered.stderr);
     const config = JSON.parse(rendered.stdout);
     const [db, backend] = [config.services.db, config.services.backend];
+    assert.equal(config.name, "axoflow-backend-dev");
+    assert.equal(db.container_name, "axoflow-db-dev");
+    assert.equal(backend.container_name, "axoflow-backend-dev");
+    assert.equal(db.image, POSTGRES_IMAGE);
     assert.deepEqual(db.ports.map((port) => [port.host_ip, port.published, String(port.target)]), [["127.0.0.1", "8121", "5432"]]);
     assert.equal(backend.ports, undefined, "the backend publishes no port");
     assert.equal(backend.network_mode, "host", "the backend uses the server's network, so it listens on the server's loopback");
@@ -333,14 +350,9 @@ test("setup stops when port 8444 or 8121 is used by another program, with or wit
 test("setup stops when Tailscale Serve already sends 8444 elsewhere, even if another entry points at the backend", async () => {
   await withRoot(async (root) => {
     const { db, backend } = await ports();
-    const status = [
-      "https://cephilab.tail6bc98a.ts.net (tailnet only)",
-      `|-- / proxy http://127.0.0.1:${backend}`,
-      "",
-      "https://cephilab.tail6bc98a.ts.net:8444 (tailnet only)",
-      "|-- / proxy http://127.0.0.1:3999",
-      "",
-    ].join("\n");
+    const main = httpsEntry(443, { "/": { Proxy: `http://127.0.0.1:${backend}` } });
+    const other = httpsEntry(8444, { "/": { Proxy: "http://127.0.0.1:3999" } });
+    const status = { TCP: { ...main.TCP, ...other.TCP }, Web: { ...main.Web, ...other.Web } };
     const env = setupEnv(root, {
       AXOFLOW_DB_PORT: String(db),
       AXOFLOW_BACKEND_PORT: String(backend),
@@ -357,16 +369,12 @@ test("setup stops when Tailscale Serve status cannot be read, and proceeds when 
   await withRoot(async (root) => {
     const { db, backend } = await ports();
     const base = { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend) };
-    const failing = runSetup(["dev", "--apply"], setupEnv(root, { ...base, AXOFLOW_TAILSCALE: tailscaleWithStatus(root, "", 1) }));
+    const failing = runSetup(["dev", "--apply"], setupEnv(root, { ...base, AXOFLOW_TAILSCALE: tailscaleWithStatus(root, {}, { exitCode: 1 }) }));
     assert.notEqual(failing.status, 0);
     assert.match(failing.stderr, /Tailscale Serve status could not be read/);
     assert.equal(existsSync(path.join(root, "dev")), false, "nothing was changed");
 
-    const own = [
-      "https://cephilab.tail6bc98a.ts.net:8444 (tailnet only)",
-      `|-- / proxy http://127.0.0.1:${backend}`,
-      "",
-    ].join("\n");
+    const own = httpsEntry(8444, { "/": { Proxy: `http://127.0.0.1:${backend}` } });
     const rerun = runSetup(["dev", "--apply"], setupEnv(root, { ...base, AXOFLOW_TAILSCALE: tailscaleWithStatus(root, own) }));
     assert.equal(rerun.status, 0, rerun.stderr);
   });
@@ -393,7 +401,7 @@ test("setup keeps every other crontab entry, and a user with no crontab gets onl
   await withRoot(async (root) => {
     const { db, backend } = await ports();
     const base = { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend) };
-    const env = setupEnv(root, { ...base, AXOFLOW_CRON_FILE: "", PATH: `${crontabStub(root, "entries")}:${process.env.PATH}` });
+    const env = setupEnv(root, { ...base, AXOFLOW_CRON_FILE: "", PATH: `${crontabStub(root, "entries")}:${SAFE_PATH}` });
     const result = runSetup(["dev", "--apply"], env);
     assert.equal(result.status, 0, result.stderr);
     const written = readFileSync(path.join(root, "crontab-written.txt"), "utf8");
@@ -402,7 +410,7 @@ test("setup keeps every other crontab entry, and a user with no crontab gets onl
     assert.equal(written.match(/axoflow-backend-dev nightly backup/g).length, 1);
 
     const fresh = withRootSub(root, "fresh");
-    const empty = setupEnv(fresh, { ...base, AXOFLOW_CRON_FILE: "", PATH: `${crontabStub(fresh, "empty")}:${process.env.PATH}` });
+    const empty = setupEnv(fresh, { ...base, AXOFLOW_CRON_FILE: "", PATH: `${crontabStub(fresh, "empty")}:${SAFE_PATH}` });
     const none = runSetup(["dev", "--apply"], empty);
     assert.equal(none.status, 0, none.stderr);
     assert.equal(readFileSync(path.join(fresh, "crontab-written.txt"), "utf8").trim().split("\n").length, 1, "only the AxoFlow line");
@@ -422,7 +430,7 @@ test("setup stops, and writes no crontab, when crontab -l fails for another reas
       AXOFLOW_DB_PORT: String(db),
       AXOFLOW_BACKEND_PORT: String(backend),
       AXOFLOW_CRON_FILE: "",
-      PATH: `${crontabStub(root, "io")}:${process.env.PATH}`,
+      PATH: `${crontabStub(root, "io")}:${SAFE_PATH}`,
     });
     const result = runSetup(["dev", "--apply"], env);
     assert.notEqual(result.status, 0);
@@ -595,8 +603,11 @@ const COMMIT = {
   oldest: "4".repeat(40),
 };
 
-// The stub keeps the running commit, the images, and which commits answer in files in `state`. `compose up` records the
-// commit in AXOFLOW_BACKEND_IMAGE, and fails for the commits listed in fail-start.
+// The stub keeps the running commit, the images, the databases and which commits answer in files in `state`.
+// `compose up` records the commit in AXOFLOW_BACKEND_IMAGE, and fails for the commits listed in fail-start. Marker files
+// change its behavior: db-stopped, db-config-changed (a `compose up db` without --no-recreate replaces the container),
+// fail-rename (the target name whose rename fails), signal-at (a word; the script is signalled when a call holds it) and
+// compose-error (text Compose prints before it fails).
 function deployDockerStub(root) {
   const state = path.join(root, "state");
   mkdirSync(state, { recursive: true });
@@ -607,6 +618,12 @@ function deployDockerStub(root) {
     `#!/usr/bin/env bash
 state="${state}"
 echo "$*" >>"${path.join(root, "docker.log")}"
+signal() {
+  [[ -f "$state/signal-at" ]] && [[ "$1" == *"$(cat "$state/signal-at")"* ]] || return 0
+  rm -f "$state/signal-at"
+  kill -HUP "$(sed -n 's/^pid=//p' "${path.join(root, "dev", "backend", ".lock", "owner")}")"
+}
+db_up() { [[ -f "$state/db-container" && ! -f "$state/db-stopped" ]]; }
 case "$1" in
   info) exit 0 ;;
   load) cat >/dev/null; exit 0 ;;
@@ -625,15 +642,15 @@ case "$1" in
     echo "$2" >>"$state/removed"
     exit 0
     ;;
-  container)
-    [[ -f "$state/db-container" ]]
-    ;;
-  volume)
-    [[ -f "$state/volume" ]]
-    ;;
+  container) [[ -f "$state/db-container" ]] ;;
+  volume) [[ -f "$state/volume" ]] ;;
+  stop) touch "$state/stopped"; signal "stop"; exit 0 ;;
+  start) rm -f "$state/db-stopped"; exit 0 ;;
   inspect)
-    if [[ "$*" == *State.Running* ]]; then
-      if [[ -f "$state/running" ]]; then echo true; else echo false; fi
+    if [[ "$*" == *unit-db* ]]; then
+      if db_up; then echo true; else echo false; fi
+    elif [[ "$*" == *State.Running* ]]; then
+      if [[ -f "$state/running" && ! -f "$state/stopped" ]]; then echo true; else echo false; fi
     else
       cat "$state/running" 2>/dev/null
     fi
@@ -641,22 +658,54 @@ case "$1" in
     ;;
   exec)
     if [[ "$*" == *curl* ]]; then
+      cat >/dev/null
       running=$(cat "$state/running" 2>/dev/null || true)
-      if grep -qx "$running" "$state/healthy" 2>/dev/null; then
+      if [[ ! -f "$state/stopped" ]] && grep -qx "$running" "$state/healthy" 2>/dev/null; then
         echo '{"result":{"tools":[{"name":"board"},{"name":"step"}]}}'
         exit 0
       fi
       exit 7
     fi
-    if [[ "$*" == *pg_dump* ]]; then echo DUMP-BYTES; exit 0; fi
-    if [[ "$*" == *pg_restore* ]]; then cat >/dev/null; exit 0; fi
+    db_up || { echo "Error response from daemon: container is not running" >&2; exit 1; }
+    case "$*" in
+      *pg_dump*) head -c 300000 /dev/zero | tr '\\0' d; exit 0 ;;
+      # The list is read from the head of the file, as pg_restore does, so the rest is never taken from stdin.
+      *"pg_restore --list"*) head -c 100 >/dev/null; exit 0 ;;
+      *pg_restore*) cat >/dev/null; signal "pg_restore"; exit 0 ;;
+    esac
+    sql="\${@: -1}"
+    name() { echo "$sql" | cut -d'"' -f"$1"; }
+    case "$sql" in
+      "CREATE DATABASE"*) grep -qx "$(name 2)" "$state/databases" && exit 1; name 2 >>"$state/databases" ;;
+      "ALTER DATABASE"*)
+        [[ -f "$state/fail-rename" && "$(name 4)" == $(cat "$state/fail-rename") ]] && exit 1
+        grep -qx "$(name 2)" "$state/databases" && ! grep -qx "$(name 4)" "$state/databases" || exit 1
+        { grep -vx "$(name 2)" "$state/databases"; name 4; } >"$state/databases.tmp"
+        mv "$state/databases.tmp" "$state/databases"
+        ;;
+      "DROP DATABASE"*)
+        grep -vx "$(name 2)" "$state/databases" >"$state/databases.tmp"
+        mv "$state/databases.tmp" "$state/databases"
+        ;;
+      "SELECT datname"*) cat "$state/databases" ;;
+    esac
+    signal "$sql"
     exit 0
     ;;
   compose)
-    if [[ "$*" == *" up -d db"* ]]; then touch "$state/db-container"; exit 0; fi
+    if [[ -f "$state/compose-error" ]]; then cat "$state/compose-error" >&2; exit 1; fi
+    if [[ "\${@: -1}" == db ]]; then
+      if [[ -f "$state/db-config-changed" && -f "$state/db-container" && "$*" != *--no-recreate* ]]; then
+        touch "$state/db-replaced"
+      fi
+      touch "$state/db-container"
+      rm -f "$state/db-stopped"
+      exit 0
+    fi
     commit=\${AXOFLOW_BACKEND_IMAGE##*:}
     if grep -qx "$commit" "$state/fail-start" 2>/dev/null; then exit 1; fi
     echo "$commit" >"$state/running"
+    rm -f "$state/stopped"
     touch "$state/db-container"
     exit 0
     ;;
@@ -664,6 +713,7 @@ case "$1" in
 esac
 `,
   );
+  writeFileSync(path.join(state, "databases"), "axoflow\npostgres\n");
   chmodSync(file, 0o755);
   return { file, state };
 }
@@ -711,7 +761,7 @@ function deployFixture(root, options = {}) {
     installed,
     state,
     env: {
-      PATH: process.env.PATH,
+      PATH: SAFE_PATH,
       HOME: root,
       AXOFLOW_ROOT: root,
       AXOFLOW_DIR: installed,
@@ -815,7 +865,7 @@ test("a volume whose database container is gone is started and backed up before 
     });
     const result = deploy_(fixture, COMMIT.next);
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(lines(path.join(root, "docker.log")).some((line) => line.endsWith("up -d db")), "the database is started for its backup");
+    assert.ok(lines(path.join(root, "docker.log")).some((line) => line.endsWith("up -d --no-recreate db")), "the database is started for its backup");
     assert.ok(readdirSync(path.join(fixture.installed, "backups")).some((name) => name.startsWith("pre-change-")), "a backup of the data was written");
   });
 });
@@ -870,5 +920,386 @@ test("the restore reports success only when the backend answers on the restored 
     const silent = spawnSync("bash", [path.join(fixture.installed, "backend-restore.sh"), "dev", backup], { encoding: "utf8", env: fixture.env, timeout: LIMIT_MS });
     assert.notEqual(silent.status, 0, "a backend that does not answer is not a restore");
     assert.match(silent.stderr, /does not answer on it/);
+  });
+});
+
+// ---- data and settings that must not be lost ------------------------------------------------------------------------
+
+const restoreRun = (fixture, file, options = {}) =>
+  spawnSync("bash", [path.join(fixture.installed, "backend-restore.sh"), "dev", file], {
+    encoding: "utf8",
+    env: fixture.env,
+    timeout: LIMIT_MS,
+    ...options,
+  });
+
+const running = (options = {}) => ({
+  current: COMMIT.current,
+  images: [COMMIT.current, COMMIT.next],
+  running: COMMIT.current,
+  healthy: [COMMIT.current],
+  database: true,
+  ...options,
+});
+
+const stamped = (prefix, day) => `${prefix}-202501${String(day).padStart(2, "0")}T000000Z.dump`;
+
+function writeBackup(fixture, name, content = "dump") {
+  const file = path.join(fixture.installed, "backups", name);
+  writeFileSync(file, content);
+  return file;
+}
+
+const mark = (fixture, name, content = "") => writeFileSync(path.join(fixture.state, name), content);
+const databases = (fixture) => lines(path.join(fixture.state, "databases"));
+const backendIsUp = (fixture) => existsSync(path.join(fixture.state, "running")) && !existsSync(path.join(fixture.state, "stopped"));
+const recorded = (fixture) => readFileSync(path.join(fixture.installed, "current-commit"), "utf8").trim();
+
+test("restoring the oldest of 10 pre-change backups keeps that file, and removes no other backup", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    for (let day = 1; day <= 10; day += 1) writeBackup(fixture, stamped("pre-change", day));
+    for (let day = 1; day <= 15; day += 1) writeBackup(fixture, stamped("nightly", day));
+    const backups = path.join(fixture.installed, "backups");
+    const before = readdirSync(backups);
+    const result = restoreRun(fixture, path.join(backups, stamped("pre-change", 1)));
+    assert.equal(result.status, 0, result.stderr);
+    for (const name of before) assert.ok(existsSync(path.join(backups, name)), `${name} is still there`);
+  });
+});
+
+test("a backup never overwrites one made in the same second, and prunes only the files it made itself", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    const backups = path.join(fixture.installed, "backups");
+    const taken = [];
+    for (let ahead = 0; ahead < 4; ahead += 1) {
+      const stamp = new Date(Date.now() + ahead * 1000).toISOString().replace(/[-:]|\.\d{3}/g, "");
+      taken.push(writeBackup(fixture, `nightly-${stamp}.dump`, "earlier"));
+    }
+    for (let day = 1; day <= 10; day += 1) writeBackup(fixture, stamped("pre-change", day));
+    writeBackup(fixture, "pre-change-before-upgrade.dump", "kept by hand");
+    const result = spawnSync("bash", [path.join(fixture.installed, "backend-backup.sh"), "dev", "nightly"], { encoding: "utf8", env: fixture.env, timeout: LIMIT_MS });
+    assert.equal(result.status, 0, result.stderr);
+    for (const file of taken) assert.equal(readFileSync(file, "utf8"), "earlier", path.basename(file));
+    assert.ok(existsSync(path.join(backups, stamped("pre-change", 1))), "a file named by hand takes no place among the ten");
+    assert.ok(existsSync(path.join(backups, "pre-change-before-upgrade.dump")));
+  });
+});
+
+test("a dump larger than a pipe holds is backed up and restored, though pg_restore --list reads only its head", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    const backup = spawnSync("bash", [path.join(fixture.installed, "backend-backup.sh"), "dev", "nightly"], { encoding: "utf8", env: fixture.env, timeout: LIMIT_MS });
+    assert.equal(backup.status, 0, backup.stderr);
+    const result = restoreRun(fixture, writeBackup(fixture, stamped("nightly", 1), "d".repeat(2_000_000)));
+    assert.equal(result.status, 0, result.stderr);
+  });
+});
+
+test("a deploy leaves a running or stopped database container as it is until the backup is made", async () => {
+  for (const stopped of [false, true]) {
+    await withRoot((root) => {
+      const fixture = deployFixture(root, running({ healthy: [COMMIT.next] }));
+      mark(fixture, "db-config-changed");
+      if (stopped) mark(fixture, "db-stopped");
+      const result = deploy_(fixture, COMMIT.next);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(existsSync(path.join(fixture.state, "db-replaced")), false, "the container was not replaced before the backup");
+      const calls = lines(path.join(root, "docker.log"));
+      const dump = calls.findIndex((line) => line.includes("pg_dump"));
+      assert.ok(calls.slice(0, dump).every((line) => !line.startsWith("compose") || line.includes("--no-recreate")));
+    });
+  }
+});
+
+test("a failed repeat deploy records the version that it started again", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running({ previous: COMMIT.next, healthy: [COMMIT.next] }));
+    const result = deploy_(fixture, COMMIT.current);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, new RegExp(`previous version \\(${COMMIT.next}\\) is running again`));
+    assert.equal(recorded(fixture), COMMIT.next);
+  });
+});
+
+test("a deploy whose output is no longer read still goes back to the previous version", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    const result = spawnSync(
+      "bash",
+      // The reader goes away as the new version starts, as a dropped SSH session would.
+      ["-c", 'exec 3> >(grep -q "starting the new version"); "$0" dev "$1" >&3 2>&3', path.join(fixture.installed, "backend-deploy.sh"), COMMIT.next],
+      { encoding: "utf8", env: fixture.env, timeout: LIMIT_MS },
+    );
+    assert.notEqual(result.status, 0);
+    assert.equal(readFileSync(path.join(fixture.state, "running"), "utf8").trim(), COMMIT.current, "the old version runs");
+    assert.equal(existsSync(path.join(fixture.installed, ".lock")), false, "the lock is released");
+  });
+});
+
+test("Compose's messages, which can quote the settings files, never reach the output of a deploy or a restore", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    mark(fixture, "compose-error", "unterminated quoted value 'SECRETVALUE123\n");
+    const deployed = deploy_(fixture, COMMIT.next);
+    assert.notEqual(deployed.status, 0);
+    assert.doesNotMatch(deployed.stdout + deployed.stderr, /SECRETVALUE123/);
+    assert.match(deployed.stderr, /docker compose failed/);
+    const restored = restoreRun(fixture, writeBackup(fixture, stamped("nightly", 1)));
+    assert.notEqual(restored.status, 0);
+    assert.doesNotMatch(restored.stdout + restored.stderr, /SECRETVALUE123/);
+  });
+});
+
+test("a restore with the database container stopped says so, and does not call the file bad", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    mark(fixture, "db-stopped");
+    const result = restoreRun(fixture, writeBackup(fixture, stamped("nightly", 1)));
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /database container unit-db is not running/);
+    assert.match(result.stderr, /docker start unit-db/);
+    assert.doesNotMatch(result.stderr, /does not read back/);
+  });
+});
+
+for (const at of ["stop", "pg_restore", "RENAME TO \"axoflow_replaced_"]) {
+  test(`a restore signalled during "${at}" leaves the database in place and the backend running, and records it`, async () => {
+    await withRoot((root) => {
+      const fixture = deployFixture(root, running());
+      const file = writeBackup(fixture, stamped("nightly", 1));
+      mark(fixture, "signal-at", at);
+      restoreRun(fixture, file);
+      assert.equal(existsSync(path.join(fixture.state, "signal-at")), false, "the signal was sent");
+      assert.ok(databases(fixture).includes("axoflow"), databases(fixture).join(","));
+      assert.ok(!databases(fixture).some((name) => name.startsWith("axoflow_restore_")), "no half-restored database is left");
+      assert.ok(backendIsUp(fixture), "the backend runs");
+      assert.equal(existsSync(path.join(fixture.installed, ".lock")), false);
+      assert.match(readFileSync(path.join(fixture.installed, "backups", "restore.log"), "utf8"), /restore dev/);
+    });
+  });
+}
+
+test("a restore whose second rename fails puts the first one back", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    mark(fixture, "fail-rename", "axoflow");
+    const result = restoreRun(fixture, writeBackup(fixture, stamped("nightly", 1)));
+    assert.notEqual(result.status, 0);
+    // The stub refuses every rename to the live name, so the data stays under the kept name and the output must say so.
+    const kept = databases(fixture).find((name) => name.startsWith("axoflow_replaced_"));
+    assert.ok(kept, "the current data is kept");
+    assert.match(result.stderr, new RegExp(`ALTER DATABASE "${kept}" RENAME TO "axoflow"`), "the way back is printed");
+    assert.doesNotMatch(result.stderr, /current data is unchanged/);
+    assert.ok(databases(fixture).some((name) => name.startsWith("axoflow_restore_")), "nothing is dropped while the live name is missing");
+  });
+});
+
+test("after the swap, a failure names the kept database and the ways back, with commands that work", async () => {
+  for (const failure of ["no answer", "no start"]) {
+    await withRoot((root) => {
+      const fixture = deployFixture(root, running(failure === "no answer" ? { healthy: [] } : { failStart: [COMMIT.current] }));
+      const result = restoreRun(fixture, writeBackup(fixture, stamped("nightly", 1)));
+      assert.notEqual(result.status, 0, failure);
+      const kept = databases(fixture).find((name) => name.startsWith("axoflow_replaced_"));
+      assert.match(result.stderr, new RegExp(kept), failure);
+      assert.match(result.stderr, /backend-restore\.sh dev .*pre-change-\d{8}T\d{6}Z\.dump/, "the safety backup is the way back");
+      assert.doesNotMatch(result.stderr, /backend-deploy\.sh/, failure);
+      if (failure === "no start") assert.match(result.stderr, /axoflow_compose "axoflow-backend:\$\(cat current-commit\)"|axoflow_compose "unit-backend:\$\(cat current-commit\)"/);
+    });
+  }
+});
+
+// ---- the lock ---------------------------------------------------------------------------------------------------------
+
+function lockFixture(root, owner) {
+  const fixture = deployFixture(root, running());
+  const lock = path.join(fixture.installed, ".lock");
+  mkdirSync(lock);
+  if (owner !== null) writeFileSync(path.join(lock, "owner"), owner);
+  fixture.env.AXOFLOW_LOCK_WAIT_SECONDS = "2";
+  fixture.backup = () =>
+    spawnSync("bash", [path.join(fixture.installed, "backend-backup.sh"), "dev", "nightly"], { encoding: "utf8", env: fixture.env, timeout: 20_000 });
+  return { fixture, lock };
+}
+
+test("a lock held by another user's live process is not taken over, and the wait is said out loud", async () => {
+  await withRoot((root) => {
+    const { fixture, lock } = lockFixture(root, "pid=1\nboot=\n");
+    const result = fixture.backup();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /waiting for the lock held by process 1\b/);
+    assert.equal(readFileSync(path.join(lock, "owner"), "utf8"), "pid=1\nboot=\n");
+  });
+});
+
+test("a lock whose owner was never written is removed once it is old, and not before", async () => {
+  await withRoot((root) => {
+    const { fixture, lock } = lockFixture(root, null);
+    assert.notEqual(fixture.backup().status, 0, "a young lock may still be writing its owner");
+    const old = new Date(Date.now() - 10 * 60_000);
+    utimesSync(lock, old, old);
+    const result = fixture.backup();
+    assert.equal(result.status, 0, result.stderr);
+  });
+});
+
+test("a waiter that judged a lock stale does not take away the lock another waiter has just taken", async () => {
+  await withRoot((root) => {
+    const { fixture, lock } = lockFixture(root, "pid=999999\nboot=\n");
+    // Between this waiter's first judgement and its removal, another one removes the dead lock and takes a new one.
+    const script = `source "$0"; axoflow_backend_load dev || exit 9
+eval "judge() $(declare -f axoflow_lock_is_stale | tail -n +2)"
+axoflow_lock_is_stale() {
+  local verdict=0
+  judge "$1" || verdict=$?
+  if (( verdict == 0 )) && [[ ! -f "$AXOFLOW_DIR/swapped" ]]; then
+    touch "$AXOFLOW_DIR/swapped"
+    rm -rf "$1"; mkdir "$1"; printf 'pid=%s\\nboot=\\n' "$PPID" >"$1/owner"
+  fi
+  return $verdict
+}
+axoflow_lock`;
+    const result = spawnSync("bash", ["-c", script, path.join(fixture.installed, "backend-env.sh")], { encoding: "utf8", env: fixture.env, timeout: 20_000 });
+    assert.equal(result.status, 1, `the second waiter must not get the lock: ${result.stderr}`);
+    assert.match(readFileSync(path.join(lock, "owner"), "utf8"), new RegExp(`pid=${process.pid}\\b`));
+  });
+});
+
+test("a backup failure in the cron log carries its time", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    mark(fixture, "db-stopped");
+    const result = spawnSync("bash", [path.join(fixture.installed, "backend-backup.sh"), "dev", "nightly"], { encoding: "utf8", env: fixture.env, timeout: LIMIT_MS });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ backup failed/m);
+  });
+});
+
+// ---- setup -------------------------------------------------------------------------------------------------------------
+
+async function freeSetup(root, extra = {}) {
+  const { db, backend } = await ports();
+  const tailnet = await freePort();
+  return {
+    db,
+    backend,
+    tailnet,
+    env: setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend), AXOFLOW_TAILNET_PORT: String(tailnet), ...extra }),
+  };
+}
+
+function refused(root, result, message) {
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr, message);
+  assert.equal(existsSync(path.join(root, "dev")), false, "nothing was changed");
+}
+
+test("setup stops when Tailscale already forwards TCP on the port, funnels it, or serves more than the backend on it", async () => {
+  await withRoot(async (root) => {
+    const { env, backend, tailnet } = await freeSetup(root);
+    const target = { Proxy: `http://127.0.0.1:${backend}` };
+    const own = httpsEntry(tailnet, { "/": target });
+    const cases = [
+      { TCP: { [tailnet]: { TCPForward: "127.0.0.1:22" } } },
+      { Foreground: { session: { TCP: { [tailnet]: { TCPForward: "127.0.0.1:22" } } } } },
+      { ...own, AllowFunnel: { [`cephilab.tail6bc98a.ts.net:${tailnet}`]: true } },
+      httpsEntry(tailnet, { "/": { Proxy: "http://127.0.0.1:3999" }, "/x": target }),
+      httpsEntry(tailnet, { "/": target, "/x": { Proxy: "http://127.0.0.1:3999" } }),
+    ];
+    for (const config of cases) {
+      const result = runSetup(["dev", "--apply"], { ...env, AXOFLOW_TAILSCALE: tailscaleWithStatus(root, config) });
+      refused(root, result, new RegExp(`port ${tailnet}`));
+    }
+  });
+});
+
+test("setup stops when a program listens on the tailnet port on an address other than 127.0.0.1", async () => {
+  await withRoot(async (root) => {
+    const { env, tailnet } = await freeSetup(root);
+    const blocker = net.createServer();
+    await new Promise((resolve) => blocker.listen({ port: tailnet, host: "::1", ipv6Only: true }, resolve));
+    try {
+      refused(root, runSetup(["dev", "--apply"], env), new RegExp(`port ${tailnet} is used`));
+    } finally {
+      await new Promise((resolve) => blocker.close(resolve));
+    }
+  });
+});
+
+test("setup checks a port when its own container exists but is not running", async () => {
+  await withRoot(async (root) => {
+    for (const containerStatus of ["exited", "restarting"]) {
+      const { env, backend, db } = await freeSetup(root);
+      const docker = dockerStub(root, { containerExists: true, containerStatus });
+      for (const port of [backend, db]) {
+        const result = await holdPort(port, () => runSetup(["dev", "--apply"], { ...env, AXOFLOW_DOCKER: docker }));
+        refused(root, result, new RegExp(`port ${port}`));
+      }
+    }
+  });
+});
+
+test("setup says it is incomplete, what was done and that --apply is safe to repeat, when Tailscale refuses the change", async () => {
+  await withRoot(async (root) => {
+    const { env } = await freeSetup(root);
+    const result = runSetup(["dev", "--apply"], { ...env, AXOFLOW_TAILSCALE: tailscaleWithStatus(root, {}, { refuseServe: true }) });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /setup is NOT complete/);
+    assert.match(result.stderr, /secrets.*scripts.*volume.*cron/);
+    assert.match(result.stderr, /--apply.*again/);
+    assert.equal(existsSync(path.join(root, "dev", "backend", "setup-done")), false);
+  });
+});
+
+test("setup writes back only what crontab -l printed on its output, blank lines included", async () => {
+  await withRoot(async (root) => {
+    const { env } = await freeSetup(root, { AXOFLOW_CRON_FILE: "" });
+    env.PATH = `${crontabStub(root, "warns")}:${SAFE_PATH}`;
+    const result = runSetup(["dev", "--apply"], env);
+    assert.equal(result.status, 0, result.stderr);
+    const written = readFileSync(path.join(root, "crontab-written.txt"), "utf8");
+    assert.doesNotMatch(written, /warning/);
+    assert.match(written, /other-job/);
+  });
+});
+
+// ---- the documents and the build-context check ---------------------------------------------------------------------------
+
+test("the document names the backup log, and its second-device check carries no token", () => {
+  const doc = read("docs/deploy.md");
+  assert.match(doc, /backups\/backup\.log/);
+  const row = doc.split("\n").find((line) => line.startsWith("| Another device is refused"));
+  assert.doesNotMatch(row, /first command|TOKEN|Authorization|--config/);
+  assert.match(row, /curl /);
+});
+
+test("the trial build context holds no ignored file, follows no link, and plants every folder that must stay out", async () => {
+  // Importing the check must not run it, so the guard is checked in the source before the import.
+  assert.match(read("scripts/check-deploy.mjs"), /^if \(invokedDirectly\)/m, "the check runs only when it is the program");
+  const { makeTrialContext } = await import("../check-deploy.mjs");
+  await withRoot((root) => {
+    const source = path.join(root, "source");
+    const outside = path.join(root, "real-env");
+    mkdirSync(path.join(source, "packages", "db", "private"), { recursive: true });
+    mkdirSync(path.join(source, "private"));
+    writeFileSync(outside, "REAL\n");
+    symlinkSync(outside, path.join(source, ".env"));
+    symlinkSync(outside, path.join(source, "linked"));
+    writeFileSync(path.join(source, ".gitignore"), ".env\nprivate/\n");
+    writeFileSync(path.join(source, "private", "resume.txt"), "REAL RESUME\n");
+    writeFileSync(path.join(source, "packages", "db", "private", "resume.txt"), "REAL RESUME\n");
+    writeFileSync(path.join(source, "Cargo.toml"), "[workspace]\n");
+    assert.equal(spawnSync("git", ["init", "-q", source]).status, 0);
+    const context = path.join(root, "context");
+    const planted = makeTrialContext(source, context);
+    assert.equal(readFileSync(outside, "utf8"), "REAL\n", "the link's target is untouched");
+    assert.equal(existsSync(path.join(context, "linked")), false, "no link is copied");
+    assert.equal(existsSync(path.join(context, "private", "resume.txt")), false);
+    assert.ok(existsSync(path.join(context, "Cargo.toml")));
+    for (const folder of [".git", "node_modules", "target"]) {
+      assert.ok(planted.some((file) => file.split("/").includes(folder) && existsSync(path.join(context, file))), folder);
+    }
   });
 });

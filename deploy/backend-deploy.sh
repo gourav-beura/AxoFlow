@@ -9,6 +9,9 @@
 # starts the previous version and checks that. The database is never restored here. It keeps the current image and the
 # one before it. See docs/adr/0040-backend-on-cephi-server.md and docs/deploy.md.
 set -euo pipefail
+# A dropped SSH session or a cancelled CI job must not stop a deploy halfway, with the new version started and not
+# checked: the script goes on without a reader, so that it still goes back to the previous version when it has to.
+trap '' HUP PIPE
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=backend-env.sh
@@ -16,7 +19,7 @@ source "$script_dir/backend-env.sh"
 axoflow_backend_load "${1:-}" || exit 1
 commit=${2:-}
 if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "usage: backend-deploy.sh $AXOFLOW_ENVIRONMENT <40-character commit>" >&2
+  axoflow_warn "usage: backend-deploy.sh $AXOFLOW_ENVIRONMENT <40-character commit>"
   exit 2
 fi
 
@@ -24,11 +27,11 @@ image="$AXOFLOW_IMAGE_REPO:$commit"
 backup_file=""
 
 say() {
-  echo "deploy $AXOFLOW_ENVIRONMENT $commit: $*"
+  axoflow_say "deploy $AXOFLOW_ENVIRONMENT $commit: $*"
 }
 
 fail() {
-  echo "deploy failed: $*" >&2
+  axoflow_warn "deploy failed: $*"
   exit 1
 }
 
@@ -64,7 +67,8 @@ revision=$("$AXOFLOW_DOCKER" image inspect --format '{{index .Config.Labels "org
 [[ "$revision" == "$commit" ]] || fail "the loaded image is not commit $commit"
 
 # The backup depends on the data, not on the container: when the volume holds a database, it is backed up, and the
-# database container is started first if it is not running.
+# database container is started first if it is not running. --no-recreate leaves a container that exists as it is, so a
+# changed Compose file, image or db.env replaces it only after the backup, with the new version.
 database_exists=0
 if "$AXOFLOW_DOCKER" container inspect "$AXOFLOW_DB_CONTAINER" >/dev/null 2>&1 ||
   "$AXOFLOW_DOCKER" volume inspect "$AXOFLOW_DB_VOLUME" >/dev/null 2>&1; then
@@ -72,7 +76,7 @@ if "$AXOFLOW_DOCKER" container inspect "$AXOFLOW_DB_CONTAINER" >/dev/null 2>&1 |
 fi
 if (( database_exists == 1 )); then
   say "backing up the database before the change"
-  axoflow_compose "$image" up -d db >/dev/null ||
+  axoflow_compose "$image" up -d --no-recreate db >/dev/null ||
     fail "the database could not be started for its backup; the running version is untouched"
   axoflow_wait_for_database ||
     fail "the database did not answer, so no backup was made; the running version is untouched"
@@ -91,13 +95,24 @@ rollback_target() {
   fi
 }
 
+# Records the commit the backend runs, which the next restore starts and the next deploy goes back to.
+record_current() {
+  printf '%s\n' "$1" >"$AXOFLOW_DIR/current-commit.tmp"
+  mv "$AXOFLOW_DIR/current-commit.tmp" "$AXOFLOW_DIR/current-commit"
+}
+
 # Starts the previous version again and checks it, then fails with what the user needs to act.
 rollback() {
   local reason=$1 back
   back=$(rollback_target)
   say "$reason; starting the previous version again"
   if [[ -n "$back" ]] && "$AXOFLOW_DOCKER" image inspect "$AXOFLOW_IMAGE_REPO:$back" >/dev/null 2>&1; then
-    start "$back" >/dev/null 2>&1 || say "compose could not start the previous version ($back)"
+    # A failed repeat deploy of the current commit goes back to another one, so the record follows what was started.
+    if start "$back" >/dev/null 2>&1; then
+      record_current "$back"
+    else
+      say "compose could not start the previous version ($back)"
+    fi
     if axoflow_wait_for_answer "$back"; then
       say "the previous version ($back) is running again and answers"
     else
@@ -106,13 +121,13 @@ rollback() {
   else
     say "there is no previous version to start"
   fi
-  echo "the database was NOT restored. If the old version cannot run on the migrated database, restore the pre-change backup:" >&2
+  axoflow_warn "the database was NOT restored. If the old version cannot run on the migrated database, restore the pre-change backup:"
   if [[ -n "$backup_file" ]]; then
-    echo "  $AXOFLOW_DIR/backend-restore.sh $AXOFLOW_ENVIRONMENT $backup_file" >&2
+    axoflow_warn "  $AXOFLOW_DIR/backend-restore.sh $AXOFLOW_ENVIRONMENT $backup_file"
   else
-    echo "  no pre-change backup was made in this run, so there is nothing to restore" >&2
+    axoflow_warn "  no pre-change backup was made in this run, so there is nothing to restore"
   fi
-  echo "container logs: docker logs $AXOFLOW_BACKEND_CONTAINER and docker logs $AXOFLOW_DB_CONTAINER" >&2
+  axoflow_warn "container logs: docker logs $AXOFLOW_BACKEND_CONTAINER and docker logs $AXOFLOW_DB_CONTAINER"
   fail "commit $commit did not become healthy"
 }
 
@@ -126,8 +141,7 @@ fi
 
 # Success: record the commit, and keep this image and the one before it. Remove this app's other images.
 next_previous=$(rollback_target)
-printf '%s\n' "$commit" >"$AXOFLOW_DIR/current-commit.tmp"
-mv "$AXOFLOW_DIR/current-commit.tmp" "$AXOFLOW_DIR/current-commit"
+record_current "$commit"
 if [[ -n "$next_previous" ]]; then
   printf '%s\n' "$next_previous" >"$AXOFLOW_DIR/previous-commit.tmp"
   mv "$AXOFLOW_DIR/previous-commit.tmp" "$AXOFLOW_DIR/previous-commit"

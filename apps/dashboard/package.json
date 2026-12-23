@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "check": "node --test --experimental-strip-types 'test/*.test.mjs' && node scripts/check.mjs"
+    "check": "npm run lint && npm run test",
+    "lint": "node scripts/check.mjs",
+    "test": "node --test --experimental-strip-types 'test/*.test.mjs'",
+    "coverage": "node --test --experimental-strip-types --experimental-test-coverage 'test/*.test.mjs'"
   },
   "dependencies": {
     "react": "19.3.1",

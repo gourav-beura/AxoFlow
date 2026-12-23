@@ -27,12 +27,29 @@ jobs:
           node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 18)) { console.error(process.versions.node); process.exit(1); }'
       - name: Install Rust
         run: |
-          rustup toolchain install stable --component rustfmt --component clippy
+          rustup toolchain install stable --component rustfmt --component clippy --component llvm-tools-preview
           rustup default stable
+      - name: Install cargo-llvm-cov
+        run: cargo install cargo-llvm-cov --version 0.9.4 --locked
       - run: npm ci
       - name: Require Docker
         run: docker info
-      - run: npm run check
+      - name: Repo rules (links, skills, crate layers)
+        run: npm run check:repo
+      - name: Format
+        run: npm run check:format
+      - name: Lint and type check
+        run: npm run check:lint
+      - name: JavaScript tests with coverage
+        shell: bash
+        run: |
+          npm run coverage:js 2>&1 | tee "$RUNNER_TEMP/coverage-js.txt"
+          { echo '### JavaScript coverage'; echo '```'; grep -E '^ℹ|^# ' "$RUNNER_TEMP/coverage-js.txt" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Rust tests with coverage
+        shell: bash
+        run: |
+          npm run coverage:rust 2>&1 | tee "$RUNNER_TEMP/coverage-rust.txt"
+          { echo '### Rust coverage'; echo '```'; sed -n '/^Filename/,/^TOTAL/p' "$RUNNER_TEMP/coverage-rust.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Check the dev backend's container image and scripts
         run: npm run check:deploy
 

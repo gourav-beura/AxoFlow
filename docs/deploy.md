@@ -4,7 +4,7 @@ CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md).
 
 | Event | What runs | Where |
 |---|---|---|
-| Pull request | `npm run check` and `npm run check:deploy` | GitHub-hosted Ubuntu runner |
+| Pull request | The parts of `npm run check` as separate steps, with coverage reported in the run summary (no minimum), then `npm run check:deploy` | GitHub-hosted Ubuntu runner |
 | Push to `dev` | Check, then deploy the site and the dev backend (below) | [dev](https://cephilab.tail6bc98a.ts.net/job-dev/) |
 | Push to `main` | Check, then deploy | [prod](https://cephilab.tail6bc98a.ts.net/jobs/) |
 

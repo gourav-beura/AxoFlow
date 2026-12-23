@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --test 'test/*.test.mjs'"
+    "check": "npm run test",
+    "test": "node --test 'test/*.test.mjs'",
+    "coverage": "node --test --experimental-test-coverage 'test/*.test.mjs'"
   }
 }

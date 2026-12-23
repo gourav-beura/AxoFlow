@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node scripts/check.mjs && node --test 'test/*.test.mjs'"
+    "check": "npm run lint && npm run test",
+    "lint": "node scripts/check.mjs",
+    "test": "node --test 'test/*.test.mjs'",
+    "coverage": "node --test --experimental-test-coverage 'test/*.test.mjs'"
   },
   "devDependencies": {
     "@seriousme/openapi-schema-validator": "2.12.0",

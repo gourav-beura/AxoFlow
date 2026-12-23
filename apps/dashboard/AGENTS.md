@@ -1,13 +1,16 @@
 # Dashboard
 
-Thin client for watching and steering the pipeline. `/` is the Jobs Kanban board. The board still reads the invented samples in [packages/api/samples](../../packages/api/samples). The dev server proxies `/api` to the backend on 127.0.0.1:8788, adding the dev login, so the switch to `/api/jobs` is a change to the board alone. Local `npm run dev` still serves that board at `/` and a job at `/jobs/:id`. The Tailscale `dev` site at `/job-dev/` and the `prod` site at `/jobs/` publish the same sample-data app ([ADR-0039](../../docs/adr/0039-both-sites-react-dashboard.md)); Vite `base` and React Router `basename` follow each environment path so `useLocation().pathname` stays `/` and `/jobs/:id`.
+Thin client for watching and steering the pipeline. `/` is the Jobs Kanban board and `/jobs/:id` is one job's page. Both read the backend API: `GET /api/jobs` for the board and `GET /api/jobs/{id}` for a job page. The board and the job page reload every 30 seconds while the tab is visible, show "Loading jobs" until the first answer, show a failure with Retry when there is no data yet, and show "Couldn't refresh, last updated at ..." when a later refresh fails and the last data stays on screen ([ADR-0042](../../docs/adr/0042-dashboard-reads-the-api.md)).
+
+The two Tailscale sites `/job-dev/` and `/jobs/` have no API. `scripts/pack-site.mjs` builds them with `VITE_AXOFLOW_DATA=samples`, which shows the invented samples in [packages/api/samples](../../packages/api/samples) with a "Sample data" label on every page ([ADR-0039](../../docs/adr/0039-both-sites-react-dashboard.md)). Any other build, including `npm run dev` and `npm run build`, reads the API and has no samples in it. Vite `base` and React Router `basename` follow each environment path so `useLocation().pathname` stays `/` and `/jobs/:id`.
 
 - No job logic here: read state and send commands through the backend API.
 - Never talk to employer sites from here.
 - Brief approval happens only here.
 - The API it calls is described in [packages/api/openapi.json](../../packages/api/openapi.json). Change that description and its samples first, then this app. Types and sample checks come from that file.
 - A card is one job. Its column comes from its stage and outcome by the table in [ARCHITECTURE.md](../../ARCHITECTURE.md). The API sends no column.
-- Opening a card shows the matching `GET /api/jobs/{id}` sample when one exists, or the board-list fields when it does not.
+- Opening a card shows the job page for `GET /api/jobs/{id}`. In a sample build it shows the matching sample when one exists, or the board-list fields when it does not.
+- Requests are sent only from `src/api/client.ts`, to the origin's root, with no login or token added: Tailscale Serve sets the login. Each answer is checked against the contract before anything from it is shown, and an answer that fails the check is a failed load.
 - Home, Review, Today, Sources, Activity, Outreach, and Controls are placeholders.
 - This slice is display-only: no skip, save, pause, resume, approve, send-back, answer, mark submitted, restore, or record-outcome action.
 - Taking over the live form needs the browser lease, so the worker pauses its own steps meanwhile.
@@ -30,7 +33,8 @@ No `.js` or `.jsx` file in `src/`, and no file directly in `src/` outside those 
 
 ```bash
 npm run check --workspace @axoflow/dashboard   # tests, then type check and lint of src/
-npm run dev --workspace @axoflow/dashboard     # Vite, sample data only
+npm run dev --workspace @axoflow/dashboard     # Vite, reads the API; /api goes to the local backend on 127.0.0.1:8788
+VITE_AXOFLOW_DATA=samples npm run dev --workspace @axoflow/dashboard   # the labelled sample data, with no backend
 ```
 
-The check, `scripts/check.mjs`, and its tests are in `scripts/` and `test/`. Board mapping and sample-loading tests run with `node --test`. The root `npm run check` runs this check too. For a quick loop while you edit `src/`, run the check command above alone.
+The check, `scripts/check.mjs`, and its tests are in `scripts/` and `test/`. Board mapping, sample loading, requests, refresh and screen states run with `node --test`. The screen tests render through `test/render.mjs`, which takes the sample setting as an option. The root `npm run check` runs this check too. For a quick loop while you edit `src/`, run the check command above alone.

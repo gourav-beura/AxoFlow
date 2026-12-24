@@ -215,6 +215,11 @@ class FakeElement extends FakeNode {
     return this.tagName.toLowerCase();
   }
 
+  // react-dom sets a select's value through its options.
+  get options() {
+    return this.tagName === "SELECT" ? this.querySelectorAll("option") : undefined;
+  }
+
   setAttribute(name, value) {
     this.attributes.set(name, String(value));
   }

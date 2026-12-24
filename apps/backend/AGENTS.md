@@ -2,7 +2,9 @@
 
 The dashboard listener (`127.0.0.1:8788` by default and `127.0.0.1:8131` on the server, `/api/jobs`, the built files from `AXOFLOW_DASHBOARD_FILES`) is in `dashboard.rs`, `access.rs` and `files.rs`. Each request passes the login and host check in `access.rs` before anything else. `add-test-jobs` (`test_jobs.rs`) adds the invented jobs for the board and is idempotent by link.
 
-`profile.rs` holds the three `/api/profile` routes and the checks on every write (own `Origin`, JSON, size, strict body), and `resume.rs` the `ResumeParser` trait ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)). No log line or error body holds a profile value, a file name, the API key or the SDK's text. No MCP tool returns profile data.
+`answers.rs` holds the two `/api/answers` routes ([ADR-0046](../../docs/adr/0046-application-answers.md)), and `writes.rs` the checks on every write (own `Origin`, JSON, size, strict body) and the refusals. No log line or error body holds an answer, and no MCP tool returns one.
+
+`profile.rs` holds the three `/api/profile` routes, and `resume.rs` the `ResumeParser` trait ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)). No log line or error body holds a profile value, a file name, the API key or the SDK's text. No MCP tool returns profile data.
 
 The tools server: the MCP endpoint that agent loops call (`board` and `step`), the step runner that runs one station and reports it through the core's rules, the stand-in stations, and the commands. It is the crate `axoflow-backend`, layer `app` (`Cargo.toml`). It connects the core (`axoflow-pipeline`) and the adapters (`axoflow-db`, `axoflow-resume`) and nothing else. The design is in [ADR-0036](../../docs/adr/0036-job-leases.md) (leases) and [ADR-0037](../../docs/adr/0037-tools-server-and-grpc.md) (the endpoint and gRPC).
 

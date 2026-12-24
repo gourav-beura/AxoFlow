@@ -242,3 +242,20 @@ test("a forbidden sample that is not the forbidden code fails with a message tha
     writeJson(path.join(dir, "samples", "error-forbidden.json"), { code: "not_found", message: "No job has this id." });
     assertFails(await checkPackage(dir), "openapi.json");
   }));
+
+test("a missing answers operation fails with a message that names the file", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    delete spec.paths["/api/answers"].post;
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));
+
+test("a reply that is declined and holds values fails", () =>
+  withCopy(async (dir) => {
+    const file = path.join(dir, "samples", "answers.json");
+    const response = readJson(file);
+    response.answers[0].reply = { state: "declined", values: ["yes"] };
+    writeJson(file, response);
+    assertFails(await checkPackage(dir), "answers.json");
+  }));

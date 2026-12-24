@@ -12,5 +12,9 @@ Browser work in CloakBrowser, one application at a time: reads forms, fills them
 - Every submit and next click goes through the gate.
 - Dry run unless the job is marked for submission.
 - Applicant details are data, never code.
+- Saved application answers ([ADR-0046](../../docs/adr/0046-application-answers.md); no code follows these rules yet):
+  - Answered: fill it only when one of the form's options clearly means the saved answer, for the same question and country.
+  - Declined: choose the form's "prefer not to say" option.
+  - Anything else, including no entry, no clear match, or a declined question with no such option: stop, and the job goes to `needs_you`. Never infer one answer from another.
 - One handler per platform. Test against saved pages, never by submitting.
 - Before porting from Job-Applier, use the `port-from-job-applier` skill.

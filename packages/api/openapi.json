@@ -457,6 +457,64 @@
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
+    },
+    "/api/answers": {
+      "get": {
+        "operationId": "getAnswers",
+        "summary": "Read your application answers.",
+        "description": "Every answered or declined question, in the order of `AnswerQuestion` and then by country. A question with no entry was never answered.",
+        "responses": {
+          "200": {
+            "description": "The answers.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AnswersResponse" },
+                "examples": {
+                  "answers": { "externalValue": "samples/answers.json" },
+                  "empty": { "externalValue": "samples/answers-empty.json" }
+                }
+              }
+            }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "operationId": "saveAnswers",
+        "summary": "Save changes to your application answers.",
+        "description": "All changes are saved together or not at all. A stored reply that is neither `from` nor `to` is 409 `answers_changed`; one that already is `to` counts as done, so a save can be sent again. Each question and country is named at most once. Needs `Origin` to be the dashboard's own, or it is 403. A refused value is 400 with a message of the form `field: sentence`, where the field is the question or `question.COUNTRY`; it never holds the value. The body may be up to 1 MiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SaveAnswersRequest" },
+              "examples": {
+                "save": { "externalValue": "samples/request-save-answers.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answers after the save.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AnswersResponse" },
+                "examples": {
+                  "saved": { "externalValue": "samples/answers-saved.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": { "$ref": "#/components/responses/AnswersChanged" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
     }
   },
   "components": {
@@ -1010,6 +1068,112 @@
           }
         }
       },
+      "AnswerQuestion": {
+        "type": "string",
+        "description": "The fixed list of questions, in the order answers are listed. `x-questions` says what each takes: its kind (`one` of the options, `many` of them, a `text`, or a `list` of texts) and its country (`required`, `none`, or the one country that is allowed). `x-limits` are the limits on a reply. The core has the same list and limits.",
+        "enum": ["work_authorized", "work_permit", "sponsorship_now", "sponsorship_future", "pay_expectation", "work_arrangement", "employment_type", "relocate", "start_availability", "target_titles", "target_locations", "excluded_title_words", "excluded_locations", "excluded_companies", "gender", "hispanic_or_latino", "race", "veteran_status", "disability"],
+        "x-limits": { "text": 200, "listItem": 100, "listItems": 50, "countries": 20, "changes": 200 },
+        "x-questions": {
+          "work_authorized": {"kind": "one", "country": "required", "options": ["yes", "no"]},
+          "work_permit": {"kind": "one", "country": "required", "options": ["citizen", "permanent_resident", "refugee_or_asylee", "work_visa", "student_visa", "other"]},
+          "sponsorship_now": {"kind": "one", "country": "required", "options": ["yes", "no"]},
+          "sponsorship_future": {"kind": "one", "country": "required", "options": ["yes", "no"]},
+          "pay_expectation": {"kind": "text", "country": "required"},
+          "work_arrangement": {"kind": "many", "country": "none", "options": ["on_site", "hybrid", "remote"]},
+          "employment_type": {"kind": "many", "country": "none", "options": ["full_time", "part_time", "contract", "internship"]},
+          "relocate": {"kind": "one", "country": "none", "options": ["yes", "no"]},
+          "start_availability": {"kind": "text", "country": "none"},
+          "target_titles": {"kind": "list", "country": "none"},
+          "target_locations": {"kind": "list", "country": "none"},
+          "excluded_title_words": {"kind": "list", "country": "none"},
+          "excluded_locations": {"kind": "list", "country": "none"},
+          "excluded_companies": {"kind": "list", "country": "none"},
+          "gender": {"kind": "one", "country": "US", "options": ["female", "male", "non_binary"]},
+          "hispanic_or_latino": {"kind": "one", "country": "US", "options": ["yes", "no"]},
+          "race": {"kind": "one", "country": "US", "options": ["american_indian_or_alaska_native", "asian", "black_or_african_american", "native_hawaiian_or_other_pacific_islander", "white", "two_or_more"]},
+          "veteran_status": {"kind": "one", "country": "US", "options": ["yes", "no"]},
+          "disability": {"kind": "one", "country": "US", "options": ["yes", "no"]}
+        }
+      },
+      "CountryCode": {
+        "type": "string",
+        "description": "An ISO 3166-1 alpha-2 country code.",
+        "enum": [
+          "AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", "AT", "AU", "AW", "AX", "AZ", "BA", "BB",
+          "BD", "BE", "BF", "BG", "BH", "BI", "BJ", "BL", "BM", "BN", "BO", "BQ", "BR", "BS", "BT", "BV", "BW", "BY",
+          "BZ", "CA", "CC", "CD", "CF", "CG", "CH", "CI", "CK", "CL", "CM", "CN", "CO", "CR", "CU", "CV", "CW", "CX",
+          "CY", "CZ", "DE", "DJ", "DK", "DM", "DO", "DZ", "EC", "EE", "EG", "EH", "ER", "ES", "ET", "FI", "FJ", "FK",
+          "FM", "FO", "FR", "GA", "GB", "GD", "GE", "GF", "GG", "GH", "GI", "GL", "GM", "GN", "GP", "GQ", "GR", "GS",
+          "GT", "GU", "GW", "GY", "HK", "HM", "HN", "HR", "HT", "HU", "ID", "IE", "IL", "IM", "IN", "IO", "IQ", "IR",
+          "IS", "IT", "JE", "JM", "JO", "JP", "KE", "KG", "KH", "KI", "KM", "KN", "KP", "KR", "KW", "KY", "KZ", "LA",
+          "LB", "LC", "LI", "LK", "LR", "LS", "LT", "LU", "LV", "LY", "MA", "MC", "MD", "ME", "MF", "MG", "MH", "MK",
+          "ML", "MM", "MN", "MO", "MP", "MQ", "MR", "MS", "MT", "MU", "MV", "MW", "MX", "MY", "MZ", "NA", "NC", "NE",
+          "NF", "NG", "NI", "NL", "NO", "NP", "NR", "NU", "NZ", "OM", "PA", "PE", "PF", "PG", "PH", "PK", "PL", "PM",
+          "PN", "PR", "PS", "PT", "PW", "PY", "QA", "RE", "RO", "RS", "RU", "RW", "SA", "SB", "SC", "SD", "SE", "SG",
+          "SH", "SI", "SJ", "SK", "SL", "SM", "SN", "SO", "SR", "SS", "ST", "SV", "SX", "SY", "SZ", "TC", "TD", "TF",
+          "TG", "TH", "TJ", "TK", "TL", "TM", "TN", "TO", "TR", "TT", "TV", "TW", "TZ", "UA", "UG", "UM", "US", "UY",
+          "UZ", "VA", "VC", "VE", "VG", "VI", "VN", "VU", "WF", "WS", "YE", "YT", "ZA", "ZM", "ZW"
+        ]
+      },
+      "AnswerReply": {
+        "description": "A reply to a question: an answer with its values, or declined. No reply at all is no entry. Values are texts for every kind of question. A text takes one value of up to 200 characters, and a list up to 50 items of up to 100 characters each.",
+        "anyOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["state", "values"],
+            "properties": {
+              "state": { "type": "string", "enum": ["answered"] },
+              "values": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "type": "string", "minLength": 1, "maxLength": 200 } }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["state"],
+            "properties": { "state": { "type": "string", "enum": ["declined"] } }
+          }
+        ]
+      },
+      "AnswerEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "country", "reply", "savedAt"],
+        "properties": {
+          "question": {"$ref": "#/components/schemas/AnswerQuestion"},
+          "country": {"anyOf": [{"$ref": "#/components/schemas/CountryCode"}, {"type": "null"}]},
+          "reply": {"$ref": "#/components/schemas/AnswerReply"},
+          "savedAt": {"$ref": "#/components/schemas/Time"}
+        }
+      },
+      "AnswersResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["answers"],
+        "properties": {
+          "answers": {"type": "array", "items": {"$ref": "#/components/schemas/AnswerEntry"}}
+        }
+      },
+      "AnswerChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "country", "from", "to"],
+        "description": "`from` is the reply the page loaded and `to` is the new one. null is no entry.",
+        "properties": {
+          "question": {"$ref": "#/components/schemas/AnswerQuestion"},
+          "country": {"anyOf": [{"$ref": "#/components/schemas/CountryCode"}, {"type": "null"}]},
+          "from": {"anyOf": [{"$ref": "#/components/schemas/AnswerReply"}, {"type": "null"}]},
+          "to": {"anyOf": [{"$ref": "#/components/schemas/AnswerReply"}, {"type": "null"}]}
+        }
+      },
+      "SaveAnswersRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["changes"],
+        "properties": {
+          "changes": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/components/schemas/AnswerChange"}}
+        }
+      },
       "SaveProfileRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -1034,7 +1198,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable"]
+            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable", "answers_changed"]
           },
           "message": { "type": "string", "minLength": 1 }
         }
@@ -1212,6 +1376,17 @@
             "schema": { "$ref": "#/components/schemas/Error" },
             "examples": {
               "profileChanged": { "externalValue": "samples/error-profile-changed.json" }
+            }
+          }
+        }
+      },
+      "AnswersChanged": {
+        "description": "An answer was saved since you loaded it.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "answersChanged": { "externalValue": "samples/error-answers-changed.json" }
             }
           }
         }

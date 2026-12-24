@@ -30,3 +30,22 @@ Feature: My profile
     When it is read
     Then the number is not in my profile
     And the page says a number was left out
+
+  Scenario: Nothing is chosen for me
+    Given my profile is saved and I have answered nothing
+    When I open the Application answers
+    Then every question reads "Not answered yet"
+
+  Scenario: I answer, decline or leave a question alone
+    When I answer one question "No", decline another and save
+    Then the page shows "No", "Prefer not to say" and "Not answered yet"
+
+  Scenario: An answer for one country
+    Given I need sponsorship in Germany and not in the United States
+    When I save both
+    Then changing one leaves the other as it was
+
+  Scenario: The answers changed under me
+    Given another tab saved a new value for a question
+    When I save a different value for it
+    Then nothing changes and what I typed stays on screen

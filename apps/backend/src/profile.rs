@@ -1,7 +1,6 @@
 //! The profile routes: `GET /api/profile`, `POST /api/profile/resume` and `POST /api/profile`, in the shape of
 //! `packages/api/openapi.json`. The login and `Host` check in front of the whole listener runs first. Each write then
-//! checks, before it reads the body, that it comes from the dashboard's own page and is JSON
-//! (docs/adr/0044-resume-reading-and-profile.md). No log line or error body holds a value, a file name or a key.
+//! passes the checks in `writes.rs` (docs/adr/0044-resume-reading-and-profile.md). No log line or error body holds a value, a file name or a key.
 
 use std::sync::Arc;
 
@@ -9,21 +8,20 @@ use axoflow_db::{Error, Store, StoredProfile};
 use axoflow_pipeline::profile::{
     Details, FileProblem, MAX_FILE_BYTES, check_resume_file, read_details,
 };
-use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::access::{Access, forbidden};
+use crate::access::Access;
 use crate::dashboard::{canonical_id, json_response, rfc3339};
 use crate::resume::{ResumeParser, failure_line};
+use crate::writes::{accept, internal, invalid, refusal, too_large};
 
 /// The largest upload body: a file of the largest size in base64, and room for its name and the JSON around it. A file
 /// a little over the limit fits, so it is refused by its own size.
@@ -202,55 +200,6 @@ async fn save_profile<P: ResumeParser>(
     }
 }
 
-/// The checks every write passes, in order: the page's own origin (403), JSON (415), the size (413), and then the body
-/// read strictly (400). The first two are made before any of the body is read.
-async fn accept<T: DeserializeOwned>(
-    access: &Access,
-    request: Request,
-    limit: usize,
-) -> Result<T, Response> {
-    let (parts, body) = request.into_parts();
-    if !access.same_origin(&parts.headers) {
-        return Err(forbidden());
-    }
-    if !is_json(&parts.headers) {
-        return Err(refusal(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "unsupported_media_type",
-            "The body must be application/json.",
-        ));
-    }
-    let body = bounded(&parts.headers, limit, body).await?;
-    serde_json::from_slice(&body).map_err(|_| invalid("The request is not valid."))
-}
-
-/// The body, when it is no longer than `limit`. A length the request declares is checked before anything is read.
-async fn bounded(headers: &HeaderMap, limit: usize, body: Body) -> Result<Bytes, Response> {
-    let declared = headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|text| text.parse::<u64>().ok());
-    if declared.is_some_and(|length| usize::try_from(length).map_or(true, |length| length > limit))
-    {
-        return Err(too_large("The request is too large."));
-    }
-    to_bytes(body, limit)
-        .await
-        .map_err(|_| too_large("The request is too large."))
-}
-
-/// Exactly one `Content-Type`, of `application/json`, with or without parameters.
-fn is_json(headers: &HeaderMap) -> bool {
-    let mut values = headers.get_all(header::CONTENT_TYPE).iter();
-    let (Some(only), None) = (values.next(), values.next()) else {
-        return false;
-    };
-    only.to_str().is_ok_and(|value| {
-        let media = value.split(';').next().unwrap_or_default().trim();
-        media.eq_ignore_ascii_case("application/json")
-    })
-}
-
 /// A stored profile as the contract describes a `Profile`. None when a time is one the calendar cannot hold.
 fn profile_json(stored: &StoredProfile) -> Option<Value> {
     let resume = match &stored.resume {
@@ -266,27 +215,6 @@ fn profile_json(stored: &StoredProfile) -> Option<Value> {
         "resume": resume,
         "details": stored.details,
     }))
-}
-
-fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
-    json_response(status, &json!({ "code": code, "message": message }))
-}
-
-fn invalid(message: &str) -> Response {
-    refusal(StatusCode::BAD_REQUEST, "invalid_request", message)
-}
-
-fn too_large(message: &str) -> Response {
-    refusal(StatusCode::PAYLOAD_TOO_LARGE, "file_too_large", message)
-}
-
-fn internal(what: &str) -> Response {
-    eprintln!("dashboard: {what} could not be answered");
-    refusal(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "internal",
-        "Something went wrong on the server. Try again in a moment.",
-    )
 }
 
 /// The store's failure, logged by its kind only: its own message can hold SQL or a value.

@@ -1,7 +1,7 @@
 //! The dashboard's listener: `GET /api/jobs` and `GET /api/jobs/{id}` in the shape of `packages/api/openapi.json`, the
-//! profile routes in `profile.rs`, and the built dashboard files for every other path. Every request passes the check in
+//! profile routes in `profile.rs`, the application answers in `answers.rs`, and the built dashboard files for every other path. Every request passes the check in
 //! `access.rs` first, whatever its method and path. The job reads change nothing: no lease ends, no stage moves and no
-//! row is written. The only writes are the profile's.
+//! row is written. The only writes are the profile's and the answers'.
 //!
 //! The fields the database does not hold yet are sent empty, as the contract allows: score, remote, activity, flags,
 //! brief, replies and proof. The outcome of a submitted job is `pending`, because nothing can record another yet.
@@ -20,6 +20,7 @@ use axum::routing::get;
 use serde_json::{Value, json};
 
 use crate::access::{Access, require_access};
+use crate::answers;
 use crate::files::{self, Files};
 use crate::profile;
 use crate::resume::ResumeParser;
@@ -37,7 +38,7 @@ struct Shared {
     files: Option<Files>,
 }
 
-/// The dashboard's router: the job and profile endpoints, the files for every other GET or HEAD, and the access check in
+/// The dashboard's router: the job, profile and answers endpoints, the files for every other GET or HEAD, and the access check in
 /// front of all of it. Without a files folder, only the API is served. Without a parser, résumés are not read.
 pub fn router<P: ResumeParser>(
     store: Store,
@@ -47,6 +48,7 @@ pub fn router<P: ResumeParser>(
 ) -> axum::Router {
     let access = Arc::new(access);
     let profile_routes = profile::routes(store.clone(), Arc::clone(&access), parser);
+    let answer_routes = answers::routes(store.clone(), Arc::clone(&access));
     let state = Arc::new(Shared { store, files });
     axum::Router::new()
         .route("/api/jobs", get(list_jobs))
@@ -54,6 +56,7 @@ pub fn router<P: ResumeParser>(
         .fallback(fallback)
         .with_state(state)
         .merge(profile_routes)
+        .merge(answer_routes)
         .layer(middleware::from_fn_with_state(access, require_access))
 }
 

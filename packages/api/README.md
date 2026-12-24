@@ -1,6 +1,6 @@
 # Dashboard API: guide for the frontend
 
-The backend serves two endpoints for the board and the job page, and three for the profile, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
+The backend serves two endpoints for the board and the job page, three for the profile and two for the application answers, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
 
 ## Where it is
 
@@ -24,7 +24,12 @@ The profile ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)):
 - `POST /api/profile/resume` takes `{fileName, contentBase64}` for one PDF up to 5 MiB, and returns what the résumé states, for the form. Nothing in the profile changes. It can take up to 2 minutes; wait 150 seconds before giving up.
 - `POST /api/profile` takes `{version, resumeId, details}` and returns the saved `Profile`.
 
-Both writes need `Content-Type: application/json` and an `Origin` that is the dashboard's own. A browser sends `Origin` itself on a same-origin POST. The Vite proxy rewrites the dev server's own origin to the local backend's.
+The application answers ([ADR-0046](../../docs/adr/0046-application-answers.md)):
+
+- `GET /api/answers` returns `{"answers": [Entry]}`. An entry is `{question, country, reply, savedAt}`, and `reply` is `{"state": "answered", "values": [...]}` or `{"state": "declined"}`. A question with no entry was never answered. The questions, their options and the countries are the `AnswerQuestion` and `CountryCode` schemas.
+- `POST /api/answers` takes `{"changes": [{question, country, from, to}]}` and returns the same shape as the GET. `from` is the reply you loaded and `to` the new one; `null` is no entry. All changes are saved or none. 409 `answers_changed` means a stored reply is neither.
+
+The writes need `Content-Type: application/json` and an `Origin` that is the dashboard's own. A browser sends `Origin` itself on a same-origin POST. The Vite proxy rewrites the dev server's own origin to the local backend's.
 
 Not built yet:
 
@@ -50,7 +55,7 @@ An error has the contract's shape, `{"code": ..., "message": ...}`, except the 4
 - 404, `not_found`: no job has this ID, or the ID is not in the canonical form.
 - 500, `internal`: something failed on the server. The body holds no detail.
 - 400, `invalid_request`: the body is not valid. A refused save names the field, as `field: sentence`.
-- 409, `profile_changed` or `resume_in_progress`.
+- 409, `profile_changed`, `resume_in_progress` or `answers_changed`.
 - 413, `file_too_large`. 415, `unsupported_media_type`.
 - 422, `resume_unreadable`. 503, `parser_unavailable`: the form can still be filled in and saved by hand.
 

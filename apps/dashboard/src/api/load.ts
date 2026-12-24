@@ -1,4 +1,5 @@
 // The invented samples for the two Tailscale sites and for the sample setting. Read only when SAMPLE_DATA is on.
+import answersSample from "../../../../packages/api/samples/answers.json" with { type: "json" };
 import applicationAwaitingApproval from "../../../../packages/api/samples/application-awaiting-approval.json" with { type: "json" };
 import applicationFound from "../../../../packages/api/samples/application-found.json" with { type: "json" };
 import applicationNeedsYou from "../../../../packages/api/samples/application-needs-you.json" with { type: "json" };
@@ -8,7 +9,7 @@ import jobsSample from "../../../../packages/api/samples/jobs.json" with { type:
 import profileSample from "../../../../packages/api/samples/profile.json" with { type: "json" };
 import { contract } from "./contract.ts";
 import { parseAgainstSchema, type OpenApiDocument } from "./schema.ts";
-import type { Application, Job, JobsResponse, Profile, ProfileResponse } from "./types.ts";
+import type { AnswerEntry, AnswersResponse, Application, Job, JobsResponse, Profile, ProfileResponse } from "./types.ts";
 
 export type { Application, Job } from "./types.ts";
 export { parseAgainstSchema } from "./schema.ts";
@@ -90,4 +91,9 @@ export function loadSampleProfile(): Profile {
   const response = parseAgainstSchema(profileSample, "ProfileResponse", contract) as ProfileResponse;
   if (response.profile === null) throw new Error("the profile sample holds no profile");
   return response.profile;
+}
+
+// The invented answers of a sample build.
+export function loadSampleAnswers(): readonly AnswerEntry[] {
+  return (parseAgainstSchema(answersSample, "AnswersResponse", contract) as AnswersResponse).answers;
 }

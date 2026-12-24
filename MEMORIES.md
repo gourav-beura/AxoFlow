@@ -17,10 +17,18 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - `assert.equal` on two fake DOM elements that differ takes tens of seconds to print, so a test run looks hung.
 - serde ignores unknown fields beside an internally tagged unit variant, even with `deny_unknown_fields`, so `Reply::Declined {}` has braces.
 
+## 2026-12-24
+
+**Accounts**
+- `npm run check:remote | tail` hides the exit code. Redirect to a file and read `$?`.
+- `cargo test` stops at the first test binary that fails, so a failure in the backend leaves the later crates untested.
+- A test that inserts a row by hand has to name the owner now: `profile` has no `id` column after migration 0005.
+- The profile page's answers section unmounts when the form opens, which cancels its request. A dashboard test of a 401 during an edit has to make the save fail instead.
+
 ## 2026-12-23
 
 **Dashboard API**
-- `Tailscale-User-Login` must be exactly one header and must equal the login, in any ASCII letter case. A second copy is refused, so a proxy that appends a header cannot widen access.
+- `Tailscale-User-Login` must be exactly one header with a Tailscale login in it. A second copy is refused, so a proxy that appends a header cannot get a request through. Since accounts, any one login passes; `AXOFLOW_DASHBOARD_LOGIN` only says who may create the first account.
 - The setup script's `crontab -l` stub in tests must exit after listing. A stub that reads standard input swallows the login that setup reads from the same stream.
 - The deploy test fixture's `backend.env` needs `AXOFLOW_DASHBOARD_LOGIN`, or the dashboard check fails and every deploy test waits for its probe limit.
 - Setup prompts must not print an example that is the test login, or a test that checks the login is in no output fails.

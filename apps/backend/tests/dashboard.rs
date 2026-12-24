@@ -1,5 +1,5 @@
-//! The dashboard listener (AC1 to AC10, and the settings of AC8): the two endpoints in the contract's shape, the login and
-//! host check in front of every request, the built files on the same origin, the listeners kept apart, and a database
+//! The dashboard listener (AC1 to AC10, and the settings of AC8): the two job endpoints in the contract's shape, the
+//! Tailscale and host check in front of every request, the built files on the same origin, the listeners kept apart, and a database
 //! fault that carries no detail. The requests are plain HTTP over a socket, so each test controls every header.
 
 #![allow(
@@ -28,7 +28,10 @@ use axoflow_db::Store;
 use axoflow_pipeline::stage::Step;
 use axoflow_resume::ClaudeReader;
 use support::db::{act_with, raw_insert_with, salary};
-use support::{TOKEN, act, fresh, new_job, server_pool, station, to_awaiting, you};
+use support::{
+    SESSION_ACCOUNT, SESSION_COOKIE, TOKEN, act, fresh, new_job, server_pool, sign_in, station,
+    to_awaiting, you,
+};
 use tokio::net::TcpListener;
 
 const LOGIN: &str = "dev@example.com";
@@ -96,9 +99,19 @@ async fn raw(addr: SocketAddr, method: &str, path: &str, headers: &[(&str, &str)
     .unwrap()
 }
 
-/// A request with the one allowed login and the dashboard's loopback host.
+/// A request with the owner's login, the owner's session and the dashboard's loopback host.
 async fn as_owner(addr: SocketAddr, method: &str, path: &str) -> Answer {
-    raw(addr, method, path, &[("Tailscale-User-Login", LOGIN)]).await
+    raw(
+        addr,
+        method,
+        path,
+        &[
+            ("Tailscale-User-Login", LOGIN),
+            ("Cookie", SESSION_COOKIE),
+            SESSION_ACCOUNT,
+        ],
+    )
+    .await
 }
 
 fn access_for(hosts: Vec<String>) -> Access {
@@ -110,8 +123,9 @@ fn access_for(hosts: Vec<String>) -> Access {
     })
 }
 
-/// Serves the dashboard router on a loopback port and returns its address.
+/// Creates the owner's account, serves the dashboard router on a loopback port and returns its address.
 async fn serve_dashboard(store: Store, files: Option<Files>, hosts: Vec<String>) -> SocketAddr {
+    sign_in(&store).await;
     let app = router(store, files, access_for(hosts), None::<ClaudeReader>);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -583,7 +597,7 @@ async fn ac4_a_refused_request_does_not_read_the_store() {
         .await
         .unwrap();
     for path in ["/api/jobs", "/api/jobs/1"] {
-        for headers in [vec![], vec![("Tailscale-User-Login", "other@example.com")]] {
+        for headers in [vec![], vec![("Tailscale-User-Login", "")]] {
             let answer =
                 tokio::time::timeout(Duration::from_secs(5), raw(addr, "GET", path, &headers))
                     .await
@@ -594,10 +608,10 @@ async fn ac4_a_refused_request_does_not_read_the_store() {
     lock.rollback().await.unwrap();
 }
 
-/// The refusals (AC4): every path and method, with no login, an empty one, another one, two, and a Tailscale-encoded
-/// value. Each gets 403 with the contract's `forbidden` error, and no login is in the answer.
+/// The refusals (AC4, and accounts AC7): every path and method, with no login, an empty one, two, a list, and a
+/// Tailscale-encoded value. Each gets 403 with the contract's `forbidden` error, and no login is in the answer.
 #[tokio::test]
-async fn ac4_only_the_one_login_is_answered_on_every_path_and_method() {
+async fn ac4_only_a_tailscale_user_is_answered_on_every_path_and_method() {
     let (store, _) = fresh("ac4 login").await;
     let (root, base) = built_folder();
     let files = Files::open(&root).unwrap();
@@ -606,7 +620,8 @@ async fn ac4_only_the_one_login_is_answered_on_every_path_and_method() {
     let bad_logins: Vec<Vec<(&str, &str)>> = vec![
         vec![],
         vec![("Tailscale-User-Login", "")],
-        vec![("Tailscale-User-Login", "other@example.com")],
+        vec![("Tailscale-User-Login", "not-a-login")],
+        vec![("Tailscale-User-Login", "a@example.com, b@example.com")],
         vec![
             ("Tailscale-User-Login", LOGIN),
             ("Tailscale-User-Login", LOGIN),
@@ -619,13 +634,16 @@ async fn ac4_only_the_one_login_is_answered_on_every_path_and_method() {
         "/assets/app.js",
         "/api/jobs",
         "/api/jobs/1",
+        "/api/session",
         "/api/unknown",
         "/mcp",
     ];
-    for headers in &bad_logins {
+    for login in &bad_logins {
         for path in paths {
             for method in ["GET", "POST"] {
-                let answer = raw(addr, method, path, headers).await;
+                let mut headers = login.clone();
+                headers.push(("Cookie", SESSION_COOKIE));
+                let answer = raw(addr, method, path, &headers).await;
                 assert_eq!(
                     answer.status, 403,
                     "{method} {path} {headers:?}: {}",
@@ -641,15 +659,24 @@ async fn ac4_only_the_one_login_is_answered_on_every_path_and_method() {
     assert_eq!(forbidden["code"], "forbidden");
     validates("Error", axoflow_backend::access::FORBIDDEN_BODY);
 
-    // The same request with the one login, in capitals, is answered.
-    let upper = raw(
-        addr,
-        "GET",
-        "/api/jobs",
-        &[("Tailscale-User-Login", "DEV@EXAMPLE.COM")],
-    )
-    .await;
-    assert_eq!(upper.status, 200);
+    // Any Tailscale user is let through, and the session then decides: without one only the built files are served.
+    for login in [LOGIN, "other@example.com"] {
+        let headers = [("Tailscale-User-Login", login)];
+        let jobs = raw(addr, "GET", "/api/jobs", &headers).await;
+        assert_eq!(jobs.status, 401, "{}", jobs.body);
+        validates("Error", &jobs.body);
+        for path in [
+            "/api",
+            "/api/jobs/1",
+            "/api/profile",
+            "/api/answers",
+            "/api/unknown",
+        ] {
+            assert_eq!(raw(addr, "GET", path, &headers).await.status, 401, "{path}");
+        }
+        assert_eq!(raw(addr, "GET", "/", &headers).await.status, 200);
+        assert_eq!(raw(addr, "GET", "/jobs/1", &headers).await.status, 200);
+    }
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -663,26 +690,39 @@ async fn ac5_only_a_dashboard_host_name_or_a_loopback_name_is_accepted() {
     )
     .await;
     let login = ("Tailscale-User-Login", LOGIN);
+    let cookie = ("Cookie", SESSION_COOKIE);
 
     let tailnet = raw(
         addr,
         "GET",
         "/api/jobs",
-        &[login, ("Host", "cephilab.tail6bc98a.ts.net:8446")],
+        &[login, cookie, ("Host", "cephilab.tail6bc98a.ts.net:8446")],
     )
     .await;
     assert_eq!(tailnet.status, 200, "{}", tailnet.body);
-    let loopback = raw(addr, "GET", "/api/jobs", &[login, ("Host", "localhost")]).await;
+    let loopback = raw(
+        addr,
+        "GET",
+        "/api/jobs",
+        &[login, cookie, ("Host", "localhost")],
+    )
+    .await;
     assert_eq!(loopback.status, 200);
     let ipv4 = raw(
         addr,
         "GET",
         "/api/jobs",
-        &[login, ("Host", "127.0.0.1:9999")],
+        &[login, cookie, ("Host", "127.0.0.1:9999")],
     )
     .await;
     assert_eq!(ipv4.status, 200);
-    let ipv6 = raw(addr, "GET", "/api/jobs", &[login, ("Host", "[::1]:8131")]).await;
+    let ipv6 = raw(
+        addr,
+        "GET",
+        "/api/jobs",
+        &[login, cookie, ("Host", "[::1]:8131")],
+    )
+    .await;
     assert_eq!(ipv6.status, 200);
 
     for host in [
@@ -839,6 +879,7 @@ async fn ac10_a_database_fault_is_internal_with_no_detail_and_recovers() {
 async fn ac6_the_dashboard_and_the_tools_listener_stay_apart() {
     let (store, _) = fresh("ac6 listeners").await;
     store.add(new_job("https://example.com/ac6")).await.unwrap();
+    sign_in(&store).await;
     let tools = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let tools_addr = tools.local_addr().unwrap();
     let dashboard_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

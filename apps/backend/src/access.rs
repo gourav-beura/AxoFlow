@@ -1,9 +1,11 @@
-//! The dashboard's check: one Tailscale login, and one `Host` name. It runs in front of every request to the dashboard
-//! listener, before a route, a file or the store is reached, so no path or method is outside it.
+//! The dashboard's first check: a Tailscale user, and one `Host` name. It runs in front of every request to the
+//! dashboard listener, before a route, a file or the store is reached, so no path or method is outside it. It keeps the
+//! dashboard to the tailnet and says nothing about which account is asking: `session.rs` does that.
 //!
-//! Tailscale Serve sets `Tailscale-User-Login` from the caller's identity and removes any the client sent. A request
-//! with no such header, an empty one, two of them, or another login is refused. So is a request whose `Host` is not
-//! the dashboard's own name or a loopback name. The refusal names nothing: it is the same for every reason.
+//! Tailscale Serve sets `Tailscale-User-Login` for a tailnet user, never for Funnel, and removes any the client sent. A
+//! request with no such header, an empty one, two of them, or one that is not a login is refused. So is a request whose
+//! `Host` is not the dashboard's own name or a loopback name. The refusal names nothing: it is the same for every
+//! reason. The configured login matters only while no account exists: it alone may create the first one.
 
 use std::sync::Arc;
 
@@ -22,7 +24,7 @@ pub const LOGIN_HEADER: &str = "tailscale-user-login";
 pub const FORBIDDEN_BODY: &str =
     "{\"code\":\"forbidden\",\"message\":\"This address may not use the dashboard.\"}";
 
-/// What a request must carry to be answered: the one login and the host names.
+/// What a request must carry to be answered, and the login that may create the first account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Access {
     login: String,
@@ -44,9 +46,14 @@ impl Access {
         }
     }
 
-    /// True when the request has the one login and an allowed `Host`.
+    /// True when the request has a Tailscale user's login and an allowed `Host`.
     pub fn allows(&self, headers: &HeaderMap) -> bool {
-        self.host_allowed(headers) && self.login_allowed(headers)
+        self.host_allowed(headers) && tailscale_login(headers).is_some()
+    }
+
+    /// True when the request comes from the owner's Tailscale login, in any ASCII letter case.
+    pub fn is_owner(&self, headers: &HeaderMap) -> bool {
+        tailscale_login(headers).is_some_and(|login| login.eq_ignore_ascii_case(&self.login))
     }
 
     /// True when a write comes from the dashboard's own page: exactly one `Origin`, which is `https://` and the
@@ -74,15 +81,6 @@ impl Access {
         origin == format!("https://{host}") || (loopback && origin == format!("http://{host}"))
     }
 
-    fn login_allowed(&self, headers: &HeaderMap) -> bool {
-        let mut values = headers.get_all(LOGIN_HEADER).iter();
-        let (Some(only), None) = (values.next(), values.next()) else {
-            return false;
-        };
-        only.to_str()
-            .is_ok_and(|login| login.eq_ignore_ascii_case(&self.login))
-    }
-
     fn host_allowed(&self, headers: &HeaderMap) -> bool {
         let mut values = headers.get_all(header::HOST).iter();
         let (Some(only), None) = (values.next(), values.next()) else {
@@ -101,6 +99,21 @@ impl Access {
             None => false,
         })
     }
+}
+
+/// The one `Tailscale-User-Login` of the request: visible ASCII with one `@`, so not a list, and not a name Serve
+/// had to encode. None for no header, two, or anything else.
+fn tailscale_login(headers: &HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(LOGIN_HEADER).iter();
+    let (Some(only), None) = (values.next(), values.next()) else {
+        return None;
+    };
+    let login = only.to_str().ok()?;
+    let (name, domain) = login.split_once('@')?;
+    let visible = login
+        .bytes()
+        .all(|byte| (0x21..=0x7e).contains(&byte) && byte != b',');
+    (visible && !name.is_empty() && !domain.is_empty() && !domain.contains('@')).then_some(login)
 }
 
 /// Splits a `Host` value into its name and its port. A bracketed IPv6 name is read between the brackets. A name with no

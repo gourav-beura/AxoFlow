@@ -1,16 +1,19 @@
 //! The dashboard's listener: `GET /api/jobs` and `GET /api/jobs/{id}` in the shape of `packages/api/openapi.json`, the
-//! profile routes in `profile.rs`, the application answers in `answers.rs`, and the built dashboard files for every other path. Every request passes the check in
-//! `access.rs` first, whatever its method and path. The job reads change nothing: no lease ends, no stage moves and no
-//! row is written. The only writes are the profile's and the answers'.
+//! account routes in `accounts.rs`, the profile routes in `profile.rs`, the application answers in `answers.rs`, and
+//! the built dashboard files for every other path. Every request passes the check in `access.rs` first, whatever its
+//! method and path, and every API request then needs a session (`session.rs`), except sign up, log in, the session read
+//! and the password reset. The job reads change nothing: no lease ends, no stage moves and no row is written. The jobs
+//! belong to the first account; another account sees none.
 //!
 //! The fields the database does not hold yet are sent empty, as the contract allows: score, remote, activity, flags,
 //! brief, replies and proof. The outcome of a submitted job is `pending`, because nothing can record another yet.
 
 use std::sync::Arc;
 
-use axoflow_db::{HistoryRow, Job, JobDetail, JobView, Posting, Store};
+use axoflow_db::{HistoryRow, Job, JobDetail, JobView, Owner, Posting, Store};
 use axoflow_pipeline::Salary;
 use axoflow_pipeline::stage::Stage;
+use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
@@ -20,10 +23,12 @@ use axum::routing::get;
 use serde_json::{Value, json};
 
 use crate::access::{Access, require_access};
+use crate::accounts;
 use crate::answers;
 use crate::files::{self, Files};
 use crate::profile;
 use crate::resume::ResumeParser;
+use crate::session::require_session;
 
 /// The longest URL the contract allows, in characters.
 const MAX_URL_CHARS: usize = 2048;
@@ -38,8 +43,8 @@ struct Shared {
     files: Option<Files>,
 }
 
-/// The dashboard's router: the job, profile and answers endpoints, the files for every other GET or HEAD, and the access check in
-/// front of all of it. Without a files folder, only the API is served. Without a parser, résumés are not read.
+/// The dashboard's router: the job, account, profile and answers endpoints, the files for every other GET or HEAD, and
+/// the access check and then the session check in front of all of it. Without a files folder, only the API is served. Without a parser, résumés are not read.
 pub fn router<P: ResumeParser>(
     store: Store,
     files: Option<Files>,
@@ -49,6 +54,8 @@ pub fn router<P: ResumeParser>(
     let access = Arc::new(access);
     let profile_routes = profile::routes(store.clone(), Arc::clone(&access), parser);
     let answer_routes = answers::routes(store.clone(), Arc::clone(&access));
+    let account_routes = accounts::routes(store.clone(), Arc::clone(&access));
+    let sessions = store.clone();
     let state = Arc::new(Shared { store, files });
     axum::Router::new()
         .route("/api/jobs", get(list_jobs))
@@ -57,10 +64,19 @@ pub fn router<P: ResumeParser>(
         .with_state(state)
         .merge(profile_routes)
         .merge(answer_routes)
+        .merge(account_routes)
+        // The last layer runs first: the Tailscale and `Host` check, and then the session.
+        .layer(middleware::from_fn_with_state(sessions, require_session))
         .layer(middleware::from_fn_with_state(access, require_access))
 }
 
-async fn list_jobs(State(state): State<Arc<Shared>>) -> Response {
+async fn list_jobs(
+    State(state): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+) -> Response {
+    if !owner.first {
+        return json_response(StatusCode::OK, &json!({ "jobs": [] }));
+    }
     match state.store.list_jobs().await {
         Ok(listing) => {
             for id in &listing.unreadable {
@@ -83,8 +99,12 @@ async fn list_jobs(State(state): State<Arc<Shared>>) -> Response {
 
 async fn get_job(
     State(state): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
+    if !owner.first {
+        return not_found();
+    }
     // A rejected path (not UTF-8 once decoded) is one more ID that no job has, not axum's own 400.
     let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
         return not_found();

@@ -1,13 +1,14 @@
 //! The profile routes: `GET /api/profile`, `POST /api/profile/resume` and `POST /api/profile`, in the shape of
-//! `packages/api/openapi.json`. The login and `Host` check in front of the whole listener runs first. Each write then
+//! `packages/api/openapi.json`. The checks in front of the whole listener run first and name the account. Each write then
 //! passes the checks in `writes.rs` (docs/adr/0044-resume-reading-and-profile.md). No log line or error body holds a value, a file name or a key.
 
 use std::sync::Arc;
 
-use axoflow_db::{Error, Store, StoredProfile};
+use axoflow_db::{Error, Owner, Store, StoredProfile};
 use axoflow_pipeline::profile::{
     Details, FileProblem, MAX_FILE_BYTES, check_resume_file, read_details,
 };
+use axum::Extension;
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -21,7 +22,7 @@ use tokio::sync::Mutex;
 use crate::access::Access;
 use crate::dashboard::{canonical_id, json_response, rfc3339};
 use crate::resume::{ResumeParser, failure_line};
-use crate::writes::{accept, internal, invalid, refusal, too_large};
+use crate::writes::{accept, internal, invalid, refusal, signed_out, too_large};
 
 /// The largest upload body: a file of the largest size in base64, and room for its name and the JSON around it. A file
 /// a little over the limit fits, so it is refused by its own size.
@@ -76,8 +77,11 @@ struct SaveRequest {
     details: Details,
 }
 
-async fn get_profile<P: ResumeParser>(State(state): State<Arc<Shared<P>>>) -> Response {
-    let profile = match state.store.profile().await {
+async fn get_profile<P: ResumeParser>(
+    State(state): State<Arc<Shared<P>>>,
+    Extension(owner): Extension<Owner>,
+) -> Response {
+    let profile = match state.store.profile(owner.account_id).await {
         Ok(None) => Value::Null,
         Ok(Some(stored)) => match profile_json(&stored) {
             Some(value) => value,
@@ -98,6 +102,7 @@ async fn get_profile<P: ResumeParser>(State(state): State<Arc<Shared<P>>>) -> Re
 
 async fn read_resume<P: ResumeParser>(
     State(state): State<Arc<Shared<P>>>,
+    Extension(owner): Extension<Owner>,
     request: Request,
 ) -> Response {
     let upload: ReadRequest = match accept(&state.access, request, MAX_UPLOAD_BYTES).await {
@@ -152,7 +157,7 @@ async fn read_resume<P: ResumeParser>(
     };
     let reading = read_details(details);
     // Stored only after a reading, so a failed one leaves no row.
-    let id = match state.store.add_resume(&file_name, &pdf).await {
+    let id = match state.store.add_resume(&owner, &file_name, &pdf).await {
         Ok(id) => id,
         Err(error) => return failed("the résumé", &error),
     };
@@ -169,6 +174,7 @@ async fn read_resume<P: ResumeParser>(
 
 async fn save_profile<P: ResumeParser>(
     State(state): State<Arc<Shared<P>>>,
+    Extension(owner): Extension<Owner>,
     request: Request,
 ) -> Response {
     let save: SaveRequest = match accept(&state.access, request, MAX_SAVE_BYTES).await {
@@ -182,7 +188,7 @@ async fn save_profile<P: ResumeParser>(
     };
     match state
         .store
-        .save_profile(save.version, resume_id, save.details)
+        .save_profile(&owner, save.version, resume_id, save.details)
         .await
     {
         Ok(stored) => match profile_json(&stored) {
@@ -219,6 +225,9 @@ fn profile_json(stored: &StoredProfile) -> Option<Value> {
 
 /// The store's failure, logged by its kind only: its own message can hold SQL or a value.
 fn failed(what: &str, error: &Error) -> Response {
+    if matches!(error, Error::SignedOut) {
+        return signed_out();
+    }
     let reason = match error {
         Error::StoredProfile => "the stored profile is not one the rules accept",
         Error::Database(_) => "a database query failed",

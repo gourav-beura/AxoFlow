@@ -11,7 +11,8 @@ export const STAGES = [
   "filled", "with_you", "submitted", "confirmed", "needs_you", "saved", "skipped", "failed",
 ];
 
-// The operations ADR-0026 names, ADR-0044's profile routes and ADR-0046's answers routes, and nothing else.
+// The operations ADR-0026 names, ADR-0044's profile routes, ADR-0046's answers routes and ADR-0047's account routes, and
+// nothing else.
 const EXPECTED_OPERATIONS = {
   "get /api/jobs": "listJobs",
   "post /api/jobs": "createJob",
@@ -28,13 +29,21 @@ const EXPECTED_OPERATIONS = {
   "post /api/profile/resume": "readResume",
   "get /api/answers": "getAnswers",
   "post /api/answers": "saveAnswers",
+  "get /api/session": "getSession",
+  "post /api/session": "logIn",
+  "post /api/session/end": "logOut",
+  "post /api/accounts": "signUp",
+  "post /api/password-reset": "resetPassword",
 };
 
 const ACTIONS_NEEDING_STAGE_RULES = ["send-back", "skip", "save", "pause", "resume"];
 const FORBIDDEN_REQUEST_FIELDS = ["stage", "column", "outcome"];
 const ERROR_CODES = ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal",
   "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable",
-  "answers_changed"];
+  "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed",
+  "reset_code_invalid"];
+// Answered without a session, so they need not list 401 for a missing one.
+const PUBLIC_OPERATIONS = ["post /api/session", "post /api/accounts", "post /api/password-reset"];
 const APPROVAL_CODES = ["brief_changed", "flagged", "not_found", "wrong_stage"];
 
 // Never throws: a failure the checks did not foresee is reported against the description.
@@ -114,7 +123,7 @@ async function runChecks(dir, errors) {
       if (!op.operationId) fail("openapi.json", `${key} has no operationId`);
       if (!op.summary || /\n/.test(op.summary)) fail("openapi.json", `${key} needs a one-line summary`);
       if (EXPECTED_OPERATIONS[key] !== op.operationId) {
-        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044 or ADR-0046 names`);
+        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046 or ADR-0047 names`);
       }
 
       if (method === "post" && op.requestBody?.required !== true) {
@@ -135,6 +144,7 @@ async function runChecks(dir, errors) {
       const statuses = Object.keys(op.responses ?? {});
       const needed = ["403", "500"];
       if (method === "post") needed.push("400", "415");
+      if (!PUBLIC_OPERATIONS.includes(key)) needed.push("401");
       if (route.includes("{id}")) needed.push("404");
       if (ACTIONS_NEEDING_STAGE_RULES.some((action) => route.endsWith(`/${action}`))) needed.push("409");
       for (const status of needed) {

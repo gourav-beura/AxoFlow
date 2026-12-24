@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
-use axoflow_db::{Error, Store, StoredAnswer};
+use axoflow_db::{Error, Owner, Store, StoredAnswer};
 use axoflow_pipeline::answers::Change;
+use axum::Extension;
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -15,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::access::Access;
 use crate::dashboard::{json_response, rfc3339};
-use crate::writes::{accept, internal, invalid, refusal};
+use crate::writes::{accept, internal, invalid, refusal, signed_out};
 
 /// The largest save body.
 const MAX_SAVE_BYTES: usize = 1024 * 1024;
@@ -38,19 +39,26 @@ struct SaveRequest {
     changes: Vec<Change>,
 }
 
-async fn get_answers(State(state): State<Arc<Shared>>) -> Response {
-    match state.store.answers().await {
+async fn get_answers(
+    State(state): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+) -> Response {
+    match state.store.answers(owner.account_id).await {
         Ok(answers) => listed(&answers),
         Err(error) => failed("the answers", &error),
     }
 }
 
-async fn save_answers(State(state): State<Arc<Shared>>, request: Request) -> Response {
+async fn save_answers(
+    State(state): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    request: Request,
+) -> Response {
     let save: SaveRequest = match accept(&state.access, request, MAX_SAVE_BYTES).await {
         Ok(save) => save,
         Err(refusal) => return refusal,
     };
-    match state.store.save_answers(save.changes).await {
+    match state.store.save_answers(&owner, save.changes).await {
         Ok(answers) => listed(&answers),
         // The message names the question and holds no value.
         Err(Error::InvalidAnswers(refused)) => invalid(&refused.to_string()),
@@ -84,6 +92,9 @@ fn listed(answers: &[StoredAnswer]) -> Response {
 
 /// The store's failure, logged by its kind only: its own message can hold SQL or a value.
 fn failed(what: &str, error: &Error) -> Response {
+    if matches!(error, Error::SignedOut) {
+        return signed_out();
+    }
     let reason = match error {
         Error::StoredAnswers => "a stored answer is not one the rules accept",
         Error::Database(_) => "a database query failed",

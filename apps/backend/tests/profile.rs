@@ -29,7 +29,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use support::{TOKEN, fresh, new_job, server_pool};
+use support::{SESSION_ACCOUNT, SESSION_COOKIE, TOKEN, fresh, new_job, server_pool, sign_in};
 use tokio::net::TcpListener;
 
 const LOGIN: &str = "dev@example.com";
@@ -84,6 +84,7 @@ impl ResumeParser for Fake {
 }
 
 async fn serve(store: Store, parser: Option<Fake>) -> SocketAddr {
+    sign_in(&store).await;
     let access = Access::new(&Dashboard {
         login: LOGIN.to_string(),
         addr: "127.0.0.1:8131".parse().unwrap(),
@@ -158,6 +159,8 @@ fn own(addr: SocketAddr) -> Vec<(&'static str, String)> {
     vec![
         ("Host", addr.to_string()),
         ("Tailscale-User-Login", LOGIN.to_string()),
+        ("Cookie", SESSION_COOKIE.to_string()),
+        (SESSION_ACCOUNT.0, SESSION_ACCOUNT.1.to_string()),
         ("Origin", format!("http://{addr}")),
         ("Content-Type", "application/json".to_string()),
     ]
@@ -442,6 +445,7 @@ async fn a_write_must_come_from_the_dashboards_own_page_as_json() {
     let http = format!("http://{addr}");
     let body = upload(PDF).to_string();
     let login = ("Tailscale-User-Login", LOGIN);
+    let cookie = ("Cookie", SESSION_COOKIE);
     let json_type = ("Content-Type", "application/json");
     let own_host = ("Host", host.as_str());
     let tailnet = ("Host", "dash.example.ts.net:8446");
@@ -455,7 +459,7 @@ async fn a_write_must_come_from_the_dashboards_own_page_as_json() {
         vec![tailnet, ("Origin", "https://dash.example.ts.net")],
     ];
     for extra in &refused {
-        let mut headers = vec![login, json_type];
+        let mut headers = vec![login, cookie, SESSION_ACCOUNT, json_type];
         headers.extend(extra.iter().copied());
         for path in ["/api/profile/resume", "/api/profile"] {
             let answer = send(addr, "POST", path, &headers, &body).await;
@@ -465,6 +469,8 @@ async fn a_write_must_come_from_the_dashboards_own_page_as_json() {
     }
     let allowed = [
         login,
+        cookie,
+        SESSION_ACCOUNT,
         json_type,
         tailnet,
         ("Origin", "https://dash.example.ts.net:8446"),
@@ -476,6 +482,8 @@ async fn a_write_must_come_from_the_dashboards_own_page_as_json() {
     for content_type in ["text/plain", "multipart/form-data"] {
         let headers = [
             login,
+            cookie,
+            SESSION_ACCOUNT,
             own_host,
             ("Origin", &http),
             ("Content-Type", content_type),
@@ -485,7 +493,7 @@ async fn a_write_must_come_from_the_dashboards_own_page_as_json() {
         validates("Error", &answer.body);
     }
     // The login is checked first.
-    let headers = [("Tailscale-User-Login", "other@example.com"), own_host];
+    let headers = [("Tailscale-User-Login", "not-a-login"), cookie, own_host];
     let answer = send(addr, "POST", "/api/profile/resume", &headers, &body).await;
     assert_eq!(answer.status, 403);
     for path in ["/api/jobs", "/api/jobs/1", "/api/approvals"] {
@@ -613,8 +621,8 @@ async fn a_failure_on_the_server_answers_500_with_no_detail() {
         .unwrap();
 
     sqlx::query(
-        "INSERT INTO profile (id, version, details, resume_id, saved_at_ms) \
-         VALUES (1, 1, '{\"name\": \"Ada Byron\"}', NULL, 0)",
+        "INSERT INTO profile (version, details, resume_id, saved_at_ms, account_id) \
+         SELECT 1, '{\"name\": \"Ada Byron\"}', NULL, 0, id FROM accounts",
     )
     .execute(&pool)
     .await

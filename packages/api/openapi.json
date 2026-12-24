@@ -4,12 +4,13 @@
     "title": "AxoFlow dashboard API",
     "version": "1.0.0",
     "summary": "What the dashboard reads and the actions it sends to the backend.",
-    "description": "The contract from ADR-0026. The dashboard and the backend both build and test against this file, and a change here updates the samples in samples/ in the same commit.\n\nThe API sends the stage and never a board column. The dashboard sends what the user did, and the stage rules in ARCHITECTURE.md decide the result, and may refuse. No operation submits an application.\n\nRules that both sides follow:\n\n- Unknown fields: request and response objects reject any field this description does not define.\n- Untrusted text: the posting description, form questions, reply bodies and every other text taken from a page or an email are plain text. The dashboard never renders them as HTML.\n- Links: `url` accepts only http and https, in requests and responses, at most 2048 characters.\n- Comment: 1 to 2000 characters, and not only spaces.\n- Every POST needs a JSON body, even `{}`. Requests without `Content-Type: application/json` get 415. This stops a plain form post from another site from acting for you.\n- Same job twice in one approval request: 400, and nothing is approved.\n- Repeats: pausing a paused job, or resuming one that is not paused, returns 200 with the job unchanged. `resume` lifts a pause only. It does not bring back a saved job.\n- A job that has gone: a job named by an event can return 404 when it is fetched, for example a link that turned out to be a job already on record. The dashboard drops the card.\n- Times are RFC 3339 in UTC, ending in `Z`.\n- The profile's writes also need an `Origin` header that is the dashboard's own, so that another site in your browser cannot write. Any other is 403, checked before the body is read.\n- Profile values are your own data, and plain text like the rest. The dashboard shows links in a profile as text.\n- Which stages allow which action is not repeated here. ARCHITECTURE.md holds the stage rules, and the backend applies them.\n- Approvals are per job: each job is approved or refused on its own."
+    "description": "The contract from ADR-0026. The dashboard and the backend both build and test against this file, and a change here updates the samples in samples/ in the same commit.\n\nThe API sends the stage and never a board column. The dashboard sends what the user did, and the stage rules in ARCHITECTURE.md decide the result, and may refuse. No operation submits an application.\n\nRules that both sides follow:\n\n- Unknown fields: request and response objects reject any field this description does not define.\n- Untrusted text: the posting description, form questions, reply bodies and every other text taken from a page or an email are plain text. The dashboard never renders them as HTML.\n- Links: `url` accepts only http and https, in requests and responses, at most 2048 characters.\n- Comment: 1 to 2000 characters, and not only spaces.\n- Every request needs a session cookie, except the session read's own answer, sign up, log in and the password reset: without one it is 401 `signed_out`.\n- A profile, a résumé and answers belong to one account, and no request can name another's.\n- A page names its account in `AxoFlow-Account`, on every POST that needs a session except logout, and on reads. A request whose session is for another account is 401 `signed_out`.\n- Every POST needs a JSON body, even `{}`. Requests without `Content-Type: application/json` get 415. This stops a plain form post from another site from acting for you.\n- Same job twice in one approval request: 400, and nothing is approved.\n- Repeats: pausing a paused job, or resuming one that is not paused, returns 200 with the job unchanged. `resume` lifts a pause only. It does not bring back a saved job.\n- A job that has gone: a job named by an event can return 404 when it is fetched, for example a link that turned out to be a job already on record. The dashboard drops the card.\n- Times are RFC 3339 in UTC, ending in `Z`.\n- The profile's, the answers' and the account writes also need an `Origin` header that is the dashboard's own, so that another site in your browser cannot write. Any other is 403, checked before the body is read.\n- Profile values are your own data, and plain text like the rest. The dashboard shows links in a profile as text.\n- Which stages allow which action is not repeated here. ARCHITECTURE.md holds the stage rules, and the backend applies them.\n- Approvals are per job: each job is approved or refused on its own."
   },
   "paths": {
     "/api/jobs": {
       "get": {
         "operationId": "listJobs",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfRead" }],
         "summary": "List every job, for the board.",
         "description": "Returns every job. The dashboard filters the list itself. The API does not page it.",
         "responses": {
@@ -24,12 +25,14 @@
               }
             }
           },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       },
       "post": {
         "operationId": "createJob",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
         "summary": "Add a link you pasted.",
         "description": "Adds a job from a link. A link already on record returns that job with 200. A new link returns the new job with 201, in stage found, with its company and title null until the link has been read.",
         "requestBody": {
@@ -68,6 +71,7 @@
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -78,7 +82,7 @@
         "operationId": "getApplication",
         "summary": "Read one application for the job page.",
         "description": "Returns the job with its posting, brief, replies, history and pre-submit proof. A guided job's answer sheet is its brief.",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfRead" },
           { "$ref": "#/components/parameters/JobId" }
         ],
         "responses": {
@@ -98,6 +102,7 @@
             }
           },
           "404": { "$ref": "#/components/responses/NotFound" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -106,6 +111,7 @@
     "/api/approvals": {
       "post": {
         "operationId": "approveJobs",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
         "summary": "Approve briefs the user read, one or a batch.",
         "description": "Each job names the brief version the user read. If the brief has changed since, the job is refused with `brief_changed`. A flagged brief is refused with `flagged` unless it is the only job in the request. Each job is approved or refused on its own, and the results come back in the same order as the request.",
         "requestBody": {
@@ -134,6 +140,7 @@
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -144,7 +151,7 @@
         "operationId": "sendBackJob",
         "summary": "Send a job back to be redrafted, with a comment.",
         "description": "Sends the job back with your comment. The stage rules decide whether it can go back from its current stage.",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
           { "$ref": "#/components/parameters/JobId" }
         ],
         "requestBody": {
@@ -174,6 +181,7 @@
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -184,7 +192,7 @@
         "operationId": "skipJob",
         "summary": "Skip a job you do not want.",
         "description": "Moves the job to skipped, if the stage rules allow it. Send `{}`.",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
           { "$ref": "#/components/parameters/JobId" }
         ],
         "requestBody": {
@@ -214,6 +222,7 @@
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -224,7 +233,7 @@
         "operationId": "saveJob",
         "summary": "Save a job to look at later.",
         "description": "Moves the job to saved, if the stage rules allow it. Send `{}`.",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
           { "$ref": "#/components/parameters/JobId" }
         ],
         "requestBody": {
@@ -254,6 +263,7 @@
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -264,7 +274,7 @@
         "operationId": "pauseJob",
         "summary": "Pause a job without changing its stage.",
         "description": "Sets the pause flag. Pausing a paused job returns it unchanged. Send `{}`.",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
           { "$ref": "#/components/parameters/JobId" }
         ],
         "requestBody": {
@@ -294,6 +304,7 @@
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -304,7 +315,7 @@
         "operationId": "resumeJob",
         "summary": "Lift the pause on a job.",
         "description": "Clears the pause flag only. It does not bring back a saved job. Resuming a job that is not paused returns it unchanged. Send `{}`.",
-        "parameters": [
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
           { "$ref": "#/components/parameters/JobId" }
         ],
         "requestBody": {
@@ -334,6 +345,7 @@
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -342,6 +354,7 @@
     "/api/events": {
       "get": {
         "operationId": "streamEvents",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfRead" }],
         "summary": "Stream job changes as Server-Sent Events.",
         "description": "Each change is an event named `job`. Its data is JSON matching JobChanged, `{ jobId }`, with no other content. The dashboard then fetches that job again. Missed events are not replayed. After a dropped connection, the dashboard reconnects first and then reloads the board. Comment lines (starting with `:`) may be sent to keep the connection open, and clients ignore them.",
         "responses": {
@@ -356,6 +369,7 @@
               }
             }
           },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -364,6 +378,7 @@
     "/api/profile": {
       "get": {
         "operationId": "getProfile",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfRead" }],
         "summary": "Read your profile, and whether résumés can be read.",
         "description": "Returns the one saved profile, or null before the first save. `resumeReading` is `not_set_up` when the server has no Claude API key.",
         "responses": {
@@ -379,12 +394,14 @@
               }
             }
           },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       },
       "post": {
         "operationId": "saveProfile",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
         "summary": "Save the profile you confirmed.",
         "description": "Stores the whole profile. `version` is the one you loaded, or null before the first save. `resumeId` names the upload to keep with the profile, and null keeps the résumé already saved. Needs `Origin` to be the dashboard's own, or it is 403. A refused field is 400 with a message of the form `field: sentence`, such as `experience[0].start: Use 200 characters or fewer.`",
         "requestBody": {
@@ -414,6 +431,7 @@
           "409": { "$ref": "#/components/responses/ProfileChanged" },
           "413": { "$ref": "#/components/responses/FileTooLarge" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -422,6 +440,7 @@
     "/api/profile/resume": {
       "post": {
         "operationId": "readResume",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
         "summary": "Upload a PDF résumé and read it into the profile form.",
         "description": "The PDF is sent whole to Anthropic's Claude API and, once read, stored on the server. Nothing in the profile changes until you save. One reading runs at a time, and it can take up to 2 minutes. Needs `Origin` to be the dashboard's own, or it is 403. A file that is not a PDF is 400, and one over 5 MiB (5,242,880 bytes) is 413.",
         "requestBody": {
@@ -453,6 +472,7 @@
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
           "422": { "$ref": "#/components/responses/ResumeUnreadable" },
           "503": { "$ref": "#/components/responses/ParserUnavailable" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
@@ -461,6 +481,7 @@
     "/api/answers": {
       "get": {
         "operationId": "getAnswers",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfRead" }],
         "summary": "Read your application answers.",
         "description": "Every answered or declined question, in the order of `AnswerQuestion` and then by country. A question with no entry was never answered.",
         "responses": {
@@ -476,12 +497,14 @@
               }
             }
           },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       },
       "post": {
         "operationId": "saveAnswers",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
         "summary": "Save changes to your application answers.",
         "description": "All changes are saved together or not at all. A stored reply that is neither `from` nor `to` is 409 `answers_changed`; one that already is `to` counts as done, so a save can be sent again. Each question and country is named at most once. Needs `Origin` to be the dashboard's own, or it is 403. A refused value is 400 with a message of the form `field: sentence`, where the field is the question or `question.COUNTRY`; it never holds the value. The body may be up to 1 MiB.",
         "requestBody": {
@@ -511,7 +534,169 @@
           "409": { "$ref": "#/components/responses/AnswersChanged" },
           "413": { "$ref": "#/components/responses/FileTooLarge" },
           "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
           "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/session": {
+      "get": {
+        "operationId": "getSession",
+        "summary": "Read the account this browser is logged in to.",
+        "description": "Returns the account of the session cookie. Without a session that stands it is 401 `signed_out`.",
+        "responses": {
+          "200": {
+            "description": "The account.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Session" },
+                "examples": { "session": { "externalValue": "samples/session.json" } }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "operationId": "logIn",
+        "summary": "Log in.",
+        "description": "A wrong password and an unknown email are the same 401 `wrong_login`. After 10 failures in a row for an email, further tries within 15 minutes of the last one are 429 `too_many_attempts`, even with the right password. Needs `Origin` to be the dashboard's own, or it is 403. The body may be up to 16 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" },
+              "examples": { "logIn": { "externalValue": "samples/request-log-in.json" } }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie `__Host-axoflow_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, for 30 days.",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Session" },
+                "examples": { "session": { "externalValue": "samples/session.json" } }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/WrongLogin" },
+          "429": { "$ref": "#/components/responses/TooManyAttempts" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/session/end": {
+      "post": {
+        "operationId": "logOut",
+        "summary": "Log out of this browser.",
+        "description": "Ends this session and clears the cookie. The account's other sessions still work. Needs `Origin` to be the dashboard's own, or it is 403. The body may be up to 16 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": { "logOut": { "externalValue": "samples/request-log-out.json" } }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Logged out." },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/accounts": {
+      "post": {
+        "operationId": "signUp",
+        "summary": "Create an account and log in to it.",
+        "description": "While no account exists, only the owner's Tailscale login may sign up, and that account takes the stored data; any other gets 409 `first_account_needed`. An email already used, in any letter case, is 409 `email_taken`. A refused email or password is 400 with a message of the form `field: sentence` that never holds the value. Needs `Origin` to be the dashboard's own, or it is 403. The body may be up to 16 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" },
+              "examples": { "signUp": { "externalValue": "samples/request-sign-up.json" } }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed up and logged in.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie `__Host-axoflow_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, for 30 days.",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Session" },
+                "examples": { "session": { "externalValue": "samples/session.json" } }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": { "$ref": "#/components/responses/SignUpRefused" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/password-reset": {
+      "post": {
+        "operationId": "resetPassword",
+        "summary": "Set a new password with a code from the owner.",
+        "description": "A wrong, used, replaced or expired code and an unknown email are the same 400 `reset_code_invalid`. A refused new password is 400 `invalid_request` and does not use up the code. A success ends every older session of the account and logs in. Needs `Origin` to be the dashboard's own, or it is 403. The body may be up to 16 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ResetPasswordRequest" },
+              "examples": { "reset": { "externalValue": "samples/request-reset-password.json" } }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The password is changed, and you are logged in.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie `__Host-axoflow_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, for 30 days.",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Session" },
+                "examples": { "session": { "externalValue": "samples/session.json" } }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/ResetRefused" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
@@ -519,6 +704,20 @@
   },
   "components": {
     "parameters": {
+      "AccountOfRead": {
+        "name": "AxoFlow-Account",
+        "in": "header",
+        "required": false,
+        "description": "The account the page shows: its email, as UTF-8 in base64url without padding. When it is sent and the session is for another account, the answer is 401 `signed_out` and nothing is read.",
+        "schema": { "type": "string" }
+      },
+      "AccountOfWrite": {
+        "name": "AxoFlow-Account",
+        "in": "header",
+        "required": true,
+        "description": "The account the page shows: its email, as UTF-8 in base64url without padding. The session cookie is the browser's, and another tab can change it, so a write without this header, or with another account's, is 401 `signed_out` and nothing is written.",
+        "schema": { "type": "string" }
+      },
       "JobId": {
         "name": "id",
         "in": "path",
@@ -528,6 +727,48 @@
       }
     },
     "schemas": {
+      "Session": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["email", "hasJobs"],
+        "description": "The account this browser is logged in to.",
+        "properties": {
+          "email": { "type": "string" },
+          "hasJobs": { "type": "boolean", "description": "True for the first account, the one AxoFlow finds jobs for." }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["email", "password"],
+        "description": "An email and a password.",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Trimmed, and compared without letter case. At most 254 characters, one `@`, no spaces or control characters."
+          },
+          "password": { "type": "string" }
+        }
+      },
+      "ResetPasswordRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["email", "code", "password"],
+        "description": "A reset code from the owner and the new password.",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Trimmed, and compared without letter case. At most 254 characters, one `@`, no spaces or control characters."
+          },
+          "code": { "type": "string" },
+          "password": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 200,
+            "description": "Any characters. Not the email, one repeated character or a common password."
+          }
+        }
+      },
       "Stage": {
         "type": "string",
         "description": "One of the 15 stages in ARCHITECTURE.md.",
@@ -1198,7 +1439,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable", "answers_changed"]
+            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable", "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed", "reset_code_invalid"]
           },
           "message": { "type": "string", "minLength": 1 }
         }
@@ -1314,6 +1555,57 @@
       }
     },
     "responses": {
+      "SignedOut": {
+        "description": "There is no session that stands: none, an ended or expired one, or one the server cannot read. Nothing is read or written.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": { "signedOut": { "externalValue": "samples/error-signed-out.json" } }
+          }
+        }
+      },
+      "WrongLogin": {
+        "description": "The email or the password is wrong.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": { "wrongLogin": { "externalValue": "samples/error-wrong-login.json" } }
+          }
+        }
+      },
+      "TooManyAttempts": {
+        "description": "Too many failed tries for this email.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": { "tooManyAttempts": { "externalValue": "samples/error-too-many-attempts.json" } }
+          }
+        }
+      },
+      "SignUpRefused": {
+        "description": "The account cannot be created.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "emailTaken": { "externalValue": "samples/error-email-taken.json" },
+              "firstAccountNeeded": { "externalValue": "samples/error-first-account-needed.json" }
+            }
+          }
+        }
+      },
+      "ResetRefused": {
+        "description": "The reset is refused.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "resetCodeInvalid": { "externalValue": "samples/error-reset-code-invalid.json" },
+              "invalidRequest": { "externalValue": "samples/error-invalid-request.json" }
+            }
+          }
+        }
+      },
       "BadRequest": {
         "description": "The request is not valid.",
         "content": {
@@ -1436,7 +1728,7 @@
         }
       },
       "Forbidden": {
-        "description": "The request did not come from the one login the dashboard allows, or its host is not the dashboard address. Nothing is read or changed.",
+        "description": "The request has no one Tailscale user login, or its host is not the dashboard address. Nothing is read or changed. A write also needs the dashboard's own `Origin`.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" },

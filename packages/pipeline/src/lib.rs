@@ -1,6 +1,6 @@
 //! Job screening rules: hard filters, the model-free pre-score, and the checks on the Scout's verdict. Also the stage
-//! rules, the candidate's profile with its rules (`profile`), and the answers to the questions application forms ask
-//! (`answers`).
+//! rules, the candidate's profile with its rules (`profile`), the answers to the questions application forms ask
+//! (`answers`), and what an account's email and password may be (`account`).
 //!
 //! The rules are the same as the TypeScript they replace (see `docs/screening.md`).
 //!
@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+pub mod account;
 pub mod answers;
 pub mod claim;
 pub mod profile;

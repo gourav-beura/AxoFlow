@@ -45,6 +45,12 @@ pub enum Error {
         setting: &'static str,
         reason: &'static str,
     },
+    /// No account exists, and this caller may not create the first one.
+    FirstAccountNeeded,
+    /// Another account has this email.
+    EmailTaken,
+    /// The session ended before the write. Nothing was written.
+    SignedOut,
     /// The profile was saved, or the upload replaced, since it was loaded. Nothing was written.
     ProfileChanged,
     /// The details cannot be saved as they are. The reason names the field and holds no value.
@@ -139,6 +145,9 @@ impl core::fmt::Display for Error {
                 stage.as_str()
             ),
             Error::BadSetting { setting, reason } => write!(f, "{setting} {reason}"),
+            Error::FirstAccountNeeded => write!(f, "the first account does not exist yet"),
+            Error::EmailTaken => write!(f, "an account already has this email"),
+            Error::SignedOut => write!(f, "the session has ended"),
             Error::ProfileChanged => write!(f, "the profile changed since it was loaded"),
             Error::InvalidProfile(refused) => write!(f, "{refused}"),
             Error::StoredProfile => write!(f, "the stored profile is not one the rules accept"),

@@ -3,8 +3,9 @@
 Postgres schema, migrations and seed data.
 
 - The only source of truth for jobs, applications, answers and status.
-- `profile.rs` holds the one profile and the uploaded résumés (migration 0003, [ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)). The details go through the core's `check_details` on every save and are read back through its types. Every write takes one advisory lock.
-- `answers.rs` holds the application answers (migration 0004, [ADR-0046](../../docs/adr/0046-application-answers.md)): one row for each answered or declined question and country. A save takes one advisory lock, compares each change with what is stored, and writes all or nothing. Every reply passes the core's rules on read and write.
+- `account.rs` holds the accounts, sessions and reset codes (migration 0005, [ADR-0047](../../docs/adr/0047-accounts.md)). The adapter stores hashes only. A write for an account checks its session again inside its transaction.
+- `profile.rs` holds one profile for each account and its uploaded résumés (migration 0003, [ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)). The details go through the core's `check_details` on every save and are read back through its types. Every write takes one advisory lock.
+- `answers.rs` holds the application answers (migration 0004, [ADR-0046](../../docs/adr/0046-application-answers.md)): one row for each account, answered or declined question and country. A save takes one advisory lock, compares each change with what is stored, and writes all or nothing. Every reply passes the core's rules on read and write.
 - `listing.rs` holds the two reads the dashboard API uses: the board list (no description, one query) and one job with its history (read in one read-only transaction). A job that the stage rules cannot read is listed as unreadable, not dropped silently.
 - One row per job, unique on platform, company and requisition ID.
 - Change the schema through a new migration. Never edit an applied one. `sqlx` refuses to run when an applied file's checksum has changed.

@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-23)
 
+Note: [ADR-0047](0047-accounts.md) gives each profile and résumé an owner, so there is one profile for each account, not one in all, and each write also needs a session.
+
 ## Context
 
 AxoFlow had nowhere to keep the candidate's own details, yet every application must be answered from the profile ([ARCHITECTURE.md](../../ARCHITECTURE.md), invariant 5). Filling a long form by hand is slow, and a résumé already holds most of it. The dashboard answered reads only ([ADR-0041](0041-dashboard-address-and-login.md)).

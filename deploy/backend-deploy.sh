@@ -8,7 +8,7 @@
 # makes a pre-change backup when a database exists (the database container is started first when the data is there but
 # the container is not; a failed backup stops here, and the running version is untouched); it starts the new image and
 # checks it (the container carries the commit, an authenticated tools/list returns board and step, and the dashboard
-# answers 403 without its login and 200 with it); on failure it
+# answers 403 without a Tailscale login and 401 with one and no session); on failure it
 # starts the previous version and checks that. The database is never restored here. It keeps the current image and the
 # one before it. See docs/adr/0040-backend-on-cephi-server.md and docs/deploy.md.
 set -euo pipefail

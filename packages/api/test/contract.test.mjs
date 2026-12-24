@@ -259,3 +259,19 @@ test("a reply that is declined and holds values fails", () =>
     writeJson(file, response);
     assertFails(await checkPackage(dir), "answers.json");
   }));
+
+test("an operation that needs a session and lists no 401 fails", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    delete spec.paths["/api/profile"].get.responses["401"];
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));
+
+test("a missing account operation fails", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    delete spec.paths["/api/password-reset"];
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));

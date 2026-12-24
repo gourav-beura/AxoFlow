@@ -227,3 +227,14 @@ test("on a narrow window the status wraps, the search is a 44px place to press a
   assert.doesNotMatch(narrow, /\border:/);
 });
 
+
+// The narrow search field is positioned and comes later in the toolbar, so a panel with no level of its own is under it.
+test("the open account panel lies above the search field", () => {
+  const panel = /\n\.account-panel \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(panel, /z-index: [1-9]\d*;/);
+});
+
+test("the login check's heading takes the focus without drawing a ring", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.account-name:focus,\n\.account-name:focus-visible \{\n {2}outline: none;/);
+});

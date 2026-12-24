@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-23)
 
+Note: [ADR-0047](0047-accounts.md) puts a session in front of these requests: a 401 `signed_out` answer shows the login screen.
+
 ## Context
 
 Every dashboard build showed the invented samples in [packages/api/samples](../../packages/api/samples), so the tailnet dashboard at port 8446 showed made-up jobs next to the real API ([ADR-0041](0041-dashboard-address-and-login.md)). The `/job-dev/` and `/jobs/` sites have no API and must keep the samples ([ADR-0039](0039-both-sites-react-dashboard.md)). The board and the job page had no loading, error or refresh state, because the samples were read when the module loaded.

@@ -286,6 +286,9 @@ svg {
   gap: 8px 12px;
   padding: 8px 20px;
   border-bottom: 1px solid var(--line);
+  /* Above the page, so that the account panel is not under it. */
+  position: relative;
+  z-index: 10;
   background: color-mix(in srgb, var(--toolbar) 82%, transparent);
   backdrop-filter: blur(16px) saturate(180%);
 }
@@ -299,7 +302,9 @@ svg {
 }
 /* The heading takes the focus when the route changes, so it is read out. Nothing can be done on it, so it has no ring. */
 .ttl:focus,
-.ttl:focus-visible {
+.ttl:focus-visible,
+.account-name:focus,
+.account-name:focus-visible {
   outline: none;
 }
 #content {
@@ -1320,6 +1325,71 @@ textarea.inp {
   }
   .sheet .q {
     flex: 1 1 100%;
+  }
+}
+
+/* Accounts: the screen of a browser with no session, and the account button's panel. */
+.account {
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  padding: 24px 16px;
+}
+/* The auto margin centres the column and, unlike centring the items, keeps its top in reach when it is too tall. */
+.account-column {
+  margin: auto;
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.account-name {
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+/* Retry, on the failed login check, under the centred message. */
+.account-column > [role="alert"] .row {
+  justify-content: center;
+}
+.account-card {
+  align-self: stretch;
+  text-align: left;
+}
+.account-card h1,
+.account-card p {
+  margin: 0;
+}
+.account-status:empty {
+  position: absolute;
+}
+.account-menu {
+  position: relative;
+  flex: none;
+}
+.account-panel {
+  position: absolute;
+  /* Above the narrow search field, which is positioned and comes later in the toolbar. */
+  z-index: 1;
+  right: 0;
+  top: calc(100% + 10px);
+  width: max-content;
+  min-width: 180px;
+  max-width: min(280px, calc(100vw - 32px));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.board-note {
+  margin: 12px 20px;
+}
+@media (max-width: 899px) {
+  .board-note {
+    margin-left: 16px;
+    margin-right: 16px;
   }
 }
 

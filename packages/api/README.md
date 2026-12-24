@@ -1,19 +1,35 @@
 # Dashboard API: guide for the frontend
 
-The backend serves two endpoints for the board and the job page, three for the profile and two for the application answers, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
+The backend serves five endpoints for accounts and sessions, two for the board and the job page, three for the profile and two for the application answers, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
 
 ## Where it is
 
-- Dev, on the tailnet: `https://cephilab.tail6bc98a.ts.net:8446` (the dashboard and the API on one address). Only the one allowed login gets an answer.
+- Dev, on the tailnet: `https://cephilab.tail6bc98a.ts.net:8446` (the dashboard and the API on one address). Only a Tailscale user gets an answer.
 - Local: run the backend with `AXOFLOW_DASHBOARD_ADDR=127.0.0.1:8788` (below). Then `npm run dev --workspace @axoflow/dashboard` proxies `/api` from Vite's address to it, with the development login added.
 
 ## Sign-in
 
-Tailscale Serve sets the caller's login. The browser code sends no login, no token and no cookie. Call the API with a path from the origin's root, such as `/api/jobs`, never a relative one. Any other login, or any other `Host` name, gets 403.
+Two checks, in this order ([ADR-0047](../../docs/adr/0047-accounts.md)):
+
+1. Tailscale Serve sets the caller's login. The browser code sends none. A request without exactly one login, or with another `Host` name, gets 403. This keeps the dashboard private; it does not say which account is asking.
+2. A session cookie, `__Host-axoflow_session`, which the browser holds and sends by itself. Every `/api` request without a session that stands gets 401 `signed_out`, except sign up, log in and the password reset.
+3. The header `AxoFlow-Account`: the email of the account the page shows, as UTF-8 in base64url without padding. Another tab can change the cookie, so every POST that needs a session, except logout, must carry it, and a read that carries it is checked too. Another account's session, or a write without the header, gets 401 `signed_out`.
+
+Call the API with a path from the origin's root, such as `/api/jobs`, never a relative one.
 
 `/job-dev/` and `/jobs/` have no API. They keep showing the samples, with a "Sample data" label. The dashboard at the dev address reads this API ([ADR-0042](../../docs/adr/0042-dashboard-reads-the-api.md)).
 
 ## Endpoints
+
+Accounts ([ADR-0047](../../docs/adr/0047-accounts.md)). A `Session` is `{email, hasJobs}`, and each call that logs in sets the cookie:
+
+- `GET /api/session` returns the `Session`, or 401 `signed_out`.
+- `POST /api/session` takes `{email, password}` and logs in. 401 `wrong_login`; 429 `too_many_attempts` after 10 failures in a row, for 15 minutes.
+- `POST /api/session/end` takes `{}`, ends this session, clears the cookie and answers 204.
+- `POST /api/accounts` takes `{email, password}` and signs up. 409 `email_taken` or `first_account_needed`; 400 `invalid_request` names the field.
+- `POST /api/password-reset` takes `{email, code, password}`. 400 `reset_code_invalid`. The owner makes the code with `axoflow-backend reset-code <email>`.
+
+Jobs are the first account's. Another account gets `{"jobs": []}` and 404 for each job.
 
 - `GET /api/jobs` returns `{"jobs": [Job]}`, newest update first. It does not page.
 - `GET /api/jobs/{id}` returns one `Application`. `id` is the decimal text the board gives, such as `"12"`. Any other text (`j_001`, `0`, `007`, a number beyond 64 bits) is 404.
@@ -51,7 +67,8 @@ The database does not hold these yet, so they come back empty:
 
 An error has the contract's shape, `{"code": ..., "message": ...}`, except the 405 above, which has no body.
 
-- 403, `forbidden`: the login or the host is not allowed. The message names nothing.
+- 403, `forbidden`: the login or the host is not allowed, or a write is not from the dashboard's own page. The message names nothing.
+- 401, `signed_out` or `wrong_login`. 429, `too_many_attempts`. 409, `email_taken` or `first_account_needed`. 400, `reset_code_invalid`.
 - 404, `not_found`: no job has this ID, or the ID is not in the canonical form.
 - 500, `internal`: something failed on the server. The body holds no detail.
 - 400, `invalid_request`: the body is not valid. A refused save names the field, as `field: sentence`.
@@ -84,9 +101,13 @@ cargo run -q -p axoflow-backend -- add-test-jobs
 # 4. The backend, in this same terminal, which has the settings of step 2. It stays in the foreground.
 cargo run -q -p axoflow-backend -- serve
 
-# 5. In another terminal: the list, and one job. The login header is what Tailscale Serve sends.
-curl -s -H 'Tailscale-User-Login: dev@example.com' http://127.0.0.1:8788/api/jobs
-curl -s -H 'Tailscale-User-Login: dev@example.com' http://127.0.0.1:8788/api/jobs/1
+# 5. In another terminal: create the first account (its cookie goes to a file), then the list and one job. The login
+#    header is what Tailscale Serve sends.
+curl -s -c /tmp/axoflow-cookie -H 'Tailscale-User-Login: dev@example.com' -H 'Origin: http://127.0.0.1:8788' -H 'Content-Type: application/json' -d '{"email":"dev@example.com","password":"an invented local password"}' http://127.0.0.1:8788/api/accounts
+curl -s -b /tmp/axoflow-cookie -H 'Tailscale-User-Login: dev@example.com' http://127.0.0.1:8788/api/jobs
+curl -s -b /tmp/axoflow-cookie -H 'Tailscale-User-Login: dev@example.com' http://127.0.0.1:8788/api/jobs/1
+# A write also names the account, in base64url:
+curl -s -b /tmp/axoflow-cookie -H 'Tailscale-User-Login: dev@example.com' -H 'Origin: http://127.0.0.1:8788' -H 'Content-Type: application/json' -H "AxoFlow-Account: $(printf dev@example.com | base64 | tr '+/' '-_' | tr -d '=')" -d '{"changes":[]}' http://127.0.0.1:8788/api/answers
 ```
 
 Stop the backend with Ctrl-C. Remove the database with `docker rm -f axoflow-dev-db`.

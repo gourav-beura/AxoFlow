@@ -26,7 +26,8 @@ pub struct Config {
     /// The extra `Host` names the endpoint accepts, from `AXOFLOW_TOOLS_HOSTS`. The loopback names are always
     /// accepted as well, so this list only adds to them.
     pub hosts: Vec<String>,
-    /// The dashboard listener: the one allowed login, its address and host names, and the built files it serves.
+    /// The dashboard listener: the login that may create the first account, its address and host names, and the built
+    /// files it serves.
     pub dashboard: Dashboard,
     /// The Claude API key, from `ANTHROPIC_API_KEY`. None, when it is not set or blank, reads no résumés.
     pub anthropic_api_key: Option<ApiKey>,
@@ -54,7 +55,7 @@ impl core::fmt::Debug for ApiKey {
     }
 }
 
-/// The dashboard's settings. The login is the one Tailscale login the check lets through; it is never printed.
+/// The dashboard's settings. The login is the Tailscale login that may create the first account; it is never printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dashboard {
     pub login: String,
@@ -152,7 +153,7 @@ impl Config {
 
 impl Dashboard {
     /// Reads the dashboard settings. The login is required; the address must be loopback; the files folder, when set,
-    /// is checked by `serve` when it opens it. No setting turns the login check off.
+    /// is checked by `serve` when it opens it. No setting turns the login or session checks off.
     fn from_lookup(get: &impl Fn(&str) -> Option<String>) -> Result<Dashboard, ConfigError> {
         let login = required(get, "AXOFLOW_DASHBOARD_LOGIN")?;
         if !valid_login(&login) {

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-The backend serves `GET /api/jobs`, `GET /api/jobs/{id}`, the three `/api/profile` routes and the two `/api/answers` routes (on tailnet port 8446 in dev, see [ADR-0041](../../docs/adr/0041-dashboard-address-and-login.md)). The board and the job page read this API in every build except the two sample sites ([ADR-0042](../../docs/adr/0042-dashboard-reads-the-api.md)). The frontend guide for those routes is [README.md](README.md). Keep it in step with the contract: a route, an error or an empty field that changes goes in both.
+The backend serves `GET /api/jobs`, `GET /api/jobs/{id}`, the three `/api/profile` routes, the two `/api/answers` routes and the account and session routes ([ADR-0047](../../docs/adr/0047-accounts.md)) (on tailnet port 8446 in dev, see [ADR-0041](../../docs/adr/0041-dashboard-address-and-login.md)). The board and the job page read this API in every build except the two sample sites ([ADR-0042](../../docs/adr/0042-dashboard-reads-the-api.md)). The frontend guide for those routes is [README.md](README.md). Keep it in step with the contract: a route, an error or an empty field that changes goes in both.
 
 `@axoflow/api` is the contract between the dashboard and the backend ([ADR-0026](../../docs/adr/0026-dashboard-api.md)). It holds one OpenAPI 3.1 description, [openapi.json](openapi.json), and sample files in [samples/](samples/) that the description names.
 

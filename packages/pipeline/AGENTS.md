@@ -25,3 +25,4 @@ This is the core crate (`layer = "core"` in `Cargo.toml`): rules and types, with
 - In a `.ts` script, take a path from a file URL with `fileURLToPath`. `URL.pathname` keeps percent-encoding, so a checkout path with a space breaks.
 - Logic adapted from career-ops keeps its notice in `THIRD_PARTY_NOTICES.md`.
 - Fixed regular expressions are built through `compile` in `src/screen/pattern.rs`, the one place that holds the `expect` exception and its reason.
+- `src/account.rs` holds the rules for an email and a new password ([ADR-0047](../../docs/adr/0047-accounts.md)). Hashing is not in the core.

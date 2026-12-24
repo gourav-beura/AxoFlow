@@ -1,3 +1,4 @@
+import { useContext } from "react";
 import { useParams } from "react-router";
 import { getApplication, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
@@ -11,6 +12,7 @@ import { useReportJobHeading, type JobReport } from "../../components/JobHeading
 import { isSubmitting } from "../../components/jobStatus.ts";
 import { useMood } from "../../components/MoodContext.tsx";
 import { PlainText } from "../../components/PlainText.tsx";
+import { NO_JOBS_MESSAGE, SessionContext } from "../../components/SessionContext.tsx";
 import { KeepFocus } from "../../components/KeepFocus.tsx";
 import {
   FailureMessage,
@@ -328,6 +330,7 @@ export function ApplicationStateView({
 }) {
   usePageStatus(loadStatusText(state));
   useMood(state.status === "loading" ? "recall" : undefined);
+  const hasJobs = useContext(SessionContext)?.hasJobs ?? true;
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
@@ -335,7 +338,7 @@ export function ApplicationStateView({
       ) : (
         <div className="pad stack">
           {state.status === "failed" ? (
-            <FailureMessage message={failureMessage(state.failure)} onRetry={retry} />
+            <FailureMessage message={failureMessage(state.failure, hasJobs)} onRetry={retry} />
           ) : null}
         </div>
       )}
@@ -343,9 +346,9 @@ export function ApplicationStateView({
   );
 }
 
-function failureMessage(failure: Failure): string {
+function failureMessage(failure: Failure, hasJobs: boolean): string {
   if (failure === "forbidden") return FORBIDDEN_MESSAGE;
-  if (failure === "not-found") return "No job has this id.";
+  if (failure === "not-found") return hasJobs ? "No job has this id." : NO_JOBS_MESSAGE;
   return "Couldn't load this job.";
 }
 

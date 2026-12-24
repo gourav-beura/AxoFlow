@@ -40,23 +40,24 @@ async fn resume_ids(pool: &PgPool) -> Vec<i64> {
 #[tokio::test]
 async fn a_first_save_links_the_upload_and_keeps_its_bytes() {
     let (store, options) = fresh("profile first").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
-    assert_eq!(store.profile().await.unwrap(), None);
+    assert_eq!(store.profile(me.account_id).await.unwrap(), None);
 
-    let id = store.add_resume("cv.pdf", PDF).await.unwrap();
+    let id = store.add_resume(&me, "cv.pdf", PDF).await.unwrap();
     assert_eq!(
-        store.profile().await.unwrap(),
+        store.profile(me.account_id).await.unwrap(),
         None,
         "an upload is not a profile"
     );
     let saved = store
-        .save_profile(None, Some(id), details("Ada"))
+        .save_profile(&me, None, Some(id), details("Ada"))
         .await
         .unwrap();
     assert_eq!(saved.version, 1);
     assert_eq!(saved.details, details("Ada"));
     assert_eq!(saved.resume.as_ref().unwrap().file_name, "cv.pdf");
-    assert_eq!(store.profile().await.unwrap(), Some(saved));
+    assert_eq!(store.profile(me.account_id).await.unwrap(), Some(saved));
     let bytes: Vec<u8> = sqlx::query_scalar("SELECT pdf FROM resumes WHERE id = $1")
         .bind(id)
         .fetch_one(&pool)
@@ -68,33 +69,37 @@ async fn a_first_save_links_the_upload_and_keeps_its_bytes() {
 #[tokio::test]
 async fn an_edit_keeps_the_resume_and_a_new_one_replaces_it() {
     let (store, options) = fresh("profile edit").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
-    let first = store.add_resume("one.pdf", PDF).await.unwrap();
+    let first = store.add_resume(&me, "one.pdf", PDF).await.unwrap();
     store
-        .save_profile(None, Some(first), details("Ada"))
+        .save_profile(&me, None, Some(first), details("Ada"))
         .await
         .unwrap();
     let edited = store
-        .save_profile(Some(1), None, details("Ada B"))
+        .save_profile(&me, Some(1), None, details("Ada B"))
         .await
         .unwrap();
     assert_eq!(edited.version, 2);
     assert_eq!(edited.resume.unwrap().file_name, "one.pdf");
 
     // An upload that is never saved is removed by the next upload, and the linked one stays.
-    let unsaved = store.add_resume("two.pdf", PDF).await.unwrap();
-    let third = store.add_resume("three.pdf", PDF).await.unwrap();
+    let unsaved = store.add_resume(&me, "two.pdf", PDF).await.unwrap();
+    let third = store.add_resume(&me, "three.pdf", PDF).await.unwrap();
     assert_eq!(resume_ids(&pool).await, vec![first, third]);
     assert!(matches!(
         store
-            .save_profile(Some(2), Some(unsaved), details("Gone"))
+            .save_profile(&me, Some(2), Some(unsaved), details("Gone"))
             .await,
         Err(Error::ProfileChanged)
     ));
-    assert_eq!(store.profile().await.unwrap().unwrap().version, 2);
+    assert_eq!(
+        store.profile(me.account_id).await.unwrap().unwrap().version,
+        2
+    );
 
     let replaced = store
-        .save_profile(Some(2), Some(third), details("Ada C"))
+        .save_profile(&me, Some(2), Some(third), details("Ada C"))
         .await
         .unwrap();
     assert_eq!(replaced.resume.unwrap().file_name, "three.pdf");
@@ -104,17 +109,20 @@ async fn an_edit_keeps_the_resume_and_a_new_one_replaces_it() {
 #[tokio::test]
 async fn a_stale_version_changes_nothing() {
     let (store, _) = fresh("profile stale").await;
+    let me = support::owner(&store).await;
     store
-        .save_profile(None, None, details("Ada"))
+        .save_profile(&me, None, None, details("Ada"))
         .await
         .unwrap();
     for version in [None, Some(2), Some(0)] {
         assert!(matches!(
-            store.save_profile(version, None, details("Other")).await,
+            store
+                .save_profile(&me, version, None, details("Other"))
+                .await,
             Err(Error::ProfileChanged)
         ));
     }
-    let stored = store.profile().await.unwrap().unwrap();
+    let stored = store.profile(me.account_id).await.unwrap().unwrap();
     assert_eq!(stored.version, 1);
     assert_eq!(stored.details, details("Ada"));
     assert_eq!(stored.resume, None);
@@ -123,10 +131,11 @@ async fn a_stale_version_changes_nothing() {
 #[tokio::test]
 async fn two_first_saves_at_once_leave_one_profile_and_one_refusal() {
     let (store, options) = fresh("profile race").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
     let (a, b) = tokio::join!(
-        store.save_profile(None, None, details("A")),
-        store.save_profile(None, None, details("B")),
+        store.save_profile(&me, None, None, details("A")),
+        store.save_profile(&me, None, None, details("B")),
     );
     assert_eq!([&a, &b].iter().filter(|outcome| outcome.is_ok()).count(), 1);
     assert!(
@@ -144,16 +153,17 @@ async fn two_first_saves_at_once_leave_one_profile_and_one_refusal() {
 #[tokio::test]
 async fn details_the_rules_refuse_are_neither_stored_nor_read() {
     let (store, options) = fresh("profile rules").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
     let error = store
-        .save_profile(None, None, Details::default())
+        .save_profile(&me, None, None, Details::default())
         .await
         .unwrap_err();
     assert!(matches!(error, Error::InvalidProfile(_)), "{error:?}");
-    assert_eq!(store.profile().await.unwrap(), None);
+    assert_eq!(store.profile(me.account_id).await.unwrap(), None);
 
     store
-        .save_profile(None, None, details("Ada"))
+        .save_profile(&me, None, None, details("Ada"))
         .await
         .unwrap();
     for stored in [
@@ -173,23 +183,28 @@ async fn details_the_rules_refuse_are_neither_stored_nor_read() {
         .await
         .unwrap();
         assert!(
-            matches!(store.profile().await, Err(Error::StoredProfile)),
+            matches!(
+                store.profile(me.account_id).await,
+                Err(Error::StoredProfile)
+            ),
             "{stored}"
         );
     }
 }
 
 #[tokio::test]
-async fn the_database_allows_one_profile_only() {
+async fn the_database_allows_one_profile_for_each_account() {
     let (store, options) = fresh("profile one row").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
     store
-        .save_profile(None, None, details("Ada"))
+        .save_profile(&me, None, None, details("Ada"))
         .await
         .unwrap();
     let second = sqlx::query(
-        "INSERT INTO profile (id, version, details, saved_at_ms) VALUES (2, 1, '{}'::jsonb, 0)",
+        "INSERT INTO profile (version, details, saved_at_ms, account_id) VALUES (1, '{}'::jsonb, 0, $1)",
     )
+    .bind(me.account_id)
     .execute(&pool)
     .await;
     assert!(second.is_err());

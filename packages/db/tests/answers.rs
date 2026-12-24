@@ -53,16 +53,20 @@ fn listed(answers: &[StoredAnswer]) -> Vec<(&str, Option<&str>)> {
 #[tokio::test]
 async fn answered_declined_and_never_asked_stay_distinct_and_clearing_removes_the_row() {
     let (store, options) = fresh("answers states").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
     let saved = store
-        .save_answers(vec![
-            change("gender", Some("US"), None, DECLINED),
-            change("relocate", None, None, answered(&["no"])),
-        ])
+        .save_answers(
+            &me,
+            vec![
+                change("gender", Some("US"), None, DECLINED),
+                change("relocate", None, None, answered(&["no"])),
+            ],
+        )
         .await
         .unwrap();
     assert_eq!(listed(&saved), [("relocate", None), ("gender", Some("US"))]);
-    assert_eq!(store.answers().await.unwrap(), saved);
+    assert_eq!(store.answers(me.account_id).await.unwrap(), saved);
     assert_eq!(
         rows(&pool).await,
         [
@@ -77,10 +81,13 @@ async fn answered_declined_and_never_asked_stay_distinct_and_clearing_removes_th
     );
 
     let left = store
-        .save_answers(vec![
-            change("gender", Some("US"), DECLINED, None),
-            change("relocate", None, answered(&["no"]), None),
-        ])
+        .save_answers(
+            &me,
+            vec![
+                change("gender", Some("US"), DECLINED, None),
+                change("relocate", None, answered(&["no"]), None),
+            ],
+        )
         .await
         .unwrap();
     assert_eq!(left, Vec::new());
@@ -90,21 +97,28 @@ async fn answered_declined_and_never_asked_stay_distinct_and_clearing_removes_th
 #[tokio::test]
 async fn an_answer_belongs_to_its_country_and_the_list_is_in_order() {
     let (store, _) = fresh("answers countries").await;
+    let me = support::owner(&store).await;
     store
-        .save_answers(vec![
-            change("sponsorship_now", Some("US"), None, answered(&["no"])),
-            change("sponsorship_now", Some("DE"), None, answered(&["yes"])),
-            change("work_authorized", Some("US"), None, answered(&["yes"])),
-        ])
+        .save_answers(
+            &me,
+            vec![
+                change("sponsorship_now", Some("US"), None, answered(&["no"])),
+                change("sponsorship_now", Some("DE"), None, answered(&["yes"])),
+                change("work_authorized", Some("US"), None, answered(&["yes"])),
+            ],
+        )
         .await
         .unwrap();
     let after = store
-        .save_answers(vec![change(
-            "sponsorship_now",
-            Some("US"),
-            answered(&["no"]),
-            None,
-        )])
+        .save_answers(
+            &me,
+            vec![change(
+                "sponsorship_now",
+                Some("US"),
+                answered(&["no"]),
+                None,
+            )],
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -120,22 +134,26 @@ async fn an_answer_belongs_to_its_country_and_the_list_is_in_order() {
 #[tokio::test]
 async fn a_stale_change_writes_nothing_and_a_repeated_one_is_done() {
     let (store, options) = fresh("answers stale").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
     let first = vec![change("relocate", None, None, answered(&["yes"]))];
-    let saved = store.save_answers(first.clone()).await.unwrap();
+    let saved = store.save_answers(&me, first.clone()).await.unwrap();
     assert_eq!(
-        store.save_answers(first).await.unwrap(),
+        store.save_answers(&me, first).await.unwrap(),
         saved,
         "sent again, it keeps the one row and its time"
     );
     // Another tab that changes another question is not blocked.
     store
-        .save_answers(vec![change(
-            "start_availability",
-            None,
-            None,
-            answered(&["Two weeks"]),
-        )])
+        .save_answers(
+            &me,
+            vec![change(
+                "start_availability",
+                None,
+                None,
+                answered(&["Two weeks"]),
+            )],
+        )
         .await
         .unwrap();
     let before = rows(&pool).await;
@@ -144,7 +162,10 @@ async fn a_stale_change_writes_nothing_and_a_repeated_one_is_done() {
         change("relocate", None, DECLINED, None),
     ] {
         let result = store
-            .save_answers(vec![change("gender", Some("US"), None, DECLINED), stale])
+            .save_answers(
+                &me,
+                vec![change("gender", Some("US"), None, DECLINED), stale],
+            )
             .await;
         assert!(matches!(result, Err(Error::AnswersChanged)), "{result:?}");
     }
@@ -154,6 +175,7 @@ async fn a_stale_change_writes_nothing_and_a_repeated_one_is_done() {
 #[tokio::test]
 async fn two_saves_at_once_leave_one_answer_and_one_refusal() {
     let (store, options) = fresh("answers race").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
     // Holds back every write and no read, so that both saves are under way before either one writes.
     let mut held = pool.begin().await.unwrap();
@@ -178,7 +200,12 @@ async fn two_saves_at_once_leave_one_answer_and_one_refusal() {
         assert_eq!(waiting, 2, "both saves wait");
         held.rollback().await.unwrap();
     };
-    let save = |value| store.save_answers(vec![change("relocate", None, None, answered(&[value]))]);
+    let save = |value| {
+        store.save_answers(
+            &me,
+            vec![change("relocate", None, None, answered(&[value]))],
+        )
+    };
     let (a, b, ()) = tokio::join!(save("yes"), save("no"), release);
     assert_eq!([&a, &b].iter().filter(|outcome| outcome.is_ok()).count(), 1);
     assert!(
@@ -192,12 +219,16 @@ async fn two_saves_at_once_leave_one_answer_and_one_refusal() {
 #[tokio::test]
 async fn a_save_is_all_or_nothing() {
     let (store, options) = fresh("answers refused").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
     let result = store
-        .save_answers(vec![
-            change("relocate", None, None, answered(&["yes"])),
-            change("sponsorship_now", Some("DE"), None, answered(&["often"])),
-        ])
+        .save_answers(
+            &me,
+            vec![
+                change("relocate", None, None, answered(&["yes"])),
+                change("sponsorship_now", Some("DE"), None, answered(&["often"])),
+            ],
+        )
         .await;
     match result {
         Err(Error::InvalidAnswers(refused)) => assert_eq!(
@@ -212,19 +243,23 @@ async fn a_save_is_all_or_nothing() {
 #[tokio::test]
 async fn a_twenty_first_country_writes_nothing() {
     let (store, options) = fresh("answers 21").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
     let twenty = COUNTRIES[..20]
         .iter()
         .map(|code| change("sponsorship_now", Some(code), None, DECLINED))
         .collect();
-    store.save_answers(twenty).await.unwrap();
+    store.save_answers(&me, twenty).await.unwrap();
     let result = store
-        .save_answers(vec![change(
-            "sponsorship_now",
-            Some(COUNTRIES[20]),
-            None,
-            DECLINED,
-        )])
+        .save_answers(
+            &me,
+            vec![change(
+                "sponsorship_now",
+                Some(COUNTRIES[20]),
+                None,
+                DECLINED,
+            )],
+        )
         .await;
     assert!(
         matches!(result, Err(Error::InvalidAnswers(_))),
@@ -275,12 +310,18 @@ async fn the_table_refuses_rows_that_break_the_three_states() {
 #[tokio::test]
 async fn a_stored_row_the_rules_refuse_is_an_error() {
     let (store, options) = fresh("answers stored").await;
+    let me = support::owner(&store).await;
     let pool = server_pool(options).await;
     sqlx::query(
-        "INSERT INTO application_answers (question, state, answer, saved_at_ms) VALUES ('relocate', 'answered', '{often}', 1)",
+        "INSERT INTO application_answers (question, state, answer, saved_at_ms, account_id) \
+         VALUES ('relocate', 'answered', '{often}', 1, $1)",
     )
+    .bind(me.account_id)
     .execute(&pool)
     .await
     .unwrap();
-    assert!(matches!(store.answers().await, Err(Error::StoredAnswers)));
+    assert!(matches!(
+        store.answers(me.account_id).await,
+        Err(Error::StoredAnswers)
+    ));
 }

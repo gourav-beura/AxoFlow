@@ -1,9 +1,12 @@
-//! The commands: `add`, `pause`, `resume`, `cap` and `add-test-jobs`. They are how you try the system until the dashboard API and its
-//! controls exist. Each one changes the database and prints one line; bad input names what to fix.
+//! The commands: `add`, `pause`, `resume`, `cap`, `add-test-jobs` and `reset-code`. The first five are how you try the
+//! system until the dashboard's controls exist. Each one changes the database and prints one line; bad input names what
+//! to fix. `reset-code` is how the owner lets a candidate set a new password (docs/adr/0047-accounts.md).
 
 use axoflow_db::{NewJob, Posting, Store};
+use axoflow_pipeline::account::check_email;
 use axoflow_pipeline::stage::Actor;
 
+use crate::session::{new_reset_code, reset_code_hash};
 use crate::test_jobs;
 
 /// One command, parsed from the arguments.
@@ -21,6 +24,10 @@ pub enum Command {
     Cap(i64),
     /// Adds the fixed set of invented jobs. Refused unless the stand-in stations are set (checked by the caller).
     AddTestJobs,
+    /// Prints a one-use code with which the account of this email sets a new password.
+    ResetCode {
+        email: String,
+    },
 }
 
 /// What a pause or resume applies to.
@@ -32,12 +39,20 @@ pub enum Target {
 
 /// Reads the arguments after the program name. A usage error says what to type.
 pub fn parse(args: &[String]) -> Result<Command, String> {
-    let usage = "usage: axoflow-backend serve | add --platform P --company C --title T --url U | pause <job-id>|--all | resume <job-id>|--all | cap <number> | add-test-jobs";
+    let usage = "usage: axoflow-backend serve | add --platform P --company C --title T --url U | pause <job-id>|--all | resume <job-id>|--all | cap <number> | add-test-jobs | reset-code <email>";
     let (name, rest) = args.split_first().ok_or_else(|| usage.to_string())?;
     match name.as_str() {
         "serve" if rest.is_empty() => Ok(Command::Serve),
         "add-test-jobs" if rest.is_empty() => Ok(Command::AddTestJobs),
         "add" => add(rest),
+        "reset-code" => match rest {
+            [email] => Ok(Command::ResetCode {
+                email: email.clone(),
+            }),
+            _ => {
+                Err("reset-code takes one email, such as: reset-code name@example.com".to_string())
+            }
+        },
         "pause" => Ok(Command::Pause(target(rest)?)),
         "resume" => Ok(Command::Resume(target(rest)?)),
         "cap" => match rest {
@@ -148,6 +163,19 @@ pub async fn execute(store: &Store, command: Command) -> Result<String, String> 
                 ));
             }
             Ok(format!("job {} is {}", job.id, job.state.stage().as_str()))
+        }
+        Command::ResetCode { email } => {
+            let email = check_email(&email).map_err(|refused| refused.to_string())?;
+            let code = new_reset_code().map_err(|_| "no random bytes".to_string())?;
+            let hash = reset_code_hash(&code).ok_or_else(|| "no code was made".to_string())?;
+            let stored = store
+                .set_reset_code(&email, hash)
+                .await
+                .map_err(|error| error.to_string())?;
+            if !stored {
+                return Err("no account has that email, so nothing was made".to_string());
+            }
+            Ok(format!("reset code: {code} (works once, for 1 hour)"))
         }
         Command::Pause(Target::Job(id)) => {
             store

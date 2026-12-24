@@ -10,14 +10,15 @@ use axoflow_pipeline::answers::{
 use sqlx::postgres::PgRow;
 use sqlx::{Postgres, Row, Transaction};
 
+use crate::account::{Owner, require_session};
 use crate::error::Error;
 use crate::store::{Store, db_now};
 
 /// The advisory lock that orders the writes to `application_answers`.
 const ANSWERS_LOCK: i64 = 0x4158_4f41_4e53_5752;
 
-const READ_ALL: &str =
-    "SELECT question, country, state, answer, saved_at_ms FROM application_answers";
+const READ_ALL: &str = "SELECT question, country, state, answer, saved_at_ms FROM application_answers \
+     WHERE account_id = $1";
 
 /// One stored answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,24 +29,32 @@ pub struct StoredAnswer {
 }
 
 impl Store {
-    /// Every answer, in the order of the questions and then by country. A stored row the rules refuse is an error, never
+    /// Every answer of the account, in the order of the questions and then by country. A stored row the rules refuse is an error, never
     /// a missing answer.
-    pub async fn answers(&self) -> Result<Vec<StoredAnswer>, Error> {
-        let rows = sqlx::query(READ_ALL).fetch_all(&self.pool).await?;
+    pub async fn answers(&self, account_id: i64) -> Result<Vec<StoredAnswer>, Error> {
+        let rows = sqlx::query(READ_ALL)
+            .bind(account_id)
+            .fetch_all(&self.pool)
+            .await?;
         stored(&rows)
     }
 
-    /// Makes every change or none, and returns the answers afterwards. A change whose stored reply is already the new one
+    /// Makes every change to the owner's answers or none, and returns the answers afterwards. A change whose stored reply is already the new one
     /// counts as done, so a save can be sent again. One whose stored reply is neither the old one nor the new one is
     /// `AnswersChanged`.
-    pub async fn save_answers(&self, changes: Vec<Change>) -> Result<Vec<StoredAnswer>, Error> {
+    pub async fn save_answers(
+        &self,
+        owner: &Owner,
+        changes: Vec<Change>,
+    ) -> Result<Vec<StoredAnswer>, Error> {
         let changes = check_changes(changes).map_err(Error::InvalidAnswers)?;
         let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(ANSWERS_LOCK)
             .execute(&mut *tx)
             .await?;
-        let before = stored(&sqlx::query(READ_ALL).fetch_all(&mut *tx).await?)?;
+        require_session(&mut tx, owner).await?;
+        let before = read_all(&mut tx, owner.account_id).await?;
         let now = db_now(&mut tx).await?;
         for change in &changes {
             let current = before
@@ -58,13 +67,24 @@ impl Store {
             if current != change.from.as_ref() {
                 return Err(Error::AnswersChanged);
             }
-            write(&mut tx, change, now).await?;
+            write(&mut tx, owner.account_id, change, now).await?;
         }
-        let after = stored(&sqlx::query(READ_ALL).fetch_all(&mut *tx).await?)?;
+        let after = read_all(&mut tx, owner.account_id).await?;
         check_countries(&changes, &keys(&before), &keys(&after)).map_err(Error::InvalidAnswers)?;
         tx.commit().await?;
         Ok(after)
     }
+}
+
+async fn read_all(
+    tx: &mut Transaction<'_, Postgres>,
+    account_id: i64,
+) -> Result<Vec<StoredAnswer>, Error> {
+    let rows = sqlx::query(READ_ALL)
+        .bind(account_id)
+        .fetch_all(&mut **tx)
+        .await?;
+    stored(&rows)
 }
 
 fn keys(answers: &[StoredAnswer]) -> Vec<Key> {
@@ -73,6 +93,7 @@ fn keys(answers: &[StoredAnswer]) -> Vec<Key> {
 
 async fn write(
     tx: &mut Transaction<'_, Postgres>,
+    account_id: i64,
     change: &CheckedChange,
     now: i64,
 ) -> Result<(), Error> {
@@ -82,8 +103,10 @@ async fn write(
         Some(Reply::Declined {}) => ("declined", None),
         None => {
             sqlx::query(
-                "DELETE FROM application_answers WHERE question = $1 AND country IS NOT DISTINCT FROM $2",
+                "DELETE FROM application_answers WHERE account_id = $1 AND question = $2 \
+                 AND country IS NOT DISTINCT FROM $3",
             )
+            .bind(account_id)
             .bind(question)
             .bind(change.key.country)
             .execute(&mut **tx)
@@ -92,14 +115,16 @@ async fn write(
         }
     };
     sqlx::query(
-        "INSERT INTO application_answers (question, country, state, answer, saved_at_ms) VALUES ($1, $2, $3, $4, $5) \
-         ON CONFLICT (question, country) DO UPDATE SET state = $3, answer = $4, saved_at_ms = $5",
+        "INSERT INTO application_answers (question, country, state, answer, saved_at_ms, account_id) \
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (account_id, question, country) \
+         DO UPDATE SET state = $3, answer = $4, saved_at_ms = $5",
     )
     .bind(question)
     .bind(change.key.country)
     .bind(state)
     .bind(values)
     .bind(now)
+    .bind(account_id)
     .execute(&mut **tx)
     .await?;
     Ok(())

@@ -64,6 +64,15 @@ pub(crate) fn refusal(status: StatusCode, code: &str, message: &str) -> Response
     json_response(status, &json!({ "code": code, "message": message }))
 }
 
+/// The answer to an API request with no session that stands.
+pub(crate) fn signed_out() -> Response {
+    refusal(
+        StatusCode::UNAUTHORIZED,
+        "signed_out",
+        "Log in to continue.",
+    )
+}
+
 pub(crate) fn invalid(message: &str) -> Response {
     refusal(StatusCode::BAD_REQUEST, "invalid_request", message)
 }

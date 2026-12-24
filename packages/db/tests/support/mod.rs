@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axoflow_db::{NewJob, Posting, Store};
+use axoflow_db::{NewJob, Owner, Posting, Store};
 use axoflow_pipeline::Salary;
 use axoflow_pipeline::stage::{Action, Actor, Stage, Step, Stored};
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
@@ -90,6 +90,52 @@ pub async fn fresh(name_hint: &str) -> (Store, PgConnectOptions) {
         .await
         .expect("the migrations apply to an empty database");
     (store, options)
+}
+
+/// A new database with the migrations up to `version` only, and the options that reach it. A test fills it as that
+/// version left it, and then migrates.
+pub async fn at_version(version: i64) -> PgConnectOptions {
+    let server = server_options();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!(
+        "axoflow_test_at{version}_{}_{}_{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed),
+        nanos % 1_000_000_000
+    );
+    let admin = server_pool(server.clone()).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
+        .execute(&admin)
+        .await
+        .expect("the test database is created");
+    admin.close().await;
+    let options = server.database(&name);
+    let pool = server_pool(options.clone()).await;
+    axoflow_db::MIGRATOR
+        .run_to(version, &pool)
+        .await
+        .expect("the older migrations apply");
+    pool.close().await;
+    options
+}
+
+/// An invented password hash in the shape the table accepts. No password verifies against it.
+pub const NO_PASSWORD: &str = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+/// Creates an account that is signed in with the session hash given. The first one made takes the unowned rows.
+pub async fn account(store: &Store, email: &str, session: [u8; 32]) -> Owner {
+    store
+        .create_account(email, NO_PASSWORD, true, session)
+        .await
+        .expect("the account is created")
+}
+
+/// The first account of a test.
+pub async fn owner(store: &Store) -> Owner {
+    account(store, "owner@example.com", [1; 32]).await
 }
 
 /// The URL of one test database: the throwaway server's URL with the database that `options` names.

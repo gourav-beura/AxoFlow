@@ -10,9 +10,12 @@
 
 mod support;
 
-use axoflow_db::Error;
+use axoflow_db::{Error, Store};
+use axoflow_pipeline::profile::Details;
 use sqlx::migrate::MigrateError;
-use support::{fresh, server_pool};
+use support::{at_version, fresh, server_pool};
+
+const PDF: &[u8] = b"%PDF-1.7 invented";
 
 type HistoryRow = (i64, i64, Option<String>, String, String, String, String);
 
@@ -49,8 +52,8 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
     assert_eq!(
-        after, 4,
-        "each of the four migration files is recorded once"
+        after, 5,
+        "each of the five migration files is recorded once"
     );
 }
 
@@ -71,7 +74,7 @@ async fn ac13_an_applied_migration_whose_checksum_differs_fails_with_a_typed_err
 /// AC17: a database at migration 0001 that holds jobs gets 0002 without changing them, and those jobs can be claimed.
 #[tokio::test]
 async fn ac17_a_database_at_0001_keeps_its_jobs_and_gains_the_work_rows() {
-    use axoflow_db::{MIGRATOR, Store};
+    use axoflow_db::MIGRATOR;
     use support::{raw_insert, server_options};
 
     let server = server_options();
@@ -163,19 +166,13 @@ async fn ac17_a_database_at_0001_keeps_its_jobs_and_gains_the_work_rows() {
     ));
 }
 
-/// Résumé profile AC16: a database at 0002 that holds jobs gets 0003 once, its jobs are unchanged, and they can still be
-/// claimed.
+/// Résumé profile AC16: a database at 0002 that holds jobs gets the later migrations once, its jobs are unchanged, and
+/// they can still be claimed.
 #[tokio::test]
 async fn a_database_at_0002_keeps_its_jobs_and_gains_the_profile_tables() {
-    let (store, options) = fresh("to 0003").await;
-    let pool = server_pool(options).await;
-    // Back to what 0002 left: 0003 only adds tables, so removing them and its record is that database.
-    for statement in [
-        "DROP TABLE profile, resumes",
-        "DELETE FROM _sqlx_migrations WHERE version = 3",
-    ] {
-        sqlx::query(statement).execute(&pool).await.unwrap();
-    }
+    let options = at_version(2).await;
+    let pool = server_pool(options.clone()).await;
+    let store = Store::connect_with(options).await.unwrap();
     let job = store
         .add(support::new_job("https://example.com/at-0002"))
         .await
@@ -196,7 +193,8 @@ async fn a_database_at_0002_keeps_its_jobs_and_gains_the_profile_tables() {
         format!("{:?}", store.job(job.id).await.unwrap()),
         format!("{job:?}")
     );
-    assert_eq!(store.profile().await.unwrap(), None);
+    let me = support::owner(&store).await;
+    assert_eq!(store.profile(me.account_id).await.unwrap(), None);
     assert!(matches!(
         store
             .claim_next(axoflow_pipeline::claim::Queue::Prepare, "loop")
@@ -206,62 +204,90 @@ async fn a_database_at_0002_keeps_its_jobs_and_gains_the_profile_tables() {
     ));
 }
 
-/// Application answers AC16: a database at 0003 that holds jobs, a profile and a résumé gets 0004 once, those rows are
-/// unchanged, and the jobs can still be claimed.
-#[tokio::test]
-async fn a_database_at_0003_keeps_its_rows_and_gains_the_answers_table() {
-    use axoflow_pipeline::profile::Details;
-
-    let (store, options) = fresh("to 0004").await;
-    let pool = server_pool(options).await;
-    // Back to what 0003 left: 0004 only adds a table, so removing it and its record is that database.
-    for statement in [
-        "DROP TABLE application_answers",
-        "DELETE FROM _sqlx_migrations WHERE version = 4",
-    ] {
-        sqlx::query(statement).execute(&pool).await.unwrap();
-    }
-    let job = store
-        .add(support::new_job("https://example.com/at-0003"))
-        .await
-        .unwrap();
-    let resume = store
-        .add_resume("cv.pdf", b"%PDF-1.7 invented")
-        .await
-        .unwrap();
-    let details = Details {
+/// Rows as version 0004 stored them: one profile with its résumé, and one answer, none with an owner.
+async fn rows_at_0004(pool: &sqlx::PgPool) -> i64 {
+    let details = serde_json::to_string(&Details {
         name: Some("Ada Byron".to_string()),
         email: Some("ada@example.com".to_string()),
         ..Details::default()
-    };
-    let profile = store
-        .save_profile(None, Some(resume), details)
+    })
+    .unwrap();
+    let resume: i64 = sqlx::query_scalar(
+        "INSERT INTO resumes (file_name, pdf, uploaded_at_ms) VALUES ('cv.pdf', $1, 1000) RETURNING id",
+    )
+    .bind(PDF.to_vec())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO profile (id, version, details, resume_id, saved_at_ms) VALUES (1, 3, $1::jsonb, $2, 2000)",
+    )
+    .bind(details)
+    .bind(resume)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO application_answers (question, state, answer, saved_at_ms) \
+         VALUES ('relocate', 'answered', '{yes}', 3000)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    resume
+}
+
+/// Application answers AC16 and accounts AC1: a database at 0004 that holds jobs, a profile, a résumé and answers gets
+/// 0005 once. Nothing is rewritten, the rows have no owner, and the first account claims them.
+#[tokio::test]
+async fn a_database_at_0004_keeps_its_rows_and_the_first_account_claims_them() {
+    let options = at_version(4).await;
+    let pool = server_pool(options.clone()).await;
+    let store = Store::connect_with(options).await.unwrap();
+    let job = store
+        .add(support::new_job("https://example.com/at-0004"))
         .await
         .unwrap();
+    let resume = rows_at_0004(&pool).await;
     let history_before = history_rows(&pool).await;
 
     store.migrate().await.unwrap();
     store.migrate().await.unwrap();
 
     let applied: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version = 4")
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version = 5")
             .fetch_one(&pool)
             .await
             .unwrap();
     assert_eq!(applied, 1);
-    assert_eq!(history_rows(&pool).await, history_before);
-    assert_eq!(store.profile().await.unwrap(), Some(profile));
+    let owned: i64 = sqlx::query_scalar(
+        "SELECT count(account_id) FROM profile UNION ALL SELECT count(account_id) FROM resumes \
+         UNION ALL SELECT count(account_id) FROM application_answers ORDER BY 1 DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(owned, 0, "no row has an owner before the first account");
+
+    let me = support::owner(&store).await;
+    let profile = store.profile(me.account_id).await.unwrap().unwrap();
+    assert_eq!((profile.version, profile.saved_at_ms), (3, 2000));
+    assert_eq!(profile.details.name.as_deref(), Some("Ada Byron"));
+    assert_eq!(profile.resume.unwrap().file_name, "cv.pdf");
+    let answers = store.answers(me.account_id).await.unwrap();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].saved_at_ms, 3000);
     let pdf: Vec<u8> = sqlx::query_scalar("SELECT pdf FROM resumes WHERE id = $1")
         .bind(resume)
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(pdf, b"%PDF-1.7 invented");
+    assert_eq!(pdf, PDF);
+    assert_eq!(history_rows(&pool).await, history_before);
     assert_eq!(
         format!("{:?}", store.job(job.id).await.unwrap()),
         format!("{job:?}")
     );
-    assert_eq!(store.answers().await.unwrap(), Vec::new());
     assert!(matches!(
         store
             .claim_next(axoflow_pipeline::claim::Queue::Prepare, "loop")

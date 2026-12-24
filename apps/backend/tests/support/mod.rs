@@ -17,9 +17,10 @@ use std::future::Future;
 use std::time::Duration;
 
 use axoflow_backend::http::router;
+use axoflow_backend::session::hash_secret;
 use axoflow_backend::stations::{Reply, StationError, Stations};
 use axoflow_backend::tools::Tools;
-use axoflow_db::{Job, Store};
+use axoflow_db::{Job, Owner, Store};
 use axoflow_pipeline::stage::Stage;
 use tokio::net::TcpListener;
 
@@ -27,6 +28,16 @@ pub use db::{act, fresh, new_job, server_pool, station, to_awaiting, you};
 
 /// A token that is long enough for the endpoint.
 pub const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+/// The session cookie of the account `sign_in` makes: a token of 32 zero bytes.
+pub const SESSION_COOKIE: &str =
+    "__Host-axoflow_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+/// Creates the first account, signed in with `SESSION_COOKIE`.
+pub async fn sign_in(store: &Store) -> Owner {
+    let token = SESSION_COOKIE.split_once('=').unwrap().1;
+    db::account(store, "owner@example.com", hash_secret(token)).await
+}
 
 /// A station that answers each stage with a set reply, after a delay. A stage that is not listed gets a draft written.
 #[derive(Clone)]

@@ -28,7 +28,7 @@ use axoflow_pipeline::profile::Details;
 use axoflow_resume::ReadError;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use support::{fresh, server_pool};
+use support::{SESSION_COOKIE, fresh, server_pool, sign_in};
 use tokio::net::TcpListener;
 
 const LOGIN: &str = "dev@example.com";
@@ -99,6 +99,7 @@ impl ResumeParser for NoParser {
 }
 
 async fn serve(store: Store) -> SocketAddr {
+    sign_in(&store).await;
     let access = Access::new(&Dashboard {
         login: LOGIN.to_string(),
         addr: "127.0.0.1:8131".parse().unwrap(),
@@ -165,6 +166,7 @@ fn own(addr: SocketAddr) -> Vec<(&'static str, String)> {
     vec![
         ("Host", addr.to_string()),
         ("Tailscale-User-Login", LOGIN.to_string()),
+        ("Cookie", SESSION_COOKIE.to_string()),
         ("Origin", format!("http://{addr}")),
         ("Content-Type", "application/json".to_string()),
     ]
@@ -370,7 +372,7 @@ async fn a_write_comes_only_from_the_dashboard_s_own_page() {
     let mut twice = own(addr);
     twice.push(("Origin", format!("http://{addr}")));
     for (headers, status) in [
-        (with("Tailscale-User-Login", "other@example.com"), 403),
+        (with("Tailscale-User-Login", "not-a-login"), 403),
         (without("Origin"), 403),
         (with("Origin", "https://other.example.com"), 403),
         (twice, 403),
@@ -428,8 +430,8 @@ async fn an_answers_failure_on_the_server_answers_500_with_no_detail() {
     rename("ALTER TABLE answers_gone RENAME TO application_answers").await;
 
     rename(
-        "INSERT INTO application_answers (question, state, answer, saved_at_ms) \
-         VALUES ('relocate', 'answered', '{often}', 0)",
+        "INSERT INTO application_answers (question, state, answer, saved_at_ms, account_id) \
+         SELECT 'relocate', 'answered', '{often}', 0, id FROM accounts",
     )
     .await;
     let answer = send(addr, "GET", "/api/answers", &own(addr), "").await;

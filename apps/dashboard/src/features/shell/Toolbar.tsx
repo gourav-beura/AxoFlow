@@ -1,4 +1,4 @@
-import { useState, type Ref } from "react";
+import { useState, useSyncExternalStore, type Ref } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { Chip, StatusChip } from "../../components/Chip.tsx";
@@ -7,6 +7,23 @@ import { Icon } from "../../components/Icon.tsx";
 import type { JobReport } from "../../components/JobHeadingContext.tsx";
 import { jobStatus } from "../../components/jobStatus.ts";
 import { ThemeSwitch } from "./ThemeSwitch.tsx";
+
+// The width the stylesheet calls narrow.
+const NARROW = "(max-width: 899px)";
+const narrowQuery = (): MediaQueryList | undefined =>
+  typeof globalThis.matchMedia === "function" ? globalThis.matchMedia(NARROW) : undefined;
+
+function useNarrow(): boolean {
+  return useSyncExternalStore(
+    (changed) => {
+      const query = narrowQuery();
+      query?.addEventListener("change", changed);
+      return () => { query?.removeEventListener("change", changed); };
+    },
+    () => narrowQuery()?.matches ?? false,
+    () => false,
+  );
+}
 
 // Filters the jobs already loaded. The text is held here while it is typed, and written to the address.
 function Search() {
@@ -41,6 +58,8 @@ export function Toolbar({
 }) {
   const { pathname, search } = useLocation();
   const onJob = pathname.startsWith("/jobs/");
+  const narrow = useNarrow();
+  const searchField = pathname === "/" ? <Search /> : null;
   return (
     <header id="toolbar">
       {onJob ? (
@@ -52,7 +71,7 @@ export function Toolbar({
       <h1 id="view-heading" className="ttl" tabIndex={-1} ref={headingRef}>
         {title}
       </h1>
-      {pathname === "/" ? <Search /> : null}
+      {narrow ? null : searchField}
       {job === undefined ? null : (
         <>
           <StatusChip status={jobStatus(job)} />
@@ -70,6 +89,8 @@ export function Toolbar({
         )}
         <ThemeSwitch />
       </div>
+      {/* On its own line below, so last in the page too. */}
+      {narrow ? searchField : null}
     </header>
   );
 }

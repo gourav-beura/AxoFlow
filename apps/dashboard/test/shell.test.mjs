@@ -208,3 +208,21 @@ test("each section tab has a 44px place to press, and two wrapped rows do not sh
 test("in forced colours the focused search field has an outline", () => {
   assert.match(css, /@media \(forced-colors: active\) \{\s*\.search:focus-within \{\s*outline: 2px solid Highlight;/);
 });
+
+test("each tab is marked current on its own page", () => {
+  for (const [url, label] of [["/home", "Home"], ["/review", "Review"], ["/today", "Today"], ["/outreach", "Outreach"], ["/profile", "Profile"]]) {
+    const current = [...tabbar(samples.html(url)).matchAll(/<a [^>]*aria-current="page"[^>]*>([\s\S]*?)<\/a>/g)];
+    assert.deepEqual(current.map(([, inner]) => visibleText(inner)), [label], url);
+  }
+});
+
+test("on a narrow window the status wraps, the search is a 44px place to press and the tabs need no wide gap", () => {
+  assert.match(css, /\.think \.status \{\s*flex: 1 1 0;\s*min-width: 0;/);
+  const narrow = css.slice(css.indexOf("@media (max-width: 899px)"), css.indexOf("@media (max-width: 700px)"));
+  assert.match(narrow, /\.search::after \{[^}]*inset: -8px 0;/);
+  assert.match(narrow, /#toolbar \{\s*row-gap: 16px;/);
+  assert.match(narrow, /\.seg \{\s*row-gap: 2px;/);
+  assert.match(narrow, /\.seg button \{\s*height: 44px;/);
+  assert.doesNotMatch(narrow, /\border:/);
+});
+

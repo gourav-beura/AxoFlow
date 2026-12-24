@@ -293,7 +293,9 @@ svg {
 }
 /* The heading takes the focus when the route changes, so it is read out. Nothing can be done on it, so it has no ring. */
 .ttl:focus,
-.ttl:focus-visible {
+.ttl:focus-visible,
+.account-name:focus,
+.account-name:focus-visible {
   outline: none;
 }
 #content {

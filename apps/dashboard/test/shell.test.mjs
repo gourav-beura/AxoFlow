@@ -233,3 +233,8 @@ test("the open account panel lies above the search field", () => {
   const panel = /\n\.account-panel \{([^}]*)\}/.exec(css)?.[1] ?? "";
   assert.match(panel, /z-index: [1-9]\d*;/);
 });
+
+test("the login check's heading takes the focus without drawing a ring", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.account-name:focus,\n\.account-name:focus-visible \{\n {2}outline: none;/);
+});

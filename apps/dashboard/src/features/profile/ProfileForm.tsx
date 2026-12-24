@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { draft, type Form } from "./draft.ts";
-import { EntryList } from "./EntryList.tsx";
-import { Field } from "./Field.tsx";
+import { EntryList, Field } from "./EntryList.tsx";
 import { fieldId, SECTIONS } from "./formValues.ts";
 
 const NOTICES = {

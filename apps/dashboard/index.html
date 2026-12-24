@@ -5,6 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AxoFlow</title>
     <link rel="icon" type="image/png" href="./design/brand/favicons/favicon-32.png">
+    <!-- The stored theme, before the first paint. See src/features/shell/theme.ts. -->
+    <script>
+      try {
+        var theme = localStorage.getItem("axoflow-theme");
+        if (theme === "light" || theme === "dark") document.documentElement.setAttribute("data-theme", theme);
+      } catch (error) {
+        /* Blocked storage: the system theme. */
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

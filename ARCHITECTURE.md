@@ -216,7 +216,9 @@ One CloakBrowser does every browser job: reading forms, filling them, the live v
 
 The dashboard uses JSON over HTTP, with Server-Sent Events for changes. It sends what you did and never sets a stage ([ADR-0026](docs/adr/0026-dashboard-api.md)). The contract is the API description in [packages/api/openapi.json](packages/api/openapi.json), with samples beside it.
 
-The Profile page reads and saves your profile: upload a PDF résumé, check what was read, and save it. While there is no profile, the dashboard opens on it.
+The app looks and moves like the [prototype](apps/dashboard/design/prototype/), and shows only real data ([ADR-0045](docs/adr/0045-dashboard-follows-the-prototype.md)).
+
+The Profile and criteria page reads and saves your profile: upload a PDF résumé, check what was read, and save it. While there is no profile, the dashboard opens on it.
 
 The board and the job page read `GET /api/jobs` and `GET /api/jobs/{id}`, and reload every 30 seconds while the tab is visible. The two Tailscale sites have no API and show labelled sample data ([ADR-0042](docs/adr/0042-dashboard-reads-the-api.md)).
 

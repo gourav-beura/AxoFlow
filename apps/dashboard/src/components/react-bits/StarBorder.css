@@ -1,0 +1,56 @@
+/* Adapted from React Bits StarBorder (MIT + Commons Clause), see LICENSE.md. */
+.star-border {
+  position: relative;
+  flex: none;
+}
+
+/* A ring 2px wide over the card's own accent border. The mask keeps the light off the card's face. */
+.star-border__light {
+  position: absolute;
+  inset: -1px;
+  padding: 2px;
+  border-radius: 11px;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask: linear-gradient(black, black) content-box, linear-gradient(black, black);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(black, black) content-box, linear-gradient(black, black);
+  mask-composite: exclude;
+}
+
+.star-border__light::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 200%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  background: conic-gradient(
+    transparent 0 62%,
+    color-mix(in srgb, var(--accent) 25%, var(--surface)) 82%,
+    transparent 96%
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .star-border__light::before {
+    animation: star-border 4s linear infinite;
+  }
+}
+
+@keyframes star-border {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* Without motion, or with more contrast or forced colours, the card keeps its plain accent border. */
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .star-border__light {
+    display: none;
+  }
+}
+[data-reduced-motion="reduce"] .star-border__light {
+  display: none;
+}

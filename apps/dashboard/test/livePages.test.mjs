@@ -88,9 +88,13 @@ const statusRegion = (doc) => doc.querySelectorAll('[role="status"]')[0];
 const statusText = (doc) => statusRegion(doc)?.textContent ?? "";
 const heading = (doc) => doc.getElementById("view-heading");
 const cards = (doc) => doc.querySelectorAll("a.kc");
-const contentLinks = (doc) => doc.getElementById("content").querySelectorAll("a");
 const buttonNamed = (doc, name) => doc.querySelectorAll("button").find((button) => button.textContent === name);
 const linkNamed = (scope, name) => scope.querySelectorAll("a").find((link) => link.textContent === name);
+// The job page's Jobs link is in the toolbar, and only there.
+const jobsBack = (doc) => {
+  assert.equal(linkNamed(doc.getElementById("content"), "Jobs"), undefined, "no Jobs link in the page content");
+  return linkNamed(doc.getElementById("toolbar"), "Jobs");
+};
 const bodyText = (doc) => doc.body.textContent;
 
 test("the board asks GET /api/jobs from the origin root, with no login added, and shows the jobs it returns", async () => {
@@ -131,7 +135,7 @@ test("the job page asks for GET /api/jobs/{id} with the id as one encoded segmen
   const page = await mount("/jobs/a%20b");
   assert.equal(page.requests[0].url, "/api/jobs/a%20b");
   assert.equal(statusText(page.doc), "Loading jobs");
-  assert.ok(linkNamed(page.doc.getElementById("content"), "Jobs"), "the job page keeps its Jobs link while loading");
+  assert.ok(jobsBack(page.doc), "the job page keeps its Jobs link while loading");
 
   const loaded = await mount(`/jobs/${applicationFound.job.id}`);
   await loaded.answer(0, 200, applicationFound);
@@ -160,7 +164,7 @@ test("a 403 on the board and a 404 on the job page each show their message, with
   await job.answer(0, 404);
   assert.ok(bodyText(job.doc).includes("No job has this id."));
   assert.ok(buttonNamed(job.doc, "Retry"));
-  assert.ok(linkNamed(job.doc.getElementById("content"), "Jobs"));
+  assert.ok(jobsBack(job.doc));
   await board.unmount();
   await job.unmount();
 });
@@ -269,13 +273,16 @@ test("when the data arrives after Retry had the focus, the focus goes to the hea
   await page.unmount();
 });
 
-test("when the job arrives after the Jobs link had the focus, the focus goes to the heading", async () => {
+test("when the job arrives after the Jobs link had the focus, the link keeps it", async () => {
   const page = await mount(`/jobs/${applicationFound.job.id}`);
   await page.answer(0, 500);
-  linkNamed(page.doc.getElementById("content"), "Jobs").focus();
+  const link = jobsBack(page.doc);
+  link.focus();
   await page.tick(30_000);
   await page.answer(1, 200, applicationFound);
-  assert.equal(page.doc.activeElement, heading(page.doc));
+  // The toolbar keeps the link through the load, so it keeps the focus.
+  assert.equal(page.doc.activeElement, link);
+  assert.equal(jobsBack(page.doc), link, "the same link is still there");
   await page.unmount();
 });
 

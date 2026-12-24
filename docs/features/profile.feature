@@ -4,7 +4,7 @@ Feature: My profile
   Scenario: The first visit
     Given I have no saved profile
     When I open the dashboard
-    Then it opens on the upload step of the Profile page
+    Then it opens on the upload step of the Profile and criteria page
 
   @R58
   Scenario: I upload my résumé

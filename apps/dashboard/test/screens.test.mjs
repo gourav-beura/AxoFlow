@@ -96,16 +96,15 @@ test("a failed first load on the job page shows its message, Retry and the Jobs 
     assert.match(visibleText(html), new RegExp(message), failure);
     assert.match(html, /role="alert"/, failure);
     assert.match(html, />Retry</, failure);
-    assert.match(html, />Jobs</, failure);
+    assert.doesNotMatch(html, />Jobs</, failure);
   }
 });
 
-test("the Jobs link sits in its own row on the job page, so the button is not stretched across the column", async () => {
-  const page = "/src/features/application/ApplicationPage.tsx";
-  const loading = await live.component(page, "ApplicationStateView", { state: { status: "loading" }, retry: () => undefined }, "/jobs/12");
-  assert.match(loading, /<div class="row[^"]*"><a [^>]*class="btn ghost"[^>]*>Jobs<\/a><\/div>/);
-  const failed = await live.component(page, "ApplicationStateView", { state: { status: "failed", failure: "failed" }, retry: () => undefined }, "/jobs/12");
-  assert.match(failed, /<div class="row[^"]*"><a [^>]*class="btn ghost"[^>]*>Jobs<\/a><\/div>/);
+test("the Jobs link is in the job page's toolbar with a back chevron, not in the page content", () => {
+  const html = live.html("/jobs/12");
+  const toolbar = /<header id="toolbar">[\s\S]*?<\/header>/.exec(html)?.[0] ?? "";
+  assert.match(toolbar, /<a [^>]*class="btn ghost"[^>]*><svg data-icon="back"[\s\S]*?<\/svg>Jobs<\/a>/);
+  assert.doesNotMatch(html.slice(html.indexOf("<main"), html.indexOf("</main>")), />Jobs</);
 });
 
 test("the application body says no replies or history yet, not in a sample", async () => {

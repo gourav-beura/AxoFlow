@@ -1,10 +1,17 @@
 # React Bits
 
-`SpotlightCard` and `ShinyText` here are adapted from [React Bits](https://github.com/DavidHDev/react-bits), TS-CSS flavor, fetched on 2026-12-24 from `https://reactbits.dev/r/SpotlightCard-TS-CSS.json` and `https://reactbits.dev/r/ShinyText-TS-CSS.json`.
+`SpotlightCard`, `ShinyText`, `Counter` and `StarBorder` here are adapted from [React Bits](https://github.com/DavidHDev/react-bits), TS-CSS flavor, fetched on 2026-12-24. None of the four registry files listed a dependency.
 
-Changes: only the pointer-following light and the sweeping band are kept. The themes, the other options, the grain, the border glow, the canvas colour parsing and the animation loops are removed, the colours are the app's tokens, and both hold still under reduced motion and more contrast.
+| Component | Source | Changes |
+| --- | --- | --- |
+| `SpotlightCard` | `https://reactbits.dev/r/SpotlightCard-TS-CSS.json` | Only the pointer-following light is kept. The themes, other options, grain, border glow, canvas colour parsing and animation loop are removed. It lights the upload card and the placeholder card. |
+| `ShinyText` | `https://reactbits.dev/r/ShinyText-TS-CSS.json` | Only the sweeping band is kept, on the "Reading your résumé" line. The other options and the animation loop are removed. |
+| `Counter` | `https://reactbits.dev/r/Counter-TS-CSS.json` | Only rolling digit columns are kept. It is plain text at rest and rolls with a CSS animation under 400ms with no overshoot. The spring engine, formatting options, motion blur, mask, intro spin and observers are removed. |
+| `StarBorder` | `https://reactbits.dev/r/StarBorder-TS-CSS.json` | Only the light travelling around a border is kept, as one CSS gradient over the card being submitted. The canvas, themes, trail, sparkle, pulses, pointer handling and options are removed. |
 
-The license below covers these two components.
+The colours are the app's tokens. All four hold still or are off under reduced motion, and the light effects are off with more contrast.
+
+The license below covers these four components.
 
 MIT + Commons Clause License Condition v1.0
 

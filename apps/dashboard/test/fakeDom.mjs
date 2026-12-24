@@ -207,7 +207,7 @@ class FakeElement extends FakeNode {
     this.nodeType = 1;
     this.tagName = tagName.toUpperCase();
     this.attributes = new Map();
-    this.style = {};
+    this.style = { setProperty(name, value) { this[name] = value; } };
     this.focusCalls = 0;
   }
 
@@ -330,8 +330,19 @@ class FakeDocument extends FakeNode {
     return new FakeElement(this, tag);
   }
 
+  // The icons and the mascot are SVG.
+  createElementNS(namespace, tag) {
+    const element = new FakeElement(this, tag);
+    element.namespaceURI = namespace;
+    return element;
+  }
+
   createTextNode(text) {
     return new FakeText(this, text);
+  }
+
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
   }
 
   getElementById(id) {

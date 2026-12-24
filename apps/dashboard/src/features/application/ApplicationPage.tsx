@@ -1,13 +1,15 @@
-import { Link, useLocation, useParams } from "react-router";
+import { useParams } from "react-router";
 import { getApplication, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { applicationView, type ApplicationView } from "../../api/load.ts";
 import type { Application, Job } from "../../api/load.ts";
+import type { Answer, Brief, Flag } from "../../api/types.ts";
 import { Chip } from "../../components/Chip.tsx";
-import { FieldList } from "../../components/FieldList.tsx";
-import { jobsHref } from "../../components/hiddenFilter.ts";
+import { FieldList, type Field } from "../../components/FieldList.tsx";
 import { jobHeading } from "../../components/jobHeading.ts";
-import { useReportJobHeading } from "../../components/JobHeadingContext.tsx";
+import { useReportJobHeading, type JobReport } from "../../components/JobHeadingContext.tsx";
+import { isSubmitting } from "../../components/jobStatus.ts";
+import { useMood } from "../../components/MoodContext.tsx";
 import { PlainText } from "../../components/PlainText.tsx";
 import { KeepFocus } from "../../components/KeepFocus.tsx";
 import {
@@ -18,128 +20,94 @@ import {
 } from "../../components/LoadStatus.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
-import { jobFields, text } from "./jobFields.ts";
+import { jobFields, text, when } from "./jobFields.ts";
+import { JobTabs, type Tab } from "./JobTabs.tsx";
 
-function JobsBack() {
-  const { search } = useLocation();
-  return (
-    <Link to={jobsHref(search)} className="btn ghost">
-      Jobs
-    </Link>
-  );
-}
+const FLAGS: { readonly [flag in Flag]: string } = {
+  question: "A question for you",
+  new_answer: "New answer",
+  review_finding: "Reviewer finding",
+  low_score: "Lower score",
+};
 
-function JobHeader({ job }: { job: Job }) {
-  return (
-    <div className="row wrap">
-      <JobsBack />
-      {job.paused ? <Chip label="Paused" tone="orange" /> : null}
-      {job.guided ? <Chip label="Guided" tone="gray" /> : null}
-      {job.stage === "needs_you" ? (
-        <Chip label="Needs you" tone="orange" />
-      ) : null}
-      {job.stage === "with_you" ? (
-        <Chip label="With you" tone="orange" />
-      ) : null}
-      {job.stage === "saved" ? <Chip label="Saved" tone="gray" /> : null}
-      {job.stage === "skipped" ? <Chip label="Skipped" tone="gray" /> : null}
-      {job.stage === "failed" ? <Chip label="Failed" tone="red" /> : null}
-      {job.stage === "submitted" || job.stage === "confirmed" ? (
-        <Chip label="Submitted" tone="green" />
-      ) : null}
-    </div>
-  );
-}
+const SOURCES: { readonly [source in NonNullable<Answer["source"]>]: string } = {
+  profile: "Profile",
+  answer_bank: "Answer bank",
+  drafted: "Drafted",
+};
 
-function JobSection({ job }: { job: Job }) {
+function Details({ fields }: { readonly fields: readonly Field[] }) {
   return (
-    <section className="card cardp stack">
-      <h2 className="h">Job</h2>
-      <FieldList fields={jobFields(job)} />
+    <section className="card cardp">
+      <h2 className="h">Details</h2>
+      <FieldList fields={fields} />
     </section>
   );
 }
 
-export function ApplicationBody({
-  application,
-  sample,
-}: {
-  readonly application: Application;
-  readonly sample: boolean;
-}) {
-  const { job, posting, brief, replies, history, proof } = application;
+function BriefSection({ brief, job }: { readonly brief: Brief; readonly job: Job }) {
   return (
-    <div className="jgrid pad">
-      <div className="jmain stack">
-        <JobHeader job={job} />
-        <JobSection job={job} />
-        <section className="card cardp stack">
-          <h2 className="h">Posting</h2>
-          <p>
-            <a href={posting.url}>{posting.url}</a>
-          </p>
-          {posting.description !== null ? (
-            <PlainText value={posting.description} />
-          ) : null}
-          {posting.salary !== null ? (
-            <p className="small">
-              Salary {text(posting.salary.min)}–{text(posting.salary.max)}{" "}
-              {posting.salary.currency}
-            </p>
-          ) : null}
-        </section>
-        {brief !== null ? (
-          <section className="card stack">
-            <div className="cardp stack">
-              <h2 className="h">{job.guided ? "Answer sheet" : "Brief"}</h2>
-              {brief.factCheck !== null ? (
-                <p className="small">
-                  Fact check {brief.factCheck.passed ? "passed" : "failed"}
-                </p>
-              ) : null}
-              {brief.review !== null ? (
-                <div className="stack">
-                  <p className="small">Review {brief.review.verdict}</p>
-                  {brief.review.findings.map((finding) => (
-                    <p key={finding} className="small">
-                      {finding}
-                    </p>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-            <div className="sheet">
-              {brief.answers.map((answer) => {
-                const unanswered = answer.required && answer.value === null;
-                return (
-                  <div key={answer.question} className="r">
-                    <div className="q">
-                      {answer.question}
-                      {answer.required ? (
-                        <span className="small"> Required</span>
-                      ) : null}
-                    </div>
-                    <div className="a">
-                      {answer.value !== null ? (
-                        <PlainText value={answer.value} />
-                      ) : (
-                        <span className={unanswered ? "unanswered" : "small"}>
-                          No answer yet
-                        </span>
-                      )}
-                      {answer.source !== null ? (
-                        <div className="small">{answer.source}</div>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+    <>
+      <section className="card">
+        <div className="chead">
+          <h2 className="h">{job.guided ? "Answer sheet" : "Brief"}</h2>
+          <span className="sp row wrap">
+            {brief.factCheck !== null ? (
+              <Chip
+                label={`Fact check ${brief.factCheck.passed ? "passed" : "failed"}`}
+                tone={brief.factCheck.passed ? "green" : "red"}
+                icon={brief.factCheck.passed ? "check" : "x"}
+              />
+            ) : null}
+            {brief.review !== null ? (
+              <Chip
+                label={`Review ${brief.review.verdict}`}
+                tone={brief.review.verdict === "PASS" ? "green" : "orange"}
+                icon={brief.review.verdict === "PASS" ? "check" : "alert"}
+              />
+            ) : null}
+            {job.flags.map((flag) => (
+              <Chip key={flag} label={FLAGS[flag]} tone="orange" icon="alert" />
+            ))}
+          </span>
+        </div>
+        {brief.review !== null && brief.review.findings.length > 0 ? (
+          <div className="findings">
+            {brief.review.findings.map((finding) => (
+              <p key={finding} className="small">
+                {finding}
+              </p>
+            ))}
+          </div>
         ) : null}
-        {brief !== null && brief.resume !== null ? (
-          <section className="card cardp stack">
+        <div className="sheet">
+          {brief.answers.map((answer) => {
+            const unanswered = answer.required && answer.value === null;
+            return (
+              <div key={answer.question} className="r">
+                <div className="q">
+                  {answer.question}
+                  {answer.required ? <span className="small"> Required</span> : null}
+                </div>
+                <div className="a">
+                  {answer.value !== null ? (
+                    <PlainText value={answer.value} />
+                  ) : (
+                    <span className={unanswered ? "unanswered" : "small"}>No answer yet</span>
+                  )}
+                </div>
+                {answer.source !== null ? <div><Chip label={SOURCES[answer.source]} tone="gray" /></div> : null}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+      {brief.resume !== null ? (
+        <section className="card">
+          <div className="chead">
             <h2 className="h">Résumé</h2>
+          </div>
+          <div className="cardp stack">
             {brief.resume.sections.map((section) => (
               <div key={section.name} className="stack">
                 <div className="h">{section.name}</div>
@@ -157,99 +125,152 @@ export function ApplicationBody({
                 </ol>
               </div>
             ))}
-          </section>
-        ) : null}
-        <section className="card cardp stack">
-          <h2 className="h">Replies</h2>
-          {replies.length === 0 ? (
-            <p className="small">
-              {sample ? "No replies in this sample." : "No replies yet."}
-            </p>
-          ) : null}
-          {replies.map((reply) => (
-            <article key={reply.id} className="stack">
-              <div className="row wrap">
-                <b>{text(reply.senderName)}</b>{" "}
-                <span className="small">{reply.senderAddress}</span>
-                <span className="small">{reply.receivedAt}</span>
-              </div>
-              <div className="small">{reply.subject}</div>
-              <PlainText value={reply.body} />
-            </article>
-          ))}
-        </section>
-        <section className="card cardp stack">
-          <h2 className="h">History</h2>
-          {history.length === 0 ? (
-            <p className="small">
-              {sample ? "No history in this sample." : "No history yet."}
-            </p>
-          ) : null}
-          <div className="steps">
-            {history.map((entry) => (
-              <div key={`${entry.at}-${entry.by}-${entry.text}`}>
-                <div>
-                  <b>{entry.by}</b>
-                  <div className="small">{entry.at}</div>
-                  <PlainText value={entry.text} />
-                  {entry.verdict !== null ? (
-                    <div className="small">{entry.verdict}</div>
-                  ) : null}
-                </div>
-              </div>
-            ))}
           </div>
         </section>
-        {proof !== null ? (
-          <section className="card cardp stack">
-            <h2 className="h">Proof</h2>
-            <p className="small">Checked {proof.checkedAt}</p>
-            <table className="proof">
-              <thead>
-                <tr>
-                  <th scope="col">Field</th>
-                  <th scope="col">Approved</th>
-                  <th scope="col">Read back</th>
-                  <th scope="col">Match</th>
-                </tr>
-              </thead>
-              <tbody>
-                {proof.fields.map((field) => (
-                  <tr key={field.label}>
-                    <td>{field.label}</td>
-                    <td>{text(field.approved)}</td>
-                    <td>{text(field.readBack)}</td>
-                    <td>{field.matches ? "Yes" : "No"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
+      ) : null}
+    </>
+  );
+}
+
+function applicationTabs({ job, posting, brief, replies, history, proof }: Application, sample: boolean): readonly Tab[] {
+  const tabs: Tab[] = [];
+  if (brief !== null) {
+    tabs.push({ id: "brief", label: job.guided ? "Answer sheet" : "Brief", content: <BriefSection brief={brief} job={job} /> });
+  }
+  tabs.push({
+    id: "posting",
+    label: "Job description",
+    content: (
+      <section className="card cardp stack jd">
+        <div className="sr"><h2 className="h">Posting</h2></div>
+        {posting.description !== null ? <PlainText value={posting.description} /> : null}
+        <p className="small plain">
+          <a href={posting.url} target="_blank" rel="noopener noreferrer">{posting.url}</a>
+        </p>
+      </section>
+    ),
+  });
+  tabs.push({
+    id: "replies",
+    label: "Replies",
+    content: (
+      <>
+        <div className="sr"><h2 className="h">Replies</h2></div>
+        {replies.length === 0 ? (
+          <p className="card cardp small">{sample ? "No replies in this sample." : "No replies yet."}</p>
         ) : null}
-      </div>
-    </div>
-  );
+        {replies.map((reply) => (
+          <article key={reply.id} className="card cardp stack mail">
+            <div>
+              <div className="subject">{reply.subject}</div>
+              <div className="small">
+                {text(reply.senderName)} · {reply.senderAddress} · {when(reply.receivedAt)}
+              </div>
+            </div>
+            <PlainText value={reply.body} />
+          </article>
+        ))}
+      </>
+    ),
+  });
+  if (proof !== null) {
+    tabs.push({
+      id: "proof",
+      label: "Proof",
+      content: (
+        <section className="card cardp stack">
+          <h2 className="h">Proof</h2>
+          <p className="small">Checked {when(proof.checkedAt)}</p>
+          <table className="proof">
+            <thead>
+              <tr>
+                <th scope="col">Field</th>
+                <th scope="col">Approved</th>
+                <th scope="col">Read back</th>
+                <th scope="col">Match</th>
+              </tr>
+            </thead>
+            <tbody>
+              {proof.fields.map((field) => (
+                <tr key={field.label}>
+                  <td>{field.label}</td>
+                  <td>{text(field.approved)}</td>
+                  <td>{text(field.readBack)}</td>
+                  <td>{field.matches ? "Yes" : "No"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ),
+    });
+  }
+  tabs.push({
+    id: "history",
+    label: "History",
+    content: (
+      <section className="card list hist">
+        <div className="sr"><h2 className="h">History</h2></div>
+        {history.length === 0 ? (
+          <div className="small">{sample ? "No history in this sample." : "No history yet."}</div>
+        ) : null}
+        {history.map((entry) => (
+          <div key={`${entry.at}-${entry.by}-${entry.text}`}>
+            <span className="small at">{when(entry.at)}</span>
+            <span className="what">
+              <b>{entry.by}</b>
+              <PlainText value={entry.text} />
+            </span>
+            {entry.verdict !== null ? <span className="small">{entry.verdict}</span> : null}
+          </div>
+        ))}
+      </section>
+    ),
+  });
+  return tabs;
 }
 
-function BackOnly() {
+export function ApplicationBody({
+  application,
+  sample,
+}: {
+  readonly application: Application;
+  readonly sample: boolean;
+}) {
+  const { job, posting } = application;
   return (
-    <div className="pad stack">
-      <div className="row">
-        <JobsBack />
-      </div>
-    </div>
+    <JobTabs
+      key={job.id}
+      tabs={applicationTabs(application, sample)}
+      side={<Details fields={jobFields(job, posting.salary)} />}
+    />
   );
 }
 
-function headingOf(view: ApplicationView | undefined): string | undefined {
-  if (view?.kind === "application") return jobHeading(view.application.job);
-  if (view?.kind === "list-only") return jobHeading(view.job);
-  return undefined;
+// What the toolbar says about a job, and the mascot's part of it.
+function reportOf(job: Job, postingUrl?: string): JobReport {
+  return {
+    heading: jobHeading(job),
+    stage: job.stage,
+    outcome: job.outcome,
+    activity: job.activity,
+    paused: job.paused,
+    guided: job.guided,
+    ...(postingUrl === undefined ? {} : { postingUrl }),
+  };
+}
+
+function useJob(job: Job | undefined, postingUrl?: string): void {
+  useReportJobHeading(job === undefined ? undefined : reportOf(job, postingUrl));
+  useMood(job !== undefined && isSubmitting(job) ? "work" : undefined);
 }
 
 function SampleApplication({ id }: { readonly id: string | undefined }) {
   const view = id === undefined || id === "" ? undefined : applicationView(id);
-  useReportJobHeading(headingOf(view));
+  useJob(
+    view?.kind === "application" ? view.application.job : view?.kind === "list-only" ? view.job : undefined,
+    view?.kind === "application" ? view.application.posting.url : undefined,
+  );
   return <SampleContent view={view} />;
 }
 
@@ -258,28 +279,23 @@ function SampleContent({
 }: {
   readonly view: ApplicationView | undefined;
 }) {
-  if (view === undefined) {
+  if (view === undefined || view.kind === "unknown") {
     return (
       <div className="pad">
         <p>This job is not in the sample board.</p>
       </div>
     );
   }
-  if (view.kind === "unknown") {
-    return (
-      <div className="pad stack">
-        <JobsBack />
-        <p>This job is not in the sample board.</p>
-      </div>
-    );
-  }
   if (view.kind === "list-only") {
     return (
-      <div className="jgrid pad">
-        <div className="jmain stack">
-          <JobHeader job={view.job} />
-          <p className="note">{view.message}</p>
-          <JobSection job={view.job} />
+      <div className="pad">
+        <div className="jgrid">
+          <div className="jmain">
+            <p className="note">{view.message}</p>
+          </div>
+          <div className="jside">
+            <Details fields={jobFields(view.job)} />
+          </div>
         </div>
       </div>
     );
@@ -296,12 +312,13 @@ function LiveApplication({ id }: { readonly id: string }) {
     load: (signal) => getApplication(id, { signal }),
     failed: "failed",
   });
-  useReportJobHeading(state.status === "ready" ? jobHeading(state.value.job) : undefined);
+  const ready = state.status === "ready" ? state.value : undefined;
+  useJob(ready?.job, ready?.posting.url);
   return <ApplicationStateView state={state} retry={retry} />;
 }
 
 // The job page's loading, failed and loaded states. Loading and the refresh line are reported to the shell's status
-// line. The Jobs link stays in the page for loading and failure.
+// line, and the toolbar keeps the Jobs link through each of them.
 export function ApplicationStateView({
   state,
   retry,
@@ -310,15 +327,13 @@ export function ApplicationStateView({
   readonly retry: () => void;
 }) {
   usePageStatus(loadStatusText(state));
+  useMood(state.status === "loading" ? "recall" : undefined);
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
         <ApplicationBody application={state.value} sample={false} />
       ) : (
         <div className="pad stack">
-          <div className="row">
-            <JobsBack />
-          </div>
           {state.status === "failed" ? (
             <FailureMessage message={failureMessage(state.failure)} onRetry={retry} />
           ) : null}
@@ -337,6 +352,6 @@ function failureMessage(failure: Failure): string {
 export function ApplicationPage() {
   const { id } = useParams();
   if (SAMPLE_DATA) return <SampleApplication id={id} />;
-  if (id === undefined || id === "") return <BackOnly />;
+  if (id === undefined || id === "") return null;
   return <LiveApplication key={id} id={id} />;
 }

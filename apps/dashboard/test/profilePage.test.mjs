@@ -156,7 +156,7 @@ test("unsaved values survive a visit to Jobs", async () => {
   await page.click("Fill in by hand");
   await page.type("pf-name", "Ada");
   await page.go("Jobs");
-  await page.go("Profile");
+  await page.go("Profile and criteria");
   assert.equal(page.byId("pf-name").value, "Ada");
   page.unmount();
 });
@@ -390,7 +390,16 @@ test("on the read-only profile a value of several lines takes the full width of 
     assert.match(html, new RegExp(`<div class="wide"><dt>${label}</dt>`), label);
   }
   assert.doesNotMatch(html, /<div class="wide"><dt>Name</);
-  assert.match(css, /\.values > \.wide \{\s*grid-column: 1 \/ -1;/);
+  assert.match(css, /\.values > \.wide \{\s*display: block;/);
+});
+
+test("the saved profile is two columns, with its sections in the prototype's places", () => {
+  const html = samples.html("/profile");
+  const columns = html.slice(html.indexOf('<div class="two">')).split('<div class="stack">').slice(1);
+  const names = columns.map((column) => [...column.matchAll(/<section class="stack" aria-label="([^"]*)"/g)].map((match) => match[1]));
+  assert.deepEqual(names, [["Contact", "Links", "Summary", "Skills"], ["Experience", "Education", "Projects", "Certifications"]]);
+  assert.match(css, /\.two \{\s*display: flex;/);
+  assert.match(css, /\.two > div \{\s*flex: 1 1 440px;/);
 });
 
 test("a 409 on a form with a résumé, when the stored profile did change, offers to load it", async () => {
@@ -426,13 +435,32 @@ test("the drop highlight stays while the file moves inside the card", async () =
     page.act(() => {
       const element = card();
       const key = Object.keys(element).find((k) => k.startsWith("__reactProps$"));
-      element[key][name]({ preventDefault() {}, currentTarget: element, relatedTarget });
+      element[key][name]({ preventDefault() {}, currentTarget: element, relatedTarget, dataTransfer: { types: ["Files"] } });
     });
   await drag("onDragOver");
   await drag("onDragLeave", page.byId("resume-file"));
   assert.match(card().getAttribute("class"), /\bover\b/);
   await drag("onDragLeave", page.doc.body);
   assert.doesNotMatch(card().getAttribute("class"), /\bover\b/);
+  page.unmount();
+});
+
+test("dragging text or a link over the upload card, not a file, changes nothing", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  const card = () => page.doc.body.querySelector("section");
+  const dataTransfer = { types: ["text/plain", "text/uri-list"], dropEffect: "copy" };
+  let prevented = false;
+  await page.act(() => {
+    const element = card();
+    const key = Object.keys(element).find((k) => k.startsWith("__reactProps$"));
+    element[key].onDragOver({ preventDefault() { prevented = true; }, currentTarget: element, dataTransfer });
+  });
+  assert.doesNotMatch(card().getAttribute("class"), /\bover\b/);
+  assert.doesNotMatch(page.text(), /Drop your résumé here/);
+  // The drop is refused, so the browser does not open a dragged link in place of the page.
+  assert.ok(prevented);
+  assert.equal(dataTransfer.dropEffect, "none");
   page.unmount();
 });
 
@@ -536,7 +564,7 @@ test("Save keeps the focus while it runs, and a second press sends nothing", asy
   page.unmount();
 });
 
-test("the upload card is lit by a spotlight and the reading line shines, and nothing else does", async () => {
+test("on the profile page the upload card is lit by a spotlight and the reading line shines, and nothing else there does", async () => {
   const page = await mount("/profile");
   await page.answer(0, 200, NO_PROFILE);
   const card = page.doc.body.querySelector("section");

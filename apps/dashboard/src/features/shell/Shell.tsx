@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
-import { SAMPLE_DATA } from "../../api/config.ts";
-import { Chip } from "../../components/Chip.tsx";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { Axolotl } from "../../components/Axolotl.tsx";
 import { jobsHref } from "../../components/hiddenFilter.ts";
-import { JobHeadingContext } from "../../components/JobHeadingContext.tsx";
+import { Icon } from "../../components/Icon.tsx";
+import { JobHeadingContext, type JobReport } from "../../components/JobHeadingContext.tsx";
 import { PageStatusContext, StatusLine } from "../../components/LoadStatus.tsx";
-import { documentTitle, jobsPath, NAV, pageTitle } from "./nav.ts";
+import { MoodContext, moodOf, type Mood } from "../../components/MoodContext.tsx";
+import { documentTitle, jobsPath, NAV_GROUPS, pageTitle, TABS } from "./nav.ts";
 import { prefersReducedMotion } from "./reducedMotion.ts";
+import { Toolbar } from "./Toolbar.tsx";
 
 function navClass(active: boolean): string {
   return active ? "nav on" : "nav";
@@ -15,17 +17,28 @@ function navClass(active: boolean): string {
 export function Shell() {
   const { pathname, search } = useLocation();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  // The job's name, as the page reported it. It counts only for the route it was reported on.
+  // The job, as the page reported it. It counts only for the route it was reported on.
   const [reported, setReported] = useState<
-    { readonly path: string; readonly heading: string } | undefined
+    { readonly path: string; readonly job: JobReport } | undefined
   >(undefined);
-  const heading = reported?.path === pathname ? reported.heading : undefined;
+  const job = reported?.path === pathname ? reported.job : undefined;
+  const heading = job?.heading;
   const reportHeading = useCallback(
-    (next: string | undefined) => { setReported(
-        next === undefined ? undefined : { path: pathname, heading: next },
+    (next: JobReport | undefined) => { setReported(
+        next === undefined ? undefined : { path: pathname, job: next },
       ); },
     [pathname],
   );
+  // What the pages say is happening, one entry for each thing.
+  const [moods, setMoods] = useState<ReadonlyMap<string, Mood>>(new Map());
+  const reportMood = useCallback((source: string, mood: Mood | undefined) => {
+    setMoods((now) => {
+      const next = new Map(now);
+      if (mood === undefined) next.delete(source);
+      else next.set(source, mood);
+      return next;
+    });
+  }, []);
   // The page's status text, as the page reported it. It counts only for the route it was reported on.
   const [reportedStatus, setReportedStatus] = useState<
     { readonly path: string; readonly text: string } | undefined
@@ -53,72 +66,72 @@ export function Shell() {
   return (
     <JobHeadingContext.Provider value={reportHeading}>
       <PageStatusContext.Provider value={reportStatus}>
+      <MoodContext.Provider value={reportMood}>
       <div
         id="app"
         {...(reducedMotion ? { "data-reduced-motion": "reduce" } : {})}
       >
         <nav id="side" aria-label="Main">
           <div className="brand">
-            <span className="mark" aria-hidden="true" />
+            <Axolotl state={moodOf(moods.values())} size={44} />
             AxoFlow
           </div>
-          {NAV.map((item) => {
-            const jobs = item.to === "/";
-            return (
-              <NavLink
-                key={item.to}
-                to={jobs ? jobsTo : item.to}
-                end={jobs}
-                className={({ isActive }) =>
-                  navClass(jobs ? jobsPath(pathname) : isActive)
-                }
-                {...(jobs
-                  ? { "aria-current": jobsPath(pathname) ? "page" : undefined }
-                  : {})}
-              >
-                {item.label}
-              </NavLink>
-            );
-          })}
+          {NAV_GROUPS.map((group) => (
+            <div key={group.title} className="navg">
+              <div className="navh">{group.title}</div>
+              {group.items.map((item) => {
+                const inside = (
+                  <>
+                    <Icon name={item.icon} />
+                    <span>{item.label}</span>
+                  </>
+                );
+                // Jobs is also current on a job page, which a NavLink to "/" never marks.
+                return item.to === "/" ? (
+                  <Link
+                    key={item.to}
+                    to={jobsTo}
+                    className={navClass(jobsPath(pathname))}
+                    aria-current={jobsPath(pathname) ? "page" : undefined}
+                  >
+                    {inside}
+                  </Link>
+                ) : (
+                  <NavLink key={item.to} to={item.to} className={({ isActive }) => navClass(isActive)}>
+                    {inside}
+                  </NavLink>
+                );
+              })}
+            </div>
+          ))}
         </nav>
         <div id="main">
-          <header id="toolbar">
-            <h1
-              id="view-heading"
-              className="ttl"
-              tabIndex={-1}
-              ref={headingRef}
-            >
-              {title}
-            </h1>
-            {SAMPLE_DATA ? <Chip label="Sample data" tone="orange" /> : null}
-          </header>
+          <Toolbar title={title} headingRef={headingRef} job={job} />
           <main id="content" className="route">
             <StatusLine text={statusText} />
             <Outlet />
           </main>
         </div>
         <nav id="tabbar" aria-label="Main">
-          {NAV.map((item) => {
+          {TABS.map((item) => {
             const jobs = item.to === "/";
             const on = jobs ? jobsPath(pathname) : pathname === item.to;
             return (
-              <NavLink
+              <Link
                 key={item.to}
                 to={jobs ? jobsTo : item.to}
-                end={jobs}
                 className={on ? "on" : ""}
                 aria-label={item.label}
-                {...(jobs
-                  ? { "aria-current": jobsPath(pathname) ? "page" : undefined }
-                  : {})}
+                aria-current={on ? "page" : undefined}
               >
-                <span>{item.label}</span>
-              </NavLink>
+                <Icon name={item.icon} size={22} />
+                <span>{item.short}</span>
+              </Link>
             );
           })}
         </nav>
       </div>
+      </MoodContext.Provider>
       </PageStatusContext.Provider>
     </JobHeadingContext.Provider>
   );

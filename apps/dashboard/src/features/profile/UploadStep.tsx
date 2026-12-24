@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Axolotl } from "../../components/Axolotl.tsx";
+import { useMood } from "../../components/MoodContext.tsx";
 import { SpotlightCard } from "../../components/react-bits/SpotlightCard.tsx";
 import { draft } from "./draft.ts";
 import type { ChosenFile } from "./readFile.ts";
@@ -16,6 +18,7 @@ export function UploadStep({
   readonly attempt: number | undefined;
 }) {
   const [over, setOver] = useState(false);
+  useMood(over ? "listen" : undefined);
   const choose = (file: ChosenFile | undefined): void => {
     if (file !== undefined) draft.choose(file);
   };
@@ -28,6 +31,11 @@ export function UploadStep({
         onDragOver={(event) => {
           if (!canRead) return;
           event.preventDefault();
+          // Text or a link is refused, so the browser does not open a dragged link in place of the page.
+          if (!event.dataTransfer.types.includes("Files")) {
+            event.dataTransfer.dropEffect = "none";
+            return;
+          }
           setOver(true);
         }}
         onDragLeave={(event) => {
@@ -41,6 +49,7 @@ export function UploadStep({
           if (canRead) choose(event.dataTransfer.files[0]);
         }}
       >
+        <Axolotl state={over ? "listen" : "idle"} size={72} />
         <h2 id="upload-title" className="ttl">Start with your résumé</h2>
         {canRead ? (
           <>
@@ -62,7 +71,7 @@ export function UploadStep({
                   event.target.value = "";
                 }}
               />
-              <p id="resume-hint" className="small">PDF, up to 5 MB</p>
+              <p id="resume-hint" className="small">{over ? "Drop your résumé here" : "PDF, up to 5 MB"}</p>
             </div>
           </>
         ) : (

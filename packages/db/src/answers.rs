@@ -61,11 +61,14 @@ impl Store {
             write(&mut tx, change, now).await?;
         }
         let after = stored(&sqlx::query(READ_ALL).fetch_all(&mut *tx).await?)?;
-        let keys: Vec<Key> = after.iter().map(|answer| answer.key).collect();
-        check_countries(&changes, &keys).map_err(Error::InvalidAnswers)?;
+        check_countries(&changes, &keys(&before), &keys(&after)).map_err(Error::InvalidAnswers)?;
         tx.commit().await?;
         Ok(after)
     }
+}
+
+fn keys(answers: &[StoredAnswer]) -> Vec<Key> {
+    answers.iter().map(|answer| answer.key).collect()
 }
 
 async fn write(

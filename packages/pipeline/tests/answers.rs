@@ -183,10 +183,34 @@ fn a_twenty_first_country_is_refused_by_name() {
         Some(Reply::Declined {}),
     )])
     .unwrap();
-    assert_eq!(check_countries(&changes, &keys[..20]), Ok(()));
-    let refused = check_countries(&changes, &keys).unwrap_err();
+    let before = &keys[..20];
+    assert_eq!(check_countries(&changes, before, before), Ok(()));
+    let refused = check_countries(&changes, before, &keys).unwrap_err();
     assert_eq!(
         refused.to_string(),
         format!("sponsorship_now.{}: Use at most 20 countries.", codes[20])
+    );
+}
+
+#[test]
+fn the_country_limit_names_the_change_that_adds_a_country() {
+    let codes = &axoflow_pipeline::answers::COUNTRIES[..20];
+    // 20 countries are stored: 19 through sponsorship, and the United States through a voluntary question only.
+    let mut before: Vec<_> = codes[..19]
+        .iter()
+        .map(|code| check_key("sponsorship_now", Some(code)).unwrap())
+        .collect();
+    before.push(check_key("gender", Some("US")).unwrap());
+    let changes = check_changes(vec![
+        change("sponsorship_now", Some(codes[19]), Some(Reply::Declined {})),
+        change("race", Some("US"), Some(Reply::Declined {})),
+    ])
+    .unwrap();
+    let mut after = before.clone();
+    after.extend(changes.iter().map(|change| change.key));
+    let refused = check_countries(&changes, &before, &after).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        format!("sponsorship_now.{}: Use at most 20 countries.", codes[19])
     );
 }

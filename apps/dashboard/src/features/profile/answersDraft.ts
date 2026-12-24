@@ -10,7 +10,10 @@ export type Slot = { readonly text: string; readonly choice: readonly string[]; 
 export const BLANK: Slot = { text: "", choice: [], declined: false };
 
 export type Values = {
+  // Every country with a place in the form, in order.
   readonly countries: readonly CountryCode[];
+  // Those taken off and not yet saved. Each keeps its place and what was typed, so that it can be put back.
+  readonly removed: readonly CountryCode[];
   readonly slots: { readonly [key: string]: Slot };
 };
 
@@ -24,6 +27,9 @@ const shownAs = (question: Question, country: CountryCode | null): Shown => ({
   country,
   key: keyOf(question.id, country),
 });
+
+export const keptCountries = (values: Values): readonly CountryCode[] =>
+  values.countries.filter((country) => !values.removed.includes(country));
 
 // Every question the form shows, in its order: each country's, then the rest, with the voluntary ones last.
 export function shownQuestions(countries: readonly CountryCode[]): readonly Shown[] {
@@ -67,7 +73,7 @@ export function toValues(entries: readonly AnswerEntry[]): Values {
     const question = QUESTIONS.find((item) => item.id === entry.question);
     if (question !== undefined) slots[keyOf(entry.question, entry.country)] = slotOf(question, entry.reply);
   }
-  return { countries: countriesOf(entries), slots };
+  return { countries: countriesOf(entries), removed: [], slots };
 }
 
 const same = (a: AnswerReply | null, b: AnswerReply | null): boolean =>
@@ -78,7 +84,7 @@ const same = (a: AnswerReply | null, b: AnswerReply | null): boolean =>
 export function changesOf(entries: readonly AnswerEntry[], values: Values): readonly AnswerChange[] {
   const loaded = new Map(entries.map((entry) => [keyOf(entry.question, entry.country), entry]));
   const changes: AnswerChange[] = [];
-  for (const { question, country, key } of shownQuestions(values.countries)) {
+  for (const { question, country, key } of shownQuestions(keptCountries(values))) {
     const from = loaded.get(key)?.reply ?? null;
     loaded.delete(key);
     const to = replyOf(question, values.slots[key] ?? BLANK);
@@ -92,7 +98,7 @@ export function changesOf(entries: readonly AnswerEntry[], values: Values): read
 
 export function countsOf(values: Values): { answered: number; declined: number; blank: number } {
   const counts = { answered: 0, declined: 0, blank: 0 };
-  for (const { question, key } of shownQuestions(values.countries)) {
+  for (const { question, key } of shownQuestions(keptCountries(values))) {
     const reply = replyOf(question, values.slots[key] ?? BLANK);
     counts[reply === null ? "blank" : reply.state] += 1;
   }
@@ -105,7 +111,8 @@ export type AnswersForm = {
   readonly values: Values;
   readonly saving: boolean;
   readonly problem?: "changed" | "forbidden" | "failed" | "invalid";
-  // Another save changed an answer this form opened on, so what is held here is out of date.
+  // What is stored may differ from what this form opened on: another save changed it, or a save got no answer that
+  // says whether it was kept.
   readonly stale?: boolean;
   // A refused save: the question it names, if it names one, and the server's sentence.
   readonly error?: { readonly key: string | undefined; readonly sentence: string };
@@ -122,6 +129,8 @@ const START: AnswersView = { step: "load" };
 let view: AnswersView = START;
 const listeners = new Set<() => void>();
 let running: AbortController | undefined;
+// The form has closed, and the section has not yet taken the focus back.
+let returning = false;
 let warning = false;
 
 const warn = (event: BeforeUnloadEvent): void => { event.preventDefault(); };
@@ -173,6 +182,7 @@ async function save(): Promise<void> {
   const changes = changesOf(loaded, values);
   if (changes.length === 0) {
     // Nothing to send. After a stale save the answers held here are old, so they are asked for again.
+    returning = true;
     if (stale) void load();
     else show({ step: "saved", justSaved: false, entries: loaded });
     return;
@@ -183,6 +193,7 @@ async function save(): Promise<void> {
   const outcome = await saveAnswers({ changes }, { signal });
   if (signal.aborted) return;
   if (outcome.ok) {
+    returning = true;
     show({ step: "saved", justSaved: true, entries: outcome.value.answers });
     return;
   }
@@ -190,10 +201,8 @@ async function save(): Promise<void> {
     show({ step: "form", form: { ...current, problem: "invalid", error: refusalOf(outcome.message) } });
     return;
   }
-  show({
-    step: "form",
-    form: { ...current, problem: outcome.failure, ...(outcome.failure === "changed" ? { stale: true } : {}) },
-  });
+  const unsure = outcome.failure === "changed" || outcome.failure === "failed";
+  show({ step: "form", form: { ...current, problem: outcome.failure, ...(unsure ? { stale: true } : {}) } });
 }
 
 export const answersDraft = {
@@ -211,6 +220,7 @@ export const answersDraft = {
   // The section is gone. A form that was left is still there; anything else is asked for again.
   leave(): void {
     if (view.step === "form") return;
+    returning = false;
     running?.abort();
     show(START);
   },
@@ -222,6 +232,7 @@ export const answersDraft = {
   },
   cancel(): void {
     if (view.step !== "form") return;
+    returning = true;
     if (view.form.stale) {
       void load();
       return;
@@ -234,7 +245,14 @@ export const answersDraft = {
     show({ step: "form", form: { ...view.form, values: update(view.form.values) } });
   },
   save(): void { void save(); },
+  // Whether the form has just closed. It says so once.
+  takeReturn(): boolean {
+    const was = returning;
+    returning = false;
+    return was;
+  },
   reset(): void {
+    returning = false;
     running?.abort();
     show(START);
   },

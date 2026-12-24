@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { AnswerEntry, CountryCode } from "../../api/types.ts";
 import { Chip } from "../../components/Chip.tsx";
 import { FailureMessage, FORBIDDEN_MESSAGE } from "../../components/LoadStatus.tsx";
@@ -67,7 +67,7 @@ export function SavedAnswers({ entries }: { readonly entries: readonly AnswerEnt
   );
   return (
     <div className="two">
-      <div className="stack answers-column">
+      <div className="stack">
         <section className="stack answers-group" aria-label={GROUP_TITLES.country}>
           <h3 className="h">{GROUP_TITLES.country}</h3>
           {countries.length === 0 ? <p className="card cardp small">No countries added yet</p> : null}
@@ -80,7 +80,7 @@ export function SavedAnswers({ entries }: { readonly entries: readonly AnswerEnt
         </section>
         {card("voluntary", "US")}
       </div>
-      <div className="stack answers-column">
+      <div className="stack">
         {card("work", null)}
         {card("jobs", null)}
       </div>
@@ -97,12 +97,26 @@ export function AnswersSection() {
     return () => { answersDraft.leave(); };
   }, []);
 
+  // After Save answers or Cancel, the page comes back to this section and not to the top of the profile.
+  const section = useRef<HTMLElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (view.step !== "saved" || !answersDraft.takeReturn()) return;
+    // A control you have moved to since keeps the focus.
+    const active = document.activeElement;
+    if (active !== document.body && active?.id !== "view-heading") return;
+    section.current?.scrollIntoView({ block: "start" });
+    editButton.current?.focus({ preventScroll: true });
+  }, [view.step]);
+
   return (
-    <section className="stack" aria-labelledby="answers-title">
+    <section ref={section} className="stack" aria-labelledby="answers-title">
       <div className="row wrap">
         <h2 className="answers-title" id="answers-title">Application answers</h2>
         {view.step === "saved" ? (
-          <button type="button" className="btn sec" onClick={() => { answersDraft.edit(); }}>Edit answers</button>
+          <button ref={editButton} type="button" className="btn sec" onClick={() => { answersDraft.edit(); }}>
+            Edit answers
+          </button>
         ) : null}
       </div>
       {view.step === "load" ? <p className="small">Loading your answers</p> : null}

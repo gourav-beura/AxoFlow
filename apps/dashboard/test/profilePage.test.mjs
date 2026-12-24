@@ -401,7 +401,9 @@ test("on the read-only profile a value of several lines takes the full width of 
 
 test("the saved profile is two columns, with its sections in the prototype's places", () => {
   const html = samples.html("/profile");
-  const columns = html.slice(html.indexOf('<div class="two">')).split('<div class="stack">').slice(1);
+  // The profile's columns end where the application answers begin.
+  const profile = html.slice(html.indexOf('<div class="two">'), html.indexOf('id="answers-title"'));
+  const columns = profile.split('<div class="stack">').slice(1);
   const names = columns.map((column) => [...column.matchAll(/<section class="stack" aria-label="([^"]*)"/g)].map((match) => match[1]));
   assert.deepEqual(names, [["Contact", "Links", "Summary", "Skills"], ["Experience", "Education", "Projects", "Certifications"]]);
   assert.match(css, /\.two \{\s*display: flex;/);

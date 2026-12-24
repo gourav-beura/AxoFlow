@@ -5,6 +5,7 @@
 //!
 //! An answer is always a list of texts, so one shape covers every kind. No message here holds a value that was sent.
 
+use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -382,19 +383,29 @@ pub fn check_changes(changes: Vec<Change>) -> Result<Vec<CheckedChange>, Refused
     Ok(checked)
 }
 
-/// Refuses a save that would leave answers for more than `MAX_COUNTRIES` countries. `stored` is what would be stored,
-/// and the message names the first change that adds a country past the limit.
-pub fn check_countries(changes: &[CheckedChange], stored: &[Key]) -> Result<(), Refused> {
-    let mut countries: Vec<&str> = stored.iter().filter_map(|key| key.country).collect();
-    countries.sort_unstable();
-    countries.dedup();
-    if countries.len() <= MAX_COUNTRIES {
+/// Refuses a save that would leave answers for more than `MAX_COUNTRIES` countries. `before` is what was stored and
+/// `after` what would be, and the message names the first change that adds a country past the limit.
+pub fn check_countries(
+    changes: &[CheckedChange],
+    before: &[Key],
+    after: &[Key],
+) -> Result<(), Refused> {
+    let countries = |keys: &[Key]| -> BTreeSet<&'static str> {
+        keys.iter().filter_map(|key| key.country).collect()
+    };
+    let after = countries(after);
+    if after.len() <= MAX_COUNTRIES {
         return Ok(());
     }
-    let added = changes
-        .iter()
-        .rev()
-        .find(|change| change.to.is_some() && change.key.country.is_some());
+    // The countries that stay, to which each change's is added in the order sent.
+    let mut held: BTreeSet<&str> = countries(before).intersection(&after).copied().collect();
+    let added = changes.iter().find(|change| {
+        change.to.is_some()
+            && change
+                .key
+                .country
+                .is_some_and(|country| held.insert(country) && held.len() > MAX_COUNTRIES)
+    });
     Err(Refused {
         question: added.map(|change| change.key.question.id),
         country: added.and_then(|change| change.key.country),

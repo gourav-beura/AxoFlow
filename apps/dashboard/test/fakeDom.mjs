@@ -295,6 +295,10 @@ class FakeElement extends FakeNode {
     this.dispatchEvent(makeEvent("focusout", this));
   }
 
+  scrollIntoView() {
+    this.scrollCalls = (this.scrollCalls ?? 0) + 1;
+  }
+
   // A click, as the event a user's press sends to the element.
   click() {
     this.dispatchEvent(makeEvent("click", this));

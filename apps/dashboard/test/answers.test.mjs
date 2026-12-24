@@ -73,6 +73,7 @@ test("a change says what was loaded and what is new, and tidies lists as the ser
   const values = draft.toValues([]);
   const changed = {
     countries: ["DE"],
+    removed: [],
     slots: {
       ...values.slots,
       target_titles: { text: " Engineer \n\nEngineer\nLead", choice: [], declined: false },

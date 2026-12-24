@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CountryCode } from "../../api/types.ts";
+import type { AnswerEntry, CountryCode } from "../../api/types.ts";
 import { Counter } from "../../components/react-bits/Counter.tsx";
 import { AnswerField, controlId } from "./AnswerField.tsx";
 import {
@@ -16,6 +16,7 @@ import {
   BLANK,
   countsOf,
   hasChanges,
+  keptCountries,
   keyOf,
   type AnswersForm as Form,
   type Values,
@@ -32,6 +33,46 @@ const BY_NAME = [...COUNTRIES].sort((a, b) => countryName(a).localeCompare(count
 const ADD_ID = "aq-add-country";
 
 const removeId = (country: CountryCode): string => `aq-remove-${country}`;
+const undoId = (country: CountryCode): string => `aq-undo-${country}`;
+const UNCHOSEN_ID = `${ADD_ID}-error`;
+
+// What stands where a removed country's card was, until the save.
+function Removed({
+  country,
+  saved,
+  locked,
+  full,
+  onUndo,
+}: {
+  readonly country: CountryCode;
+  // It has answers in the database, which the save will delete.
+  readonly saved: boolean;
+  readonly locked: boolean;
+  readonly full: boolean;
+  readonly onUndo: () => void;
+}) {
+  return (
+    <div className="card cardp row wrap">
+      <p id={`${undoId(country)}-note`}>
+        {countryName(country)} is removed.{saved ? " Save answers to delete its saved answers." : ""}
+      </p>
+      <button
+        type="button"
+        id={undoId(country)}
+        className="btn sec sp"
+        aria-label={`Undo removing ${countryName(country)}`}
+        aria-describedby={`${undoId(country)}-note`}
+        disabled={locked || full}
+        onClick={onUndo}
+      >
+        Undo
+      </button>
+    </div>
+  );
+}
+
+const hasSaved = (loaded: readonly AnswerEntry[], country: CountryCode): boolean =>
+  loaded.some((entry) => entry.country === country && questionsIn("country").some((q) => q.id === entry.question));
 
 function Fields({
   form,
@@ -67,10 +108,14 @@ function Fields({
 
 // The countries, each a card with its questions, and the control that adds one. No country is chosen for you.
 function Countries({ form }: { readonly form: Form }) {
-  const { countries } = form.values;
+  const { countries, removed } = form.values;
+  const kept = keptCountries(form.values);
   const [chosen, setChosen] = useState("");
+  // Add was pressed with no country chosen.
+  const [unchosen, setUnchosen] = useState(false);
   const pending = useRef<string | undefined>(undefined);
-  const full = countries.length >= MAX_COUNTRIES;
+  const full = kept.length >= MAX_COUNTRIES;
+  const firstField = (country: CountryCode): string => controlId(keyOf(questionsIn("country")[0]?.id ?? "", country));
 
   useEffect(() => {
     if (pending.current === undefined) return;
@@ -78,36 +123,49 @@ function Countries({ form }: { readonly form: Form }) {
     pending.current = undefined;
   });
 
+  const putBack = (country: CountryCode): void => {
+    answersDraft.change((now: Values) => ({ ...now, removed: now.removed.filter((item) => item !== country) }));
+  };
+
   const add = (): void => {
     const country = BY_NAME.find((code) => code === chosen);
     if (country === undefined) {
+      setUnchosen(true);
       document.getElementById(ADD_ID)?.focus();
       return;
     }
-    pending.current = controlId(keyOf(questionsIn("country")[0]?.id ?? "", country));
+    pending.current = firstField(country);
     setChosen("");
-    answersDraft.change((now) => ({ ...now, countries: [...now.countries, country] }));
+    // A removed country comes back in its place, with what it held.
+    if (countries.includes(country)) putBack(country);
+    else answersDraft.change((now) => ({ ...now, countries: [...now.countries, country] }));
   };
 
-  const remove = (country: CountryCode, index: number): void => {
-    const next = countries[index + 1] ?? countries[index - 1];
-    pending.current = next === undefined ? ADD_ID : removeId(next);
-    answersDraft.change((now: Values) => ({
-      countries: now.countries.filter((item) => item !== country),
-      // Its answers are dropped too, so that adding it again starts blank.
-      slots: Object.fromEntries(
-        Object.entries(now.slots).filter(
-          ([key]) => !questionsIn("country").some((question) => keyOf(question.id, country) === key),
-        ),
-      ),
-    }));
+  const remove = (country: CountryCode): void => {
+    // Undo takes the button's place and the focus, so a second press takes nothing else away.
+    pending.current = undoId(country);
+    answersDraft.change((now: Values) => ({ ...now, removed: [...now.removed, country] }));
+  };
+
+  const undo = (country: CountryCode): void => {
+    pending.current = removeId(country);
+    putBack(country);
   };
 
   return (
     <section className="stack" aria-label={GROUP_TITLES.country}>
       <h2 className="h">{GROUP_TITLES.country}</h2>
       {countries.length === 0 ? <p className="small">No countries added yet</p> : null}
-      {countries.map((country, index) => (
+      {countries.map((country) => removed.includes(country) ? (
+        <Removed
+          key={country}
+          country={country}
+          saved={hasSaved(form.loaded, country)}
+          locked={form.saving}
+          full={full}
+          onUndo={() => { undo(country); }}
+        />
+      ) : (
         <div key={country} className="card cardp stack" role="group" aria-label={countryName(country)}>
           <div className="row wrap">
             <h3 className="country">{countryName(country)}</h3>
@@ -117,7 +175,7 @@ function Countries({ form }: { readonly form: Form }) {
               className="btn sec sp"
               aria-label={`Remove ${countryName(country)}`}
               disabled={form.saving}
-              onClick={() => { remove(country, index); }}
+              onClick={() => { remove(country); }}
             >
               Remove
             </button>
@@ -132,15 +190,20 @@ function Countries({ form }: { readonly form: Form }) {
           aria-label="Country to add"
           value={chosen}
           disabled={form.saving || full}
-          onChange={(event) => { setChosen(event.target.value); }}
+          {...(unchosen ? { "aria-invalid": true, "aria-describedby": UNCHOSEN_ID } : {})}
+          onChange={(event) => {
+            setChosen(event.target.value);
+            setUnchosen(false);
+          }}
         >
           <option value="">Choose a country</option>
-          {BY_NAME.filter((code) => !countries.includes(code)).map((code) => (
+          {BY_NAME.filter((code) => !kept.includes(code)).map((code) => (
             <option key={code} value={code}>{countryName(code)}</option>
           ))}
         </select>
         <button type="button" className="btn sec" disabled={form.saving || full} onClick={add}>Add</button>
       </div>
+      {unchosen ? <p role="alert" className="bad" id={UNCHOSEN_ID}>Choose a country first.</p> : null}
       {full ? <p className="small">You can add at most {MAX_COUNTRIES} countries.</p> : null}
     </section>
   );

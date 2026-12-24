@@ -152,6 +152,44 @@ async fn a_stale_change_writes_nothing_and_a_repeated_one_is_done() {
 }
 
 #[tokio::test]
+async fn two_saves_at_once_leave_one_answer_and_one_refusal() {
+    let (store, options) = fresh("answers race").await;
+    let pool = server_pool(options).await;
+    // Holds back every write and no read, so that both saves are under way before either one writes.
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE application_answers IN SHARE MODE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let release = async {
+        let mut waiting = 0_i64;
+        for _ in 0..10_000 {
+            waiting = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_locks JOIN pg_stat_activity USING (pid) \
+                 WHERE NOT granted AND datname = current_database()",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting == 2 {
+                break;
+            }
+        }
+        assert_eq!(waiting, 2, "both saves wait");
+        held.rollback().await.unwrap();
+    };
+    let save = |value| store.save_answers(vec![change("relocate", None, None, answered(&[value]))]);
+    let (a, b, ()) = tokio::join!(save("yes"), save("no"), release);
+    assert_eq!([&a, &b].iter().filter(|outcome| outcome.is_ok()).count(), 1);
+    assert!(
+        [a, b]
+            .iter()
+            .any(|outcome| matches!(outcome, Err(Error::AnswersChanged))),
+    );
+    assert_eq!(rows(&pool).await.len(), 1);
+}
+
+#[tokio::test]
 async fn a_save_is_all_or_nothing() {
     let (store, options) = fresh("answers refused").await;
     let pool = server_pool(options).await;

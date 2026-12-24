@@ -390,7 +390,7 @@ async fn a_write_comes_only_from_the_dashboard_s_own_page() {
 }
 
 /// A database that fails and a stored row the core refuses each get a 500 with no detail. This also runs as the child of
-/// the log test below.
+/// the log test below, so it first makes a save that succeeds, one that is refused and one that is stale.
 #[tokio::test]
 async fn an_answers_failure_on_the_server_answers_500_with_no_detail() {
     let (store, options) = fresh("answers server failures").await;
@@ -404,6 +404,21 @@ async fn an_answers_failure_on_the_server_answers_500_with_no_detail() {
         let pool = pool.clone();
         async move { sqlx::query(statement).execute(&pool).await.unwrap() }
     };
+
+    let titles = |title| save(&[first("target_titles", None, answered(&[title]))]);
+    let saved = post(addr, &titles("Kept Title")).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let number = first(
+        "pay_expectation",
+        Some("US"),
+        answered(&["SSN 123-45-6789"]),
+    );
+    let refused = post(addr, &save(&[number])).await;
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    assert!(!refused.body.contains("123-45-6789"), "{}", refused.body);
+    let stale = post(addr, &titles("Stale Title")).await;
+    assert_eq!(stale.status, 409, "{}", stale.body);
+    assert!(!stale.body.contains(" Title"), "{}", stale.body);
 
     rename("ALTER TABLE application_answers RENAME TO answers_gone").await;
     let body = save(&[first("start_availability", None, answered(&["In May"]))]);
@@ -422,8 +437,8 @@ async fn an_answers_failure_on_the_server_answers_500_with_no_detail() {
     assert_eq!(answer.json(), internal);
 }
 
-/// AC10: what the routes write to stderr when things fail. It is read from a copy of this test binary, and every line is
-/// one of these, so a line that holds an answer fails the test.
+/// AC10: what the routes write to stderr when saves succeed, are refused and fail. It is read from a copy of this test
+/// binary, and every line is one of these, so a line that holds an answer fails the test.
 #[test]
 fn an_answers_failure_logs_its_kind_and_nothing_else() {
     let this = std::env::current_exe().unwrap();

@@ -156,13 +156,87 @@ test("adding a country focuses its first question, and removing one leaves the f
   assert.equal(page.byId("aq-add-country").querySelectorAll("option").some((o) => o.textContent === "Germany"), false);
   await page.addCountry("US");
   await page.press("Remove Germany");
-  assert.equal(page.doc.activeElement, page.byId("aq-remove-US"));
+  assert.equal(page.doc.activeElement, page.byId("aq-undo-DE"));
   await page.press("Remove United States");
-  assert.equal(page.doc.activeElement, page.byId("aq-add-country"));
+  assert.equal(page.doc.activeElement, page.byId("aq-undo-US"));
   await page.addCountry("FR");
   await page.submit();
   assert.equal(page.sent().length, 0, "a country left blank saves nothing");
   assert.doesNotMatch(page.text(), /France/);
+  await page.unmount();
+});
+
+test("a removed country can be put back with what it held", async () => {
+  const page = await open({ answers: [answered("sponsorship_now", "DE", "no")] });
+  await page.press("Edit answers");
+  await page.change(page.byId("aq-pay_expectation.DE"), { value: "EUR 90,000" });
+  await page.press("Remove Germany");
+  assert.match(page.text(), /Germany is removed\. Save answers to delete its saved answers\./);
+  assert.equal(page.byId("aq-pay_expectation.DE"), null);
+  await page.press("Undo removing Germany");
+  assert.equal(page.doc.activeElement, page.byId("aq-remove-DE"));
+  assert.equal(page.byId("aq-pay_expectation.DE").value, "EUR 90,000");
+
+  await page.press("Remove Germany");
+  await page.addCountry("DE");
+  assert.equal(page.doc.activeElement, page.byId("aq-work_authorized.DE"));
+  assert.equal(page.byId("aq-pay_expectation.DE").value, "EUR 90,000");
+
+  await page.press("Remove Germany");
+  await page.submit();
+  assert.deepEqual(page.body().changes, [
+    { question: "sponsorship_now", country: "DE", from: { state: "answered", values: ["no"] }, to: null },
+  ]);
+  await page.unmount();
+});
+
+test("Add with no country chosen says so", async () => {
+  const page = await open();
+  await page.press("Edit answers");
+  await page.press("Add");
+  const select = page.byId("aq-add-country");
+  assert.equal(page.doc.activeElement, select);
+  assert.equal(select.getAttribute("aria-describedby"), "aq-add-country-error");
+  assert.equal(page.byId("aq-add-country-error").textContent, "Choose a country first.");
+  await page.change(select, { value: "DE" });
+  assert.equal(page.byId("aq-add-country-error"), null);
+  assert.equal(select.getAttribute("aria-describedby"), null);
+  await page.unmount();
+});
+
+test("after a save or Cancel the page comes back to the answers section", async () => {
+  const page = await open();
+  const back = () => {
+    const edit = page.button("Edit answers");
+    assert.equal(page.doc.activeElement, edit);
+    assert.equal(edit.closest("section").scrollCalls, 1);
+  };
+  await page.press("Edit answers");
+  await page.press("Cancel");
+  back();
+  await page.press("Edit answers");
+  await page.submit();
+  back();
+  await page.press("Edit answers");
+  await page.change(page.byId("aq-start_availability"), { value: "In May" });
+  await page.submit();
+  await page.answer("/api/answers", 200, { answers: [answered("start_availability", null, "In May")] });
+  back();
+  await page.unmount();
+});
+
+test("cancelling after a save with no clear answer asks the server again", async () => {
+  const page = await open();
+  await page.press("Edit answers");
+  await page.change(page.byId("aq-start_availability"), { value: "In May" });
+  await page.submit();
+  await page.answer("/api/answers", 500, {});
+  await page.press("Cancel");
+  await page.press("Discard changes");
+  assert.doesNotMatch(page.text(), /In May/);
+  await page.answer("/api/answers", 200, { answers: [answered("start_availability", null, "In May")] });
+  assert.match(page.text(), /In May/);
+  assert.equal(page.doc.activeElement, page.button("Edit answers"));
   await page.unmount();
 });
 

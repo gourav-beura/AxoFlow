@@ -42,7 +42,7 @@ async function toolbarOrder(narrow) {
     const toolbar = window.document.getElementById("toolbar");
     const order = toolbar
       .querySelectorAll("button, input")
-      .flatMap((e) => (e.getAttribute("type") === "search" ? ["search"] : e.getAttribute("class") === "ibtn" ? ["theme"] : []));
+      .flatMap((e) => (e.getAttribute("aria-label") === "Search jobs" ? ["search"] : e.getAttribute("class") === "ibtn" ? ["theme"] : []));
     React.act(() => { root.unmount(); });
     return order;
   } finally {

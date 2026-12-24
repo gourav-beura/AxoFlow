@@ -814,6 +814,141 @@ test("a form filled by hand has no preview, and one from a reading that found no
   page.unmount();
 });
 
+test("the pages can be reached by keyboard, so that they can be scrolled", async () => {
+  const engine = await fakeEngine();
+  const page = await savedPage();
+  await page.click("Preview résumé");
+  const area = dialog(page).querySelector(".preview-body");
+  assert.equal(area.getAttribute("tabindex"), "0");
+  assert.equal(area.getAttribute("role"), "region");
+  assert.equal(area.getAttribute("aria-label"), "Résumé pages");
+  engine.restore();
+  page.unmount();
+});
+
+test("a change of width keeps the pages, their room and the reader's place while they are drawn again", async () => {
+  const { pdfEngine } = await renderer.load("/src/features/profile/ResumePreview.tsx");
+  const real = pdfEngine.open;
+  let cancelled = 0;
+  pdfEngine.open = async () => ({
+    pages: 2,
+    draw(number, holder, width) {
+      // The first drawing fills the page. A later one is still under way.
+      if (width === 600) {
+        holder.textContent = `words of page ${number}`;
+        holder.style.height = "800px";
+      }
+      return { done: new Promise(() => {}), cancel() { cancelled += 1; } };
+    },
+  });
+  const page = await savedPage();
+  await page.click("Preview résumé");
+  await respond(page, stored());
+  const holders = dialog(page).querySelectorAll(".preview-page");
+  const area = dialog(page).querySelector(".preview-body");
+  // The pages one under the other, 12px apart, in an area that shows them from scrollTop on.
+  area.getBoundingClientRect = () => ({ top: 0 });
+  holders.forEach((holder, index) => {
+    holder.getBoundingClientRect = () => {
+      const top = holders.slice(0, index).reduce((sum, h) => sum + parseFloat(h.style.height) + 12, 0) - area.scrollTop;
+      const height = parseFloat(holder.style.height);
+      return { top, height, bottom: top + height };
+    };
+  });
+  // Half way down the second page.
+  area.scrollTop = 812 + 400;
+  await page.act(() => { area.dispatchEvent({ type: "scroll", target: area, bubbles: false }); });
+  // A window that grows taller too can pull the area back before the app hears of the resize.
+  area.scrollTop = 900;
+  dialog(page).querySelector(".preview-pages").layoutWidth = 300;
+  await page.act(() => { for (const run of page.window.listeners.get("resize")) run(); });
+  const after = dialog(page).querySelectorAll(".preview-page");
+  assert.ok(after.length === 2 && after.every((holder, index) => holder === holders[index]), "the same pages");
+  assert.equal(cancelled, 2, "the old drawings are ended");
+  assert.equal(dialog(page).textContent.includes("words of page 1words of page 2"), true, "not blank");
+  assert.deepEqual(after.map((holder) => holder.style.height), ["400px", "400px"]);
+  assert.equal(area.scrollTop, 412 + 200, "half way down the second page, as before");
+  pdfEngine.open = real;
+  page.unmount();
+});
+
+// PDF.js itself needs a worker and a canvas, so a stand-in takes its place and the app's own engine drives it.
+test("the engine draws at the screen's density with a text layer, keeps the old picture until the new one is ready, and ends the document", async () => {
+  const { pdfEngine, pdfLibrary } = await renderer.load("/src/features/profile/ResumePreview.tsx");
+  const realLoad = pdfLibrary.load;
+  const page = await savedPage();
+  page.window.devicePixelRatio = 2;
+  const asked = [];
+  const renders = [];
+  let destroyed = 0;
+  let finish;
+  pdfLibrary.load = async () => ({
+    GlobalWorkerOptions: {},
+    getDocument(options) {
+      asked.push(options);
+      return {
+        destroy: async () => { destroyed += 1; },
+        promise: Promise.resolve({
+          numPages: 1,
+          getPage: async () => ({
+            userUnit: 1,
+            getViewport: ({ scale }) => ({ width: 100 * scale, height: 200 * scale }),
+            streamTextContent: () => "words",
+            render(options) {
+              renders.push(options);
+              return { promise: new Promise((resolve) => { finish = resolve; }), cancel() {} };
+            },
+          }),
+        }),
+      };
+    },
+    TextLayer: class {
+      constructor({ container }) { this.container = container; }
+      async render() { this.container.textContent = "Ada Byron"; }
+      cancel() {}
+    },
+  });
+  const controller = new AbortController();
+  const pdf = await pdfEngine.open(new Uint8Array([1]), controller.signal);
+  assert.equal(asked[0].enableXfa, false);
+  assert.match(asked[0].wasmUrl, /assets\/pdfjs\/wasm\/$/);
+
+  const holder = page.doc.createElement("div");
+  const first = pdf.draw(1, holder, 300);
+  await flush();
+  finish();
+  await first.done;
+  const [canvas, layer] = holder.childNodes;
+  assert.deepEqual([canvas.width, canvas.height], [600, 1200]);
+  assert.deepEqual(renders[0].transform, [2, 0, 0, 2, 0, 0]);
+  assert.equal(canvas.getAttribute("aria-hidden"), "true");
+  assert.equal(layer.getAttribute("class"), "textLayer");
+  assert.equal(layer.textContent, "Ada Byron");
+  assert.equal(holder.childNodes.length, 2, "no layer for links");
+
+  const second = pdf.draw(1, holder, 150);
+  await flush();
+  assert.equal(holder.childNodes[0], canvas, "the old picture stays");
+  assert.equal(holder.style.height, "300px");
+  finish();
+  await second.done;
+  assert.notEqual(holder.childNodes[0], canvas);
+  assert.equal(holder.childNodes[0].width, 300);
+
+  assert.equal(destroyed, 0);
+  controller.abort();
+  assert.equal(destroyed, 1);
+  pdfLibrary.load = realLoad;
+  page.unmount();
+});
+
+// A static import would put PDF.js in the code that every visit loads.
+test("PDF.js is imported only when it is first asked for", () => {
+  const source = readFileSync(new URL("../src/features/profile/ResumePreview.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /^(?:import|export)\s+(?!type\s)(?:[^;()=]*?\sfrom\s+)?["']pdfjs-dist\/[^"'?]*pdf(?:\.min)?\.mjs["']/m);
+  assert.match(source, /import\("pdfjs-dist\/legacy\/build\/pdf\.mjs"\)/);
+});
+
 // The sample reading with every value taken out, in the same shape.
 function emptyDetails(details) {
   return Object.fromEntries(Object.entries(details).map(([key, value]) => {

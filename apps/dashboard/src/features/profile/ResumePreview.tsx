@@ -7,15 +7,18 @@ import { DownloadResume, type LoadResume } from "./DownloadResume.tsx";
 
 export type OpenPdf = {
   readonly pages: number;
-  // Draws one page, `width` CSS pixels wide, into the empty `holder`.
+  // Draws one page, `width` CSS pixels wide, into `holder`. What the holder shows stays until the new picture is ready.
   draw(page: number, holder: HTMLElement, width: number): { readonly done: Promise<void>; cancel(): void };
 };
 
 // The files PDF.js asks for only when a document needs them, which the build puts beside the app (vite.config.ts).
 const dataUrl = (folder: string): string => `${import.meta.env.BASE_URL}assets/pdfjs/${folder}/`;
 
+// Held in an object so that a test can give a stand-in for the library. It is not part of the code a visit loads.
+export const pdfLibrary = { load: () => import("pdfjs-dist/legacy/build/pdf.mjs") };
+
 async function openWithPdfJs(bytes: Uint8Array, signal: AbortSignal): Promise<OpenPdf> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdfjs = await pdfLibrary.load();
   signal.throwIfAborted();
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   const task = pdfjs.getDocument({
@@ -43,15 +46,14 @@ async function openWithPdfJs(bytes: Uint8Array, signal: AbortSignal): Promise<Op
         // Sharp on a high-density screen, up to three device pixels for one.
         const density = Math.min(window.devicePixelRatio || 1, 3);
         const canvas = document.createElement("canvas");
-        canvas.width = Math.floor(viewport.width * density);
-        canvas.height = Math.floor(viewport.height * density);
+        canvas.width = Math.round(viewport.width * density);
+        canvas.height = Math.round(viewport.height * density);
         // The words are read from the text layer above the picture.
         canvas.setAttribute("aria-hidden", "true");
         const layer = document.createElement("div");
         layer.className = "textLayer";
         holder.style.height = `${String(viewport.height)}px`;
         holder.style.setProperty("--total-scale-factor", String(scale * page.userUnit));
-        holder.replaceChildren(canvas, layer);
         const picture = page.render({ canvas, viewport, transform: [density, 0, 0, density, 0, 0] });
         const words = new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: layer, viewport });
         stop = () => {
@@ -59,6 +61,7 @@ async function openWithPdfJs(bytes: Uint8Array, signal: AbortSignal): Promise<Op
           words.cancel();
         };
         await Promise.all([picture.promise, words.render()]);
+        if (!left()) holder.replaceChildren(canvas, layer);
       })();
       return {
         done,
@@ -101,6 +104,31 @@ function Page({
 
 type Shown = { readonly pdf?: OpenPdf; readonly failed: boolean };
 
+// Where the reader is: a page, and how far into it the top of the area is. Undefined at the start of the résumé.
+type Place = { readonly page: HTMLElement; readonly into: number };
+
+function placeIn(area: HTMLElement): Place | undefined {
+  if (area.scrollTop <= 0) return undefined;
+  const top = area.getBoundingClientRect().top;
+  const page = Array.from(area.querySelectorAll<HTMLElement>(".preview-page"))
+    .find((each) => each.getBoundingClientRect().bottom > top);
+  if (page === undefined) return undefined;
+  const box = page.getBoundingClientRect();
+  return box.height === 0 ? undefined : { page, into: (top - box.top) / box.height };
+}
+
+// Gives the pages their heights at a new width at once, and keeps the reader at the same place. Their old pictures
+// stretch to the new size until they are drawn again.
+function scalePages(area: HTMLElement, factor: number, place: Place | undefined): void {
+  area.querySelectorAll<HTMLElement>(".preview-page").forEach((page) => {
+    const height = parseFloat(page.style.height);
+    if (height > 0) page.style.height = `${String(height * factor)}px`;
+  });
+  if (place === undefined) return;
+  const box = place.page.getBoundingClientRect();
+  area.scrollTop += box.top + place.into * box.height - area.getBoundingClientRect().top;
+}
+
 function PreviewDialog({
   fileName,
   load,
@@ -113,7 +141,11 @@ function PreviewDialog({
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const area = useRef<HTMLDivElement>(null);
   const pages = useRef<HTMLDivElement>(null);
+  const measured = useRef(0);
+  // Kept as the reader scrolls: by the time a resize is heard of, the browser may already have moved the area.
+  const place = useRef<Place>(undefined);
   const [shown, setShown] = useState<Shown>({ failed: false });
   const [width, setWidth] = useState(0);
   const [fail] = useState(() => () => { setShown({ failed: true }); });
@@ -121,7 +153,13 @@ function PreviewDialog({
   useEffect(() => {
     if (dialog.current?.open === false) dialog.current.showModal();
     closeButton.current?.focus();
-    const measure = (): void => { setWidth(Math.floor(pages.current?.clientWidth ?? 0)); };
+    const measure = (): void => {
+      const next = Math.floor(pages.current?.clientWidth ?? 0);
+      const before = measured.current;
+      measured.current = next;
+      if (area.current !== null && before > 0 && next > 0 && next !== before) scalePages(area.current, next / before, place.current);
+      setWidth(next);
+    };
     measure();
     window.addEventListener("resize", measure);
     return () => { window.removeEventListener("resize", measure); };
@@ -145,19 +183,28 @@ function PreviewDialog({
   return (
     <dialog ref={dialog} className="card preview" aria-labelledby={title} onClose={onClose}>
       <div className="preview-bar row wrap">
-        <h2 id={title} className="h">Your résumé</h2>
-        <p className="small" role="status">{failed ? "" : pdf === undefined ? "Loading your résumé…" : count}</p>
+        <div className="preview-title">
+          <h2 id={title} className="h">Your résumé</h2>
+          <p className="small" role="status">{failed ? "" : pdf === undefined ? "Loading your résumé…" : count}</p>
+        </div>
         <DownloadResume fileName={fileName} load={load} text="Download" />
         <button ref={closeButton} type="button" className="btn sec" onClick={() => { dialog.current?.close(); }}>Close</button>
       </div>
-      <div className="preview-body">
+      {/* Can take the focus, so that the keyboard can scroll it in every browser. */}
+      <div
+        ref={area}
+        className="preview-body"
+        tabIndex={0}
+        role="region"
+        aria-label="Résumé pages"
+        onScroll={(event) => { place.current = placeIn(event.currentTarget); }}
+      >
         {failed ? <p role="alert" className="bad">Couldn&apos;t show your résumé.</p> : null}
         <div ref={pages} className="preview-pages">
           {pdf === undefined || width === 0
             ? null
             : Array.from({ length: pdf.pages }, (_, index) => (
-              // A new width draws the page again, on a new canvas.
-              <Page key={`${String(index)}-${String(width)}`} pdf={pdf} number={index + 1} width={width} onFailure={fail} />
+              <Page key={index} pdf={pdf} number={index + 1} width={width} onFailure={fail} />
             ))}
         </div>
       </div>

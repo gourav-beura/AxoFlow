@@ -6,7 +6,8 @@
 # stops with nothing changed if not. It makes a pre-change backup of the current data, which removes no older backup; an
 # incomplete one (the store is damaged or down) is said and does not stop it, because this restore may be the repair. It
 # puts back the files that are missing or damaged in the store, reads them back, and confirms that every file the dump
-# names is there. It deletes no stored file. Then it stops the backend, restores into a new database, and swaps it in: the current database is renamed to axoflow_replaced_<UTC stamp> and kept, so a mistake here
+# names is there. An incomplete- set is the exception: it is restored with the files that the set and the store have, and
+# the count of the others is said. It deletes no stored file. Then it stops the backend, restores into a new database, and swaps it in: the current database is renamed to axoflow_replaced_<UTC stamp> and kept, so a mistake here
 # can be undone. It starts the backend again. If it fails or is interrupted (Ctrl-C, a dropped SSH session) after the
 # backend was stopped, it looks at which databases there are, puts the current one back under its name if the swap was
 # half done, drops the unfinished one, starts the backend and says what it did, also in backups/restore.log. When the

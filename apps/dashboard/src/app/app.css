@@ -1532,12 +1532,21 @@ textarea.inp {
   padding: 12px;
   border-bottom: 1px solid var(--line);
 }
-.preview-bar h2 {
+/* The page count sits under the title, so that the buttons stay on its line at 320px. */
+.preview-title {
   flex: 1;
+}
+.preview-bar h2 {
   white-space: nowrap;
   font-size: 17px;
   line-height: 22px;
+  letter-spacing: normal;
   color: inherit;
+}
+/* A failed download's message takes a line of its own, under the buttons. */
+.preview-bar > .bad {
+  flex-basis: 100%;
+  order: 1;
 }
 .preview-body {
   flex: 1;
@@ -1547,7 +1556,12 @@ textarea.inp {
   /* The scroll bar's room is kept from the start, so that the pages are measured once. */
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  padding: 12px;
+  /* The margin is the room for the focus ring, which the dialog would cut off at its edges. */
+  margin: 4px;
+  padding: 8px;
+  border-radius: 13px;
+  /* The preview keeps the reader's place itself when the pages change size. */
+  overflow-anchor: none;
 }
 .preview-pages {
   display: flex;
@@ -1560,7 +1574,8 @@ textarea.inp {
   flex: none;
   overflow: hidden;
   background: #fff;
-  border: 1px solid var(--line);
+  /* Outside the box, so that the picture and the text have the whole size they were drawn at. */
+  outline: 1px solid var(--line);
   --scale-round-x: 1px;
   --scale-round-y: 1px;
 }

@@ -308,6 +308,26 @@ fn assert_file(answer: &Answer, pdf: &[u8]) {
 }
 
 #[tokio::test]
+async fn an_upload_that_reads_back_changed_leaves_no_row() {
+    let (store, options) = fresh("files read back").await;
+    let pool = server_pool(options).await;
+    sign_in(&store).await;
+    let (storage, faults) = faulty(pool.clone()).await;
+    // The store takes the file and gives back other bytes, so only reading it back can tell.
+    faults.lock().unwrap().corrupt = Some(sha256_hex(PDF));
+    let addr = serve(store, Some(storage)).await;
+
+    let answer = upload(addr).await;
+    assert_eq!(answer.status, 500);
+    assert_eq!(answer.code(), "internal");
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM resumes")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[tokio::test]
 async fn an_account_downloads_its_own_resume_and_nobody_else_s() {
     let (store, options) = fresh("files download").await;
     let pool = server_pool(options).await;

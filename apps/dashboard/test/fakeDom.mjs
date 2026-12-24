@@ -290,6 +290,11 @@ class FakeElement extends FakeNode {
     if (value !== "" && value !== null && value !== undefined) this.appendChild(new FakeText(this.ownerDocument, String(value)));
   }
 
+  replaceChildren(...children) {
+    for (const child of [...this.childNodes]) this.removeChild(child);
+    for (const child of children) this.appendChild(child);
+  }
+
   focus() {
     this.focusCalls += 1;
     const doc = this.ownerDocument;
@@ -313,6 +318,11 @@ class FakeElement extends FakeNode {
     doc.activeElement = doc.body;
     this.dispatchEvent(makeEvent("blur", this, { bubbles: false }));
     this.dispatchEvent(makeEvent("focusout", this));
+  }
+
+  // No layout, so no place or size. A test that needs them gives the element its own.
+  getBoundingClientRect() {
+    return { top: 0, bottom: 0, height: 0 };
   }
 
   scrollIntoView() {

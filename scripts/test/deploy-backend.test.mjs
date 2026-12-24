@@ -775,7 +775,8 @@ case "$1" in
         ;;
       "SELECT datname"*) cat "$state/databases" ;;
       "SELECT storage_key"*) cat "$state/live-keys" 2>/dev/null ;;
-      "SELECT count(*)"*) echo 1 ;;
+      # Whether the database has the column for stored files. The marker "columns" holds another answer.
+      "SELECT count(*)"*) cat "$state/columns" 2>/dev/null || echo 1 ;;
     esac
     signal "$sql"
     exit 0
@@ -1828,6 +1829,49 @@ test("a restore of a .dump file from before the file store moves its PDFs, and s
     const failed = restoreRun(fixture, old);
     assert.notEqual(failed.status, 0);
     assert.match(failed.stderr, /docker exec unit-backend-c axoflow-backend move-resumes/);
+  });
+});
+
+test("a restore on the version from before the file store succeeds and runs no move", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    // The previous image: its database has no column for stored files, and it has no move command.
+    mark(fixture, "columns", "0\n");
+    mark(fixture, "fail-move");
+    const result = restoreRun(fixture, writeBackup(fixture, stamped("pre-change", 1)));
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(lines(path.join(root, "docker.log")).every((line) => !line.includes("move-resumes")));
+  });
+});
+
+test("an incomplete set restores with the files it has, and says how many are missing", async () => {
+  await withRoot((root) => {
+    const fixture = withStore(root);
+    // TWO was already lost when the set was made, so neither the set nor the store has it.
+    const set = writeSet(fixture, "incomplete-nightly-20250101T000000Z", [ONE, TWO]);
+    rmSync(path.join(set, "files", TWO.name));
+    writeFileSync(path.join(set, "files.sha256"), `${sha(ONE.content)}  files/${ONE.name}\n`);
+    rmSync(storePath(fixture, ONE));
+    rmSync(storePath(fixture, TWO));
+    const result = restoreRun(fixture, set);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /1 résumé files that the database names are not in this incomplete set or the store/);
+    assert.equal(readFileSync(storePath(fixture, ONE), "utf8"), ONE.content);
+    assert.ok(databases(fixture).some((name) => name.startsWith("axoflow_replaced_")), "the database was swapped");
+  });
+});
+
+test("a set takes the file names from its dump, not from the rows as they are while it is made", async () => {
+  await withRoot((root) => {
+    const fixture = withStore(root);
+    // TWO was replaced by another upload after the dump was made: the rows now name a third file.
+    const newer = stored("newer", "c");
+    put(fixture, newer);
+    writeFileSync(path.join(fixture.state, "live-keys"), `${ONE.key}\n${newer.key}\n`);
+    const result = backupRun(fixture, "pre-change");
+    assert.equal(result.status, 0, result.stderr);
+    const [name] = sets(fixture, "pre-change-");
+    assert.deepEqual(readdirSync(path.join(backupsOf(fixture), name, "files")).sort(), [ONE.name, TWO.name]);
   });
 });
 

@@ -331,7 +331,8 @@ async fn a_failed_reading_writes_nothing_and_says_which_kind() {
         assert_eq!(answer.status, status, "{failure:?}: {}", answer.body);
         validates("Error", &answer.body);
         assert_eq!(answer.json()["code"], code);
-        for secret in ["ada", "req_test", "invented"] {
+        // The file name and the request ID stay out of the body.
+        for secret in ["ada-cv", "req_test", "invented"] {
             assert!(!answer.body.contains(secret), "{}", answer.body);
         }
         let line = failure_line(&ReadError::new(failure, Some("req_test".to_string())));

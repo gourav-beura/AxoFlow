@@ -4,7 +4,7 @@ CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md).
 
 | Event | What runs | Where |
 |---|---|---|
-| Pull request | The parts of `npm run check` as separate steps, with coverage reported in the run summary (no minimum), then `npm run check:deploy` | GitHub-hosted Ubuntu runner |
+| Pull request | One job each, run in parallel: repo rules, format, lint and type check, JavaScript tests, Rust tests and the container checks (`npm run check:deploy`). The test jobs report coverage in the run summary (no minimum). The deploy jobs wait for all six | GitHub-hosted Ubuntu runner |
 | Push to `dev` | Check, then deploy the site and the dev backend (below) | [dev](https://cephilab.tail6bc98a.ts.net/job-dev/) |
 | Push to `main` | Check, then deploy | [prod](https://cephilab.tail6bc98a.ts.net/jobs/) |
 
@@ -117,7 +117,7 @@ Edit `AXOFLOW_DASHBOARD_LOGIN` in `backend.env` on the server, then recreate the
 
 ### What CI does on a push to `dev`
 
-After `npm run check` and `npm run check:deploy` pass, the `deploy-backend` job builds the image on the GitHub-hosted runner, joins the tailnet as `tag:ci`, and checks over the existing SSH connection that the server's setup marker and incoming folder exist. If they do not, the job fails and prints the command to run; if the SSH command itself fails, the job says so and shows SSH's message. Otherwise it sends the image (`docker save`, gzipped) and a SHA-256 manifest of the five deploy scripts, both named for the commit, with the host key checked strictly, and runs `backend-deploy.sh dev <commit>` on the server. That script:
+After all six check jobs pass, the `deploy-backend` job builds the image on the GitHub-hosted runner, joins the tailnet as `tag:ci`, and checks over the existing SSH connection that the server's setup marker and incoming folder exist. If they do not, the job fails and prints the command to run; if the SSH command itself fails, the job says so and shows SSH's message. Otherwise it sends the image (`docker save`, gzipped) and a SHA-256 manifest of the five deploy scripts, both named for the commit, with the host key checked strictly, and runs `backend-deploy.sh dev <commit>` on the server. That script:
 
 - refuses to run when the setup is not applied, or when the installed scripts or Compose file differ from the commit's copies (it then says to run `deploy/backend-setup.sh dev --apply` from that commit);
 - loads the image and checks that it carries the commit;

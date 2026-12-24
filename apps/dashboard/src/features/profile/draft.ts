@@ -269,6 +269,10 @@ export const draft = {
     show({ step: "form", form });
   },
   save(): void { void save(); },
+  // "Profile saved" has been said, so it is not said again when something else gives the page back.
+  settle(): void {
+    if (state.view.step === "saved" && state.view.justSaved) show({ step: "saved", justSaved: false });
+  },
   reset(): void {
     running?.abort();
     set(START);

@@ -95,6 +95,10 @@ function LiveProfile() {
   useMood(useTalking(view, answers) ? "talk" : undefined);
 
   useEffect(() => {
+    if (answers.step === "form") draft.settle();
+  }, [answers.step]);
+
+  useEffect(() => {
     draft.open();
     // An open answers form keeps the profile it opened under, so that coming back shows the form at once.
     return () => { if (!answersDraft.editing()) draft.leave(); };

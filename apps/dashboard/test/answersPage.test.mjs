@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import answersSample from "../../../packages/api/samples/answers.json" with { type: "json" };
 import profileSample from "../../../packages/api/samples/profile.json" with { type: "json" };
+import profileSaved from "../../../packages/api/samples/profile-saved.json" with { type: "json" };
 import { build } from "vite";
 import { createApp, createRenderer, hasInput, visibleText } from "./render.mjs";
 
@@ -437,4 +438,18 @@ test("options and new rows are 44 pixels high below 900, and the rows wrap", () 
   const narrow = css.slice(css.indexOf("@media (max-width: 899px)"));
   assert.match(narrow, /\.opt \{\s*min-height: 44px;/);
   assert.match(css, /\.answers-values dd \{[^}]*overflow-wrap: anywhere;/);
+});
+
+test("cancelling the answers form does not announce an earlier profile save again", async () => {
+  const page = await open();
+  await page.press("Edit");
+  await page.submit();
+  await page.answer("/api/profile", 200, profileSaved);
+  await page.answer("/api/answers", 200, NONE);
+  assert.match(page.text(), /Profile saved/);
+  await page.press("Edit answers");
+  await page.press("Cancel");
+  assert.ok(page.button("Edit answers"));
+  assert.doesNotMatch(page.text(), /Profile saved/);
+  await page.unmount();
 });

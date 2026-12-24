@@ -12,8 +12,8 @@ pub trait ResumeParser: Send + Sync + 'static {
 }
 
 impl ResumeParser for ClaudeReader {
-    fn read(&self, pdf: Vec<u8>) -> impl Future<Output = Result<Details, ReadError>> + Send {
-        async move { ClaudeReader::read(self, &pdf).await }
+    async fn read(&self, pdf: Vec<u8>) -> Result<Details, ReadError> {
+        ClaudeReader::read(self, &pdf).await
     }
 }
 

@@ -1,0 +1,23 @@
+[package]
+name = "axoflow-storage"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "S3 adapter: keeps résumé files in AxoFlow's own object store."
+
+# An adapter: it talks to one S3 store and nothing else. `rusty-s3` signs the requests and sends nothing; `reqwest`
+# sends them (docs/adr/0049-resume-files-in-minio.md).
+[dependencies]
+getrandom = "0.4"
+reqwest = { version = "0.13", default-features = false }
+rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto"] }
+sha2 = "0.11"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
+
+[lints]
+workspace = true
+
+[package.metadata.axoflow]
+layer = "adapter"

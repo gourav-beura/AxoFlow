@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-22)
 
+Note: [ADR-0049](0049-resume-files-in-minio.md) adds MinIO beside Postgres. A backup is now a folder that holds the dump and the résumé files, and a restore takes that folder or an older `.dump` file.
+
 ## Context
 
 The tools server ([ADR-0037](0037-tools-server-and-grpc.md)) and its Postgres adapter run only on the Mac. A merge to `dev` deploys the static dashboard only, so Hermes on the ZBook has no backend to call. The server is reached only through Tailscale. Its `:443` address already serves Forgejo, GlitchTip and Umami ([ADR-0030](0030-axoflow-path-urls.md)), and the site containers use ports 8101 and 8102 on loopback. The endpoint checks the `Host` header against the loopback names by default, so a request that arrives through Tailscale as `cephilab.tail6bc98a.ts.net` gets 403 even with the right token.

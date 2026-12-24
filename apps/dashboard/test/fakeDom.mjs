@@ -211,6 +211,26 @@ class FakeElement extends FakeNode {
     this.focusCalls = 0;
   }
 
+  // Only a dialog has these: a modal one is marked open, and closing it says so once.
+  get open() {
+    return this.tagName === "DIALOG" ? this.hasAttribute("open") : undefined;
+  }
+
+  showModal() {
+    this.setAttribute("open", "");
+  }
+
+  close() {
+    if (!this.hasAttribute("open")) return;
+    this.removeAttribute("open");
+    this.dispatchEvent(makeEvent("close", this, { bubbles: false }));
+  }
+
+  // There is no layout here, so every element is this wide unless a test says otherwise.
+  get clientWidth() {
+    return this.layoutWidth ?? 600;
+  }
+
   get localName() {
     return this.tagName.toLowerCase();
   }

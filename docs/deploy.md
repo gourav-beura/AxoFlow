@@ -32,7 +32,7 @@ The deploy job fails until those secrets exist. Pull request checks do not need 
 
 ## Dev backend on cephi-server
 
-The tools server and its Postgres run on cephi-server for `dev` only. Hermes on the ZBook calls `board` and `step` at `https://cephilab.tail6bc98a.ts.net:8444/mcp` with the dev token. The same process serves the dashboard and its job list API at `https://cephilab.tail6bc98a.ts.net:8446`, behind an account and a password ([API guide](../packages/api/README.md), [ADR-0047](adr/0047-accounts.md)). The decision and the values are in [ADR-0040](adr/0040-backend-on-cephi-server.md) and `deploy/backend-env.sh`. Prod is not set up yet.
+The tools server, its Postgres and its file store (MinIO) run on cephi-server for `dev` only. Hermes on the ZBook calls `board` and `step` at `https://cephilab.tail6bc98a.ts.net:8444/mcp` with the dev token. The same process serves the dashboard and its job list API at `https://cephilab.tail6bc98a.ts.net:8446`, behind an account and a password ([API guide](../packages/api/README.md), [ADR-0047](adr/0047-accounts.md)). The decision and the values are in [ADR-0040](adr/0040-backend-on-cephi-server.md) and `deploy/backend-env.sh`. Prod is not set up yet.
 
 | Piece | Dev |
 |---|---|
@@ -41,8 +41,10 @@ The tools server and its Postgres run on cephi-server for `dev` only. Hermes on 
 | Tools listener, on the server's loopback | `127.0.0.1:8111` |
 | Dashboard listener, on the server's loopback | `127.0.0.1:8131` |
 | Postgres, on the server's loopback | `127.0.0.1:8121` |
-| Containers | `axoflow-backend-dev`, `axoflow-db-dev` |
+| File store (MinIO), on the server's loopback ([ADR-0049](adr/0049-resume-files-in-minio.md)) | `127.0.0.1:8141`, console off, no Tailscale entry |
+| Containers | `axoflow-backend-dev`, `axoflow-db-dev`, `axoflow-minio-dev` |
 | Database volume (external, kept by `docker compose down -v`) | `axoflow-db-dev` |
+| File store volume (external) | `axoflow-minio-dev` |
 | Folder | `/home/cephi/axoflow/dev/backend/` |
 
 ### The one-time setup, by hand
@@ -87,13 +89,14 @@ Add these to the policy's `hosts` and `tests`, so the admin page refuses a later
 #### 2. Run the setup from the pull request's commit
 
 1. On cephi-server, logged in as `cephi` (the user that owns these files and that CI connects as), from a checkout of the pull request's commit, run `bash deploy/backend-setup.sh dev`. It prints the plan and changes nothing. Read it.
-2. Run `bash deploy/backend-setup.sh dev --apply`, still as `cephi`. That is the approval for the server changes it listed. When `backend.env` has no valid login, it asks on standard input for the one Tailscale login that may create the first account (for example `name@example.com`). On a new server it also generates the token and the database password and writes `db.env` and `backend.env` (mode 600). It copies the scripts, creates the volume, adds the nightly cron entry, and asks Tailscale for HTTPS 8444 and 8446. It prints no secret and no login. A second run asks nothing and keeps everything.
+2. Run `bash deploy/backend-setup.sh dev --apply`, still as `cephi`. That is the approval for the server changes it listed. When `backend.env` has no valid login, it asks on standard input for the one Tailscale login that may create the first account (for example `name@example.com`). On a new server it also generates the token and the database password and writes `db.env` and `backend.env` (mode 600). It writes the file store's credentials to `minio.env` (mode 600), adds the four `AXOFLOW_STORAGE_*` lines that `backend.env` does not have, and pulls the pinned MinIO image. It copies the scripts, creates the two volumes, adds the nightly cron entry, and asks Tailscale for HTTPS 8444 and 8446. It prints no secret and no login. A second run asks nothing and keeps everything.
 
 Setup stops, changing nothing, when:
 
-- 8111, 8121 or 8131 is used by anything but this backend;
+- 8111, 8121, 8131 or 8141 is used by anything but this backend;
 - 8444 or 8446 is used by anything but an HTTPS Serve entry that goes only to the backend: a TCP forward, another path, Funnel, or a program listening on any address;
-- the login you type is missing or invalid (one `@`, no spaces, quotes, `$`, `#`, backslash, comma or `=`).
+- the login you type is missing or invalid (one `@`, no spaces, quotes, `$`, `#`, backslash, comma or `=`);
+- the file store's volume exists but `minio.env` is missing, because new credentials would not open it.
 
 If Tailscale refuses the Serve change at the end, setup says that it is not complete and what was done; run `--apply` again after fixing it.
 
@@ -121,6 +124,18 @@ For the deploy that adds accounts ([ADR-0047](adr/0047-accounts.md)), in this or
 4. At once, open `https://cephilab.tail6bc98a.ts.net:8446/` on a device signed in to Tailscale as the login in `AXOFLOW_DASHBOARD_LOGIN`, and create your account. That first account takes the stored profile, résumés and answers, and the jobs.
 5. Check the Profile page: your details, your résumé's name and your answers are there.
 
+### Turning on the file store
+
+For the deploy that moves résumé files to MinIO ([ADR-0049](adr/0049-resume-files-in-minio.md)), in this order:
+
+1. From a checkout of the pull request's commit, run `bash deploy/backend-setup.sh dev`, read the plan, then run it with `--apply`. It also makes `minio.env` and the store's volume and pulls the image. The deploy refuses to run with the older scripts.
+2. Merge the pull request into `dev`. CI deploys: it makes the pre-change backup, starts MinIO, has the new image put and read back a file there, starts and checks the new version, then moves the PDFs out of Postgres.
+3. Check that your résumé downloads and shows on the Profile page.
+
+If the move fails, the new version stays up and the job fails. Run `docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend move-resumes` again; it prints counts and row IDs only, and a second run moves what is left.
+
+The version before this one cannot run on the migrated database. To go back, restore the pre-change backup this deploy made.
+
 ### A forgotten password
 
 Check who is asking, then run this on cephi-server and give them the code. It works once, for 1 hour, on the login screen under "Use a reset code". A reset ends that account's sessions.
@@ -144,23 +159,25 @@ After all six check jobs pass, the `deploy-backend` job builds the image on the 
 
 - refuses to run when the setup is not applied, or when the installed scripts or Compose file differ from the commit's copies (it then says to run `deploy/backend-setup.sh dev --apply` from that commit);
 - loads the image and checks that it carries the commit;
-- makes a pre-change backup when the database exists, which means its data is in the volume: the database container is started first if it is not running, and a container that exists is not replaced before the backup. A failed backup stops the deploy and leaves the running version alone;
+- makes a pre-change backup when the database exists, which means its data is in the volume: the database container is started first if it is not running, and a container that exists is not replaced before the backup. A failed or incomplete backup stops the deploy and leaves the running version alone;
+- starts MinIO and has the new image put a small file there, read it back and compare it (`check-storage`). A failure stops the deploy before the new version is started;
 - starts the new image, and succeeds only when the container carries the commit and an authenticated `tools/list`, sent with the tailnet host name, returns exactly `board` and `step`, and `/api/jobs` on the dashboard listener answers 403 without a Tailscale login and 401 with one and no session (the check creates no account);
 - on failure, whether the new version cannot start or fails a check, says which check failed (for the dashboard, with the two HTTP codes it got), starts the previous version again and checks it by `board` and `step` alone (an image from before the dashboard has none), and says whether that worked. It never restores the database. If the old version cannot run on the migrated database, the output names this run's pre-change backup and the restore command; when no backup was made in the run, it says so. It records the version it started again, so a later restore starts that one.
 - goes on if the SSH session drops or the job is cancelled, so it still checks the new version and goes back if it has to.
-- keeps the current image and the one before it, and removes this app's other images.
+- keeps the current image and the one before it, and removes this app's other images;
+- after the check, moves the PDFs still in Postgres to the file store (`move-resumes`). A failure leaves the new version running, fails the job and prints the command to run again.
 
 The site's `deploy` job is unchanged and does not wait for the backend.
 
 Deploys, backups and restores take one lock, so only one runs at a time. A second one prints which process it waits for, and gives up after 10 minutes.
 
-Docker Compose's messages can quote lines of `backend.env` and `db.env`, so the scripts show them only in a terminal. A CI log gets the exit status and the command to run on the server. After editing either file by hand, check it there with `axoflow_compose "axoflow-backend:$(cat current-commit)" config --quiet` (the first line of the block below loads it). Without `--quiet` the command prints the secrets.
+Docker Compose's messages can quote lines of `backend.env`, `db.env` and `minio.env`, so the scripts show them only in a terminal. A CI log gets the exit status and the command to run on the server. After editing one of these files by hand, check it there with `axoflow_compose "axoflow-backend:$(cat current-commit)" config --quiet` (the first line of the block below loads it). Without `--quiet` the command prints the secrets.
 
 Changing the Postgres image to another major version is not an ordinary deploy: the new server does not read the old data directory, so it needs a dump and a restore planned for it.
 
 ### Secrets, and how to replace one
 
-- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, `AXOFLOW_DASHBOARD_LOGIN`, the listen address, the station setting and, when résumés are read, `ANTHROPIC_API_KEY`. Both are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
+- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, `AXOFLOW_DASHBOARD_LOGIN`, the listen address, the station setting the four `AXOFLOW_STORAGE_*` settings and, when résumés are read, `ANTHROPIC_API_KEY`. `minio.env` holds the file store's credentials, which the backend also has in `backend.env`. All three are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
 - The database container does not receive the token. The token is not in the repo, the image, GitHub, a log or a command's arguments.
 - The existing CI deploy key logs in as `cephi`, so whoever holds it can read these files. Restricting that key is a separate decision.
 - To replace the token: edit `AXOFLOW_TOOLS_TOKEN` in `backend.env` to a new value of at least 32 letters and digits. The backend reads its environment file only when its container is created, so recreate it on the commit it runs:
@@ -172,9 +189,10 @@ Changing the Postgres image to another major version is not an ordinary deploy: 
 
   Then update Hermes. The same recreate applies after any change to `backend.env`. It also replaces the database container when its image, `db.env` or the Compose file changed, so run `./backend-backup.sh dev pre-change` first.
 - The Claude API key reads résumés on the Profile page ([ADR-0044](adr/0044-resume-reading-and-profile.md)). Without it the page works by hand. Create a key in the Claude Console, preferably in its own workspace with a spend limit, add the line `ANTHROPIC_API_KEY=...` to `backend.env` in an editor on the server, and recreate the backend container as above. Do not paste the key into a chat, a commit or a command. To replace it, edit the line and recreate again. The image carries `ca-certificates`, which the server needs to check `api.anthropic.com`.
-- The database holds your profile, résumé and application answers, which include race, gender, disability and veteran status if you answer them, and so do the backups, unencrypted. A cleared answer stays in the backups until they are pruned ([ADR-0046](adr/0046-application-answers.md)).
+- The store's credentials cannot be changed by editing one file: put the same new values in `minio.env` and in the two `AXOFLOW_STORAGE_*_KEY` lines of `backend.env`, then recreate the containers as above.
+- The database holds your profile and application answers, and the file store your résumés. The answers include race, gender, disability and veteran status if you answer them, and the backups hold all of it, unencrypted. A cleared answer stays in the backups until they are pruned ([ADR-0046](adr/0046-application-answers.md)).
 - A database password cannot be changed by editing `db.env` alone: the volume keeps the old one. Change it inside Postgres without putting the value in a command or in psql's history: run `docker exec -it axoflow-db-dev psql -U axoflow -d postgres`, then at its prompt type `\password axoflow` and enter the new password twice. psql sends only a hash. Then put the same value in `db.env` and in `DATABASE_URL` in `backend.env`, and recreate the containers as above.
-- The backups hold database dumps only, not these two files. If a file is lost while the volume exists, setup stops, because new credentials would not open the existing database. Recover by hand instead:
+- The backups do not hold these three files. If a file is lost while the volume exists, setup stops, because new credentials would not open the existing database. Recover by hand instead:
   - Lost `backend.env` only: write the file again, mode 600, with four lines, then recreate the backend as above and update Hermes:
     - `AXOFLOW_TOOLS_TOKEN=` a new value of at least 32 letters and digits
     - `AXOFLOW_TOOLS_HOSTS=cephilab.tail6bc98a.ts.net:8444`, without which the backend answers Hermes with 403 and a deploy fails its check
@@ -184,14 +202,17 @@ Changing the Postgres image to another major version is not an ordinary deploy: 
 
 ### Backups and restore
 
-- `backend-backup.sh dev nightly` runs from `cephi`'s crontab at 03:17. Each deploy and each restore runs `pre-change` first. Files go to `/home/cephi/axoflow/dev/backend/backups/` (folder mode 700, files mode 600) in custom format.
-- A file appears under its final name only when it is complete and `pg_restore --list` reads it. A failure removes the partial file and removes no older backup. A backup never takes the name of an earlier one.
+- `backend-backup.sh dev nightly` runs from `cephi`'s crontab at 03:17. Each deploy and each restore runs `pre-change` first. Each backup is one folder, `/home/cephi/axoflow/dev/backend/backups/<kind>-<UTC stamp>/` (folders mode 700, files mode 600), with `database.dump` (custom format), `files/` (the résumé PDFs that dump names) and `files.sha256`.
+- A folder gets that name only when it is complete: `pg_restore --list` reads the dump and every file it names is there with its SHA-256. Any other failure removes the partial folder and removes no older backup. A backup never takes the name of an earlier one.
+- When a résumé file is missing, damaged or unreadable (or MinIO is down), the dump and the good files are kept as `incomplete-<kind>-<stamp>/`, the script says how many files are missing and exits non-zero, and nothing is removed. Incomplete folders are never pruned: remove them by hand once a later backup is complete.
 - A deploy writes what it did, the backup it made and any rollback to `backups/deploy.log`. Look there when CI lost the connection or was cancelled, because the deploy carries on. What a version that failed to start logged is kept in `backups/failed-<commit>.log`, mode 600, and is not shown in CI.
-- The nightly run writes to `/home/cephi/axoflow/dev/backend/backups/backup.log`, failures with their time. Look there when a morning has no new `nightly-` file.
-- The newest 14 nightly and 10 pre-change files are kept. Older ones are removed only after the new one succeeded. Only files named `<kind>-<UTC stamp>.dump` are counted or removed, so a copy you rename stays.
-- Restore: `/home/cephi/axoflow/dev/backend/backend-restore.sh dev /home/cephi/axoflow/dev/backend/backups/<file>`, with the database container running. A stopped container starts with `docker start axoflow-db-dev`. If the container does not exist, the script prints the command that creates it. The script checks the file first: a missing or unreadable file stops it with nothing changed. Before it changes anything it takes a safety backup, which removes no older backup. It then stops the backend and restores into a new database. If that fails, it drops the unfinished database, and the current data and your backup file stay. If it succeeds, it renames the current database to `axoflow_replaced_<stamp>` (kept, so drop it by hand when it is no longer needed), and starts the backend. It reports success only when the backend answers `board` and `step` on the restored database; it does not check the dashboard. **After a restore, delete every session**, because the backup brings back the sessions, reset codes and passwords of its time: `docker exec axoflow-db-dev psql -U axoflow -d axoflow -c 'DELETE FROM sessions; DELETE FROM reset_codes'`. Everyone then logs in again; a password that was reset after the backup needs a new code. A failure after the swap names the kept database, the safety backup and the commands to go back or to start the backend.
+- The nightly run writes to `/home/cephi/axoflow/dev/backend/backups/backup.log`, failures with their time. Look there when a morning has no new `nightly-` folder.
+- The newest 14 nightly and 10 pre-change backups are kept, counting the `.dump` files of earlier versions of the script. Older ones are removed only after the new one succeeded. Only names `<kind>-<UTC stamp>` (with or without `.dump`) are counted or removed, so a copy you rename stays.
+- After a complete nightly backup, the script removes stored files that no résumé row names and that are over 1 day old: an upload that was never saved, or a replaced résumé.
+- Restore: `/home/cephi/axoflow/dev/backend/backend-restore.sh dev /home/cephi/axoflow/dev/backend/backups/<backup folder>`, with the database container running. A `.dump` file from before the file store restores too, and its PDFs are moved to the store afterwards. A stopped container starts with `docker start axoflow-db-dev`. If the container does not exist, the script prints the command that creates it. The script checks the backup first (the dump reads back and each file has its SHA-256): if not, it stops with nothing changed. It then takes a safety backup, which removes nothing; an incomplete one is reported and does not stop the restore. It puts back the files that are missing or damaged in the store, reads them back and confirms that every file the dump names is there, and deletes no stored file. Then it stops the backend and restores into a new database. If that fails, it drops the unfinished database, and the current data and your backup stay. If it succeeds, it renames the current database to `axoflow_replaced_<stamp>` (kept, so drop it by hand when it is no longer needed), and starts the backend. It reports success only when the backend answers `board` and `step` on the restored database; it does not check the dashboard. **After a restore, delete every session**, because the backup brings back the sessions, reset codes and passwords of its time: `docker exec axoflow-db-dev psql -U axoflow -d axoflow -c 'DELETE FROM sessions; DELETE FROM reset_codes'`. Everyone then logs in again; a password that was reset after the backup needs a new code. A failure after the swap names the kept database, the safety backup and the commands to go back or to start the backend.
+- A kept `axoflow_replaced_<stamp>` database may name files that the restored one does not, and a later nightly backup removes those from the store once they are over 1 day old. The safety backup the restore made still holds them, so go back with that backup, not by renaming the database.
 - An interrupted restore (Ctrl-C or a dropped SSH session) puts the databases in order, starts the backend again and writes what it did to `backups/restore.log`. A power cut cannot be handled that way: if the backend then fails because the database `axoflow` is missing, list the databases with `docker exec axoflow-db-dev psql -U axoflow -d postgres -l`, and rename the `axoflow_replaced_<stamp>` one with `docker exec axoflow-db-dev psql -U axoflow -d postgres -c 'ALTER DATABASE "axoflow_replaced_<stamp>" RENAME TO "axoflow"'`.
-- The backups sit on the same server as the database. They cover a bad migration or a mistake, but not losing the server or its disk. That is accepted for dev, which holds test data only. Before prod holds real applications, a copy must go to another machine.
+- The backups sit on the same server, and the same disk, as the data. They cover a bad migration or a mistake, but not losing the server or its disk. That is accepted for dev, which holds test data only. Before prod holds real applications, a copy must go to another machine.
 
 ### Turning the address off
 
@@ -217,9 +238,10 @@ The check sends the header through `curl --config -`, on stdin. Run it from a te
 | Another device is refused | on a second tailnet device that is not the ZBook, which never gets the token: `curl -sS -m 20 -w '\nHTTP %{http_code}\n' https://cephilab.tail6bc98a.ts.net:8444/mcp` | `HTTP 000` with curl's connection error (`Failed to connect` or a timeout). Any other HTTP code means that device reached port 8444, and the Tailscale rule is wrong |
 | Hermes sees the tools | Hermes' MCP tool list | `board` and `step` |
 | One step completes | `step` with `{"queue":"prepare"}` from Hermes | `result` is `moved` or `nothing_waiting` |
-| The containers are up (cephi-server) | `docker ps --filter name=axoflow-` | `axoflow-backend-dev` and `axoflow-db-dev`, both Up |
-| The nightly backup ran (cephi-server, next morning) | `ls -l /home/cephi/axoflow/dev/backend/backups/` | a `nightly-...dump` file, mode `-rw-------` |
-| The containers return after a reboot (cephi-server) | reboot, then `docker ps` | both containers Up again |
+| The containers are up (cephi-server) | `docker ps --filter name=axoflow-` | `axoflow-backend-dev`, `axoflow-db-dev` and `axoflow-minio-dev`, all Up |
+| The file store is on loopback only (cephi-server) | `ss -ltn` | 8141 on `127.0.0.1` only |
+| The nightly backup ran (cephi-server, next morning) | `ls -l /home/cephi/axoflow/dev/backend/backups/` | a `nightly-...` folder, mode `drwx------`, holding `database.dump`, `files/` and `files.sha256` |
+| The containers return after a reboot (cephi-server) | reboot, then `docker ps` | all containers Up again |
 | The :443 entry is unchanged (cephi-server) | `tailscale serve status` | the Forgejo, GlitchTip and Umami entries as before, the 8444 entry, and the 8446 entry to `http://127.0.0.1:8131` |
 
 The dashboard, after the merge is deployed:
@@ -235,7 +257,7 @@ The dashboard, after the merge is deployed:
 
 ### What the tests prove, and where
 
-The Mac runs the fast tests in `npm run check` and the container checks in `npm run check:deploy`. They prove the host setting and its refusals, the image's user, label and build, that the backend answers `board` and `step` with the tailnet host name, the dashboard's answers with and without a Tailscale login and its built files from the image, that data survives replacing the containers, the backup, the pruning, the restore, the failed-deploy rollback and the failed-backup refusal, and that setup prints a plan without `--apply`. The container checks run the backend in the database container's network, because Docker Desktop's host mode is not the server's.
+The Mac runs the fast tests in `npm run check` and the container checks in `npm run check:deploy`. They prove the host setting and its refusals, the image's user, label and build, that the backend answers `board` and `step` with the tailnet host name, the dashboard's answers with and without a Tailscale login and its built files from the image, that data survives replacing the containers, the move of résumé files to MinIO, the backup, the pruning, the restore (into an emptied store, and of an older `.dump` file), the failed-deploy rollback and the failed-backup refusal, and that setup prints a plan without `--apply`. The container checks run the backend in the database container's network, because Docker Desktop's host mode is not the server's.
 
 Only the server proves the rest: the image on the server's processor, Tailscale Serve passing 8444 and 8446 to the backend, keeping the host name and setting the login, the policy letting only the chosen devices reach 8446, the ZBook getting an answer with the token and 401 without it, another tailnet device being refused, Hermes listing the tools, the cron entry producing a file, and the containers returning after a reboot. The table above lists them.
 

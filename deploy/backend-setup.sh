@@ -9,8 +9,10 @@
 # changing nothing, when something is in the way. It asks for the dashboard's one login, the one that may create the first account, on standard input when backend.env
 # has no valid one, checks it, and keeps it in backend.env only: it is printed nowhere. A blank or malformed login line is
 # replaced; every other line is kept. It never touches the :443 Tailscale Serve
-# entry, the Forgejo nginx or the two site containers. It prints no secret. A second --apply keeps the existing secrets and volume and adds no second
-# cron entry. See docs/deploy.md and docs/adr/0040-backend-on-cephi-server.md.
+# entry, the Forgejo nginx or the two site containers. It prints no secret. A second --apply keeps the existing secrets and volumes and adds no second
+# cron entry. It also makes the file store's secrets (minio.env) and volume, adds the storage lines that backend.env does
+# not have, and pulls the store's image, so that a deploy needs no registry. See docs/deploy.md and
+# docs/adr/0049-resume-files-in-minio.md.
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -193,6 +195,9 @@ fi
 if ! container_running "$AXOFLOW_BACKEND_CONTAINER" && ! port_is_free "$AXOFLOW_BACKEND_PORT"; then
   stop "port $AXOFLOW_BACKEND_PORT (the backend on 127.0.0.1) is used by something else"
 fi
+if ! container_running "$AXOFLOW_MINIO_CONTAINER" && ! port_is_free "$AXOFLOW_MINIO_PORT"; then
+  stop "port $AXOFLOW_MINIO_PORT (the file store on 127.0.0.1) is used by something else"
+fi
 # The dashboard port: a running backend from before the dashboard does not hold it, so a running container is no proof.
 # The port is ours only when it answers with the dashboard's own refusal.
 if ! port_is_free "$AXOFLOW_DASHBOARD_PORT" && ! dashboard_port_is_ours; then
@@ -246,6 +251,28 @@ if (( have_db_env == 0 && volume_exists == 1 )); then
   stop "the database volume $AXOFLOW_DB_VOLUME exists but its secrets files are missing; new credentials would not open it"
 fi
 
+# The file store: its secrets and volume, the storage lines of backend.env, and its image.
+minio_volume_exists=0
+if "$AXOFLOW_DOCKER" volume inspect "$AXOFLOW_MINIO_VOLUME" >/dev/null 2>&1; then
+  minio_volume_exists=1
+fi
+have_minio_env=0
+[[ -f "$AXOFLOW_DIR/minio.env" ]] && have_minio_env=1
+if (( have_minio_env == 0 && minio_volume_exists == 1 )); then
+  stop "the file store's volume $AXOFLOW_MINIO_VOLUME exists but $AXOFLOW_DIR/minio.env is missing; new credentials would not open it"
+fi
+storage_names=(AXOFLOW_STORAGE_ENDPOINT AXOFLOW_STORAGE_BUCKET AXOFLOW_STORAGE_ACCESS_KEY AXOFLOW_STORAGE_SECRET_KEY)
+need_storage_lines=0
+for name in "${storage_names[@]}"; do
+  if (( have_minio_env == 0 || have_backend_env == 0 )) || ! grep -q "^$name=" "$AXOFLOW_DIR/backend.env"; then
+    need_storage_lines=1
+  fi
+done
+have_image=0
+if "$AXOFLOW_DOCKER" image inspect "$AXOFLOW_MINIO_IMAGE" >/dev/null 2>&1; then
+  have_image=1
+fi
+
 # The dashboard login: asked for only when backend.env has no valid one, and checked before any change. Only --apply
 # reads it.
 need_login=0
@@ -272,6 +299,27 @@ if (( have_db_env == 0 )); then
   echo "  secrets   generate db.env and backend.env (mode 600, owner $(id -un))"
 else
   echo "  secrets   keep the existing db.env and backend.env"
+fi
+if (( have_minio_env == 0 )); then
+  echo "  store     generate minio.env (mode 600) with the file store's credentials"
+else
+  echo "  store     keep the existing minio.env"
+fi
+if (( need_storage_lines == 1 )); then
+  echo "  storage   add the file store's address, bucket and credentials to backend.env"
+else
+  echo "  storage   keep the storage lines in backend.env"
+fi
+if (( have_image == 1 )); then
+  echo "  image     keep the file store image (already pulled): $AXOFLOW_MINIO_IMAGE"
+else
+  echo "  image     pull the file store image: $AXOFLOW_MINIO_IMAGE"
+fi
+echo "  port      the file store on 127.0.0.1:$AXOFLOW_MINIO_PORT only, with its console off and no Tailscale entry"
+if (( minio_volume_exists == 1 )); then
+  echo "  volume    keep $AXOFLOW_MINIO_VOLUME (it exists)"
+else
+  echo "  volume    create the external volume $AXOFLOW_MINIO_VOLUME"
 fi
 echo "  files     copy backend-deploy.sh, backend-backup.sh, backend-restore.sh, backend-env.sh and backend.compose.yml"
 if (( volume_exists == 1 )); then
@@ -355,6 +403,40 @@ if (( have_backend_env == 1 && need_login == 1 )); then
   fi
 fi
 
+if (( have_minio_env == 0 )); then
+  store_key=$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(20)))')
+  store_secret=$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(48)))')
+  printf '%s\n' "MINIO_ROOT_USER=$store_key" "MINIO_ROOT_PASSWORD=$store_secret" >"$AXOFLOW_DIR/minio.env.tmp"
+  chmod 600 "$AXOFLOW_DIR/minio.env.tmp"
+  mv "$AXOFLOW_DIR/minio.env.tmp" "$AXOFLOW_DIR/minio.env"
+  unset store_key store_secret
+  echo "generated minio.env"
+fi
+if (( need_storage_lines == 1 )); then
+  # Every other line is kept as it is. Storage lines from an earlier store go when its credentials are new.
+  if (( have_minio_env == 0 )); then
+    sed '/^AXOFLOW_STORAGE_/d' "$AXOFLOW_DIR/backend.env" >"$AXOFLOW_DIR/backend.env.tmp"
+  else
+    cat "$AXOFLOW_DIR/backend.env" >"$AXOFLOW_DIR/backend.env.tmp"
+  fi
+  if [[ -s "$AXOFLOW_DIR/backend.env.tmp" && -n "$(tail -c 1 "$AXOFLOW_DIR/backend.env.tmp")" ]]; then
+    echo >>"$AXOFLOW_DIR/backend.env.tmp"
+  fi
+  # Each value goes from file to file, so none is in an argument.
+  for name in "${storage_names[@]}"; do
+    grep -q "^$name=" "$AXOFLOW_DIR/backend.env.tmp" && continue
+    case "$name" in
+      AXOFLOW_STORAGE_ENDPOINT) echo "$name=$AXOFLOW_STORAGE_CONNECT" ;;
+      AXOFLOW_STORAGE_BUCKET) echo "$name=$AXOFLOW_BUCKET" ;;
+      AXOFLOW_STORAGE_ACCESS_KEY) sed -n "s/^MINIO_ROOT_USER=/$name=/p" "$AXOFLOW_DIR/minio.env" ;;
+      AXOFLOW_STORAGE_SECRET_KEY) sed -n "s/^MINIO_ROOT_PASSWORD=/$name=/p" "$AXOFLOW_DIR/minio.env" ;;
+    esac >>"$AXOFLOW_DIR/backend.env.tmp"
+  done
+  chmod 600 "$AXOFLOW_DIR/backend.env.tmp"
+  mv "$AXOFLOW_DIR/backend.env.tmp" "$AXOFLOW_DIR/backend.env"
+  echo "added the storage lines to backend.env"
+fi
+
 install -m 755 "$script_dir/backend-deploy.sh" "$AXOFLOW_DIR/backend-deploy.sh"
 install -m 755 "$script_dir/backend-backup.sh" "$AXOFLOW_DIR/backend-backup.sh"
 install -m 755 "$script_dir/backend-restore.sh" "$AXOFLOW_DIR/backend-restore.sh"
@@ -364,6 +446,16 @@ install -m 644 "$script_dir/backend.compose.yml" "$AXOFLOW_DIR/backend.compose.y
 if (( volume_exists == 0 )); then
   "$AXOFLOW_DOCKER" volume create --label axoflow-backend="$AXOFLOW_ENVIRONMENT" "$AXOFLOW_DB_VOLUME" >/dev/null
   echo "created the volume $AXOFLOW_DB_VOLUME"
+fi
+
+if (( minio_volume_exists == 0 )); then
+  "$AXOFLOW_DOCKER" volume create --label axoflow-backend="$AXOFLOW_ENVIRONMENT" "$AXOFLOW_MINIO_VOLUME" >/dev/null
+  echo "created the volume $AXOFLOW_MINIO_VOLUME"
+fi
+if (( have_image == 0 )); then
+  "$AXOFLOW_DOCKER" pull "$AXOFLOW_MINIO_IMAGE" >/dev/null ||
+    { echo "setup is NOT complete: the file store image could not be pulled. Run it again when the registry answers." >&2; exit 1; }
+  echo "pulled the file store image"
 fi
 
 if ! grep -qF -- "$cron_marker" <<<"$current_cron"; then

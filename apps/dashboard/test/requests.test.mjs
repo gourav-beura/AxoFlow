@@ -1,7 +1,7 @@
 // AC1 to AC3 and AC6: what the dashboard asks for, and which answers it shows. The fetch is a fake.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getApplication, getJobs } from "../src/api/client.ts";
+import { getApplication, getJobs, getResume } from "../src/api/client.ts";
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
 
@@ -89,4 +89,22 @@ test("other statuses, a network error and a body that is not JSON are all a fail
   }
   const network = await getJobs({ signal, fetch: fakeFetch(new TypeError("offline")).fetch });
   assert.deepEqual(network, { ok: false, failure: "failed" });
+});
+
+test("the résumé is asked for with no ID, and only a PDF answer is taken", async () => {
+  const pdf = () => new Response("%PDF-1.7", { status: 200, headers: { "Content-Type": "application/pdf" } });
+  const { fetch, requests } = fakeFetch(pdf);
+  const got = await getResume({ signal, fetch });
+  assert.equal(requests[0].url, "/api/profile/resume");
+  assert.equal(requests[0].init.method, "GET");
+  assert.equal(requests[0].init.cache, "no-store");
+  assert.equal(got.ok, true);
+  assert.equal(await got.value.text(), "%PDF-1.7");
+
+  for (const [status, failure] of [[403, "forbidden"], [404, "not-found"], [503, "failed"], [200, "failed"]]) {
+    const outcome = await getResume({ signal, fetch: fakeFetch(() => json(status, {})).fetch });
+    assert.deepEqual(outcome, { ok: false, failure }, String(status));
+  }
+  const offline = await getResume({ signal, fetch: fakeFetch(new Error("offline")).fetch });
+  assert.deepEqual(offline, { ok: false, failure: "failed" });
 });

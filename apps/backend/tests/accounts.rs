@@ -82,7 +82,13 @@ async fn serve_parser(store: Store, parser: Held) -> SocketAddr {
         hosts: Vec::new(),
         files: None,
     });
-    let app = router(store, None, access, Some(parser));
+    let app = router(
+        store,
+        None,
+        access,
+        Some(parser),
+        Some(support::test_storage()),
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {

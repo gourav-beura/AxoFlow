@@ -1,6 +1,6 @@
 # Dashboard API: guide for the frontend
 
-The backend serves five endpoints for accounts and sessions, two for the board and the job page, three for the profile and two for the application answers, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
+The backend serves five endpoints for accounts and sessions, two for the board and the job page, four for the profile and two for the application answers, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
 
 ## Where it is
 
@@ -39,6 +39,7 @@ The profile ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)):
 - `GET /api/profile` returns `{"profile": Profile or null, "resumeReading": "ready" or "not_set_up"}`.
 - `POST /api/profile/resume` takes `{fileName, contentBase64}` for one PDF up to 5 MiB, and returns what the résumé states, for the form. Nothing in the profile changes. It can take up to 2 minutes; wait 150 seconds before giving up.
 - `POST /api/profile` takes `{version, resumeId, details}` and returns the saved `Profile`.
+- `GET /api/profile/resume` returns the PDF saved with the profile, as `application/pdf` with `Content-Disposition: attachment` and `Cache-Control: no-store` ([ADR-0049](../../docs/adr/0049-resume-files-in-minio.md)). It takes no ID: the session says whose it is. 404 when there is none, 503 `storage_unavailable` when the file store does not answer.
 
 The application answers ([ADR-0046](../../docs/adr/0046-application-answers.md)):
 
@@ -74,13 +75,13 @@ An error has the contract's shape, `{"code": ..., "message": ...}`, except the 4
 - 400, `invalid_request`: the body is not valid. A refused save names the field, as `field: sentence`.
 - 409, `profile_changed`, `resume_in_progress` or `answers_changed`.
 - 413, `file_too_large`. 415, `unsupported_media_type`.
-- 422, `resume_unreadable`. 503, `parser_unavailable`: the form can still be filled in and saved by hand.
+- 422, `resume_unreadable`. 503, `parser_unavailable` or `storage_unavailable`: the form can still be filled in and saved by hand.
 
-Responses are `application/json` with `Cache-Control: no-store`.
+Responses are `application/json` with `Cache-Control: no-store`, except the PDF of `GET /api/profile/resume`.
 
 ## Run it locally
 
-These commands were run as written. They need Docker and Cargo, and Node 22.18 or later.
+These commands were run as written. They need Docker and Cargo, and Node 22.18 or later. Without the four `AXOFLOW_STORAGE_*` settings ([docs/deploy.md](../../docs/deploy.md)) reading a résumé is not set up and downloading one answers 503.
 
 ```bash
 # 1. A throwaway Postgres on loopback (the image is the one the server uses).

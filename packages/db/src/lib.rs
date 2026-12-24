@@ -26,6 +26,6 @@ pub use claim::{Claim, JobWork, Pickup};
 pub use error::{Error, InvalidJob, StoredProblem};
 pub use job::{Job, Posting};
 pub use listing::{HistoryRow, JobDetail, JobView, Listing};
-pub use profile::{StoredProfile, StoredResume};
+pub use profile::{ResumeFile, ResumePlace, StoredFile, StoredProfile, StoredResume};
 pub use settings::Settings;
 pub use store::{MIGRATOR, NewJob, Store};

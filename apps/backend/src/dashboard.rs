@@ -1,5 +1,5 @@
 //! The dashboard's listener: `GET /api/jobs` and `GET /api/jobs/{id}` in the shape of `packages/api/openapi.json`, the
-//! account routes in `accounts.rs`, the profile routes in `profile.rs`, the application answers in `answers.rs`, and
+//! account routes in `accounts.rs`, the profile and résumé routes in `profile.rs`, the application answers in `answers.rs`, and
 //! the built dashboard files for every other path. Every request passes the check in `access.rs` first, whatever its
 //! method and path, and every API request then needs a session (`session.rs`), except sign up, log in, the session read
 //! and the password reset. The job reads change nothing: no lease ends, no stage moves and no row is written. The jobs
@@ -13,6 +13,7 @@ use std::sync::Arc;
 use axoflow_db::{HistoryRow, Job, JobDetail, JobView, Owner, Posting, Store};
 use axoflow_pipeline::Salary;
 use axoflow_pipeline::stage::Stage;
+use axoflow_storage::Storage;
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
@@ -44,15 +45,17 @@ struct Shared {
 }
 
 /// The dashboard's router: the job, account, profile and answers endpoints, the files for every other GET or HEAD, and
-/// the access check and then the session check in front of all of it. Without a files folder, only the API is served. Without a parser, résumés are not read.
+/// the access check and then the session check in front of all of it. Without a files folder, only the API is served. Without a parser or a file store, résumés are not
+/// read.
 pub fn router<P: ResumeParser>(
     store: Store,
     files: Option<Files>,
     access: Access,
     parser: Option<P>,
+    storage: Option<Storage>,
 ) -> axum::Router {
     let access = Arc::new(access);
-    let profile_routes = profile::routes(store.clone(), Arc::clone(&access), parser);
+    let profile_routes = profile::routes(store.clone(), Arc::clone(&access), parser, storage);
     let answer_routes = answers::routes(store.clone(), Arc::clone(&access));
     let account_routes = accounts::routes(store.clone(), Arc::clone(&access));
     let sessions = store.clone();

@@ -25,6 +25,14 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - A test that inserts a row by hand has to name the owner now: `profile` has no `id` column after migration 0005.
 - The profile page's answers section unmounts when the form opens, which cancels its request. A dashboard test of a 401 during an edit has to make the save fail instead.
 
+## 2026-12-24
+
+**Résumé files and MinIO**
+- `mc find` on a prefix that holds nothing fails with "Object does not exist", so a script treats a failed listing as nothing to remove.
+- A fresh anonymous volume of the pinned Chainguard MinIO image is writable by its non-root user with every capability dropped. The image has `sh`, `mc` and `sha256sum`.
+- `pdfjs-dist` 6 has no `isEvalSupported` option and no `eval` in its build. Text selection needs `TextLayer` and the CSS variables `--total-scale-factor`, `--scale-round-x` and `--scale-round-y`.
+- The API contract check expects a 409 on job action routes only (`/api/jobs/{id}/<action>`).
+
 ## 2026-12-23
 
 **Dashboard API**

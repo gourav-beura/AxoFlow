@@ -12,6 +12,7 @@
     "coverage": "node --test --experimental-strip-types --experimental-test-coverage 'test/*.test.mjs'"
   },
   "dependencies": {
+    "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-router": "7.18.8"

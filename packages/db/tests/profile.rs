@@ -10,12 +10,10 @@
 
 mod support;
 
-use axoflow_db::Error;
+use axoflow_db::{Error, ResumeFile, ResumePlace};
 use axoflow_pipeline::profile::{Details, Experience};
 use sqlx::PgPool;
-use support::{fresh, server_pool};
-
-const PDF: &[u8] = b"%PDF-1.7 invented";
+use support::{fresh, server_pool, stored_file};
 
 fn details(name: &str) -> Details {
     Details {
@@ -38,13 +36,19 @@ async fn resume_ids(pool: &PgPool) -> Vec<i64> {
 }
 
 #[tokio::test]
-async fn a_first_save_links_the_upload_and_keeps_its_bytes() {
+async fn a_first_save_links_the_upload_and_names_its_stored_file() {
     let (store, options) = fresh("profile first").await;
     let me = support::owner(&store).await;
     let pool = server_pool(options).await;
     assert_eq!(store.profile(me.account_id).await.unwrap(), None);
 
-    let id = store.add_resume(&me, "cv.pdf", PDF).await.unwrap();
+    let file = stored_file();
+    let id = store.add_resume(&me, "cv.pdf", &file).await.unwrap();
+    assert_eq!(
+        store.resume_file(me.account_id).await.unwrap(),
+        None,
+        "an upload that no profile links is not the account's résumé"
+    );
     assert_eq!(
         store.profile(me.account_id).await.unwrap(),
         None,
@@ -58,12 +62,19 @@ async fn a_first_save_links_the_upload_and_keeps_its_bytes() {
     assert_eq!(saved.details, details("Ada"));
     assert_eq!(saved.resume.as_ref().unwrap().file_name, "cv.pdf");
     assert_eq!(store.profile(me.account_id).await.unwrap(), Some(saved));
-    let bytes: Vec<u8> = sqlx::query_scalar("SELECT pdf FROM resumes WHERE id = $1")
+    let pdf: Option<Vec<u8>> = sqlx::query_scalar("SELECT pdf FROM resumes WHERE id = $1")
         .bind(id)
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(bytes, PDF);
+    assert_eq!(pdf, None, "the row holds no PDF");
+    assert_eq!(
+        store.resume_file(me.account_id).await.unwrap(),
+        Some(ResumeFile {
+            id,
+            place: ResumePlace::Store(file)
+        })
+    );
 }
 
 #[tokio::test]
@@ -71,7 +82,10 @@ async fn an_edit_keeps_the_resume_and_a_new_one_replaces_it() {
     let (store, options) = fresh("profile edit").await;
     let me = support::owner(&store).await;
     let pool = server_pool(options).await;
-    let first = store.add_resume(&me, "one.pdf", PDF).await.unwrap();
+    let first = store
+        .add_resume(&me, "one.pdf", &stored_file())
+        .await
+        .unwrap();
     store
         .save_profile(&me, None, Some(first), details("Ada"))
         .await
@@ -84,8 +98,14 @@ async fn an_edit_keeps_the_resume_and_a_new_one_replaces_it() {
     assert_eq!(edited.resume.unwrap().file_name, "one.pdf");
 
     // An upload that is never saved is removed by the next upload, and the linked one stays.
-    let unsaved = store.add_resume(&me, "two.pdf", PDF).await.unwrap();
-    let third = store.add_resume(&me, "three.pdf", PDF).await.unwrap();
+    let unsaved = store
+        .add_resume(&me, "two.pdf", &stored_file())
+        .await
+        .unwrap();
+    let third = store
+        .add_resume(&me, "three.pdf", &stored_file())
+        .await
+        .unwrap();
     assert_eq!(resume_ids(&pool).await, vec![first, third]);
     assert!(matches!(
         store
@@ -208,4 +228,72 @@ async fn the_database_allows_one_profile_for_each_account() {
     .execute(&pool)
     .await;
     assert!(second.is_err());
+}
+
+/// Résumé files AC4 and AC5: a row moves only while it still holds the bytes that were stored.
+#[tokio::test]
+async fn a_row_is_switched_only_while_it_holds_the_stored_bytes() {
+    let (store, options) = fresh("profile move").await;
+    let me = support::owner(&store).await;
+    let pool = server_pool(options).await;
+    let old: i64 = sqlx::query_scalar(
+        "INSERT INTO resumes (file_name, pdf, uploaded_at_ms, account_id) VALUES ('old.pdf', $1, 1000, $2) RETURNING id",
+    )
+    .bind(b"%PDF-old".to_vec())
+    .bind(me.account_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    store
+        .save_profile(&me, None, Some(old), details("Ada"))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .resume_file(me.account_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .place,
+        ResumePlace::Database(b"%PDF-old".to_vec())
+    );
+    assert_eq!(store.unmoved_resumes().await.unwrap(), vec![old]);
+    assert_eq!(
+        store.unmoved_resume(old).await.unwrap(),
+        Some(b"%PDF-old".to_vec())
+    );
+
+    let file = stored_file();
+    assert!(
+        !store
+            .mark_resume_moved(old, b"%PDF-changed", &file)
+            .await
+            .unwrap()
+    );
+    assert_eq!(store.unmoved_resumes().await.unwrap(), vec![old]);
+    assert!(
+        store
+            .mark_resume_moved(old, b"%PDF-old", &file)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .mark_resume_moved(old, b"%PDF-old", &stored_file())
+            .await
+            .unwrap(),
+        "a moved row is not switched again"
+    );
+    assert_eq!(store.unmoved_resumes().await.unwrap(), Vec::<i64>::new());
+    assert_eq!(store.unmoved_resume(old).await.unwrap(), None);
+    assert_eq!(store.unmoved_resume(old + 1000).await.unwrap(), None);
+    assert_eq!(
+        store
+            .resume_file(me.account_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .place,
+        ResumePlace::Store(file)
+    );
 }

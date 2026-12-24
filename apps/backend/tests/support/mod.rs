@@ -14,7 +14,8 @@
 pub mod db;
 
 use std::future::Future;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axoflow_backend::http::router;
 use axoflow_backend::session::hash_secret;
@@ -22,6 +23,7 @@ use axoflow_backend::stations::{Reply, StationError, Stations};
 use axoflow_backend::tools::Tools;
 use axoflow_db::{Job, Owner, Store};
 use axoflow_pipeline::stage::Stage;
+use axoflow_storage::Storage;
 use tokio::net::TcpListener;
 
 pub use db::{act, fresh, new_job, server_pool, station, to_awaiting, you};
@@ -35,6 +37,33 @@ pub const SESSION_COOKIE: &str =
 
 /// The header that names that account: its email in base64url.
 pub const SESSION_ACCOUNT: (&str, &str) = ("AxoFlow-Account", "b3duZXJAZXhhbXBsZS5jb20");
+
+/// A store on the throwaway MinIO that `scripts/with-test-db.mjs` starts, with a bucket of its own:
+/// `AXOFLOW_TEST_STORAGE_URL`, `http://key:secret@127.0.0.1:port`, on loopback only.
+pub fn test_storage() -> Storage {
+    static BUCKETS: AtomicU64 = AtomicU64::new(0);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the tests read the throwaway store's address from this variable, and no other"
+    )]
+    let url = std::env::var("AXOFLOW_TEST_STORAGE_URL").expect(
+        "AXOFLOW_TEST_STORAGE_URL is not set: run through node scripts/with-test-db.mjs -- cargo test",
+    );
+    let rest = url.strip_prefix("http://").unwrap();
+    let (credentials, address) = rest.split_once('@').unwrap();
+    let (key, secret) = credentials.split_once(':').unwrap();
+    assert!(address.starts_with("127.0.0.1:"), "loopback only");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let bucket = format!(
+        "backend-{}-{}-{nanos}",
+        std::process::id(),
+        BUCKETS.fetch_add(1, Ordering::Relaxed)
+    );
+    Storage::new(&format!("http://{address}"), &bucket, key, secret).unwrap()
+}
 
 /// Creates the first account, signed in with `SESSION_COOKIE`.
 pub async fn sign_in(store: &Store) -> Owner {

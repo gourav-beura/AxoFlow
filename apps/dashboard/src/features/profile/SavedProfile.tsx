@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Profile } from "../../api/types.ts";
 import { Chip } from "../../components/Chip.tsx";
 import { SECTIONS, toForm, type Fields, type FieldSpec } from "./formValues.ts";
@@ -39,13 +40,16 @@ const COLUMNS = [
 ] as const;
 
 // The saved profile, read-only, in the form's own sections.
-export function SavedProfile({ profile }: { readonly profile: Profile }) {
+export function SavedProfile({ profile, actions }: { readonly profile: Profile; readonly actions?: ReactNode }) {
   const { fields, lists } = toForm(profile.details);
   return (
     <>
-      <p className="small plain">
-        Résumé: {profile.resume?.fileName ?? "Not given"}. Saved {new Date(profile.savedAt).toLocaleString()}.
-      </p>
+      <div className="row wrap">
+        <p className="small plain">
+          Résumé: {profile.resume?.fileName ?? "Not given"}. Saved {new Date(profile.savedAt).toLocaleString()}.
+        </p>
+        {actions}
+      </div>
       <div className="two">
         {COLUMNS.map((titles) => (
           <div key={titles[0]} className="stack">

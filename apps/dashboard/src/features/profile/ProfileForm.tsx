@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { draft, type Form } from "./draft.ts";
 import { EntryList, Field } from "./EntryList.tsx";
 import { fieldId, SECTIONS, toDetails, type FormValues } from "./formValues.ts";
+import type { ChosenFile } from "./readFile.ts";
+import { ResumePreview } from "./ResumePreview.tsx";
 
 const NOTICES = {
   shortened: "Some text was too long and was cut. Compare these details with your résumé.",
@@ -16,6 +18,17 @@ const PROBLEMS = {
     "Save profile to keep it. Upload the file again to attach it.",
   failed: "The profile was not saved. Try again.",
 } as const;
+
+// The file just chosen, previewed from the browser's own copy of it.
+function ChosenResume({ file }: { readonly file: ChosenFile }) {
+  const load = useCallback(() => Promise.resolve(file), [file]);
+  return (
+    <div className="row wrap">
+      <p className="small plain">Résumé: {file.name}</p>
+      <ResumePreview fileName={file.name} load={load} />
+    </div>
+  );
+}
 
 export function ProfileForm({ form, replaces }: { readonly form: Form; readonly replaces: boolean }) {
   const { values, error, problem, message, saving, notices } = form;
@@ -50,6 +63,8 @@ export function ProfileForm({ form, replaces }: { readonly form: Form; readonly 
       <div className="pscroll pad stack">
         <p>Check these details. Nothing is saved until you press Save profile.</p>
         {replaces ? <p>Saving replaces your saved profile.</p> : null}
+        {/* A file that a later upload removed is no longer attached, so it has no preview here. */}
+        {form.resumeId !== null && form.file ? <ChosenResume file={form.file} /> : null}
         {notices.map((notice) => (
           <p key={notice} className="note">{NOTICES[notice]}</p>
         ))}

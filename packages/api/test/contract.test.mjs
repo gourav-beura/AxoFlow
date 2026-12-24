@@ -275,3 +275,17 @@ test("a missing account operation fails", () =>
     writeJson(path.join(dir, "openapi.json"), spec);
     assertFails(await checkPackage(dir), "openapi.json");
   }));
+
+test("a missing résumé download operation fails", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    delete spec.paths["/api/profile/resume"].get;
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));
+
+test("a storage_unavailable sample with another code fails", () =>
+  withCopy(async (dir) => {
+    writeJson(path.join(dir, "samples", "error-storage-unavailable.json"), { code: "internal", message: "Something." });
+    assertFails(await checkPackage(dir), "storage_unavailable");
+  }));

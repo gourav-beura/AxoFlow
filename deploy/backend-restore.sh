@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Restores the dev database from one backup file: backend-restore.sh dev <file>.
+# Restores the dev database and its résumé files from one backup: backend-restore.sh dev <set>. A set is the folder
+# backend-backup.sh writes; a .dump file from before the file store can be restored too.
 #
-# It first checks that the file reads back with pg_restore --list, and stops with nothing changed if it does not. It makes
-# a pre-change backup of the current data, which removes no older backup. It stops the backend, restores into a new
-# database, and swaps it in: the current database is renamed to axoflow_replaced_<UTC stamp> and kept, so a mistake here
+# It first checks that the dump reads back with pg_restore --list and that every file of the set has its SHA-256, and
+# stops with nothing changed if not. It makes a pre-change backup of the current data, which removes no older backup; an
+# incomplete one (the store is damaged or down) is said and does not stop it, because this restore may be the repair. It
+# puts back the files that are missing or damaged in the store, reads them back, and confirms that every file the dump
+# names is there. It deletes no stored file. Then it stops the backend, restores into a new database, and swaps it in: the current database is renamed to axoflow_replaced_<UTC stamp> and kept, so a mistake here
 # can be undone. It starts the backend again. If it fails or is interrupted (Ctrl-C, a dropped SSH session) after the
 # backend was stopped, it looks at which databases there are, puts the current one back under its name if the swap was
-# half done, drops the unfinished one, starts the backend and says what it did, also in backups/restore.log.
-# See docs/adr/0040-backend-on-cephi-server.md and docs/deploy.md.
+# half done, drops the unfinished one, starts the backend and says what it did, also in backups/restore.log. When the
+# backend that starts has the file store, the PDFs that the restored database still holds are moved to it. It needs no
+# backend image until it starts the backend. See docs/adr/0049-resume-files-in-minio.md and docs/deploy.md.
 set -euo pipefail
 # A reader that goes away must not stop the script halfway.
 trap '' PIPE
@@ -18,9 +22,16 @@ script_dir=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=backend-env.sh
 source "$script_dir/backend-env.sh"
 axoflow_backend_load "${1:-}" || exit 1
-file=${2:-}
-if [[ -z "$file" || ! -f "$file" || ! -r "$file" ]]; then
-  axoflow_warn "usage: backend-restore.sh dev <backup file>: the file must exist and be readable"
+input=${2:-}
+input=${input%/}
+set_dir=""
+file=$input
+if [[ -d "$input" ]]; then
+  set_dir=$input
+  file="$input/database.dump"
+fi
+if [[ -z "$input" || ! -f "$file" || ! -r "$file" ]] || [[ -n "$set_dir" && ! -f "$set_dir/files.sha256" ]]; then
+  axoflow_warn "usage: backend-restore.sh dev <backup set or .dump file>: it must exist, be readable, and a set must hold database.dump and files.sha256"
   exit 2
 fi
 start_by_hand="cd $AXOFLOW_DIR && . ./backend-env.sh && axoflow_backend_load $AXOFLOW_ENVIRONMENT && axoflow_compose \"$AXOFLOW_IMAGE_REPO:\$(cat current-commit)\" up -d"
@@ -89,7 +100,7 @@ start_backend() {
 
 # What to do when the restored data is in place and something after that failed.
 ways_back() {
-  warn "The database $AXOFLOW_DB_NAME now holds the data from $file. The data from before is kept as the database $replaced, and in the safety backup $safety"
+  warn "The database $AXOFLOW_DB_NAME now holds the data from $input. The data from before is kept as the database $replaced, and in the safety backup $safety"
   warn "To go back to it: $AXOFLOW_DIR/backend-restore.sh $AXOFLOW_ENVIRONMENT $safety"
   warn "To start the backend by hand: $start_by_hand"
 }
@@ -147,19 +158,92 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-say "checking the file $file"
+# True when the set was kept as incomplete: some of its files were already missing when it was made.
+incomplete_set() {
+  [[ -n "$set_dir" && "$(basename "$set_dir")" == incomplete-* ]]
+}
+
+say "checking the backup $input"
 if ! problem=$("$AXOFLOW_DOCKER" exec -i "$AXOFLOW_DB_CONTAINER" pg_restore --list <"$file" 2>&1 >/dev/null); then
   warn "restore refused: the file does not read back with pg_restore --list; nothing was changed. It said: $problem"
   exit 1
 fi
+if ! keys=$(axoflow_dump_keys "$file"); then
+  warn "restore refused: the files that the dump names could not be read from it; nothing was changed"
+  exit 1
+fi
+if [[ -n "$set_dir" ]]; then
+  if [[ -s "$set_dir/files.sha256" ]] && ! (cd "$set_dir" && axoflow_sha256_check files.sha256); then
+    warn "restore refused: a file of the set is missing or does not have its SHA-256; nothing was changed"
+    exit 1
+  fi
+  while IFS= read -r key; do
+    [[ -n "$key" ]] || continue
+    if ! grep -qF -- "  files/${key#resumes/}" "$set_dir/files.sha256" && ! incomplete_set; then
+      warn "restore refused: the set does not hold every file that its database names; nothing was changed"
+      exit 1
+    fi
+  done <<<"$keys"
+fi
 
 say "taking a safety backup of the current data"
-if ! backup_out=$(AXOFLOW_KEEP_ALL=1 AXOFLOW_LOCK_HELD=1 "$script_dir/backend-backup.sh" "$AXOFLOW_ENVIRONMENT" pre-change); then
+backup_status=0
+backup_out=$(AXOFLOW_KEEP_ALL=1 AXOFLOW_LOCK_HELD=1 "$script_dir/backend-backup.sh" "$AXOFLOW_ENVIRONMENT" pre-change) ||
+  backup_status=$?
+# 3 is a set whose dump is good and whose files are not all there.
+if (( backup_status != 0 && backup_status != 3 )); then
   warn "restore refused: the safety backup failed; nothing was changed"
   exit 1
 fi
-safety=$(printf '%s\n' "$backup_out" | sed -n 's/^backup written: //p' | tail -n 1)
-say "safety backup written: $safety"
+safety=$(printf '%s\n' "$backup_out" | sed -n 's/^backup [a-z]*: //p' | tail -n 1)
+if (( backup_status == 3 )); then
+  say "the safety backup is incomplete, because the file store is damaged or down: $safety. Going on, since this restore may be the repair"
+else
+  say "safety backup written: $safety"
+fi
+
+# The files go back first. Writing them changes no row, so a failure here leaves the current database in use.
+if [[ -n "$keys" ]]; then
+  say "checking the résumé files in the store"
+  axoflow_compose "$AXOFLOW_IMAGE_REPO:$(cat "$AXOFLOW_DIR/current-commit" 2>/dev/null || echo none)" \
+    up -d --no-recreate minio >/dev/null || {
+    warn "restore refused: the file store could not be started; the database was not changed"
+    exit 1
+  }
+  if ! axoflow_wait_for_storage || ! axoflow_mc mb --ignore-existing "local/$AXOFLOW_BUCKET" >/dev/null; then
+    warn "restore refused: the file store does not answer; the database was not changed"
+    exit 1
+  fi
+  stored_sum() {
+    axoflow_mc cat "local/$AXOFLOW_BUCKET/$1" 2>/dev/null | axoflow_sha256
+  }
+  put_back=0
+  missing=0
+  while IFS= read -r key; do
+    name=${key#resumes/}
+    sum=${name#*-}
+    [[ "$(stored_sum "$key" || true)" == "$sum" ]] && continue
+    if [[ -n "$set_dir" && -f "$set_dir/files/$name" ]]; then
+      if ! axoflow_mc_stdin pipe "local/$AXOFLOW_BUCKET/$key" <"$set_dir/files/$name" >/dev/null ||
+        [[ "$(stored_sum "$key" || true)" != "$sum" ]]; then
+        warn "restore failed: a résumé file could not be put back and read back (is the disk full?); the database was not changed"
+        exit 1
+      fi
+      put_back=$((put_back + 1))
+    else
+      missing=$((missing + 1))
+    fi
+  done <<<"$keys"
+  if (( missing > 0 )); then
+    if incomplete_set; then
+      say "$missing résumé files that the database names are not in this incomplete set or the store"
+    else
+      warn "restore refused: $missing résumé files that the database names are not in the store or the backup; the database was not changed"
+      exit 1
+    fi
+  fi
+  say "$put_back résumé files were put back"
+fi
 
 # Names that no earlier restore has used, so that what is found under them afterwards is from this run.
 names=$(databases) || {
@@ -211,4 +295,19 @@ if ! axoflow_wait_for_answer "$commit"; then
   exit 1
 fi
 changing=0
-say "restored from $file. The earlier database is kept as $replaced; drop it by hand when it is no longer needed."
+say "restored from $input. The earlier database is kept as $replaced; drop it by hand when it is no longer needed."
+
+# A dump from before the file store holds its PDFs. A backend that has the store has added the column when it started;
+# an earlier version of it has not, and keeps them where they are.
+moves=$("$AXOFLOW_DOCKER" exec "$AXOFLOW_DB_CONTAINER" psql --username="$AXOFLOW_DB_USER" --dbname="$AXOFLOW_DB_NAME" \
+  --set=ON_ERROR_STOP=1 --quiet --no-align --tuples-only \
+  -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'resumes' AND column_name = 'storage_key'" </dev/null) || moves=unknown
+if [[ "$moves" != 0 ]]; then
+  if moved=$("$AXOFLOW_DOCKER" exec "$AXOFLOW_BACKEND_CONTAINER" axoflow-backend move-resumes 2>&1); then
+    say "$moved"
+  else
+    warn "the database was restored and the backend runs, but not every résumé was moved to the file store: $moved"
+    warn "Run it again: docker exec $AXOFLOW_BACKEND_CONTAINER axoflow-backend move-resumes"
+    exit 1
+  fi
+fi

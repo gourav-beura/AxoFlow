@@ -126,7 +126,7 @@ fn access_for(hosts: Vec<String>) -> Access {
 /// Creates the owner's account, serves the dashboard router on a loopback port and returns its address.
 async fn serve_dashboard(store: Store, files: Option<Files>, hosts: Vec<String>) -> SocketAddr {
     sign_in(&store).await;
-    let app = router(store, files, access_for(hosts), None::<ClaudeReader>);
+    let app = router(store, files, access_for(hosts), None::<ClaudeReader>, None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -889,6 +889,7 @@ async fn ac6_the_dashboard_and_the_tools_listener_stay_apart() {
         access: access_for(Vec::new()),
         files: None,
         parser: None::<ClaudeReader>,
+        storage: None,
     };
     let server = tokio::spawn(run_all(
         store,

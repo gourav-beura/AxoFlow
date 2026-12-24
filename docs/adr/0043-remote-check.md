@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-23). Replaces [ADR-0034](0034-mac-for-development.md).
 
+Note: [ADR-0049](0049-resume-files-in-minio.md) adds a throwaway MinIO beside the throwaway Postgres.
+
 ## Decision
 
 No Docker on the Mac. Development containers, the test database and the whole check run on cephi-server.

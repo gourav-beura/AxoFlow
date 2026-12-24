@@ -12,6 +12,8 @@
 !packages/feeds/**
 !packages/db
 !packages/db/**
+!packages/storage
+!packages/storage/**
 !packages/resume
 !packages/resume/**
 !apps

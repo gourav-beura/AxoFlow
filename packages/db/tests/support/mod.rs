@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axoflow_db::{NewJob, Owner, Posting, Store};
+use axoflow_db::{NewJob, Owner, Posting, Store, StoredFile};
 use axoflow_pipeline::Salary;
 use axoflow_pipeline::stage::{Action, Actor, Stage, Step, Stored};
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
@@ -216,6 +216,17 @@ pub async fn to_awaiting(store: &Store, url: &str) -> i64 {
         .await
         .unwrap();
     job.id
+}
+
+/// A stored file as the app records one, with an invented name and hash. Each call makes a new one.
+pub fn stored_file() -> StoredFile {
+    let number = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let sha256 = format!("{number:064x}");
+    StoredFile {
+        key: format!("resumes/{number:032x}-{sha256}"),
+        size_bytes: 17,
+        sha256,
+    }
 }
 
 /// A salary for the posting tests.

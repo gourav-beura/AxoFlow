@@ -27,6 +27,8 @@ export type Form = {
   readonly opened: string;
   readonly baseVersion: number | null;
   readonly resumeId: string | null;
+  // The file the person just chose, to preview it while the details are checked. It goes nowhere from here.
+  readonly file?: ChosenFile;
   readonly notices: ResumeReading["notices"];
   readonly saving: boolean;
   readonly problem?: "changed" | "file-gone" | "forbidden" | "failed" | "invalid";
@@ -43,7 +45,7 @@ export type View =
   | { readonly step: "upload"; readonly problem?: string; readonly attempt?: number }
   | { readonly step: "reading"; readonly file: ChosenFile }
   | { readonly step: "read-failed"; readonly file: ChosenFile; readonly failure: ReadFailure }
-  | { readonly step: "nothing-found"; readonly reading: ResumeReading }
+  | { readonly step: "nothing-found"; readonly reading: ResumeReading; readonly file: ChosenFile }
   | { readonly step: "form"; readonly form: Form };
 
 export type State = { readonly server: ProfileResponse | undefined; readonly view: View };
@@ -94,7 +96,12 @@ function begin(): AbortSignal {
 // Asked again after each await, where the answer may have changed.
 const ended = (signal: AbortSignal): boolean => signal.aborted;
 
-function form(values: FormValues, resumeId: string | null, notices: ResumeReading["notices"]): View {
+function form(
+  values: FormValues,
+  resumeId: string | null,
+  notices: ResumeReading["notices"],
+  file?: ChosenFile,
+): View {
   return {
     step: "form",
     form: {
@@ -102,6 +109,7 @@ function form(values: FormValues, resumeId: string | null, notices: ResumeReadin
       opened: JSON.stringify(toDetails(values)),
       baseVersion: state.server?.profile?.version ?? null,
       resumeId,
+      ...(file ? { file } : {}),
       notices,
       saving: false,
     },
@@ -157,8 +165,8 @@ async function read(file: ChosenFile): Promise<void> {
   const reading = outcome.value;
   show(
     isBlank(reading.details) && reading.notices.length === 0
-      ? { step: "nothing-found", reading }
-      : form(toForm(reading.details), reading.resumeId, reading.notices),
+      ? { step: "nothing-found", reading, file }
+      : form(toForm(reading.details), reading.resumeId, reading.notices, file),
   );
 }
 
@@ -176,9 +184,18 @@ async function changed(form: Form, signal: AbortSignal): Promise<Form> {
 
 async function save(): Promise<void> {
   if (state.view.step !== "form" || state.view.form.saving) return;
-  const { values, opened, baseVersion, resumeId, notices, stale } = state.view.form;
+  const { values, opened, baseVersion, resumeId, file, notices, stale } = state.view.form;
   // Without the last attempt's error.
-  const current: Form = { values, opened, baseVersion, resumeId, notices, saving: false, ...(stale ? { stale } : {}) };
+  const current: Form = {
+    values,
+    opened,
+    baseVersion,
+    resumeId,
+    notices,
+    saving: false,
+    ...(file ? { file } : {}),
+    ...(stale ? { stale } : {}),
+  };
   const signal = begin();
   show({ step: "form", form: { ...current, saving: true } });
   // The form takes no change while this runs, so the answer is about the values it shows.
@@ -235,8 +252,8 @@ export const draft = {
   },
   byHand(): void { show(form(emptyForm(), null, [])); },
   // A reading that found nothing, taken to the form all the same, so that the file stays with the profile.
-  useReading(reading: ResumeReading): void {
-    show(form(toForm(reading.details), reading.resumeId, reading.notices));
+  useReading(reading: ResumeReading, file: ChosenFile): void {
+    show(form(toForm(reading.details), reading.resumeId, reading.notices, file));
   },
   upload(): void { show({ step: "upload" }); },
   edit(): void {

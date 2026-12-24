@@ -255,6 +255,7 @@ test("a profile that cannot be loaded shows a failure with Retry, not the upload
 });
 
 test("the sample build shows one invented profile and no control to change it", () => {
+  assert.doesNotMatch(samples.html("/profile"), /Preview résumé|Download résumé/);
   const html = samples.html("/profile");
   const main = html.slice(html.indexOf("<main"), html.indexOf("</main>"));
   assert.match(visibleText(main), /Priya Raman/);
@@ -607,3 +608,217 @@ test("under reduced motion the light stays at the top of the card and the sheen 
   assert.notEqual(outside, sheen);
   assert.doesNotMatch(outside, /animation: shiny-text/);
 });
+
+// The résumé buttons (AC14, AC16). PDF.js needs a canvas and a worker, which this DOM has not, so the engine that draws
+// is replaced here; the real one is checked in a browser.
+const PDF_BYTES = "%PDF-1.7 stored";
+const stored = () => new Response(PDF_BYTES, { status: 200, headers: { "Content-Type": "application/pdf" } });
+
+async function fakeEngine({ pages = 3, fails = false } = {}) {
+  const { pdfEngine } = await renderer.load("/src/features/profile/ResumePreview.tsx");
+  const real = pdfEngine.open;
+  const log = { opened: [], drawn: [], ended: 0 };
+  pdfEngine.open = async (bytes, signal) => {
+    log.opened.push(new TextDecoder().decode(bytes));
+    signal.addEventListener("abort", () => { log.ended += 1; });
+    if (fails) throw new Error("password protected");
+    return {
+      pages,
+      draw(number, holder, width) {
+        log.drawn.push([number, width]);
+        holder.textContent = `words of page ${number}`;
+        return { done: Promise.resolve(), cancel() {} };
+      },
+    };
+  };
+  return { log, restore: () => { pdfEngine.open = real; } };
+}
+
+// The file is read and handed on over several turns.
+const settle = async (page) => {
+  for (let turn = 0; turn < 4; turn += 1) await page.act(() => {});
+};
+
+const dialog = (page) => page.doc.body.querySelector("dialog");
+
+async function savedPage() {
+  const page = await mount("/profile");
+  await page.answer(0, 200, profileSample);
+  return page;
+}
+
+// The links the page makes to save a file, and what each would save it as.
+function watchLinks(page) {
+  const links = [];
+  const create = page.doc.createElement.bind(page.doc);
+  page.doc.createElement = (tag) => {
+    const element = create(tag);
+    if (tag === "a") links.push(element);
+    return element;
+  };
+  return links;
+}
+
+const respond = async (page, response) => {
+  await page.act(() => { page.requests.at(-1).resolve(response); });
+  await settle(page);
+};
+
+test("Download résumé asks once and saves the bytes under the uploaded name", async () => {
+  const page = await savedPage();
+  const links = watchLinks(page);
+  await page.click("Download résumé");
+  await page.click("Download résumé");
+  assert.deepEqual(page.requests.map((r) => r.url), ["/api/profile", "/api/profile/resume"], "one request for two presses");
+  assert.equal(page.requests[1].init.method, "GET");
+  assert.equal(page.button("Download résumé").getAttribute("aria-disabled"), "true");
+  await respond(page, stored());
+  assert.equal(links.length, 1);
+  assert.equal(links[0].download, profileSample.profile.resume.fileName);
+  assert.match(links[0].href, /^blob:/);
+  assert.equal(page.button("Download résumé").getAttribute("aria-disabled"), null);
+  page.unmount();
+});
+
+test("a download that fails says so as an alert, saves nothing and can be tried again", async () => {
+  const page = await savedPage();
+  const links = watchLinks(page);
+  await page.click("Download résumé");
+  await respond(page, new Response("{}", { status: 503, headers: { "Content-Type": "application/json" } }));
+  assert.equal(links.length, 0);
+  const alert = page.doc.body.querySelector('[role="alert"]');
+  assert.equal(alert.textContent, "Couldn't download your résumé. Try again.");
+  await page.click("Download résumé");
+  assert.equal(page.doc.body.querySelector('[role="alert"]'), null);
+  await respond(page, stored());
+  assert.equal(links.length, 1);
+  page.unmount();
+});
+
+test("with no résumé there is no preview or download, and nothing is asked for", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, { ...profileSample, profile: { ...profileSample.profile, resume: null } });
+  assert.equal(page.button("Preview résumé"), undefined);
+  assert.equal(page.button("Download résumé"), undefined);
+  assert.equal(page.requests.length, 1);
+  page.unmount();
+});
+
+test("Preview résumé draws every page in a dialog, and Close returns the focus and ends the document", async () => {
+  const engine = await fakeEngine();
+  const page = await savedPage();
+  assert.equal(engine.log.opened.length, 0, "nothing of PDF.js before the first press");
+  await page.click("Preview résumé");
+  assert.ok(dialog(page).open);
+  assert.match(dialog(page).textContent, /Loading your résumé…/);
+  assert.equal(page.button("Preview résumé").getAttribute("aria-disabled"), "true");
+  await respond(page, stored());
+  assert.deepEqual(engine.log.opened, [PDF_BYTES]);
+  assert.match(dialog(page).textContent, /3 pages/);
+  assert.match(dialog(page).textContent, /words of page 1words of page 2words of page 3/);
+  assert.deepEqual(engine.log.drawn, [[1, 600], [2, 600], [3, 600]]);
+
+  // A narrower window draws the pages again at the new width.
+  dialog(page).querySelector(".preview-pages").layoutWidth = 300;
+  await page.act(() => { for (const run of page.window.listeners.get("resize")) run(); });
+  assert.deepEqual(engine.log.drawn.slice(3), [[1, 300], [2, 300], [3, 300]]);
+
+  await page.click("Close");
+  assert.equal(dialog(page), null);
+  assert.equal(engine.log.ended, 1);
+  assert.equal(page.doc.activeElement, page.button("Preview résumé"));
+  assert.equal(page.window.listeners.get("resize").size, 0);
+  engine.restore();
+  page.unmount();
+});
+
+test("Escape, which closes the dialog, returns the focus, and a request still running is ended", async () => {
+  const engine = await fakeEngine();
+  const page = await savedPage();
+  await page.click("Preview résumé");
+  await page.act(() => { dialog(page).close(); });
+  assert.equal(dialog(page), null);
+  assert.equal(page.requests[1].init.signal.aborted, true);
+  assert.equal(page.doc.activeElement, page.button("Preview résumé"));
+  engine.restore();
+  page.unmount();
+});
+
+test("leaving the page with the preview open ends the document", async () => {
+  const engine = await fakeEngine({ pages: 1 });
+  const page = await savedPage();
+  await page.click("Preview résumé");
+  await respond(page, stored());
+  assert.match(dialog(page).textContent, /1 page/);
+  await page.go("Jobs");
+  assert.equal(dialog(page), null);
+  assert.equal(engine.log.ended, 1);
+  engine.restore();
+  page.unmount();
+});
+
+test("a PDF that cannot be shown, or a failed load, says so, and Download still works", async () => {
+  for (const [engineOptions, answer] of [
+    [{ fails: true }, stored],
+    [{}, () => new Response("{}", { status: 500 })],
+  ]) {
+    const engine = await fakeEngine(engineOptions);
+    const page = await savedPage();
+    const links = watchLinks(page);
+    await page.click("Preview résumé");
+    await respond(page, answer());
+    assert.match(dialog(page).textContent, /Couldn't show your résumé\./);
+    assert.doesNotMatch(dialog(page).textContent, /Loading/);
+    await page.act(() => { dialog(page).querySelector('[aria-label="Download résumé"]').click(); });
+    await respond(page, stored());
+    assert.equal(links.length, 1);
+    engine.restore();
+    page.unmount();
+  }
+});
+
+test("the check step previews the chosen file with no request, and typed values stay", async () => {
+  const engine = await fakeEngine({ pages: 2 });
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(PDF);
+  await page.answer(1, 200, readingSample);
+  await page.type("pf-name", "Priya R.");
+  await page.click("Preview résumé");
+  await settle(page);
+  assert.deepEqual(engine.log.opened, ["%PDF-1.7 invented"]);
+  assert.equal(page.requests.length, 2);
+  assert.match(dialog(page).textContent, /2 pages/);
+  await page.click("Close");
+  assert.equal(page.byId("pf-name").value, "Priya R.");
+
+  // Still there after a visit to Jobs, since the form is.
+  await page.go("Jobs");
+  await page.go("Profile and criteria");
+  assert.ok(page.button("Preview résumé"));
+  engine.restore();
+  page.unmount();
+});
+
+test("a form filled by hand has no preview, and one from a reading that found nothing has", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.click("Fill in by hand");
+  assert.equal(page.button("Preview résumé"), undefined);
+  await page.click("Cancel");
+  await page.choose(PDF);
+  const empty = { ...readingSample, notices: [], details: emptyDetails(readingSample.details) };
+  await page.answer(1, 200, empty);
+  await page.click("Fill in by hand");
+  assert.ok(page.button("Preview résumé"));
+  page.unmount();
+});
+
+// The sample reading with every value taken out, in the same shape.
+function emptyDetails(details) {
+  return Object.fromEntries(Object.entries(details).map(([key, value]) => {
+    if (Array.isArray(value)) return [key, []];
+    if (value !== null && typeof value === "object") return [key, emptyDetails(value)];
+    return [key, typeof value === "string" ? "" : null];
+  }));
+}

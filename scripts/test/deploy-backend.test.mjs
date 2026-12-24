@@ -62,7 +62,7 @@ function stub(root, name, body, logName = name) {
 let stubCount = 0;
 
 // Each call makes its own stub file, so a later call cannot replace an earlier one that a test still uses.
-function dockerStub(root, { volumeExists = false, dumpFails = false, containerExists = false, containerStatus = "running", composeFails = false, dockerDown = false } = {}) {
+function dockerStub(root, { volumeExists = false, dumpFails = false, containerExists = false, containerStatus = "running", composeFails = false, dockerDown = false, imageExists = false } = {}) {
   stubCount += 1;
   return stub(
     root,
@@ -71,6 +71,7 @@ function dockerStub(root, { volumeExists = false, dumpFails = false, containerEx
   info*) exit ${dockerDown ? 1 : 0} ;;
   "compose version"*) exit ${composeFails ? 1 : 0} ;;
   "volume inspect"*) exit ${volumeExists ? 0 : 1} ;;
+  "image inspect"*) exit ${imageExists ? 0 : 1} ;;
   "container inspect"*) exit ${containerExists ? 0 : 1} ;;
   inspect*State.Status*) ${containerExists ? `echo ${containerStatus}` : "exit 1"} ;;
   *pg_dump*) ${dumpFails ? "echo dump failed >&2; exit 1" : "echo DUMP-BYTES"} ;;
@@ -148,9 +149,15 @@ function setupEnv(root, extra = {}) {
     AXOFLOW_DB_VOLUME: "unit-volume",
     AXOFLOW_PROJECT: "unit-project",
     AXOFLOW_IMAGE_REPO: "unit-backend",
+    AXOFLOW_MINIO_CONTAINER: "unit-minio",
+    AXOFLOW_MINIO_VOLUME: "unit-minio-volume",
+    AXOFLOW_MINIO_PORT: String(STORE_PORT),
   };
   return { ...base, ...extra };
 }
+
+// A port nothing listens on, for the file store of every setup run.
+const STORE_PORT = await freePort();
 
 // The dashboard's one login is typed on standard input when setup asks for it, so every run gets one. `input` replaces it.
 const LOGIN = "dev@example.com";
@@ -217,6 +224,7 @@ test("the Compose file, rendered for dev, resolves to loopback ports, host netwo
     copyFileSync(path.join(deploy, "backend.compose.yml"), path.join(folder, "backend.compose.yml"));
     writeFileSync(path.join(folder, "db.env"), "");
     writeFileSync(path.join(folder, "backend.env"), "");
+    writeFileSync(path.join(folder, "minio.env"), "");
     // Nothing is typed in here: the values are the defaults axoflow_backend_load gives dev, as on the server. Only the
     // folder is moved, so the test renders a copy.
     const rendered = spawnSync(
@@ -251,6 +259,14 @@ test("the Compose file, rendered for dev, resolves to loopback ports, host netwo
     assert.ok(db.security_opt?.includes("no-new-privileges:true") && backend.security_opt?.includes("no-new-privileges:true"));
     assert.equal(db.networks && Object.keys(db.networks).join(","), "default", "Postgres joins only the default network");
     assert.equal(backend.networks, undefined, "the backend joins no network of its own");
+    const store = config.services.minio;
+    assert.equal(store.container_name, "axoflow-minio-dev");
+    assert.match(store.image, /^cgr\.dev\/chainguard\/minio@sha256:[0-9a-f]{64}$/);
+    assert.deepEqual(store.ports.map((port) => [port.host_ip, port.published, String(port.target)]), [["127.0.0.1", "8141", "9000"]]);
+    assert.equal(config.volumes["axoflow-minio"].name, "axoflow-minio-dev");
+    assert.equal(config.volumes["axoflow-minio"].external, true);
+    assert.deepEqual(store.cap_drop, ["ALL"]);
+    assert.equal(store.environment.MINIO_BROWSER, "off", "the console is off");
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -312,7 +328,7 @@ test("setup --apply writes the secrets, the scripts, the volume, one cron entry 
     assert.doesNotMatch(second.stdout, /Enter the one/, "a second run asks for nothing");
     assert.equal(readFileSync(path.join(installed, "backend.env"), "utf8"), backendEnv, "secrets are kept");
     assert.equal(readFileSync(path.join(root, "crontab.txt"), "utf8"), cron, "no second cron entry");
-    assert.equal(readFileSync(path.join(root, "docker.log"), "utf8").split("volume create").length - 1, 1, "the volume is created once");
+    assert.equal(readFileSync(path.join(root, "docker.log"), "utf8").split("volume create").length - 1, 2, "each volume is created once");
   });
 });
 
@@ -476,16 +492,17 @@ test("the Compose file publishes Postgres on loopback only, and the backend publ
   assert.doesNotMatch(backendBlock, /^\s+ports:/m, "the backend publishes no port");
   assert.match(backendBlock, /AXOFLOW_TOOLS_ADDR: "127\.0\.0\.1:\$\{AXOFLOW_BACKEND_PORT\}"/);
   assert.match(backendBlock, /network_mode: \$\{AXOFLOW_BACKEND_NETWORK_MODE\}/);
-  assert.equal(compose.match(/restart: unless-stopped/g).length, 2);
-  assert.equal(compose.match(/no-new-privileges:true/g).length, 2);
+  assert.equal(compose.match(/restart: unless-stopped/g).length, 3);
+  assert.equal(compose.match(/no-new-privileges:true/g).length, 3);
   assert.match(backendBlock, /read_only: true/);
   assert.match(backendBlock, /cap_drop:\n\s+- ALL/);
   assert.match(backendBlock, /stop_grace_period: 20s/);
-  assert.equal(compose.match(/max-size: "10m"/g).length, 2, "both containers limit their log size");
+  assert.equal(compose.match(/max-size: "10m"/g).length, 3, "every container limits its log size");
   assert.match(compose, /volumes:\n\s+axoflow-db:\n\s+external: true\n\s+name: \$\{AXOFLOW_DB_VOLUME\}/);
   assert.match(compose, /image: \$\{AXOFLOW_DB_IMAGE\}/);
   assert.doesNotMatch(compose, /forgejo_forgejo|^\s+networks:/m, "no container joins the Forgejo network");
-  assert.doesNotMatch(compose, /AXOFLOW_TOOLS_TOKEN|POSTGRES_PASSWORD/);
+  assert.doesNotMatch(compose, /AXOFLOW_TOOLS_TOKEN|POSTGRES_PASSWORD|MINIO_ROOT/);
+  assert.match(compose, /"127\.0\.0\.1:\$\{AXOFLOW_MINIO_PORT\}:9000"/);
 });
 
 test("the image runs as a non-root user, is pinned by digest, builds locked and carries the revision label", () => {
@@ -546,7 +563,7 @@ test("a backup that fails leaves the older backups and no partial file", async (
   });
 });
 
-test("a successful backup is written with mode 600 and keeps the newest 14 nightly and 10 pre-change files", async () => {
+test("a successful backup is written with mode 600 and keeps the newest 14 nightly and 10 pre-change backups, old .dump files counted", async () => {
   await withRoot((root) => {
     const installed = path.join(root, "dev", "backend");
     const backups = path.join(installed, "backups");
@@ -567,8 +584,9 @@ test("a successful backup is written with mode 600 and keeps the newest 14 night
     assert.ok(!files.includes("nightly-20260101T000000Z.dump"), "the oldest nightly file is removed");
     const written = files.find((name) => name.startsWith("nightly-") && !before.has(name)) ?? "";
     assert.ok(written, "the new file has today's stamp");
-    assert.equal(statSync(path.join(backups, written)).mode & 0o777, 0o600);
-    assert.equal(readFileSync(path.join(backups, written), "utf8"), "DUMP-BYTES\n");
+    assert.equal(statSync(path.join(backups, written)).mode & 0o777, 0o700);
+    assert.equal(statSync(path.join(backups, written, "database.dump")).mode & 0o777, 0o600);
+    assert.equal(readFileSync(path.join(backups, written, "database.dump"), "utf8"), "DUMP-BYTES\n");
   });
 });
 
@@ -642,6 +660,7 @@ signal() {
 db_up() { [[ -f "$state/db-container" && ! -f "$state/db-stopped" ]]; }
 case "$1" in
   info) exit 0 ;;
+  run) exit 0 ;;
   load)
     cat >/dev/null
     # Another deploy's files arrive while this one runs.
@@ -683,6 +702,29 @@ case "$1" in
     exit 0
     ;;
   exec)
+    # MinIO's client, emulated with a folder. Markers: store-down, store-full.
+    if [[ "$2" == unit-minio || "$3" == unit-minio ]]; then
+      [[ -f "$state/store-down" ]] && exit 1
+      while [[ $# -gt 0 && "$1" != mc ]]; do shift; done
+      shift
+      store="$state/store"
+      case "$1" in
+        ls) exit 0 ;;
+        mb) mkdir -p "$store/axoflow/resumes"; exit 0 ;;
+        cat) cat "$store/\${2#local/}" 2>/dev/null; exit ;;
+        pipe)
+          if [[ -f "$state/store-full" ]]; then cat >/dev/null; exit 1; fi
+          mkdir -p "$(dirname "$store/\${2#local/}")"; cat >"$store/\${2#local/}"; exit ;;
+        find) find "$store/\${2#local/}" -type f -mtime +0 2>/dev/null | sed "s|^$store/|local/|"; exit 0 ;;
+        rm) rm "$store/\${2#local/}"; exit ;;
+      esac
+      exit 0
+    fi
+    if [[ "$*" == *move-resumes* ]]; then
+      if [[ -f "$state/fail-move" ]]; then echo "moved 0 résumés; 1 failed and keep their PDF in the database, rows: 7" >&2; exit 1; fi
+      echo "moved 0 résumés"
+      exit 0
+    fi
     if [[ "$*" == *curl* ]]; then
       # The configuration comes on stdin. The dashboard check asks for a status code: 403 without the login, 401 with it.
       config=$(cat)
@@ -708,7 +750,11 @@ case "$1" in
     fi
     db_up || { echo "Error response from daemon: container is not running" >&2; exit 1; }
     case "$*" in
-      *pg_dump*) head -c 300000 /dev/zero | tr '\\0' d; exit 0 ;;
+      *pg_dump*)
+        if [[ -f "$state/dump" ]]; then cat "$state/dump"; else head -c 300000 /dev/zero | tr '\\0' d; fi
+        exit 0 ;;
+      # The stand-in dump is its own data script, so the files it names are read from the file that is given.
+      *"pg_restore --data-only"*) cat; exit 0 ;;
       # The list is read from the head of the file, as pg_restore does, so the rest is never taken from stdin.
       *"pg_restore --list"*) head -c 100 >/dev/null; exit 0 ;;
       *pg_restore*) cat >/dev/null; signal "pg_restore"; exit 0 ;;
@@ -728,12 +774,16 @@ case "$1" in
         mv "$state/databases.tmp" "$state/databases"
         ;;
       "SELECT datname"*) cat "$state/databases" ;;
+      "SELECT storage_key"*) cat "$state/live-keys" 2>/dev/null ;;
+      "SELECT count(*)"*) echo 1 ;;
     esac
     signal "$sql"
     exit 0
     ;;
   compose)
     if [[ -f "$state/compose-error" ]]; then cat "$state/compose-error" >&2; exit 1; fi
+    if [[ "\${@: -1}" == check-storage ]]; then [[ ! -f "$state/fail-check-storage" ]]; exit; fi
+    if [[ "\${@: -1}" == minio ]]; then exit 0; fi
     if [[ "\${@: -1}" == db ]]; then
       if [[ -f "$state/db-config-changed" && -f "$state/db-container" && "$*" != *--no-recreate* ]]; then
         touch "$state/db-replaced"
@@ -777,6 +827,7 @@ function deployFixture(root, options = {}) {
   writeFileSync(path.join(installed, "backend.env"), `AXOFLOW_TOOLS_TOKEN=${token}\nDATABASE_URL=postgres://u:p@127.0.0.1:5432/axoflow\nAXOFLOW_DASHBOARD_LOGIN=${LOGIN}\n`);
   chmodSync(path.join(installed, "db.env"), 0o600);
   chmodSync(path.join(installed, "backend.env"), 0o600);
+  writeFileSync(path.join(installed, "minio.env"), "MINIO_ROOT_USER=unit\nMINIO_ROOT_PASSWORD=ssssssssssssssss\n", { mode: 0o600 });
   writeFileSync(path.join(installed, "setup-done"), "done\n");
   const staged = path.join(root, "staged");
   mkdirSync(staged, { recursive: true });
@@ -814,6 +865,8 @@ function deployFixture(root, options = {}) {
       AXOFLOW_DB_CONTAINER: "unit-db",
       AXOFLOW_BACKEND_CONTAINER: "unit-backend-c",
       AXOFLOW_DB_VOLUME: "unit-volume",
+      AXOFLOW_MINIO_CONTAINER: "unit-minio",
+      AXOFLOW_MINIO_VOLUME: "unit-minio-volume",
       AXOFLOW_PROBE_SECONDS: "4",
     },
   };
@@ -1192,7 +1245,7 @@ test("after the swap, a failure names the kept database and the ways back, with 
       assert.notEqual(result.status, 0, failure);
       const kept = databases(fixture).find((name) => name.startsWith("axoflow_replaced_"));
       assert.match(result.stderr, new RegExp(kept), failure);
-      assert.match(result.stderr, /backend-restore\.sh dev .*pre-change-\d{8}T\d{6}Z\.dump/, "the safety backup is the way back");
+      assert.match(result.stderr, /backend-restore\.sh dev .*pre-change-\d{8}T\d{6}Z(?!\.dump)/, "the safety backup is the way back");
       assert.doesNotMatch(result.stderr, /backend-deploy\.sh/, failure);
       if (failure === "no start") assert.match(result.stderr, /axoflow_compose "axoflow-backend:\$\(cat current-commit\)"|axoflow_compose "unit-backend:\$\(cat current-commit\)"/);
     });
@@ -1428,7 +1481,7 @@ test("a failed deploy keeps the failed version's logs on the server, out of CI's
     assert.doesNotMatch(result.stdout + result.stderr, /PANIC/);
     const log = readFileSync(path.join(fixture.installed, "backups", "deploy.log"), "utf8");
     assert.match(log, /did not answer/);
-    assert.match(log, /backend-restore\.sh dev .*pre-change-\d{8}T\d{6}Z\.dump/, "the backup to restore is recorded");
+    assert.match(log, /backend-restore\.sh dev .*pre-change-\d{8}T\d{6}Z(?!\.dump)/, "the backup to restore is recorded");
     assert.match(log, /did not become healthy/);
   });
 });
@@ -1610,5 +1663,257 @@ test("the next steps of setup do not leave the dashboard to the ZBook alone", as
     assert.match(result.stdout, /only the devices you open the dashboard from reach TCP 8446/);
     assert.doesNotMatch(result.stdout, /only\s+the ZBook reach\S*[^,.]*8446/);
     assert.match(result.stdout, /gateway error/);
+  });
+});
+
+// ---- the file store: backup sets, restore, deploy order and setup ------------------------------------------------------
+
+const sha = (content) => createHash("sha256").update(content).digest("hex");
+// A stored file as the backend names it: a random part and the SHA-256 of its bytes.
+const stored = (content, id = "a") => ({ content, key: `resumes/${id.repeat(32)}-${sha(content)}`, name: `${id.repeat(32)}-${sha(content)}` });
+const ONE = stored("%PDF-one", "a");
+const TWO = stored("%PDF-two", "b");
+// The part of a dump that names files, which the stub gives back to the script that reads it.
+const dumpNaming = (...files) =>
+  `COPY public.resumes (id, account_id, storage_key) FROM stdin;\n${files.map((file, index) => `${index + 1}\t1\t${file.key}\n`).join("")}9\t1\t\\N\n\\.\n`;
+
+const storePath = (fixture, file) => path.join(fixture.state, "store", "axoflow", file.key);
+function put(fixture, file, content = file.content) {
+  mkdirSync(path.dirname(storePath(fixture, file)), { recursive: true });
+  writeFileSync(storePath(fixture, file), content);
+}
+
+// A running backend whose database names two files that are in the store.
+function withStore(root, options = {}) {
+  const fixture = deployFixture(root, running(options));
+  writeFileSync(path.join(fixture.state, "dump"), dumpNaming(ONE, TWO));
+  put(fixture, ONE);
+  put(fixture, TWO);
+  writeFileSync(path.join(fixture.state, "live-keys"), `${ONE.key}\n${TWO.key}\n`);
+  return fixture;
+}
+
+const backupsOf = (fixture) => path.join(fixture.installed, "backups");
+const sets = (fixture, prefix) => readdirSync(backupsOf(fixture)).filter((name) => name.startsWith(prefix)).sort();
+const backupRun = (fixture, kind) =>
+  spawnSync("bash", [path.join(fixture.installed, "backend-backup.sh"), "dev", kind], { encoding: "utf8", env: fixture.env, timeout: LIMIT_MS });
+
+// A set as the backup writes it, for a restore to read.
+function writeSet(fixture, name, files) {
+  const set = path.join(backupsOf(fixture), name);
+  mkdirSync(path.join(set, "files"), { recursive: true });
+  writeFileSync(path.join(set, "database.dump"), dumpNaming(...files));
+  for (const file of files) writeFileSync(path.join(set, "files", file.name), file.content);
+  writeFileSync(path.join(set, "files.sha256"), files.map((file) => `${sha(file.content)}  files/${file.name}\n`).join(""));
+  return set;
+}
+
+test("a backup set holds the dump, every file the dump names and their sums, readable by its owner alone", async () => {
+  await withRoot((root) => {
+    const fixture = withStore(root);
+    const result = backupRun(fixture, "nightly");
+    assert.equal(result.status, 0, result.stderr);
+    const [name] = sets(fixture, "nightly-");
+    const set = path.join(backupsOf(fixture), name);
+    assert.match(name, /^nightly-\d{8}T\d{6}Z$/);
+    assert.match(result.stdout, new RegExp(`backup written: ${set}`));
+    assert.deepEqual(readdirSync(set).sort(), ["database.dump", "files", "files.sha256"]);
+    for (const file of [ONE, TWO]) assert.equal(readFileSync(path.join(set, "files", file.name), "utf8"), file.content);
+    assert.equal(readFileSync(path.join(set, "files.sha256"), "utf8"), [ONE, TWO].map((file) => `${sha(file.content)}  files/${file.name}\n`).join(""));
+    for (const folder of [set, path.join(set, "files")]) assert.equal(statSync(folder).mode & 0o777, 0o700);
+    for (const file of ["database.dump", "files.sha256", `files/${ONE.name}`]) assert.equal(statSync(path.join(set, file)).mode & 0o777, 0o600);
+  });
+});
+
+for (const [fault, damage] of [
+  ["a damaged file", (fixture) => put(fixture, TWO, "other bytes")],
+  ["a missing file", (fixture) => rmSync(storePath(fixture, TWO))],
+  ["a store that is down", (fixture) => mark(fixture, "store-down")],
+]) {
+  test(`with ${fault} the set is kept as incomplete, the exit is not zero and nothing is removed`, async () => {
+    await withRoot((root) => {
+      const fixture = withStore(root);
+      for (let day = 1; day <= 16; day += 1) writeBackup(fixture, stamped("nightly", day));
+      put(fixture, stored("unnamed", "c"));
+      damage(fixture);
+      const result = backupRun(fixture, "nightly");
+      assert.equal(result.status, 3, result.stderr);
+      assert.match(result.stderr, /backup incomplete: [12] of 2 résumé files/);
+      const [name] = sets(fixture, "incomplete-nightly-");
+      const set = path.join(backupsOf(fixture), name);
+      assert.equal(readFileSync(path.join(set, "database.dump"), "utf8"), dumpNaming(ONE, TWO));
+      assert.equal(sets(fixture, "nightly-").length, 16, "no older backup is removed");
+      assert.ok(existsSync(storePath(fixture, stored("unnamed", "c"))), "no stored file is removed");
+    });
+  });
+}
+
+test("pruning keeps 14 nightly backups, sets and .dump files counted together, and removes whole sets", async () => {
+  await withRoot((root) => {
+    const fixture = withStore(root);
+    for (let day = 1; day <= 8; day += 1) writeSet(fixture, `nightly-202501${String(day).padStart(2, "0")}T000000Z`, [ONE]);
+    for (let day = 9; day <= 15; day += 1) writeBackup(fixture, stamped("nightly", day));
+    assert.equal(backupRun(fixture, "nightly").status, 0);
+    const left = sets(fixture, "nightly-");
+    assert.equal(left.length, 14);
+    assert.ok(!left.includes("nightly-20250101T000000Z") && !left.includes("nightly-20250102T000000Z"));
+    assert.ok(left.includes("nightly-20250103T000000Z"));
+  });
+});
+
+test("only a nightly backup removes stored files that no row names, and only once they are over a day old", async () => {
+  await withRoot((root) => {
+    const fixture = withStore(root);
+    const oldUnnamed = stored("old", "c");
+    const newUnnamed = stored("new", "d");
+    put(fixture, oldUnnamed);
+    put(fixture, newUnnamed);
+    const old = new Date(Date.now() - 3 * 86_400_000);
+    for (const file of [ONE, oldUnnamed]) utimesSync(storePath(fixture, file), old, old);
+    assert.equal(backupRun(fixture, "pre-change").status, 0);
+    assert.ok(existsSync(storePath(fixture, oldUnnamed)), "a deploy's backup removes no file");
+    assert.equal(backupRun(fixture, "nightly").status, 0);
+    assert.equal(existsSync(storePath(fixture, oldUnnamed)), false);
+    for (const file of [ONE, TWO, newUnnamed]) assert.ok(existsSync(storePath(fixture, file)), file.key);
+  });
+});
+
+test("a restore of a set puts back missing and damaged files before it swaps the database, and deletes none", async () => {
+  await withRoot((root) => {
+    const fixture = withStore(root);
+    const set = writeSet(fixture, "nightly-20250101T000000Z", [ONE, TWO]);
+    rmSync(storePath(fixture, ONE));
+    put(fixture, TWO, "damaged");
+    const other = stored("other", "c");
+    put(fixture, other);
+    const result = restoreRun(fixture, set);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /2 résumé files were put back/);
+    assert.match(result.stdout, /the safety backup is incomplete/, "a damaged store does not stop the repair");
+    for (const file of [ONE, TWO, other]) assert.equal(readFileSync(storePath(fixture, file), "utf8"), file.content);
+    const calls = lines(path.join(root, "docker.log"));
+    assert.ok(calls.findLastIndex((line) => line.includes(" pipe ")) < calls.findIndex((line) => /^stop /.test(line)), "files first");
+    assert.ok(calls.every((line) => !/ mc rm /.test(line)));
+  });
+});
+
+for (const [fault, spoil, message] of [
+  ["a file of the set does not have its sum", (fixture, set) => writeFileSync(path.join(set, "files", ONE.name), "bad"), /does not have its SHA-256/],
+  ["the set does not list a file its dump names", (fixture, set) => writeFileSync(path.join(set, "files.sha256"), `${sha(ONE.content)}  files/${ONE.name}\n`), /does not hold every file/],
+  ["a file cannot be put back", (fixture) => { rmSync(storePath(fixture, ONE)); mark(fixture, "store-full"); }, /could not be put back/],
+]) {
+  test(`a restore stops and leaves the current database when ${fault}`, async () => {
+    await withRoot((root) => {
+      const fixture = withStore(root);
+      const set = writeSet(fixture, "nightly-20250101T000000Z", [ONE, TWO]);
+      spoil(fixture, set);
+      const result = restoreRun(fixture, set);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, message);
+      assert.deepEqual(databases(fixture), ["axoflow", "postgres"]);
+      assert.ok(backendIsUp(fixture));
+      assert.ok(lines(path.join(root, "docker.log")).every((line) => !/^stop /.test(line)), "the backend is not stopped");
+    });
+  });
+}
+
+test("a restore of a .dump file from before the file store moves its PDFs, and says the command when that fails", async () => {
+  await withRoot((root) => {
+    const fixture = deployFixture(root, running());
+    const old = writeBackup(fixture, stamped("nightly", 1));
+    const result = restoreRun(fixture, old);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /moved 0 résumés/);
+    mark(fixture, "fail-move");
+    const failed = restoreRun(fixture, old);
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, /docker exec unit-backend-c axoflow-backend move-resumes/);
+  });
+});
+
+test("a deploy backs up, checks the store with the new image, starts the version and only then moves the files", async () => {
+  await withRoot((root) => {
+    const fixture = withStore(root, { healthy: [COMMIT.next] });
+    const result = deploy_(fixture, COMMIT.next);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /moved 0 résumés/);
+    const calls = lines(path.join(root, "docker.log"));
+    const at = (pattern) => calls.findIndex((line) => pattern.test(line));
+    const order = [/pg_dump/, /up -d minio$/, /run --rm --no-deps -T backend check-storage$/, /up -d --remove-orphans$/, /axoflow-backend move-resumes$/].map(at);
+    assert.ok(order.every((index) => index >= 0), String(order));
+    assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  });
+});
+
+for (const [fault, marker] of [["the backup is incomplete", "store-down"], ["the store check fails", "fail-check-storage"]]) {
+  test(`a deploy stops with the running version untouched when ${fault}`, async () => {
+    await withRoot((root) => {
+      const fixture = withStore(root, { healthy: [COMMIT.next] });
+      mark(fixture, marker);
+      const result = deploy_(fixture, COMMIT.next);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /the running version is untouched/);
+      assert.equal(readFileSync(path.join(fixture.state, "running"), "utf8").trim(), COMMIT.current);
+      assert.ok(lines(path.join(root, "docker.log")).every((line) => !/up -d --remove-orphans$|move-resumes/.test(line)));
+    });
+  });
+}
+
+test("a deploy whose move fails keeps the new version running, exits non-zero and says how to run it again", async () => {
+  await withRoot((root) => {
+    const fixture = withStore(root, { healthy: [COMMIT.next] });
+    mark(fixture, "fail-move");
+    const result = deploy_(fixture, COMMIT.next);
+    assert.notEqual(result.status, 0);
+    assert.equal(readFileSync(path.join(fixture.state, "running"), "utf8").trim(), COMMIT.next);
+    assert.equal(recorded(fixture), COMMIT.next);
+    assert.match(result.stderr, /docker exec unit-backend-c axoflow-backend move-resumes/);
+    assert.match(result.stderr, /rows: 7/);
+  });
+});
+
+test("setup lists the store, makes its secrets, volume and storage lines once, and prints no secret", async () => {
+  await withRoot(async (root) => {
+    const { env } = await freeSetup(root);
+    const plan = runSetup(["dev"], env);
+    assert.equal(plan.status, 0, plan.stderr);
+    for (const said of [/minio\.env/, /pull the file store image: cgr\.dev\/chainguard\/minio@sha256:/, new RegExp(`127\\.0\\.0\\.1:${STORE_PORT}`), /create the external volume unit-minio-volume/]) {
+      assert.match(plan.stdout, said);
+    }
+    assert.equal(existsSync(path.join(root, "dev")), false);
+
+    const first = runSetup(["dev", "--apply"], env);
+    assert.equal(first.status, 0, first.stderr);
+    const installed = path.join(root, "dev", "backend");
+    const secrets = readFileSync(path.join(installed, "minio.env"), "utf8");
+    assert.equal(statSync(path.join(installed, "minio.env")).mode & 0o777, 0o600);
+    const [, key] = /^MINIO_ROOT_USER=([A-Za-z0-9]{20})$/m.exec(secrets);
+    const [, secret] = /^MINIO_ROOT_PASSWORD=([A-Za-z0-9]{48})$/m.exec(secrets);
+    const backendEnv = readFileSync(path.join(installed, "backend.env"), "utf8");
+    for (const line of [`AXOFLOW_STORAGE_ENDPOINT=http://127.0.0.1:${STORE_PORT}`, "AXOFLOW_STORAGE_BUCKET=axoflow", `AXOFLOW_STORAGE_ACCESS_KEY=${key}`, `AXOFLOW_STORAGE_SECRET_KEY=${secret}`]) {
+      assert.ok(backendEnv.split("\n").includes(line), line.split("=")[0]);
+    }
+    const log = readFileSync(path.join(root, "docker.log"), "utf8");
+    assert.match(log, /^pull cgr\.dev\/chainguard\/minio@sha256:/m);
+    for (const value of [key, secret]) assert.ok(!`${first.stdout}${first.stderr}${log}`.includes(value), "no secret is printed or passed");
+
+    const again = runSetup(["dev", "--apply"], { ...env, AXOFLOW_DOCKER: dockerStub(root, { volumeExists: true, imageExists: true }) }, "");
+    assert.equal(again.status, 0, again.stderr);
+    assert.equal(readFileSync(path.join(installed, "minio.env"), "utf8"), secrets);
+    assert.equal(readFileSync(path.join(installed, "backend.env"), "utf8"), backendEnv);
+
+    rmSync(path.join(installed, "minio.env"));
+    const orphan = runSetup(["dev", "--apply"], { ...env, AXOFLOW_DOCKER: dockerStub(root, { volumeExists: true }) }, "");
+    assert.notEqual(orphan.status, 0);
+    assert.match(orphan.stderr, /file store's volume unit-minio-volume exists but/);
+    assert.equal(readFileSync(path.join(installed, "backend.env"), "utf8"), backendEnv, "nothing was changed");
+  });
+});
+
+test("setup stops before any change when something else holds the file store's port", async () => {
+  await withRoot(async (root) => {
+    const { env } = await freeSetup(root);
+    const result = await holdPort(STORE_PORT, () => runSetup(["dev", "--apply"], env));
+    refused(root, result, new RegExp(`port ${STORE_PORT} \\(the file store`));
   });
 });

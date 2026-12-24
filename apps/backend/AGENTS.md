@@ -4,9 +4,11 @@ The dashboard listener (`127.0.0.1:8788` by default and `127.0.0.1:8131` on the 
 
 `answers.rs` holds the two `/api/answers` routes ([ADR-0046](../../docs/adr/0046-application-answers.md)), and `writes.rs` the checks on every write (own `Origin`, JSON, size, strict body) and the refusals. No log line or error body holds an answer, and no MCP tool returns one.
 
-`profile.rs` holds the three `/api/profile` routes, and `resume.rs` the `ResumeParser` trait ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)). No log line or error body holds a profile value, a file name, the API key or the SDK's text. No MCP tool returns profile data.
+`profile.rs` holds the `/api/profile` routes, the résumé download among them, and `resume.rs` the `ResumeParser` trait ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)). No log line or error body holds a profile value, a file name, the API key or the SDK's text. No MCP tool returns profile data.
 
-The tools server: the MCP endpoint that agent loops call (`board` and `step`), the step runner that runs one station and reports it through the core's rules, the stand-in stations, and the commands. It is the crate `axoflow-backend`, layer `app` (`Cargo.toml`). It connects the core (`axoflow-pipeline`) and the adapters (`axoflow-db`, `axoflow-resume`) and nothing else. The design is in [ADR-0036](../../docs/adr/0036-job-leases.md) (leases) and [ADR-0037](../../docs/adr/0037-tools-server-and-grpc.md) (the endpoint and gRPC).
+Résumé files are in MinIO, through `axoflow-storage` ([ADR-0049](../../docs/adr/0049-resume-files-in-minio.md)). The four `AXOFLOW_STORAGE_*` settings are all set or all unset; without them uploads and downloads are not set up and everything else works. A file is put and read back before its row is written, its size and SHA-256 are checked before it is sent, and the backend never deletes one. No log line or error body holds the credentials, a stored file's name or its bytes. `move_resumes.rs` moves the PDFs still in Postgres.
+
+The tools server: the MCP endpoint that agent loops call (`board` and `step`), the step runner that runs one station and reports it through the core's rules, the stand-in stations, and the commands. It is the crate `axoflow-backend`, layer `app` (`Cargo.toml`). It connects the core (`axoflow-pipeline`) and the adapters (`axoflow-db`, `axoflow-resume`, `axoflow-storage`) and nothing else. The design is in [ADR-0036](../../docs/adr/0036-job-leases.md) (leases) and [ADR-0037](../../docs/adr/0037-tools-server-and-grpc.md) (the endpoint and gRPC).
 
 - `src/settings.rs`: the settings from the environment, read in one place. `serve` refuses a missing or invalid one and names it without its value. `AXOFLOW_TOOLS_HOSTS` adds `Host` names to the loopback names; an empty entry, a scheme, a path, a wildcard or a bad port is refused.
 - `src/http.rs`: the endpoint at `/mcp`, the `Host` check (the loopback names plus the configured ones; the SDK's list is replaced, so it cannot be emptied) and the bearer-token check (constant time).
@@ -14,7 +16,7 @@ The tools server: the MCP endpoint that agent loops call (`board` and `step`), t
 - `src/runner.rs`: runs one station on a claim with a time limit, renews the claim at the renewal interval while it works, and reports the result as one move. A refused renewal stops the station and returns `claim_lost`.
 - `src/stations/`: the station trait, and `stand_in.rs`, the three stand-ins (Scout, Writer, Reviewer) that answer the same way every time. Their history names start with `stand-in-`.
 - `src/server.rs`: `serve`. It migrates the database, listens on loopback, sweeps the leases that run out once per renewal interval, and on Ctrl-C or SIGTERM lets running steps finish for up to 10 seconds.
-- `src/commands.rs`: `add`, `pause`, `resume`, `cap` and `reset-code`.
+- `src/commands.rs`: `add`, `pause`, `resume`, `cap`, `reset-code`, `move-resumes` and `check-storage`.
 - `tests/`: the endpoint over HTTP, the runner with scripted stations, the server (the sweep on its timer, the stop grace, SIGTERM and SIGINT), and the commands and settings. `tests/support/mod.rs` reuses the adapter's test support by path.
 
 ## Rules
@@ -24,4 +26,4 @@ The tools server: the MCP endpoint that agent loops call (`board` and `step`), t
 - No tool approves, submits, pauses or changes the cap. Those are the commands and, later, the dashboard.
 - Errors that reach a client carry no detail. The detail goes to stderr, which holds no password or token.
 - `std::env::var` is read in `src/settings.rs` only (`clippy.toml` refuses it elsewhere).
-- Tests run on the throwaway database: `node scripts/with-test-db.mjs -- cargo test -p axoflow-backend --locked`, or `npm run check`.
+- Tests run on the throwaway database and file store: `node scripts/with-test-db.mjs -- cargo test -p axoflow-backend --locked`, or `npm run check`.

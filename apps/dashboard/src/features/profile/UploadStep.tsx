@@ -31,6 +31,11 @@ export function UploadStep({
         onDragOver={(event) => {
           if (!canRead) return;
           event.preventDefault();
+          // Text or a link is refused, so the browser does not open a dragged link in place of the page.
+          if (!event.dataTransfer.types.includes("Files")) {
+            event.dataTransfer.dropEffect = "none";
+            return;
+          }
           setOver(true);
         }}
         onDragLeave={(event) => {

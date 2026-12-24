@@ -105,7 +105,7 @@ test("listen over an upload card that can read, work while reading and saving, t
   await page.answer("/api/profile", 200, NO_PROFILE);
   assert.equal(page.mood(), "idle");
   const card = () => page.doc.querySelector('[aria-labelledby="upload-title"]');
-  await page.act(() => { page.props(card()).onDragOver({ preventDefault() {} }); });
+  await page.act(() => { page.props(card()).onDragOver({ preventDefault() {}, dataTransfer: { types: ["Files"] } }); });
   assert.equal(page.mood(), "listen");
   assert.match(card().textContent, /Drop your résumé here/);
   assert.match(card().querySelector("svg.axo").getAttribute("class"), /listen/);
@@ -150,7 +150,7 @@ test("a server that cannot read does not listen", async () => {
   const page = await app.mount("/profile");
   await page.answer("/api/profile", 200, { profile: null, resumeReading: "not_set_up" });
   const card = page.doc.querySelector('[aria-labelledby="upload-title"]');
-  if (card !== null) await page.act(() => { page.props(card).onDragOver({ preventDefault() {} }); });
+  if (card !== null) await page.act(() => { page.props(card).onDragOver({ preventDefault() {}, dataTransfer: { types: ["Files"] } }); });
   assert.equal(page.mood(), "idle");
   await page.unmount();
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { Axolotl } from "../../components/Axolotl.tsx";
 import { jobsHref } from "../../components/hiddenFilter.ts";
 import { Icon } from "../../components/Icon.tsx";
@@ -80,21 +80,25 @@ export function Shell() {
             <div key={group.title} className="navg">
               <div className="navh">{group.title}</div>
               {group.items.map((item) => {
-                const jobs = item.to === "/";
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={jobs ? jobsTo : item.to}
-                    end={jobs}
-                    className={({ isActive }) =>
-                      navClass(jobs ? jobsPath(pathname) : isActive)
-                    }
-                    {...(jobs
-                      ? { "aria-current": jobsPath(pathname) ? "page" : undefined }
-                      : {})}
-                  >
+                const inside = (
+                  <>
                     <Icon name={item.icon} />
                     <span>{item.label}</span>
+                  </>
+                );
+                // Jobs is also current on a job page, which a NavLink to "/" never marks.
+                return item.to === "/" ? (
+                  <Link
+                    key={item.to}
+                    to={jobsTo}
+                    className={navClass(jobsPath(pathname))}
+                    aria-current={jobsPath(pathname) ? "page" : undefined}
+                  >
+                    {inside}
+                  </Link>
+                ) : (
+                  <NavLink key={item.to} to={item.to} className={({ isActive }) => navClass(isActive)}>
+                    {inside}
                   </NavLink>
                 );
               })}
@@ -113,19 +117,16 @@ export function Shell() {
             const jobs = item.to === "/";
             const on = jobs ? jobsPath(pathname) : pathname === item.to;
             return (
-              <NavLink
+              <Link
                 key={item.to}
                 to={jobs ? jobsTo : item.to}
-                end={jobs}
                 className={on ? "on" : ""}
                 aria-label={item.label}
-                {...(jobs
-                  ? { "aria-current": jobsPath(pathname) ? "page" : undefined }
-                  : {})}
+                aria-current={on ? "page" : undefined}
               >
                 <Icon name={item.icon} size={22} />
                 <span>{item.short}</span>
-              </NavLink>
+              </Link>
             );
           })}
         </nav>

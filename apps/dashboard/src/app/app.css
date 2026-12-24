@@ -360,11 +360,19 @@ svg {
   border-radius: 8px;
   background: var(--seg);
   flex-wrap: wrap;
+  row-gap: 20px;
 }
 .seg button {
+  position: relative;
   height: 24px;
   padding: 0 14px;
   border-radius: 6px;
+}
+/* A 44px place to press around the 24px face. Wrapped rows stand far enough apart that two places never overlap. */
+.seg button::after {
+  content: "";
+  position: absolute;
+  inset: -10px 0;
 }
 .seg button[aria-pressed="true"] {
   background: var(--surface);
@@ -395,6 +403,9 @@ svg {
 }
 a.btn.sec {
   padding: 0 12px;
+}
+a.btn {
+  font-weight: 600;
 }
 .chip {
   display: inline-flex;
@@ -820,6 +831,9 @@ a.btn.sec {
   flex: 1;
   min-width: 0;
 }
+.dl {
+  margin: 4px 0 0;
+}
 .dl dt {
   font-size: 12px;
   line-height: 18px;
@@ -921,6 +935,7 @@ a.btn.sec {
 }
 .btn[aria-disabled="true"]:active {
   transform: none;
+  opacity: 0.5;
 }
 .profile {
   flex: 1;
@@ -1077,6 +1092,13 @@ textarea.inp {
 }
 .upload > .axo {
   align-self: center;
+}
+
+/* The date stays on one line beside its text. */
+@media (min-width: 900px) {
+  .hist .at {
+    flex-basis: 150px;
+  }
 }
 
 @media (max-width: 1100px) {
@@ -1266,6 +1288,9 @@ textarea.inp {
   transform: none;
   opacity: 0.7;
 }
+[data-reduced-motion="reduce"] .btn[aria-disabled="true"]:active {
+  opacity: 0.5;
+}
 [data-reduced-motion="reduce"] .star-border:active {
   transform: none;
 }
@@ -1279,6 +1304,13 @@ textarea.inp {
   }
   #toolbar {
     background: var(--toolbar);
+  }
+}
+
+/* Forced colours drop the shadow that marks the focused search field. */
+@media (forced-colors: active) {
+  .search:focus-within {
+    outline: 2px solid Highlight;
   }
 }
 

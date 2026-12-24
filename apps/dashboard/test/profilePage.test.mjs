@@ -435,13 +435,32 @@ test("the drop highlight stays while the file moves inside the card", async () =
     page.act(() => {
       const element = card();
       const key = Object.keys(element).find((k) => k.startsWith("__reactProps$"));
-      element[key][name]({ preventDefault() {}, currentTarget: element, relatedTarget });
+      element[key][name]({ preventDefault() {}, currentTarget: element, relatedTarget, dataTransfer: { types: ["Files"] } });
     });
   await drag("onDragOver");
   await drag("onDragLeave", page.byId("resume-file"));
   assert.match(card().getAttribute("class"), /\bover\b/);
   await drag("onDragLeave", page.doc.body);
   assert.doesNotMatch(card().getAttribute("class"), /\bover\b/);
+  page.unmount();
+});
+
+test("dragging text or a link over the upload card, not a file, changes nothing", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  const card = () => page.doc.body.querySelector("section");
+  const dataTransfer = { types: ["text/plain", "text/uri-list"], dropEffect: "copy" };
+  let prevented = false;
+  await page.act(() => {
+    const element = card();
+    const key = Object.keys(element).find((k) => k.startsWith("__reactProps$"));
+    element[key].onDragOver({ preventDefault() { prevented = true; }, currentTarget: element, dataTransfer });
+  });
+  assert.doesNotMatch(card().getAttribute("class"), /\bover\b/);
+  assert.doesNotMatch(page.text(), /Drop your résumé here/);
+  // The drop is refused, so the browser does not open a dragged link in place of the page.
+  assert.ok(prevented);
+  assert.equal(dataTransfer.dropEffect, "none");
   page.unmount();
 });
 

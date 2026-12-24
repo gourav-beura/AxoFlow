@@ -171,3 +171,40 @@ test("a press on a card being submitted scales its light with it", () => {
   assert.match(css, /\.star-border:active[\s,][^{}]*\{\s*transform: scale\(0\.97\)/);
   assert.match(css, /\.star-border \.kc:active\s*\{\s*transform: none;/);
 });
+
+test("Jobs is the current page on the board and on a job page, in the sidebar and the tab bar", () => {
+  for (const url of ["/", "/jobs/j_002"]) {
+    const html = samples.html(url);
+    for (const nav of [side(html), tabbar(html)]) {
+      const current = [...nav.matchAll(/<a [^>]*aria-current="page"[^>]*>([\s\S]*?)<\/a>/g)];
+      assert.deepEqual(current.map(([, inner]) => visibleText(inner)), ["Jobs"], url);
+    }
+  }
+});
+
+test("a link styled as a button keeps the button's weight", () => {
+  assert.match(css, /\na\.btn \{\s*font-weight: 600;/);
+});
+
+test("the Details list has the prototype's spacing, not the browser's", () => {
+  assert.match(css, /\n\.dl \{\s*margin: 4px 0 0;/);
+});
+
+test("a switched-off button does not brighten when pressed under reduced motion", () => {
+  assert.match(css, /\n\.btn\[aria-disabled="true"\]:active \{[^}]*opacity: 0\.5;/);
+  assert.match(css, /\[data-reduced-motion="reduce"\] \.btn\[aria-disabled="true"\]:active \{\s*opacity: 0\.5;/);
+});
+
+test("a wide window gives the History time enough room for a full date", () => {
+  assert.match(css, /@media \(min-width: 900px\) \{[\s\S]*?\.hist \.at \{\s*flex-basis: 150px;/);
+});
+
+test("each section tab has a 44px place to press, and two wrapped rows do not share any of it", () => {
+  assert.match(css, /\n\.seg button::after \{[^}]*inset: -10px 0;/);
+  assert.match(css, /\n\.seg button \{\s*position: relative;\s*height: 24px;/);
+  assert.match(css, /\n\.seg \{[^}]*row-gap: 20px;/);
+});
+
+test("in forced colours the focused search field has an outline", () => {
+  assert.match(css, /@media \(forced-colors: active\) \{\s*\.search:focus-within \{\s*outline: 2px solid Highlight;/);
+});

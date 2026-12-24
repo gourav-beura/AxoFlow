@@ -1363,6 +1363,8 @@ textarea.inp {
 }
 .account-panel {
   position: absolute;
+  /* Above the narrow search field, which is positioned and comes later in the toolbar. */
+  z-index: 1;
   right: 0;
   top: calc(100% + 10px);
   width: max-content;

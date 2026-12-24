@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReadFailure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { loadSampleProfile } from "../../api/load.ts";
@@ -6,9 +6,11 @@ import {
   FailureMessage,
   focusPageHeading,
   FORBIDDEN_MESSAGE,
+  LOADING_PROFILE_TEXT,
   READING_TEXT,
   usePageStatus,
 } from "../../components/LoadStatus.tsx";
+import { useMood, type Mood } from "../../components/MoodContext.tsx";
 import { draft, type State, type View } from "./draft.ts";
 import { ProfileForm } from "./ProfileForm.tsx";
 import { SavedProfile } from "./SavedProfile.tsx";
@@ -27,7 +29,7 @@ const READ_FAILURES: { readonly [failure in ReadFailure]: string } = {
 function statusText(view: View): string | undefined {
   switch (view.step) {
     case "load":
-      return "Loading your profile";
+      return LOADING_PROFILE_TEXT;
     case "reading":
       return READING_TEXT;
     case "saved":
@@ -40,11 +42,44 @@ function statusText(view: View): string | undefined {
   }
 }
 
+// How long the mascot talks after a résumé was read or a profile saved.
+const TALK_MS = 2200;
+
+// Only a step that happens while the page is open counts: coming back to the page says nothing.
+function useTalking(view: View): boolean {
+  const [talking, setTalking] = useState(false);
+  const before = useRef(view);
+
+  useEffect(() => {
+    const was = before.current;
+    before.current = view;
+    const read = was.step === "reading" && view.step === "form";
+    const saved = was.step === "form" && view.step === "saved" && view.justSaved;
+    if (read || saved) setTalking(true);
+  }, [view]);
+
+  useEffect(() => {
+    if (!talking) return undefined;
+    const timer = window.setTimeout(() => { setTalking(false); }, TALK_MS);
+    return () => { window.clearTimeout(timer); };
+  }, [talking]);
+
+  return talking;
+}
+
+function moodFor(view: View): Mood | undefined {
+  if (view.step === "load") return "recall";
+  if (view.step === "reading") return "work";
+  return view.step === "form" && view.form.saving ? "work" : undefined;
+}
+
 function LiveProfile() {
   const state: State = useSyncExternalStore(draft.subscribe, draft.get, draft.get);
   const { view, server } = state;
   const replaces = Boolean(server?.profile);
   usePageStatus(statusText(view));
+  useMood(moodFor(view));
+  useMood(useTalking(view) ? "talk" : undefined);
 
   useEffect(() => {
     draft.open();

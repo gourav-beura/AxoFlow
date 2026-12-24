@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect } from "react";
+import { Axolotl } from "./Axolotl.tsx";
 import { ShinyText } from "./react-bits/ShinyText.tsx";
 import { formatLoadedAt, type LoadState } from "./refresh.ts";
 
@@ -6,17 +7,28 @@ export const FORBIDDEN_MESSAGE =
   "This login or address is not allowed to use the dashboard.";
 
 const LOADING_TEXT = "Loading jobs";
+export const LOADING_PROFILE_TEXT = "Loading your profile";
 
 // The status of a résumé being read. It is the one status that shines, because it can stay for minutes.
 export const READING_TEXT = "Reading your résumé. This can take a minute or two.";
 
+// The mascot beside a status that says something is running, as the prototype's thinking row has it.
+function thinking(text: string | undefined): "recall" | "work" | undefined {
+  if (text === LOADING_TEXT || text === LOADING_PROFILE_TEXT) return "recall";
+  return text === READING_TEXT ? "work" : undefined;
+}
+
 // The shell's one polite status line. It stays in the page while its text changes, so a screen reader announces each
 // change after moves inside the app. On a page opened by its address the first text arrives with the region itself. With no text it is empty and takes no space (see .status:empty in app.css).
 export function StatusLine({ text }: { readonly text: string | undefined }) {
+  const busy = thinking(text);
   return (
-    <p role="status" className="status small">
-      {text === READING_TEXT ? <ShinyText text={text} /> : (text ?? "")}
-    </p>
+    <div className={busy === undefined ? undefined : "think"}>
+      {busy === undefined ? null : <Axolotl state={busy} size={72} />}
+      <p role="status" className="status small">
+        {text === READING_TEXT ? <ShinyText text={text} /> : (text ?? "")}
+      </p>
+    </div>
   );
 }
 

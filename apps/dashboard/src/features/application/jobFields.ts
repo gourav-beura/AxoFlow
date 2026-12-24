@@ -1,4 +1,4 @@
-import type { Job } from "../../api/load.ts";
+import type { Job, Posting } from "../../api/types.ts";
 import type { Field } from "../../components/FieldList.tsx";
 
 export function text(value: string | number | boolean | null): string {
@@ -7,26 +7,33 @@ export function text(value: string | number | boolean | null): string {
   return String(value);
 }
 
-export function jobFields(job: Job): readonly Field[] {
-  return [
-    { label: "Id", value: job.id },
-    { label: "Company", value: text(job.company) },
-    { label: "Title", value: text(job.title) },
-    { label: "Platform", value: job.platform },
-    { label: "Source", value: job.source },
-    { label: "Location", value: text(job.location) },
-    { label: "Remote", value: text(job.remote) },
-    { label: "Score", value: text(job.score) },
-    { label: "Stage", value: job.stage },
-    { label: "Paused", value: text(job.paused) },
-    { label: "Guided", value: text(job.guided) },
-    { label: "Activity", value: text(job.activity) },
-    { label: "Reason", value: text(job.reason) },
-    { label: "Flags", value: job.flags.length === 0 ? "—" : job.flags.join(", ") },
-    { label: "Brief version", value: text(job.briefVersion) },
-    { label: "Outcome", value: text(job.outcome) },
-    { label: "Found", value: job.foundAt },
-    { label: "Updated", value: job.updatedAt },
-    { label: "Submitted", value: text(job.submittedAt) },
+// A time in the reader's local format.
+export function when(value: string): string {
+  return new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function payRange(salary: Posting["salary"]): string | null {
+  if (salary === null || (salary.min === null && salary.max === null)) return null;
+  const amounts = [salary.min, salary.max].filter((amount) => amount !== null).map((amount) => amount.toLocaleString());
+  return `${amounts.join("–")} ${salary.currency}`;
+}
+
+const sentence = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);
+
+// The rows of the Details card. A row with no value is left out.
+export function jobFields(job: Job, salary: Posting["salary"] = null): readonly Field[] {
+  const rows: readonly (readonly [string, string | null])[] = [
+    ["Platform", job.platform],
+    ["Source", job.source],
+    ["Location", job.location],
+    ["Remote", job.remote === null ? null : text(job.remote)],
+    ["Pay range", payRange(salary)],
+    ["Found", when(job.foundAt)],
+    ["Updated", when(job.updatedAt)],
+    ["Applied", job.submittedAt === null ? null : when(job.submittedAt)],
+    ["Outcome", job.outcome === null ? null : sentence(job.outcome)],
+    ["Reason", job.reason],
+    ["Brief version", job.briefVersion === null ? null : String(job.briefVersion)],
   ];
+  return rows.flatMap(([label, value]) => (value === null ? [] : [{ label, value }]));
 }

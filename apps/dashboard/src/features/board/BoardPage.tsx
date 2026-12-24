@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { getJobs, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
@@ -6,7 +6,10 @@ import { loadDashboard } from "../../api/load.ts";
 import type { Job } from "../../api/types.ts";
 import {
   applicationHref,
+  filterQuery,
   includeHidden,
+  matchesSearch,
+  searchText,
 } from "../../components/hiddenFilter.ts";
 import { JobCard } from "../../components/JobCard.tsx";
 import { KeepFocus } from "../../components/KeepFocus.tsx";
@@ -18,15 +21,23 @@ import {
   loadStatusText,
   usePageStatus,
 } from "../../components/LoadStatus.tsx";
+import { isSubmitting } from "../../components/jobStatus.ts";
+import { useMood } from "../../components/MoodContext.tsx";
+import { Counter } from "../../components/react-bits/Counter.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { columnForJob, columnsToShow, onDefaultBoard } from "./columns.ts";
+import { movedJobs } from "./movedJobs.ts";
 
 type BoardData = { readonly jobs: readonly Job[] };
 
 export function BoardPage() {
-  if (SAMPLE_DATA) return <BoardView jobs={loadDashboard().jobs} />;
-  return <LiveBoard />;
+  return SAMPLE_DATA ? <SampleBoard /> : <LiveBoard />;
+}
+
+function SampleBoard() {
+  const jobs = useMemo(() => loadDashboard().jobs, []);
+  return <BoardView jobs={jobs} />;
 }
 
 function LiveBoard() {
@@ -47,6 +58,7 @@ export function BoardStateView({
   readonly retry: () => void;
 }) {
   usePageStatus(loadStatusText(state));
+  useMood(state.status === "loading" ? "recall" : undefined);
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
@@ -73,6 +85,26 @@ function focusedCardOf(target: EventTarget): string | undefined {
   return target.closest("a.kc")?.getAttribute("href") ?? undefined;
 }
 
+const NONE: ReadonlySet<string> = new Set();
+// As long as the flash in app.css.
+const FLASH_MS = 1400;
+
+// The cards a refresh has just moved to another column. Nothing has moved when the page opens, and a change of the search
+// or the switch moves nothing.
+function useMovedCards(jobs: readonly Job[], filter: string): ReadonlySet<string> {
+  const [seen, setSeen] = useState({ jobs, filter, moved: NONE });
+  if (seen.jobs !== jobs) setSeen({ jobs, filter, moved: movedJobs(seen.jobs, jobs) });
+  else if (seen.filter !== filter) setSeen({ jobs, filter, moved: NONE });
+
+  useEffect(() => {
+    if (seen.moved.size === 0) return undefined;
+    const timer = window.setTimeout(() => { setSeen((now) => ({ ...now, moved: NONE })); }, FLASH_MS);
+    return () => { window.clearTimeout(timer); };
+  }, [seen.moved]);
+
+  return seen.moved;
+}
+
 export function BoardView({
   jobs,
 }: {
@@ -80,8 +112,14 @@ export function BoardView({
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const showHidden = includeHidden(searchParams.toString());
+  const query = searchText(searchParams.toString());
+  const searching = query.trim() !== "";
   const columns = columnsToShow(showHidden);
   const visible = showHidden ? jobs : jobs.filter(onDefaultBoard);
+  const matching = visible.filter((job) => matchesSearch(job, query));
+  const needYou = jobs.filter((job) => columnForJob(job) === "Needs you").length;
+  const moved = useMovedCards(jobs, filterQuery(showHidden, query));
+  useMood(jobs.some(isSubmitting) ? "work" : undefined);
   const colsRef = useRef<HTMLDivElement>(null);
   const focusedCard = useRef<string | undefined>(undefined);
 
@@ -106,9 +144,19 @@ export function BoardView({
     <div id="bview">
       <div className="strip">
         <span>
-          <b>{visible.length}</b> {visible.length === 1 ? "job" : "jobs"}
+          <b><Counter value={jobs.length} /></b> {jobs.length === 1 ? "job" : "jobs"}
         </span>
-        <label className="row">
+        <span className="sep">·</span>
+        <span>
+          <b><Counter value={needYou} /></b> need you
+        </span>
+        {searching ? (
+          <>
+            <span className="sep">·</span>
+            <span className="dim">{`Showing ${String(matching.length)} of ${String(jobs.length)} jobs`}</span>
+          </>
+        ) : null}
+        <label className="row sp">
           <button
             type="button"
             className="sw"
@@ -116,8 +164,7 @@ export function BoardView({
             aria-checked={showHidden}
             aria-label="Show saved, skipped, and failed"
             onClick={() => {
-              if (showHidden) setSearchParams({}, { replace: true });
-              else setSearchParams({ hidden: "1" }, { replace: true });
+              setSearchParams(filterQuery(!showHidden, query), { replace: true });
             }}
           />
           <span className="small">Saved, skipped, and failed</span>
@@ -135,7 +182,9 @@ export function BoardView({
         }}
       >
         {columns.map((column) => {
-          const cards = visible.filter((job) => columnForJob(job) === column);
+          // The total is the column's, whatever the search hides.
+          const total = visible.filter((job) => columnForJob(job) === column).length;
+          const cards = matching.filter((job) => columnForJob(job) === column);
           return (
             <section
               key={column}
@@ -145,11 +194,11 @@ export function BoardView({
             >
               <div className="colh">
                 <span>{column}</span>
-                <span>{cards.length}</span>
+                <span>{total}</span>
               </div>
               <div className="cl">
                 {cards.length === 0 ? (
-                  <div className="empty">No jobs</div>
+                  <div className="empty">Nothing here</div>
                 ) : null}
                 {cards.map((job) => (
                   <JobCard
@@ -158,7 +207,10 @@ export function BoardView({
                     company={job.company}
                     title={job.title}
                     platform={job.platform}
+                    stage={job.stage}
+                    outcome={job.outcome}
                     activity={job.activity}
+                    moved={moved.has(job.id)}
                     paused={job.paused}
                     guided={job.guided}
                   />

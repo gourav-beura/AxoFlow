@@ -102,7 +102,7 @@ export function hasInput(html) {
 
 export function jobCards(html) {
   const cards = [];
-  for (const match of html.matchAll(/<a\b([^>]*)class="kc"([^>]*)>([\s\S]*?)<\/a>/g)) {
+  for (const match of html.matchAll(/<a\b([^>]*)class="kc(?: [^"]*)?"([^>]*)>([\s\S]*?)<\/a>/g)) {
     const attrs = `${match[1]}${match[2]}`;
     const href = /href="([^"]*)"/.exec(attrs)?.[1] ?? "";
     const path = href.split(/[?#]/, 1)[0] ?? "";
@@ -112,8 +112,9 @@ export function jobCards(html) {
   return cards;
 }
 
+// The rows of the job page's Details card.
 export function jobFieldList(html) {
-  const section = /<h2 class="h">Job<\/h2>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? "";
+  const section = /<h2 class="h">Details<\/h2>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? "";
   return [...section.matchAll(/<dt>([\s\S]*?)<\/dt>\s*<dd>([\s\S]*?)<\/dd>/g)].map((match) => ({
     label: visibleText(match[1]),
     value: visibleText(match[2]),
@@ -134,4 +135,83 @@ export function boardColumns(html) {
     columns.push({ column: name, cards: jobCards(match[2]) });
   }
   return columns;
+}
+
+// Renders the app at a route with React's client into the fake DOM. The test answers each request, runs the clock and
+// presses what a user would. `dom` is what fakeDom.mjs exports and `fakes` what fakes.mjs exports.
+export async function createApp({ samples = false } = {}) {
+  const dom = await import("./fakeDom.mjs");
+  const { fakeClock, flush } = await import("./fakes.mjs");
+  const originalFetch = globalThis.fetch;
+  const renderer = await createRenderer({ samples });
+  const app = await renderer.load("/src/app/App.tsx");
+  const router = await renderer.load("react-router");
+  const live = await renderer.load("/src/components/liveResource.ts");
+  const { draft } = await renderer.load("/src/features/profile/draft.ts");
+  const React = await import("react");
+  // react-dom reads the window when it loads, so a window is installed before it is imported.
+  const restore = dom.installGlobals(dom.createFakeWindow(fakeClock()));
+  const { createRoot } = await import("react-dom/client");
+
+  return {
+    renderer,
+    React,
+    async mount(url, { strict = false } = {}) {
+      live.forgetCachedPages();
+      draft.reset();
+      const clock = fakeClock();
+      const window = dom.createFakeWindow(clock);
+      dom.installGlobals(window);
+      const requests = [];
+      globalThis.fetch = (path, init) =>
+        new Promise((resolve, reject) => {
+          requests.push({ url: path, init, resolve, reject });
+          init.signal?.addEventListener("abort", () => { reject(new Error("aborted")); });
+        });
+      const doc = window.document;
+      const container = doc.createElement("div");
+      doc.body.appendChild(container);
+      const root = createRoot(container);
+      const tree = React.createElement(router.MemoryRouter, { initialEntries: [url] }, React.createElement(app.AppRoutes));
+      await React.act(async () => {
+        root.render(strict ? React.createElement(React.StrictMode, null, tree) : tree);
+      });
+      const act = (run) => React.act(async () => { run(); await flush(); await flush(); });
+      // The props React holds for an element, to call a handler the fake DOM has no event for.
+      const props = (element) => element[Object.keys(element).find((key) => key.startsWith("__reactProps$"))];
+      return {
+        window,
+        doc,
+        requests,
+        act,
+        props,
+        // Answers the oldest unanswered request for the address.
+        async answer(address, status, body) {
+          const request = requests.find((item) => item.url === address && !item.done);
+          if (request === undefined) throw new Error(`no request waits for ${address}`);
+          request.done = true;
+          await act(() => {
+            request.resolve(new Response(body === undefined ? "" : JSON.stringify(body), { status }));
+          });
+        },
+        tick: (ms) => act(() => { clock.advance(ms); }),
+        click: (element) => act(() => { element.click(); }),
+        button: (name) =>
+          doc.body.querySelectorAll("button").find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name),
+        go: (name) => act(() => { doc.getElementById("side").querySelectorAll("a").find((a) => a.textContent === name).click(); }),
+        choose: async (file) => {
+          await act(() => { props(doc.getElementById("resume-file")).onChange({ target: { files: [file], value: "" } }); });
+          await act(() => {});
+        },
+        // The mascot in the sidebar.
+        mood: () => doc.getElementById("side").querySelector("svg.axo").getAttribute("class").split(" ")[1],
+        unmount: () => React.act(async () => { root.unmount(); }),
+      };
+    },
+    async close() {
+      restore();
+      globalThis.fetch = originalFetch;
+      await renderer.close();
+    },
+  };
 }

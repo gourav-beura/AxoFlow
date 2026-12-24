@@ -156,7 +156,7 @@ test("unsaved values survive a visit to Jobs", async () => {
   await page.click("Fill in by hand");
   await page.type("pf-name", "Ada");
   await page.go("Jobs");
-  await page.go("Profile");
+  await page.go("Profile and criteria");
   assert.equal(page.byId("pf-name").value, "Ada");
   page.unmount();
 });
@@ -390,7 +390,7 @@ test("on the read-only profile a value of several lines takes the full width of 
     assert.match(html, new RegExp(`<div class="wide"><dt>${label}</dt>`), label);
   }
   assert.doesNotMatch(html, /<div class="wide"><dt>Name</);
-  assert.match(css, /\.values > \.wide \{\s*grid-column: 1 \/ -1;/);
+  assert.match(css, /\.values > \.wide \{\s*display: block;/);
 });
 
 test("a 409 on a form with a résumé, when the stored profile did change, offers to load it", async () => {
@@ -536,7 +536,7 @@ test("Save keeps the focus while it runs, and a second press sends nothing", asy
   page.unmount();
 });
 
-test("the upload card is lit by a spotlight and the reading line shines, and nothing else does", async () => {
+test("on the profile page the upload card is lit by a spotlight and the reading line shines, and nothing else there does", async () => {
   const page = await mount("/profile");
   await page.answer(0, 200, NO_PROFILE);
   const card = page.doc.body.querySelector("section");

@@ -1,3 +1,12 @@
+/* Figtree, served with the site (docs/adr/0048-figtree-font.md). One variable file holds every weight. */
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("./fonts/figtree-variable.woff2") format("woff2");
+}
+
 :root {
   --bg: #f2f2f7;
   --surface: #ffffff;
@@ -40,7 +49,7 @@
   --dk-fg: #ffffff;
   --scrim: rgba(0, 0, 0, 0.32);
   --focus: rgba(106, 69, 209, 0.3);
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font: "Figtree", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light;
 }

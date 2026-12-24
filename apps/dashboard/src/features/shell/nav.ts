@@ -4,6 +4,7 @@ export const NAV = [
   { to: "/review", label: "Review" },
   { to: "/today", label: "Today" },
   { to: "/sources", label: "Sources" },
+  { to: "/profile", label: "Profile" },
   { to: "/activity", label: "Activity" },
   { to: "/outreach", label: "Outreach" },
   { to: "/controls", label: "Controls" },

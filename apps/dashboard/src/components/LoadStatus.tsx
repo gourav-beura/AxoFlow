@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect } from "react";
+import { ShinyText } from "./react-bits/ShinyText.tsx";
 import { formatLoadedAt, type LoadState } from "./refresh.ts";
 
 export const FORBIDDEN_MESSAGE =
@@ -6,12 +7,15 @@ export const FORBIDDEN_MESSAGE =
 
 const LOADING_TEXT = "Loading jobs";
 
+// The status of a résumé being read. It is the one status that shines, because it can stay for minutes.
+export const READING_TEXT = "Reading your résumé. This can take a minute or two.";
+
 // The shell's one polite status line. It stays in the page while its text changes, so a screen reader announces each
 // change after moves inside the app. On a page opened by its address the first text arrives with the region itself. With no text it is empty and takes no space (see .status:empty in app.css).
 export function StatusLine({ text }: { readonly text: string | undefined }) {
   return (
     <p role="status" className="status small">
-      {text ?? ""}
+      {text === READING_TEXT ? <ShinyText text={text} /> : (text ?? "")}
     </p>
   );
 }

@@ -1,0 +1,63 @@
+{
+  "version": null,
+  "resumeId": "7",
+  "details": {
+    "name": "Priya Raman",
+    "email": "priya.raman@example.com",
+    "phone": "+1 415 555 0134",
+    "address": {
+      "street": null,
+      "city": "Oakland",
+      "region": "CA",
+      "postalCode": null,
+      "country": "United States"
+    },
+    "linkedin": "https://linkedin.example/in/priya-raman",
+    "github": "https://code.example/priya",
+    "website": null,
+    "summary": "Backend engineer who likes small services with clear limits.",
+    "education": [
+      {
+        "school": "Northfield University",
+        "degree": "BSc",
+        "field": "Computer Science",
+        "start": "2015",
+        "end": "2019"
+      }
+    ],
+    "experience": [
+      {
+        "company": "Larkspur Systems",
+        "title": "Software Engineer",
+        "location": "Remote",
+        "start": "Mar 2021",
+        "end": "Present",
+        "highlights": [
+          "Cut the nightly billing run from 3 hours to 20 minutes.",
+          "Moved the job queue to Postgres."
+        ]
+      }
+    ],
+    "projects": [
+      {
+        "name": "tidyfeed",
+        "link": "https://code.example/priya/tidyfeed",
+        "highlights": [
+          "A feed reader with no accounts."
+        ]
+      }
+    ],
+    "skills": [
+      "Rust",
+      "Postgres",
+      "TypeScript"
+    ],
+    "certifications": [
+      {
+        "name": "Database Specialist",
+        "issuer": "Example Institute",
+        "date": "2023"
+      }
+    ]
+  }
+}

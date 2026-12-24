@@ -44,9 +44,12 @@ async function mount(url, { strict = false } = {}) {
   const window = createFakeWindow(clock);
   installGlobals(window);
   const requests = [];
+  // At "/" the app also asks for the profile, to open on the upload step when there is none (FirstOpen). These tests are
+  // about the job requests, so that one is kept apart and left unanswered. profilePage.test.mjs tests it.
+  const profileRequests = [];
   globalThis.fetch = (path, init) =>
     new Promise((resolve, reject) => {
-      requests.push({ url: path, init, resolve, reject });
+      (path === "/api/profile" ? profileRequests : requests).push({ url: path, init, resolve, reject });
     });
   const doc = window.document;
   const container = doc.createElement("div");

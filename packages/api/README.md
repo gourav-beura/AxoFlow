@@ -1,6 +1,6 @@
-# Job list API: guide for the frontend
+# Dashboard API: guide for the frontend
 
-The backend serves two endpoints for the board and the job page, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
+The backend serves two endpoints for the board and the job page, and three for the profile, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
 
 ## Where it is
 
@@ -17,6 +17,14 @@ Tailscale Serve sets the caller's login. The browser code sends no login, no tok
 
 - `GET /api/jobs` returns `{"jobs": [Job]}`, newest update first. It does not page.
 - `GET /api/jobs/{id}` returns one `Application`. `id` is the decimal text the board gives, such as `"12"`. Any other text (`j_001`, `0`, `007`, a number beyond 64 bits) is 404.
+
+The profile ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)):
+
+- `GET /api/profile` returns `{"profile": Profile or null, "resumeReading": "ready" or "not_set_up"}`.
+- `POST /api/profile/resume` takes `{fileName, contentBase64}` for one PDF up to 5 MiB, and returns what the résumé states, for the form. Nothing in the profile changes. It can take up to 2 minutes; wait 150 seconds before giving up.
+- `POST /api/profile` takes `{version, resumeId, details}` and returns the saved `Profile`.
+
+Both writes need `Content-Type: application/json` and an `Origin` that is the dashboard's own. A browser sends `Origin` itself on a same-origin POST. The Vite proxy rewrites the dev server's own origin to the local backend's.
 
 Not built yet:
 
@@ -41,6 +49,10 @@ An error has the contract's shape, `{"code": ..., "message": ...}`, except the 4
 - 403, `forbidden`: the login or the host is not allowed. The message names nothing.
 - 404, `not_found`: no job has this ID, or the ID is not in the canonical form.
 - 500, `internal`: something failed on the server. The body holds no detail.
+- 400, `invalid_request`: the body is not valid. A refused save names the field, as `field: sentence`.
+- 409, `profile_changed` or `resume_in_progress`.
+- 413, `file_too_large`. 415, `unsupported_media_type`.
+- 422, `resume_unreadable`. 503, `parser_unavailable`: the form can still be filled in and saved by hand.
 
 Responses are `application/json` with `Cache-Control: no-store`.
 

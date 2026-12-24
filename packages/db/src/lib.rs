@@ -1,4 +1,4 @@
-//! The Postgres adapter: stores jobs and the history of their stages. The stage rules are in `axoflow_pipeline`; this
+//! The Postgres adapter: stores jobs and the history of their stages, and the candidate's profile. The stage rules are in `axoflow_pipeline`; this
 //! crate asks them for each move and writes the result, the history row and the time in one transaction.
 //!
 //! The schema is in `migrations/`, embedded with `sqlx::migrate!`. The adapter's own code reads no environment variable.
@@ -11,6 +11,7 @@ mod claim;
 mod error;
 mod job;
 mod listing;
+mod profile;
 mod row;
 mod settings;
 mod store;
@@ -20,5 +21,6 @@ pub use claim::{Claim, JobWork, Pickup};
 pub use error::{Error, InvalidJob, StoredProblem};
 pub use job::{Job, Posting};
 pub use listing::{HistoryRow, JobDetail, JobView, Listing};
+pub use profile::{StoredProfile, StoredResume};
 pub use settings::Settings;
 pub use store::{MIGRATOR, NewJob, Store};

@@ -289,6 +289,9 @@ async function main() {
   check(revision === commit, "the image carries the commit in its revision label");
   const history = (await docker(["history", "--no-trunc", "--format", "{{.CreatedBy}}", tag])).stdout;
 
+  const bundle = await docker(["run", "--rm", "--label", LABEL, "--entrypoint", "test", tag, "-s", "/etc/ssl/certs/ca-certificates.crt"]);
+  check(bundle.status === 0, "the image holds a CA certificate bundle", bundle.stderr);
+
   // ---- what goes into the build: a trial context with secrets planted in the admitted folders ----------------------
   say("checking the build context");
   const context = path.join(root, "context");
@@ -305,6 +308,7 @@ async function main() {
   const listing = await run("bash", ["-c", 'docker export "$0" | tar -tf -', contextName]);
   const entries = listing.stdout.split("\n");
   check(created.status === 0 && entries.some((entry) => entry === "ctx/Cargo.toml"), "the trial image holds the workspace files", listing.stderr);
+  check(entries.some((entry) => entry === "ctx/packages/resume/Cargo.toml"), "the trial image holds the résumé adapter");
   for (const secret of planted) {
     check(!entries.some((entry) => entry === `ctx/${secret}`), `${secret} does not enter the build`);
   }

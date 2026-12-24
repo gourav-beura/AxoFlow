@@ -1,6 +1,7 @@
-//! The dashboard's listener: `GET /api/jobs` and `GET /api/jobs/{id}` in the shape of `packages/api/openapi.json`, and the
-//! built dashboard files for every other path. Every request passes the check in `access.rs` first, whatever its method
-//! and path. Reads change nothing: no lease ends, no stage moves and no row is written.
+//! The dashboard's listener: `GET /api/jobs` and `GET /api/jobs/{id}` in the shape of `packages/api/openapi.json`, the
+//! profile routes in `profile.rs`, and the built dashboard files for every other path. Every request passes the check in
+//! `access.rs` first, whatever its method and path. The job reads change nothing: no lease ends, no stage moves and no
+//! row is written. The only writes are the profile's.
 //!
 //! The fields the database does not hold yet are sent empty, as the contract allows: score, remote, activity, flags,
 //! brief, replies and proof. The outcome of a submitted job is `pending`, because nothing can record another yet.
@@ -20,6 +21,8 @@ use serde_json::{Value, json};
 
 use crate::access::{Access, require_access};
 use crate::files::{self, Files};
+use crate::profile;
+use crate::resume::ResumeParser;
 
 /// The longest URL the contract allows, in characters.
 const MAX_URL_CHARS: usize = 2048;
@@ -34,19 +37,24 @@ struct Shared {
     files: Option<Files>,
 }
 
-/// The dashboard's router: the two endpoints, the files for every other GET or HEAD, and the access check in front of
-/// all of it. Without a files folder, only the API is served.
-pub fn router(store: Store, files: Option<Files>, access: Access) -> axum::Router {
+/// The dashboard's router: the job and profile endpoints, the files for every other GET or HEAD, and the access check in
+/// front of all of it. Without a files folder, only the API is served. Without a parser, résumés are not read.
+pub fn router<P: ResumeParser>(
+    store: Store,
+    files: Option<Files>,
+    access: Access,
+    parser: Option<P>,
+) -> axum::Router {
+    let access = Arc::new(access);
+    let profile_routes = profile::routes(store.clone(), Arc::clone(&access), parser);
     let state = Arc::new(Shared { store, files });
     axum::Router::new()
         .route("/api/jobs", get(list_jobs))
         .route("/api/jobs/{id}", get(get_job))
         .fallback(fallback)
         .with_state(state)
-        .layer(middleware::from_fn_with_state(
-            Arc::new(access),
-            require_access,
-        ))
+        .merge(profile_routes)
+        .layer(middleware::from_fn_with_state(access, require_access))
 }
 
 async fn list_jobs(State(state): State<Arc<Shared>>) -> Response {
@@ -333,7 +341,7 @@ fn canonical_json(status: StatusCode, body: String) -> Response {
         .into_response()
 }
 
-fn json_response(status: StatusCode, value: &Value) -> Response {
+pub(crate) fn json_response(status: StatusCode, value: &Value) -> Response {
     canonical_json(status, value.to_string())
 }
 

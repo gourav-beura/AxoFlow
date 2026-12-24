@@ -18,6 +18,18 @@ const DASHBOARD_SCHEMAS = [
   "HistoryEntry",
   "Proof",
   "Application",
+  "Address",
+  "Education",
+  "Experience",
+  "Project",
+  "Certification",
+  "ProfileDetails",
+  "ResumeFile",
+  "Profile",
+  "ProfileResponse",
+  "ResumeReading",
+  "ReadResumeRequest",
+  "SaveProfileRequest",
 ];
 
 function emit(schema) {

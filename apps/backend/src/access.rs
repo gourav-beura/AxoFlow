@@ -49,6 +49,31 @@ impl Access {
         self.host_allowed(headers) && self.login_allowed(headers)
     }
 
+    /// True when a write comes from the dashboard's own page: exactly one `Origin`, which is `https://` and the
+    /// request's own allowed `Host`, or `http://` and it for a loopback name. A form or script on another site sends
+    /// that site's origin, or `null`.
+    pub fn same_origin(&self, headers: &HeaderMap) -> bool {
+        if !self.host_allowed(headers) {
+            return false;
+        }
+        let mut origins = headers.get_all(header::ORIGIN).iter();
+        let (Some(only), None) = (origins.next(), origins.next()) else {
+            return false;
+        };
+        let (Ok(origin), Some(host)) = (
+            only.to_str(),
+            headers
+                .get(header::HOST)
+                .and_then(|value| value.to_str().ok()),
+        ) else {
+            return false;
+        };
+        let host = host.to_ascii_lowercase();
+        let loopback = split_host(&host).is_some_and(|(name, _)| LOOPBACK_HOSTS.contains(&name));
+        let origin = origin.to_ascii_lowercase();
+        origin == format!("https://{host}") || (loopback && origin == format!("http://{host}"))
+    }
+
     fn login_allowed(&self, headers: &HeaderMap) -> bool {
         let mut values = headers.get_all(LOGIN_HEADER).iter();
         let (Some(only), None) = (values.next(), values.next()) else {

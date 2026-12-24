@@ -5,9 +5,10 @@ import applicationNeedsYou from "../../../../packages/api/samples/application-ne
 import applicationSubmitted from "../../../../packages/api/samples/application-submitted.json" with { type: "json" };
 import applicationWithYou from "../../../../packages/api/samples/application-with-you.json" with { type: "json" };
 import jobsSample from "../../../../packages/api/samples/jobs.json" with { type: "json" };
+import profileSample from "../../../../packages/api/samples/profile.json" with { type: "json" };
 import { contract } from "./contract.ts";
 import { parseAgainstSchema, type OpenApiDocument } from "./schema.ts";
-import type { Application, Job, JobsResponse } from "./types.ts";
+import type { Application, Job, JobsResponse, Profile, ProfileResponse } from "./types.ts";
 
 export type { Application, Job } from "./types.ts";
 export { parseAgainstSchema } from "./schema.ts";
@@ -82,4 +83,11 @@ export function applicationView(
     return { kind: "list-only", job, message: MISSING_APPLICATION };
   }
   return { kind: "application", application };
+}
+
+// The invented profile of a sample build. Like the other samples, it is in no other build.
+export function loadSampleProfile(): Profile {
+  const response = parseAgainstSchema(profileSample, "ProfileResponse", contract) as ProfileResponse;
+  if (response.profile === null) throw new Error("the profile sample holds no profile");
+  return response.profile;
 }

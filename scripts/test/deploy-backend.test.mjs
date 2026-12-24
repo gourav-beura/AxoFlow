@@ -500,6 +500,13 @@ test("the image runs as a non-root user, is pinned by digest, builds locked and 
   assert.doesNotMatch(file, /TOKEN|PASSWORD/);
 });
 
+test("the image can check the Claude API's certificate, and its build holds the résumé adapter", () => {
+  assert.match(read("deploy/backend.Dockerfile"), /apt-get install -y --no-install-recommends ca-certificates curl/);
+  const lines = read(".dockerignore").split("\n");
+  assert.ok(lines.includes("!packages/resume") && lines.includes("!packages/resume/**"));
+  assert.match(read(".env.example"), /^ANTHROPIC_API_KEY=$/m, "the example holds no key");
+});
+
 test("the build context admits only what the workspace builds, and takes back secrets inside admitted folders", () => {
   const lines = read(".dockerignore").split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
   assert.equal(lines[0], "*", "everything is excluded first");

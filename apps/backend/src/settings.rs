@@ -28,6 +28,30 @@ pub struct Config {
     pub hosts: Vec<String>,
     /// The dashboard listener: the one allowed login, its address and host names, and the built files it serves.
     pub dashboard: Dashboard,
+    /// The Claude API key, from `ANTHROPIC_API_KEY`. None, when it is not set or blank, reads no résumés.
+    pub anthropic_api_key: Option<ApiKey>,
+}
+
+/// A secret key. Its `Debug` output does not hold it, and no message does.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ApiKey(String);
+
+impl ApiKey {
+    pub fn new(key: &str) -> Option<ApiKey> {
+        let key = key.trim();
+        (!key.is_empty()).then(|| ApiKey(key.to_string()))
+    }
+
+    /// The key itself, for the one client that sends it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl core::fmt::Debug for ApiKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("ApiKey(..)")
+    }
 }
 
 /// The dashboard's settings. The login is the one Tailscale login the check lets through; it is never printed.
@@ -94,12 +118,14 @@ impl Config {
         }
         let hosts = parse_hosts(&get("AXOFLOW_TOOLS_HOSTS").unwrap_or_default())?;
         let dashboard = Dashboard::from_lookup(&get)?;
+        let anthropic_api_key = get("ANTHROPIC_API_KEY").and_then(|key| ApiKey::new(&key));
         Ok(Config {
             database_url,
             addr,
             token,
             hosts,
             dashboard,
+            anthropic_api_key,
         })
     }
 

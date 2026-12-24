@@ -6,12 +6,14 @@ use std::future::{Future, IntoFuture};
 use std::time::Duration;
 
 use axoflow_db::Store;
+use axoflow_resume::ClaudeReader;
 use tokio::sync::watch;
 
 use crate::access::Access;
 use crate::dashboard;
 use crate::files::Files;
 use crate::http::router;
+use crate::resume::ResumeParser;
 use crate::runner::STATION_LIMIT;
 use crate::settings::Config;
 use crate::stations::Stations;
@@ -21,11 +23,13 @@ use crate::tools::Tools;
 /// How long running steps may finish after a stop signal.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
-/// The dashboard's listener and what it checks and serves: the access check, and the built files if any.
-pub struct DashboardEndpoint {
+/// The dashboard's listener and what it checks and serves: the access check, the built files if any, and what reads a
+/// résumé, if anything does.
+pub struct DashboardEndpoint<P = ClaudeReader> {
     pub listener: tokio::net::TcpListener,
     pub access: Access,
     pub files: Option<Files>,
+    pub parser: Option<P>,
 }
 
 /// Runs the server with the stand-ins until a stop signal, with the grace above.
@@ -46,6 +50,12 @@ where
         ),
         None => None,
     };
+    let parser = config.anthropic_api_key.as_ref().and_then(|key| {
+        // A key the client cannot send turns reading off; the rest of the server still works.
+        ClaudeReader::new(key.expose())
+            .map_err(|_| eprintln!("ANTHROPIC_API_KEY cannot be used, so résumés are not read"))
+            .ok()
+    });
     let store = Store::connect(&config.database_url)
         .await
         .map_err(|error| error.to_string())?;
@@ -60,6 +70,7 @@ where
         listener: dashboard_listener,
         access: Access::new(&config.dashboard),
         files,
+        parser,
     };
     run_all(
         store,
@@ -89,8 +100,16 @@ where
     S: Stations,
     F: Future<Output = ()> + Send + 'static,
 {
+    let no_dashboard: Option<DashboardEndpoint> = None;
     run_all(
-        store, listener, token, hosts, None, stations, shutdown, grace,
+        store,
+        listener,
+        token,
+        hosts,
+        no_dashboard,
+        stations,
+        shutdown,
+        grace,
     )
     .await
 }
@@ -100,12 +119,12 @@ where
     clippy::too_many_arguments,
     reason = "each argument is a separate setting of the server, and a struct would only carry them to this one call"
 )]
-pub async fn run_all<S, F>(
+pub async fn run_all<S, F, P>(
     store: Store,
     listener: tokio::net::TcpListener,
     token: String,
     hosts: Vec<String>,
-    dashboard: Option<DashboardEndpoint>,
+    dashboard: Option<DashboardEndpoint<P>>,
     stations: S,
     shutdown: F,
     grace: Duration,
@@ -113,6 +132,7 @@ pub async fn run_all<S, F>(
 where
     S: Stations,
     F: Future<Output = ()> + Send + 'static,
+    P: ResumeParser,
 {
     let addr = listener
         .local_addr()
@@ -140,7 +160,7 @@ where
                 .listener
                 .local_addr()
                 .map_err(|_| "the dashboard listener has no address".to_string())?;
-            let app = dashboard::router(store, endpoint.files, endpoint.access);
+            let app = dashboard::router(store, endpoint.files, endpoint.access, endpoint.parser);
             println!("dashboard listening on {dashboard_addr}");
             Some(
                 axum::serve(endpoint.listener, app).with_graceful_shutdown(async move {

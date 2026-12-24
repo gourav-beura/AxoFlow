@@ -5,6 +5,10 @@
 // does, and no event fires for it.
 
 class FakeNode {
+  contains(node) {
+    return containsNode(this, node);
+  }
+
   constructor(ownerDocument) {
     this.ownerDocument = ownerDocument;
     this.childNodes = [];
@@ -342,7 +346,12 @@ class FakeDocument extends FakeNode {
 // A window for the tests: its timers run on the controlled clock, and its document is the fake one.
 export function createFakeWindow(clock) {
   const document = new FakeDocument();
+  // The window's own listeners, such as beforeunload.
+  const listeners = new Map();
   const window = {
+    listeners,
+    addEventListener: (type, listener) => { listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)); },
+    removeEventListener: (type, listener) => { listeners.get(type)?.delete(listener); },
     document,
     event: undefined,
     setTimeout: (run, ms) => clock.setTimeout(run, ms),

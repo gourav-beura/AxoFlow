@@ -34,9 +34,10 @@ RUN npm run build --workspace=@axoflow/dashboard \
 
 FROM ${RUNTIME_IMAGE}
 ARG COMMIT=unknown
-# curl is for the deploy's check, run inside this container. Nothing else is installed.
+# curl is for the deploy's check, run inside this container. ca-certificates is how the server checks api.anthropic.com's
+# certificate when it reads a résumé. Nothing else is installed.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system axoflow \
     && useradd --system --gid axoflow --no-create-home --shell /usr/sbin/nologin axoflow

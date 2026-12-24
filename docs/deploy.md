@@ -137,7 +137,7 @@ Changing the Postgres image to another major version is not an ordinary deploy: 
 
 ### Secrets, and how to replace one
 
-- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, `AXOFLOW_DASHBOARD_LOGIN`, the listen address and the station setting. Both are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
+- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, `AXOFLOW_DASHBOARD_LOGIN`, the listen address, the station setting and, when résumés are read, `ANTHROPIC_API_KEY`. Both are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
 - The database container does not receive the token. The token is not in the repo, the image, GitHub, a log or a command's arguments.
 - The existing CI deploy key logs in as `cephi`, so whoever holds it can read these files. Restricting that key is a separate decision.
 - To replace the token: edit `AXOFLOW_TOOLS_TOKEN` in `backend.env` to a new value of at least 32 letters and digits. The backend reads its environment file only when its container is created, so recreate it on the commit it runs:
@@ -148,6 +148,8 @@ Changing the Postgres image to another major version is not an ordinary deploy: 
   ```
 
   Then update Hermes. The same recreate applies after any change to `backend.env`. It also replaces the database container when its image, `db.env` or the Compose file changed, so run `./backend-backup.sh dev pre-change` first.
+- The Claude API key reads résumés on the Profile page ([ADR-0044](adr/0044-resume-reading-and-profile.md)). Without it the page works by hand. Create a key in the Claude Console, preferably in its own workspace with a spend limit, add the line `ANTHROPIC_API_KEY=...` to `backend.env` in an editor on the server, and recreate the backend container as above. Do not paste the key into a chat, a commit or a command. To replace it, edit the line and recreate again. The image carries `ca-certificates`, which the server needs to check `api.anthropic.com`.
+- The database holds your profile and résumé, and so do the backups, unencrypted.
 - A database password cannot be changed by editing `db.env` alone: the volume keeps the old one. Change it inside Postgres without putting the value in a command or in psql's history: run `docker exec -it axoflow-db-dev psql -U axoflow -d postgres`, then at its prompt type `\password axoflow` and enter the new password twice. psql sends only a hash. Then put the same value in `db.env` and in `DATABASE_URL` in `backend.env`, and recreate the containers as above.
 - The backups hold database dumps only, not these two files. If a file is lost while the volume exists, setup stops, because new credentials would not open the existing database. Recover by hand instead:
   - Lost `backend.env` only: write the file again, mode 600, with four lines, then recreate the backend as above and update Hermes:

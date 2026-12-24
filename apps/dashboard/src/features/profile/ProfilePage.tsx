@@ -72,7 +72,7 @@ function LiveProfile() {
       return <UploadStep canRead={server?.resumeReading === "ready"} replaces={replaces} problem={view.problem} attempt={view.attempt} />;
     case "reading":
       return (
-        <div className="pad stack">
+        <div key="reading" className="pad stack">
           <div className="card cardp stack upload">
             <p className="plain">{view.file.name}</p>
             <div className="row">
@@ -83,7 +83,7 @@ function LiveProfile() {
       );
     case "read-failed":
       return (
-        <div className="pad stack">
+        <div key="read-failed" className="pad stack">
           <div className="card cardp stack upload">
             <p className="plain">{view.file.name}</p>
             <p role="alert" className="bad">{READ_FAILURES[view.failure]}</p>
@@ -99,7 +99,7 @@ function LiveProfile() {
       );
     case "nothing-found":
       return (
-        <div className="pad stack">
+        <div key="nothing-found" className="pad stack">
           <div className="card cardp stack upload">
             <p role="alert">Nothing was found in this file. Is it a résumé?</p>
             <div className="row wrap">

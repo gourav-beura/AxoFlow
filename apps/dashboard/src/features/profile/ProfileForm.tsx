@@ -1,7 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { draft, type Form } from "./draft.ts";
 import { EntryList, Field } from "./EntryList.tsx";
-import { fieldId, SECTIONS } from "./formValues.ts";
+import { fieldId, SECTIONS, toDetails, type FormValues } from "./formValues.ts";
 
 const NOTICES = {
   shortened: "Some text was too long and was cut. Compare these details with your résumé.",
@@ -19,6 +19,18 @@ const PROBLEMS = {
 
 export function ProfileForm({ form, replaces }: { readonly form: Form; readonly replaces: boolean }) {
   const { values, error, problem, message, saving, notices } = form;
+  // The values for which Cancel has asked. A change to the form takes the question back.
+  const [asked, setAsked] = useState<FormValues>();
+  const asking = asked === values && !saving;
+  const cancelButton = useRef<HTMLButtonElement>(null);
+
+  // A reading, and anything typed, is lost on Cancel, so the first press asks.
+  const cancel = (): void => {
+    if (saving) return;
+    const unsaved = form.resumeId !== null || JSON.stringify(toDetails(values)) !== form.opened;
+    if (unsaved && !asking) setAsked(values);
+    else draft.cancel();
+  };
 
   // A refused save moves the focus to the first wrong field, whose message is linked to it.
   useEffect(() => {
@@ -76,17 +88,33 @@ export function ProfileForm({ form, replaces }: { readonly form: Form; readonly 
             ) : null}
           </div>
         )}
+        {asking ? (
+          <p role="alert">Discarding throws away what you have not saved.</p>
+        ) : null}
         <div className="row wrap">
           {/* Off while a save runs, and not disabled, so that the focus stays. */}
           <button type="submit" className="btn pri" aria-disabled={saving || undefined}>Save profile</button>
           <button
+            ref={cancelButton}
             type="button"
             className="btn sec"
             aria-disabled={saving || undefined}
-            onClick={() => { if (!saving) draft.cancel(); }}
+            onClick={cancel}
           >
-            Cancel
+            {asking ? "Discard changes" : "Cancel"}
           </button>
+          {asking ? (
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => {
+                cancelButton.current?.focus();
+                setAsked(undefined);
+              }}
+            >
+              Keep editing
+            </button>
+          ) : null}
         </div>
       </div>
     </form>

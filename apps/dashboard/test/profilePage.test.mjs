@@ -268,6 +268,7 @@ test("a new résumé over a saved profile says it replaces it, Cancel returns, a
   await page.answer(1, 200, readingSample);
   assert.match(page.text(), /Saving replaces your saved profile\./);
   await page.click("Cancel");
+  await page.click("Discard changes");
   assert.ok(page.button("Edit"), "Cancel returns to the saved profile");
   assert.match(page.text(), /priya-raman\.pdf/);
   await page.click("Upload a new résumé");
@@ -435,9 +436,72 @@ test("the drop highlight stays while the file moves inside the card", async () =
   page.unmount();
 });
 
-test("with more contrast the inputs take the ink border", () => {
+test("Cancel asks before it throws away a reading or typed values, and a change takes the question back", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.click("Fill in by hand");
+  await page.click("Cancel");
+  assert.ok(page.button("Fill in by hand"), "an untouched form closes at once");
+  await page.click("Fill in by hand");
+  await page.type("pf-name", "Asha Rao");
+  await page.click("Cancel");
+  assert.match(page.text(), /Discarding throws away what you have not saved\./);
+  assert.equal(page.byId("pf-name").value, "Asha Rao");
+  await page.click("Keep editing");
+  assert.equal(page.doc.activeElement, page.button("Cancel"));
+  assert.doesNotMatch(page.text(), /Discarding/);
+  await page.click("Cancel");
+  await page.type("pf-name", "Asha R");
+  assert.ok(page.button("Cancel"), "typing takes the question back");
+  await page.click("Cancel");
+  await page.click("Discard changes");
+  assert.ok(page.button("Fill in by hand"));
+  page.unmount();
+});
+
+test("a reading that found nothing is announced by a new element", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(PDF);
+  const before = page.doc.body.querySelector("p.plain");
+  const blank = (value) => {
+    if (Array.isArray(value)) return [];
+    if (value === null || typeof value !== "object") return null;
+    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, blank(inner)]));
+  };
+  const empty = blank(readingSample.details);
+  await page.answer(1, 200, { ...readingSample, details: empty, notices: [] });
+  const alert = page.doc.body.querySelectorAll("p").find((p) => p.getAttribute("role") === "alert");
+  assert.match(alert.textContent, /Nothing was found/);
+  assert.ok(alert !== before);
+  page.unmount();
+});
+
+test("a check after a 409 that gets no answer ends, and the form can be used again", async (t) => {
+  const limits = [];
+  t.mock.method(AbortSignal, "timeout", () => {
+    const controller = new AbortController();
+    limits.push(controller);
+    return controller.signal;
+  });
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(PDF);
+  await page.answer(1, 200, readingSample);
+  await page.submit();
+  const before = limits.length;
+  await page.answer(2, 409, { code: "profile_changed", message: "x" });
+  assert.equal(limits.length, before + 1, "the check has a time limit of its own");
+  await page.act(() => { limits.at(-1).abort(); });
+  assert.match(page.text(), /The profile changed since you loaded it/);
+  assert.equal(page.button("Save profile").getAttribute("aria-disabled"), null);
+  page.unmount();
+});
+
+test("with more contrast the inputs and the Save bar take the ink border", () => {
   const block = css.slice(css.indexOf("@media (prefers-contrast: more)"));
   assert.match(block, /\.inp[^{}]*\{\s*border-color: var\(--ink\);/);
+  assert.match(block, /\.pbar \{\s*border-color: var\(--ink\);/);
 });
 
 test("Save keeps the focus while it runs, and a second press sends nothing", async () => {
@@ -478,8 +542,19 @@ test("the two effects use the app's colours and hold still under reduced motion 
   for (const name of ["SpotlightCard", "ShinyText"]) {
     const effect = read(name);
     assert.doesNotMatch(effect, /#[0-9a-f]{3,8}\b|rgba?\(/i, `${name} uses tokens only`);
-    assert.match(effect, /prefers-reduced-motion/, name);
-    assert.match(effect, /data-reduced-motion="reduce"|prefers-reduced-motion: no-preference/, name);
     assert.match(effect, /prefers-contrast: more/, name);
   }
+});
+
+test("under reduced motion the light stays at the top of the card and the sheen is off", () => {
+  const read = (name) => readFileSync(new URL(`../src/components/react-bits/${name}.css`, import.meta.url), "utf8");
+  const still = String.raw`\.spotlight-card__light \{\s*background-image: radial-gradient\(\s*circle 240px at 50% 0%`;
+  const light = read("SpotlightCard");
+  assert.match(light, new RegExp(String.raw`@media \(prefers-reduced-motion: reduce\) \{\s*` + still));
+  assert.match(light, new RegExp(String.raw`\[data-reduced-motion="reduce"\] ` + still));
+  const sheen = read("ShinyText");
+  assert.match(sheen, /\[data-reduced-motion="reduce"\] \.shiny-text \{\s*background: none;\s*-webkit-text-fill-color: currentColor;/);
+  const outside = sheen.replace(/@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*?\n\}/, "");
+  assert.notEqual(outside, sheen);
+  assert.doesNotMatch(outside, /animation: shiny-text/);
 });

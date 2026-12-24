@@ -498,7 +498,7 @@ const OTHER_LABEL: &str = r"(?:social[\s\p{Pd}]*security|passport)";
 const FILL: &str = r#"(?:[\s.:#=()/\\|,'"\p{Pd}]|\([^()0-9]{0,40}\)|(?:x{2,}|[*•●]+)|last\s*(?:4|four)|(?:ends?|ending)\s*(?:in|with)|card|number|num|no|id|is|tin|itin|ssn|usa|us|u\.s\.a?|digits?|of)*"#;
 
 /// Digits after a label.
-static LABELLED: Lazy<[Regex; 5]> = Lazy::new(|| {
+static LABELLED: Lazy<[Regex; 8]> = Lazy::new(|| {
     // What says that a few digits after a label are part of a number and not, say, a year.
     const MARK: &str = r"(?:[:#=]|number|num|no|last\s*(?:4|four)|(?:ends?|ending)\s*(?:in|with))";
     const LETTERS: &str = r"(?:[a-z]{1,2}\s?)?";
@@ -518,9 +518,21 @@ static LABELLED: Lazy<[Regex; 5]> = Lazy::new(|| {
             r"{ssn}{FILL}{LETTERS}[0-9](?:[\s.\p{{Pd}}]*[0-9]){{3,}}"
         )),
         compile(&format!(r"{label}{FILL}{MARK}{FILL}{LETTERS}[0-9]{{4,}}")),
-        // Other words between: only an unbroken number of eight or nine digits. A phone number is longer.
+        // Masked first digits, then the last four. The mask itself says that the digits are part of a number.
         compile(&format!(
-            r"{label}[^0-9\n]{{0,40}}?[^a-z0-9\n](?:[a-z]{{1,2}})?[0-9]{{8,9}}(?:[^0-9]|$)"
+            r"{label}{FILL}(?:x{{2,}}|[*•●]+)[\s\p{{Pd}}x*•●]*[0-9]{{4}}"
+        )),
+        // Other words between: an unbroken number of eight or nine digits. A phone number is longer.
+        compile(&format!(
+            r"{label}[^0-9\n]{{0,40}}?[^a-z0-9\n][0-9]{{8,9}}(?:[^0-9]|$)"
+        )),
+        // The same with a letter in front, which no phone number or count has, so six digits are enough.
+        compile(&format!(
+            r"{label}[^0-9\n]{{0,40}}?[^a-z0-9\n][a-z]{{1,2}}[0-9]{{6,9}}(?:[^0-9]|$)"
+        )),
+        // The same after a colon, where seven digits are enough.
+        compile(&format!(
+            r"{label}[^0-9\n]{{0,40}}?:\s*[0-9]{{7}}(?:[^0-9]|$)"
         )),
     ]
 });
@@ -532,9 +544,9 @@ static LABELLED_WORD: Lazy<Regex> = Lazy::new(|| {
     ))
 });
 
-/// Two years with a dash between them, which after a label is a time and not a number.
+/// Two years with a dash between them, the second in four digits or two, which after a label is a time and not a number.
 static YEAR_RANGE: Lazy<Regex> =
-    Lazy::new(|| compile(r"\b(?:19|20)[0-9]{2}\s*\p{Pd}\s*(?:19|20)[0-9]{2}\b"));
+    Lazy::new(|| compile(r"\b(?:19|20)[0-9]{2}\s*\p{Pd}\s*(?:(?:19|20)[0-9]{2}|[0-9]{2})\b"));
 
 fn has_id_number(text: &str) -> bool {
     if SSN.is_match(text) {

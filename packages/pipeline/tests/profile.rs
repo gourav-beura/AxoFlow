@@ -88,6 +88,15 @@ const ID_NUMBERS: &[&str] = &[
     "Passport number: ABC123456",
     "Passport No: 12AB34567",
     "Passport number: C01X00T47",
+    // Words a filler does not know between the label and a number.
+    "Passport holder: C1234567",
+    "Passport book number: C1234567",
+    "Passport issued in India: Z1234567",
+    "Passport details: A1234567",
+    "Passport number issued by India: 1234567",
+    // Masked first digits after the long label.
+    "Social Security XXX-XX-6789",
+    "Social Security ***-**-6789",
 ];
 
 /// Text that only looks like one, such as a year, a phone number, a postal code or a count.
@@ -115,6 +124,10 @@ const NOT_ID_NUMBERS: &[&str] = &[
     "Passport office helpline: 5551234567",
     "Passport Seva support desk 9876543210",
     "Passport.js auth layer: 100000 users",
+    // A second year of two digits.
+    "Passport 2019-21",
+    "Passport (2019-21)",
+    "Social Security, 2019-21",
 ];
 
 #[test]

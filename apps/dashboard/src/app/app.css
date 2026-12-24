@@ -877,7 +877,8 @@ textarea.inp {
   #tabbar,
   .card,
   .kc,
-  .inp {
+  .inp,
+  .pbar {
     border-color: var(--ink);
   }
 }

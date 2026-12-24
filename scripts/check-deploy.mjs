@@ -1,4 +1,6 @@
-// The slow container checks for the dev backend: `npm run check:deploy`. It builds the image, runs the installed scripts
+// The slow container checks: `npm run check:deploy`. First it loads deploy/forgejo-locations.conf into a throwaway nginx
+// and follows none of its /job-dev redirects (docs/adr/0050-job-dev-redirects-to-the-dev-app.md). Then, for the dev
+// backend, it builds the image, runs the installed scripts
 // (setup, deploy, backup, restore) against throwaway containers, a throwaway volume and a temporary folder, and removes
 // every one of them at the end, also when it is interrupted. It never touches the real folder, ports, volume, containers,
 // crontab or Tailscale: the scripts take their names, ports and root folder from the variables this check sets, and
@@ -11,6 +13,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -173,6 +176,71 @@ async function dashboardGet(container, login, port, route = "/api/jobs") {
   return { status: Number(status), type: type.join(" "), body: result.stdout.slice(0, Math.max(at, 0)) };
 }
 
+// The /job-dev redirects, in a real nginx. The wrapper gives the file what Forgejo's nginx has around it: a server
+// block and $fwd_proto. axoflow-prod is named so that nginx can load; the dev site's container is not.
+const NGINX_IMAGE = "nginx:1.27-alpine";
+const DEV_APP = "https://cephilab.tail6bc98a.ts.net:8446";
+const REDIRECTS = [
+  ["/job-dev", "/"],
+  ["/job-dev/", "/"],
+  ["/job-dev/jobs/12", "/jobs/12"],
+  ["/job-dev/?hidden=1", "/?hidden=1"],
+  ["/job-dev?hidden=1", "/?hidden=1"],
+  ["/job-dev/jobs/12?x=1", "/jobs/12?x=1"],
+  // Encoded stays encoded, and the host stays the same.
+  ["/job-dev/jobs/a%0D%0AX-Planted:%201", "/jobs/a%0D%0AX-Planted:%201"],
+  ["/job-dev/jobs/a%3Fb%23c", "/jobs/a%3Fb%23c"],
+  ["/job-dev/%2F%2Fother.example", "/%2F%2Fother.example"],
+  ["/job-dev//other.example/x", "//other.example/x"],
+  ["/job-dev/@other.example", "/@other.example"],
+];
+
+// One GET with the path sent as written. A redirect is not followed.
+function answerOf(port, route) {
+  return new Promise((resolve) => {
+    const request = http.request({ host: "127.0.0.1", port, path: route, agent: false, timeout: 5000 }, (response) => {
+      response.resume();
+      resolve({ status: response.statusCode, headers: response.headers });
+    });
+    request.on("timeout", () => request.destroy(new Error("timed out")));
+    request.on("error", (error) => resolve({ status: 0, headers: {}, error: error.message }));
+    request.end();
+  });
+}
+
+async function checkRedirects() {
+  say("the /job-dev redirects in nginx");
+  const name = `axoflow-test-deploy-${randomHex(4)}-nginx`;
+  const dir = mkdtempSync(path.join(os.tmpdir(), "axoflow nginx check "));
+  state.cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  state.cleanups.push(() => runSync("docker", ["rm", "-f", name]));
+  const snippet = readFileSync(path.join(deployDir, "forgejo-locations.conf"), "utf8");
+  check(!snippet.includes("axoflow-dev"), "forgejo-locations.conf no longer names axoflow-dev");
+  const conf = path.join(dir, "default.conf");
+  writeFileSync(conf, `map $http_x_forwarded_proto $fwd_proto {\n    default $http_x_forwarded_proto;\n    "" $scheme;\n}\nserver {\n    listen 80;\n${snippet}}\n`);
+  const started = await docker(["run", "-d", "--label", LABEL, "--name", name, "--add-host", "axoflow-prod:127.0.0.1", "--publish", "127.0.0.1::80", "--volume", `${conf}:/etc/nginx/conf.d/default.conf:ro`, NGINX_IMAGE]);
+  check(started.status === 0, "a throwaway nginx starts", started.stderr);
+  if (started.status !== 0) return;
+  const port = Number((await docker(["port", name, "80/tcp"])).stdout.trim().split("\n")[0]?.split(":").pop());
+  let ready = false;
+  for (let attempt = 0; attempt < 50 && !ready; attempt += 1) {
+    ready = (await answerOf(port, "/job-dev")).status !== 0;
+    if (!ready) await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  const tested = await docker(["exec", name, "nginx", "-t"]);
+  check(ready && tested.status === 0, "nginx loads forgejo-locations.conf", `${tested.stderr}${(await docker(["logs", name])).stderr}`);
+  for (const [route, target] of REDIRECTS) {
+    const answer = await answerOf(port, route);
+    const wanted = `${DEV_APP}${target}`;
+    check(
+      answer.status === 302 && answer.headers.location === wanted && answer.headers["x-planted"] === undefined,
+      `${route} is a 302 to ${wanted}`,
+      `${answer.status} ${answer.headers.location ?? answer.error ?? ""}`,
+    );
+  }
+  await docker(["rm", "-f", name]);
+}
+
 // What the trial build plants in the admitted folders: each of these must stay out of the image's build context.
 const PLANTED = [
   ".env",
@@ -215,6 +283,8 @@ async function main() {
     throw new Error(`the Docker endpoint ${JSON.stringify(endpoint)} is not on this machine: the deploy check runs only on a local Docker`);
   }
   checkDocker(process.env);
+
+  await checkRedirects();
 
   const id = randomHex(4);
   const names = {

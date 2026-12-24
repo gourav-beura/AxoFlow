@@ -1,5 +1,5 @@
 // The build setting that shows the invented samples instead of the API. Only scripts/pack-site.mjs sets it, for the
-// two Tailscale sites that have no API. Any other value, or none, uses the API.
+// Tailscale prod site, which has no API. Any other value, or none, uses the API.
 export const SAMPLE_SETTING = "samples";
 
 // Written as a direct read of import.meta.env so that Vite fixes the value at build time: a build without the setting

@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-22)
 
+Note: [ADR-0050](0050-job-dev-redirects-to-the-dev-app.md) replaces the dev site: `/job-dev/` now redirects to the dev app on port 8446. Prod at `/jobs/` stands.
+
 Supersedes the URL choice in [ADR-0029](0029-github-actions-tailscale-deploy.md). The GitHub Actions and Tailscale deploy choices there still stand.
 
 ## Decision

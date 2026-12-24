@@ -86,10 +86,15 @@ test("deploy-backend runs only for a push to dev or a manual run on dev, after e
   assert.doesNotMatch(job, /TOKEN=|POSTGRES_PASSWORD=/);
 });
 
-test("the site deploy keeps its behavior and does not wait for the backend", () => {
+test("the site deploy publishes prod only, from main, and does not wait for the backend", () => {
   const site = workflow.split(/^ {2}deploy:/m)[1] ?? "";
   assert.doesNotMatch(site, /deploy-backend/);
-  assert.match(site, /ensure\.sh \$\{\{ steps\.target\.outputs\.name \}\}/);
+  assert.match(site, /^ {4}if: github\.event_name != 'pull_request' && github\.ref == 'refs\/heads\/main'$/m);
+  assert.doesNotMatch(site, /refs\/heads\/dev|job-dev|\bdev\b/);
+  assert.match(site, /pack-site\.mjs --environment prod /);
+  assert.match(site, /rsync -az --delete .* dist\/site\/ .*\/home\/cephi\/axoflow\/prod\/site\//);
+  assert.match(site, /ensure\.sh prod"/);
+  assert.match(site, /curl -fsS "https:\/\/\$\{CEPHI_HOST\}\/jobs\/release\.json"/);
 });
 
 test("the deploy-backend job checks that setup was applied before it sends the image, and says what to run", () => {
@@ -144,4 +149,47 @@ test("a server without the setup marker is told what to run, and a ready one is 
   // A shell start-up file on the server may print before the answer.
   const noisy = runSendStep('cmd="${@: -1}"; [[ "$cmd" == cat* ]] && { cat >/dev/null; exit 0; }; echo welcome; echo ready');
   assert.equal(noisy.status, 0, noisy.stderr);
+});
+
+// Runs the redirect check's script with a stub curl that records its arguments and answers as given.
+function runRedirectStep(answer, curlStatus = 0) {
+  const job = jobs["deploy-backend"];
+  const script = job.split("- name: Check the /job-dev/ redirect")[1].split("run: |\n")[1].replace(/^ {10}/gm, "");
+  const root = mkdtempSync(path.join(os.tmpdir(), "axoflow ci step "));
+  try {
+    const bin = path.join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "curl"), `#!/usr/bin/env bash\necho "$*" >>"${root}/curl.log"\nprintf '%s' '${answer}'\nexit ${curlStatus}\n`);
+    chmodSync(path.join(bin, "curl"), 0o755);
+    writeFileSync(path.join(root, "step.sh"), `[[ "$(command -v curl)" == "${bin}/curl" ]] || exit 99\n${script}`);
+    const result = spawnSync("bash", ["-e", "step.sh"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, CEPHI_HOST: "cephilab.tail6bc98a.ts.net" },
+    });
+    return { ...result, curl: readFileSync(path.join(root, "curl.log"), "utf8") };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("the last step of deploy-backend passes only on a 302 to the dev app, and says what to run otherwise", () => {
+  const job = jobs["deploy-backend"];
+  assert.ok(job.indexOf("backend-deploy.sh dev") < job.indexOf("Check the /job-dev/ redirect"));
+  assert.doesNotMatch(job.split("- name: Check the /job-dev/ redirect")[1], /- name:/, "it is the last step");
+
+  const passed = runRedirectStep("302 https://cephilab.tail6bc98a.ts.net:8446/");
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.match(passed.curl, /https:\/\/cephilab\.tail6bc98a\.ts\.net\/job-dev\/$/m);
+  assert.doesNotMatch(passed.curl, /(^| )(-[a-zA-Z]*L|--location)( |$)/, "the redirect is not followed");
+
+  for (const [answer, status] of [["200 ", 0], ["302 https://cephilab.tail6bc98a.ts.net:8444/", 0], ["302 https://cephilab.tail6bc98a.ts.net:8446/jobs", 0], ["000 ", 7]]) {
+    const failed = runRedirectStep(answer, status);
+    assert.equal(failed.status, 1, answer);
+    const output = `${failed.stdout}${failed.stderr}`;
+    assert.ok(output.includes(answer), output);
+    assert.match(output, /backend is deployed/);
+    assert.match(output, /deploy\/host-setup\.sh on cephi-server/);
+  }
 });

@@ -68,8 +68,8 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - Each deploy needs the image archive and the manifest sent again: the deploy script removes both when it finishes.
 - A Docker stub in a fast test must have its own file name. A later stub written under the same name replaces the earlier one that a test still runs.
 - Forgejo nginx also strips `/jobs/` before the prod container, which serves files from `/`. A prod React pack therefore sets Vite `base` to `/jobs/` so the browser still requests `/jobs/assets/...`. Client routes use React Router `basename` from that same `BASE_URL`; `useLocation().pathname` stays `/` and `/jobs/:id`. A prod job page is `/jobs/jobs/:id`.
-- Forgejo nginx strips `/job-dev/` before the site container, which serves files from `/`. A React pack therefore sets Vite `base` to `/job-dev/` so the browser still requests `/job-dev/assets/...`. Client routes use React Router `basename` from that same `BASE_URL`; `useLocation().pathname` stays `/` and `/jobs/:id`.
-- The second server is cephi-server, Tailscale name `cephilab`. Its `:443` address already serves Forgejo, GlitchTip and Umami, so AxoFlow uses `/job-dev/` and `/jobs/` on that same address.
+- `/job-dev` on the `:443` address is a redirect to port 8446 ([ADR-0050](docs/adr/0050-job-dev-redirects-to-the-dev-app.md)). Its nginx location copies `$request_uri`, not `$1` of a location or rewrite match, which holds the decoded path. nginx looks up a `proxy_pass` container name when it loads its config, so remove a container only after its location is gone.
+- The second server is cephi-server, Tailscale name `cephilab`. Its `:443` address already serves Forgejo, GlitchTip and Umami, so AxoFlow uses `/jobs/`, and the `/job-dev/` redirect, on that same address.
 - Forgejo nginx runs in Docker, so it reaches the AxoFlow sites by container name on the `forgejo_forgejo` network. A proxy to `127.0.0.1` from that container would miss the host.
 - cephi-server has Docker and Tailscale Serve. It has no GitHub Actions runner; the Anydea runners there are Forgejo runners.
 - The GitHub repo is public, so CI uses GitHub-hosted runners.
@@ -112,7 +112,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 **Host**
 - The ZBook Fury that runs AxoFlow has Ubuntu.
 - The host has Docker and Hermes, but no Node or Cargo. The Postgres containers already on it belong to other projects.
-- The second server's main Tailscale HTTPS address already serves Forgejo, GlitchTip and Umami. AxoFlow uses `/job-dev/` and `/jobs/` on that same address ([ADR-0030](docs/adr/0030-axoflow-path-urls.md)).
+- The second server's main Tailscale HTTPS address already serves Forgejo, GlitchTip and Umami. AxoFlow uses `/jobs/`, and the `/job-dev/` redirect, on that same address ([ADR-0030](docs/adr/0030-axoflow-path-urls.md)).
 
 **CloakBrowser**
 - There is no Rust wrapper.

@@ -57,11 +57,14 @@ function fixture(dir, conf, { containers = ["axoflow-dev"], curlAnswer = `302 ${
   writeFileSync(nginxConf, conf);
   writeFileSync(log, "");
   writeFileSync(running, containers.map((name) => `${name}\n`).join(""));
+  // What the nginx file and its backup held when nginx was asked to test and to reload.
+  const snapshot = (name) =>
+    `cp "${nginxConf}" "${dir}/${name}.conf"; cp "${nginxConf}.bak.axoflow-job-dev" "${dir}/${name}.backup" 2>/dev/null || true`;
   const stubs = {
     docker: `echo "docker $*" >>"${log}"
 case "$*" in
-  "exec forgejo-nginx nginx -t") exit ${nginxStatus} ;;
-  "exec forgejo-nginx nginx -s reload") exit ${reloadStatus} ;;
+  "exec forgejo-nginx nginx -t") ${snapshot("test")}; exit ${nginxStatus} ;;
+  "exec forgejo-nginx nginx -s reload") ${snapshot("reload")}; exit ${reloadStatus} ;;
   "ps "*) grep -x axoflow-dev "${running}" || true ;;
   "rm -f "*) grep -vx "\${@: -1}" "${running}" >"${running}.new" || true; mv "${running}.new" "${running}" ;;
 esac`,
@@ -90,6 +93,10 @@ if [[ "$*" == *job-dev* ]]; then printf '%s' "${curlAnswer}"; fi`,
     running: () => readFileSync(running, "utf8").split("\n").filter(Boolean),
     backups: () => readdirSync(dir).filter((name) => name.startsWith("forgejo.conf.bak")).sort(),
     backup: (name) => readFileSync(path.join(dir, name), "utf8"),
+    seenAt: (step) => ({
+      conf: readFileSync(path.join(dir, `${step}.conf`), "utf8"),
+      backup: existsSync(path.join(dir, `${step}.backup`)) ? readFileSync(path.join(dir, `${step}.backup`), "utf8") : null,
+    }),
   };
 }
 
@@ -107,6 +114,8 @@ test("a server with the sample site is moved: backup, nginx -t, reload, check, t
       assert.doesNotMatch(host.conf(), /axoflow-dev/);
       assert.deepEqual(host.backups(), ["forgejo.conf.bak.axoflow-job-dev"]);
       assert.equal(host.backup(host.backups()[0]), before);
+      // Step 1 is done before step 2: nginx tests and reloads the new file, and the backup is already there.
+      for (const step of ["test", "reload"]) assert.deepEqual(host.seenAt(step), { conf: host.conf(), backup: before }, step);
 
       const calls = host.calls();
       const order = ["nginx -t", "nginx -s reload", `curl`, "docker rm -f axoflow-dev"].map((text, index) =>

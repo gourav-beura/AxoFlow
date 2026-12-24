@@ -8,7 +8,7 @@ An agent-driven job application pipeline.
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it works |
 | [docs/](docs/README.md) | Product, roadmap, decisions |
-| [docs/deploy.md](docs/deploy.md) | Pull request checks, and the dev and prod sites |
+| [docs/deploy.md](docs/deploy.md) | Pull request checks, the dev app and the prod site |
 | [AGENTS.md](AGENTS.md) | Working in this repo with a coding agent |
 
 To check committed work, run `npm run check:remote`. It runs on cephi-server and needs only Node 22.18 or later, git, SSH and Tailscale on this machine ([ADR-0043](docs/adr/0043-remote-check.md)). `npm run check`, which CI runs, also needs Cargo and Docker.

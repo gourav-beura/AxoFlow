@@ -222,7 +222,7 @@ The Profile and criteria page reads and saves your profile: upload a PDF résum�
 
 Below the saved profile, the page holds your application answers: the questions a résumé does not answer, each answered, declined or never asked, per country where it depends on one ([ADR-0046](docs/adr/0046-application-answers.md)). Nothing uses them yet.
 
-The board and the job page read `GET /api/jobs` and `GET /api/jobs/{id}`, and reload every 30 seconds while the tab is visible. The two Tailscale sites have no API and show labelled sample data ([ADR-0042](docs/adr/0042-dashboard-reads-the-api.md)).
+The board and the job page read `GET /api/jobs` and `GET /api/jobs/{id}`, and reload every 30 seconds while the tab is visible. The Tailscale prod site at `/jobs/` has no API and shows labelled sample data ([ADR-0042](docs/adr/0042-dashboard-reads-the-api.md), [ADR-0050](docs/adr/0050-job-dev-redirects-to-the-dev-app.md)).
 
 The first page is Home: every job found, as match cards or a list, with filters and a side panel for details. The Jobs page is a Kanban board where a card moves as its stage changes.
 

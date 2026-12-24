@@ -24,7 +24,15 @@ That starts the prod site container, joins it to the Forgejo Docker network, and
 
 For a server that still serves the dev sample site ([ADR-0050](adr/0050-job-dev-redirects-to-the-dev-app.md)). The dev app already runs on 8446, so do this before the merge. `backend-setup.sh` need not run again for this change.
 
-1. On cephi-server, as `cephi`, check out the pull request's commit. Note what the other addresses answer:
+1. On cephi-server, as `cephi`, in the checkout of this repo, check out the pull request's commit:
+
+   ```bash
+   git fetch origin factory/job-dev-app && git checkout --detach FETCH_HEAD && git log -1 --oneline
+   ```
+
+   Expected: the last line is the pull request's newest commit.
+
+   Then note what the other addresses answer:
 
    ```bash
    for p in jobs/ git/ errors/ analytics; do curl -sS -o /dev/null -w "$p %{http_code}\n" "https://cephilab.tail6bc98a.ts.net/$p"; done
@@ -48,11 +56,13 @@ To undo the move, on cephi-server as `cephi`, in this order (the old location ne
    cd /home/cephi/axoflow/dev && AXOFLOW_HTTP_PORT=8101 AXOFLOW_CONTAINER=axoflow-dev docker compose -p axoflow-dev -f compose.yml up -d
    ```
 
-2. Restore the nginx backup that step 2 named. Later edits of that file are lost, so compare the two first if it has changed since.
+2. Restore the nginx backup that step 2 of the move named. Its name may end in a time, so put the printed name in place of `BACKUP_NAME`. Later edits of the nginx file are lost, so compare the two first if it has changed since.
 
    ```bash
-   cat /home/cephi/prog/forgejo/nginx/conf.d/forgejo.conf.bak.axoflow-job-dev > /home/cephi/prog/forgejo/nginx/conf.d/forgejo.conf
+   cd /home/cephi/prog/forgejo/nginx/conf.d && cp BACKUP_NAME forgejo.conf
    ```
+
+   Expected: no output. With the name not replaced, `cp` fails and the nginx file is unchanged.
 
 3. `docker exec forgejo-nginx nginx -t`. Expected: `test is successful`.
 4. `docker exec forgejo-nginx nginx -s reload`. Expected: `/job-dev/` shows the sample site again.
@@ -300,7 +310,7 @@ The dashboard, after the merge is deployed:
 
 ### What the tests prove, and where
 
-The Mac runs the fast tests in `npm run check` and the container checks in `npm run check:deploy`. They prove the host setting and its refusals, the image's user, label and build, that the backend answers `board` and `step` with the tailnet host name, the dashboard's answers with and without a Tailscale login and its built files from the image, that data survives replacing the containers, the move of résumé files to MinIO, the backup, the pruning, the restore (into an emptied store, and of an older `.dump` file), the failed-deploy rollback and the failed-backup refusal, and that setup prints a plan without `--apply`. The container checks run the backend in the database container's network, because Docker Desktop's host mode is not the server's.
+The Mac runs the fast tests in `npm run check` and the container checks in `npm run check:deploy`. They prove each `/job-dev` redirect in a real nginx with `deploy/forgejo-locations.conf` loaded, the host setting and its refusals, the image's user, label and build, that the backend answers `board` and `step` with the tailnet host name, the dashboard's answers with and without a Tailscale login and its built files from the image, that data survives replacing the containers, the move of résumé files to MinIO, the backup, the pruning, the restore (into an emptied store, and of an older `.dump` file), the failed-deploy rollback and the failed-backup refusal, and that setup prints a plan without `--apply`. The container checks run the backend in the database container's network, because Docker Desktop's host mode is not the server's.
 
 Only the server proves the rest: the image on the server's processor, Tailscale Serve passing 8444 and 8446 to the backend, keeping the host name and setting the login, the policy letting only the chosen devices reach 8446, the ZBook getting an answer with the token and 401 without it, another tailnet device being refused, Hermes listing the tools, the cron entry producing a file, and the containers returning after a reboot. The table above lists them.
 

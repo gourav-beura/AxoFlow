@@ -72,7 +72,7 @@ fn the_core_has_the_contract_s_questions_countries_and_limits() {
             question.id
         );
     }
-    assert_eq!(schemas["CountryCode"]["enum"], json!(COUNTRIES));
+    assert_eq!(schemas["CountryCode"]["enum"], json!(COUNTRIES.as_slice()));
     assert_eq!(
         asked["x-limits"],
         json!({

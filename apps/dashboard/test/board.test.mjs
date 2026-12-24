@@ -231,7 +231,7 @@ const PLACEHOLDERS = ["Home", "Review", "Today", "Sources", "Activity", "Outreac
 let renderer;
 
 before(async () => {
-  renderer = await createRenderer();
+  renderer = await createRenderer({ samples: true });
 });
 
 after(async () => {
@@ -686,7 +686,7 @@ test("a /job-dev basename keeps board and job routes as / and /jobs/:id", () => 
 });
 
 test("App BrowserRouter basename for /job-dev/ keeps board and job routes", async () => {
-  const published = await createRenderer({ base: "/job-dev/" });
+  const published = await createRenderer({ samples: true, base: "/job-dev/" });
   try {
     const board = published.htmlFromApp("/job-dev/");
     assert.match(board, /id="bview"/);
@@ -712,7 +712,7 @@ test("App BrowserRouter basename for /job-dev/ keeps board and job routes", asyn
 });
 
 test("App BrowserRouter basename for local Vite BASE_URL / keeps board and job routes at /", async () => {
-  const local = await createRenderer({ base: "/" });
+  const local = await createRenderer({ samples: true, base: "/" });
   try {
     const board = local.htmlFromApp("/");
     assert.match(board, /id="bview"/);
@@ -772,7 +772,7 @@ test("a /jobs basename keeps board and job routes as / and /jobs/:id", () => {
 });
 
 test("App BrowserRouter basename for /jobs/ keeps board and job routes", async () => {
-  const published = await createRenderer({ base: "/jobs/" });
+  const published = await createRenderer({ samples: true, base: "/jobs/" });
   try {
     const board = published.htmlFromApp("/jobs/");
     assert.match(board, /id="bview"/);

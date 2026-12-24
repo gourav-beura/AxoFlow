@@ -11,7 +11,7 @@ The backend serves two endpoints for the board and the job page, in the shape of
 
 Tailscale Serve sets the caller's login. The browser code sends no login, no token and no cookie. Call the API with a path from the origin's root, such as `/api/jobs`, never a relative one. Any other login, or any other `Host` name, gets 403.
 
-`/job-dev/` and `/jobs/` have no API. They keep showing the samples. The board at the dev address still shows the samples too, until the frontend job switches it to the API.
+`/job-dev/` and `/jobs/` have no API. They keep showing the samples, with a "Sample data" label. The dashboard at the dev address reads this API ([ADR-0042](../../docs/adr/0042-dashboard-reads-the-api.md)).
 
 ## Endpoints
 

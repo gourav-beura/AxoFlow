@@ -51,6 +51,22 @@ test("a production build contains neither the proxy nor the development login", 
   }
 });
 
+test("a default production build holds no sample job and no sample label, and asks the API", () => {
+  const outDir = mkdtempSync(path.join(tmpdir(), "axoflow-dashboard-default-"));
+  const env = { ...process.env };
+  delete env.VITE_AXOFLOW_DATA;
+  try {
+    execFileSync(process.execPath, [viteBin, "build", "--outDir", outDir, "--emptyOutDir"], { cwd: appDir, stdio: "pipe", env });
+    const text = readAll(outDir);
+    assert.equal(text.includes("Northwind Analytics"), false, "the build holds a sample job");
+    assert.equal(text.includes("Sample data"), false, "the build holds the sample label");
+    // The request code is the only place that sends "no-store" requests; "/api/jobs" also appears in the bundled contract.
+    assert.match(text, /cache:`no-store`,signal:/, "the build holds the request code");
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
 function readAll(dir) {
   let text = "";
   for (const name of readdirSync(dir)) {

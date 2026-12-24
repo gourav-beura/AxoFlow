@@ -1,18 +1,19 @@
-// Loads GET /api/jobs and GET /api/jobs/{id} samples. No live backend.
-import openapi from "../../../../packages/api/openapi.json" with { type: "json" };
+// The invented samples for the two Tailscale sites and for the sample setting. Read only when SAMPLE_DATA is on.
 import applicationAwaitingApproval from "../../../../packages/api/samples/application-awaiting-approval.json" with { type: "json" };
 import applicationFound from "../../../../packages/api/samples/application-found.json" with { type: "json" };
 import applicationNeedsYou from "../../../../packages/api/samples/application-needs-you.json" with { type: "json" };
 import applicationSubmitted from "../../../../packages/api/samples/application-submitted.json" with { type: "json" };
 import applicationWithYou from "../../../../packages/api/samples/application-with-you.json" with { type: "json" };
 import jobsSample from "../../../../packages/api/samples/jobs.json" with { type: "json" };
+import { contract } from "./contract.ts";
 import { parseAgainstSchema, type OpenApiDocument } from "./schema.ts";
 import type { Application, Job, JobsResponse } from "./types.ts";
 
 export type { Application, Job } from "./types.ts";
 export { parseAgainstSchema } from "./schema.ts";
 
-const MISSING_APPLICATION = "The full application sample is not in the contract yet.";
+const MISSING_APPLICATION =
+  "The full application sample is not in the contract yet.";
 
 const APPLICATION_SAMPLES = [
   applicationFound,
@@ -32,17 +33,23 @@ export type ApplicationView =
   | { kind: "list-only"; job: Job; message: string }
   | { kind: "unknown" };
 
-const document: OpenApiDocument = openapi;
-
 export function loadFromSamples(
   jobsValue: unknown,
   applicationValues: readonly unknown[],
   contract: OpenApiDocument,
 ): DashboardData {
-  const jobsResponse = parseAgainstSchema(jobsValue, "JobsResponse", contract) as JobsResponse;
+  const jobsResponse = parseAgainstSchema(
+    jobsValue,
+    "JobsResponse",
+    contract,
+  ) as JobsResponse;
   const applications: { [id: string]: Application } = {};
   for (const sample of applicationValues) {
-    const application = parseAgainstSchema(sample, "Application", contract) as Application;
+    const application = parseAgainstSchema(
+      sample,
+      "Application",
+      contract,
+    ) as Application;
     applications[application.job.id] = application;
   }
   return { jobs: jobsResponse.jobs, applications };
@@ -51,18 +58,23 @@ export function loadFromSamples(
 export function load(
   jobsValue: unknown = jobsSample,
   applicationValues: readonly unknown[] = APPLICATION_SAMPLES,
-  contract: OpenApiDocument = document,
+  checkAgainst: OpenApiDocument = contract,
 ): DashboardData {
-  return loadFromSamples(jobsValue, applicationValues, contract);
+  return loadFromSamples(jobsValue, applicationValues, checkAgainst);
 }
 
-const dashboard: DashboardData = load();
+let dashboard: DashboardData | undefined;
 
+// Parsed on first use, so a build that never shows samples keeps them out of the bundle.
 export function loadDashboard(): DashboardData {
+  dashboard ??= load();
   return dashboard;
 }
 
-export function applicationView(id: string, data: DashboardData = dashboard): ApplicationView {
+export function applicationView(
+  id: string,
+  data: DashboardData = loadDashboard(),
+): ApplicationView {
   const job = data.jobs.find((item) => item.id === id);
   if (job === undefined) return { kind: "unknown" };
   const application = data.applications[id];

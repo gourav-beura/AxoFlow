@@ -7,23 +7,38 @@ import { createServer } from "vite";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+// `samples: true` renders the sample build (VITE_AXOFLOW_DATA=samples), `samples: false` the API build. The setting is
+// given explicitly so a .env file or the caller's environment cannot choose it.
 export async function createRenderer(options = {}) {
-  const vite = await createServer({
-    configFile: path.join(appDir, "vite.config.ts"),
-    root: appDir,
-    appType: "custom",
-    logLevel: "error",
-    ...(options.base === undefined ? {} : { base: options.base }),
-    server: {
-      middlewareMode: true,
-      watch: { ignored: ["**"] },
-      hmr: false,
-    },
-  });
-  const [{ App, AppRoutes }, { StaticRouter }] = await Promise.all([
-    vite.ssrLoadModule("/src/app/App.tsx"),
-    vite.ssrLoadModule("react-router"),
-  ]);
+  const before = process.env.VITE_AXOFLOW_DATA;
+  if (options.samples === true) process.env.VITE_AXOFLOW_DATA = "samples";
+  else delete process.env.VITE_AXOFLOW_DATA;
+  let vite;
+  let App;
+  let AppRoutes;
+  let StaticRouter;
+  try {
+    vite = await createServer({
+      configFile: path.join(appDir, "vite.config.ts"),
+      root: appDir,
+      appType: "custom",
+      logLevel: "error",
+      ...(options.base === undefined ? {} : { base: options.base }),
+      server: {
+        middlewareMode: true,
+        watch: { ignored: ["**"] },
+        hmr: false,
+      },
+    });
+    // Vite reads the setting when the modules load, so it is restored only after they are loaded.
+    [{ App, AppRoutes }, { StaticRouter }] = await Promise.all([
+      vite.ssrLoadModule("/src/app/App.tsx"),
+      vite.ssrLoadModule("react-router"),
+    ]);
+  } finally {
+    if (before === undefined) delete process.env.VITE_AXOFLOW_DATA;
+    else process.env.VITE_AXOFLOW_DATA = before;
+  }
 
   return {
     html(url, basename) {
@@ -34,6 +49,16 @@ export async function createRenderer(options = {}) {
       const basename = App().props.basename;
       const props = basename === undefined ? { location: url } : { location: url, basename };
       return renderToString(createElement(StaticRouter, props, createElement(AppRoutes)));
+    },
+    // Renders one exported component, with the router around it, for the screen states that need props or data.
+    async component(modulePath, name, props = {}, url = "/") {
+      const mod = await vite.ssrLoadModule(modulePath);
+      const Component = mod[name];
+      return renderToString(createElement(StaticRouter, { location: url }, createElement(Component, props)));
+    },
+    // The module as Vite loads it for the server, so the tests can render the app's own components with React's client.
+    load(modulePath) {
+      return vite.ssrLoadModule(modulePath);
     },
     async close() {
       await vite.close();

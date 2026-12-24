@@ -77,6 +77,35 @@ test("packSite replaces a previous pack and rejects an unknown environment", () 
   });
 });
 
+function packedJs(out) {
+  const assets = path.join(out, "assets");
+  return readdirSync(assets)
+    .filter((file) => file.endsWith(".js"))
+    .map((file) => readFileSync(path.join(assets, file), "utf8"))
+    .join("\n");
+}
+
+test("both sites are packed with the labelled samples and no API request, whatever the caller's environment holds", () => {
+  const previous = process.env.VITE_AXOFLOW_DATA;
+  process.env.VITE_AXOFLOW_DATA = "not-samples";
+  try {
+    for (const environment of ["dev", "prod"]) {
+      withTempDir((dir) => {
+        const out = path.join(dir, "site");
+        packSite({ root, environment, commit: "abc123", out });
+        const js = packedJs(out);
+        assert.match(js, /Sample data/, `${environment} must show the sample label`);
+        assert.match(js, /Northwind Analytics/, `${environment} must hold the samples`);
+        // The request code is left out of the sample build, so no /api request can be sent from it.
+        assert.doesNotMatch(js, /cache:`no-store`/, `${environment} must send no API request`);
+      });
+    }
+  } finally {
+    if (previous === undefined) delete process.env.VITE_AXOFLOW_DATA;
+    else process.env.VITE_AXOFLOW_DATA = previous;
+  }
+});
+
 test("packSite requires commit and fails when the dashboard production build cannot be produced", () => {
   withTempDir((dir) => {
     const out = path.join(dir, "site");

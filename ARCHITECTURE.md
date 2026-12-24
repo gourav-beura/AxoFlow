@@ -216,6 +216,8 @@ One CloakBrowser does every browser job: reading forms, filling them, the live v
 
 The dashboard uses JSON over HTTP, with Server-Sent Events for changes. It sends what you did and never sets a stage ([ADR-0026](docs/adr/0026-dashboard-api.md)). The contract is the API description in [packages/api/openapi.json](packages/api/openapi.json), with samples beside it.
 
+The board and the job page read `GET /api/jobs` and `GET /api/jobs/{id}`, and reload every 30 seconds while the tab is visible. The two Tailscale sites have no API and show labelled sample data ([ADR-0042](docs/adr/0042-dashboard-reads-the-api.md)).
+
 The first page is Home: every job found, as match cards or a list, with filters and a side panel for details. The Jobs page is a Kanban board where a card moves as its stage changes.
 
 | Column | Stages |

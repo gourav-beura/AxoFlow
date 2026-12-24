@@ -1,10 +1,23 @@
 import { Link, useLocation, useParams } from "react-router";
-import { applicationView } from "../../api/load.ts";
+import { getApplication, type Failure } from "../../api/client.ts";
+import { SAMPLE_DATA } from "../../api/config.ts";
+import { applicationView, type ApplicationView } from "../../api/load.ts";
 import type { Application, Job } from "../../api/load.ts";
 import { Chip } from "../../components/Chip.tsx";
 import { FieldList } from "../../components/FieldList.tsx";
 import { jobsHref } from "../../components/hiddenFilter.ts";
+import { jobHeading } from "../../components/jobHeading.ts";
+import { useReportJobHeading } from "../../components/JobHeadingContext.tsx";
 import { PlainText } from "../../components/PlainText.tsx";
+import { KeepFocus } from "../../components/KeepFocus.tsx";
+import {
+  FailureMessage,
+  FORBIDDEN_MESSAGE,
+  loadStatusText,
+  usePageStatus,
+} from "../../components/LoadStatus.tsx";
+import type { LoadState } from "../../components/refresh.ts";
+import { useLiveResource } from "../../components/useLiveResource.ts";
 import { jobFields, text } from "./jobFields.ts";
 
 function JobsBack() {
@@ -22,12 +35,18 @@ function JobHeader({ job }: { job: Job }) {
       <JobsBack />
       {job.paused ? <Chip label="Paused" tone="orange" /> : null}
       {job.guided ? <Chip label="Guided" tone="gray" /> : null}
-      {job.stage === "needs_you" ? <Chip label="Needs you" tone="orange" /> : null}
-      {job.stage === "with_you" ? <Chip label="With you" tone="orange" /> : null}
+      {job.stage === "needs_you" ? (
+        <Chip label="Needs you" tone="orange" />
+      ) : null}
+      {job.stage === "with_you" ? (
+        <Chip label="With you" tone="orange" />
+      ) : null}
       {job.stage === "saved" ? <Chip label="Saved" tone="gray" /> : null}
       {job.stage === "skipped" ? <Chip label="Skipped" tone="gray" /> : null}
       {job.stage === "failed" ? <Chip label="Failed" tone="red" /> : null}
-      {job.stage === "submitted" || job.stage === "confirmed" ? <Chip label="Submitted" tone="green" /> : null}
+      {job.stage === "submitted" || job.stage === "confirmed" ? (
+        <Chip label="Submitted" tone="green" />
+      ) : null}
     </div>
   );
 }
@@ -41,7 +60,13 @@ function JobSection({ job }: { job: Job }) {
   );
 }
 
-function ApplicationBody({ application }: { application: Application }) {
+export function ApplicationBody({
+  application,
+  sample,
+}: {
+  readonly application: Application;
+  readonly sample: boolean;
+}) {
   const { job, posting, brief, replies, history, proof } = application;
   return (
     <div className="jgrid pad">
@@ -53,10 +78,13 @@ function ApplicationBody({ application }: { application: Application }) {
           <p>
             <a href={posting.url}>{posting.url}</a>
           </p>
-          {posting.description !== null ? <PlainText value={posting.description} /> : null}
+          {posting.description !== null ? (
+            <PlainText value={posting.description} />
+          ) : null}
           {posting.salary !== null ? (
             <p className="small">
-              Salary {text(posting.salary.min)}–{text(posting.salary.max)} {posting.salary.currency}
+              Salary {text(posting.salary.min)}–{text(posting.salary.max)}{" "}
+              {posting.salary.currency}
             </p>
           ) : null}
         </section>
@@ -65,7 +93,9 @@ function ApplicationBody({ application }: { application: Application }) {
             <div className="cardp stack">
               <h2 className="h">{job.guided ? "Answer sheet" : "Brief"}</h2>
               {brief.factCheck !== null ? (
-                <p className="small">Fact check {brief.factCheck.passed ? "passed" : "failed"}</p>
+                <p className="small">
+                  Fact check {brief.factCheck.passed ? "passed" : "failed"}
+                </p>
               ) : null}
               {brief.review !== null ? (
                 <div className="stack">
@@ -85,15 +115,21 @@ function ApplicationBody({ application }: { application: Application }) {
                   <div key={answer.question} className="r">
                     <div className="q">
                       {answer.question}
-                      {answer.required ? <span className="small"> Required</span> : null}
+                      {answer.required ? (
+                        <span className="small"> Required</span>
+                      ) : null}
                     </div>
                     <div className="a">
                       {answer.value !== null ? (
                         <PlainText value={answer.value} />
                       ) : (
-                        <span className={unanswered ? "unanswered" : "small"}>No answer yet</span>
+                        <span className={unanswered ? "unanswered" : "small"}>
+                          No answer yet
+                        </span>
                       )}
-                      {answer.source !== null ? <div className="small">{answer.source}</div> : null}
+                      {answer.source !== null ? (
+                        <div className="small">{answer.source}</div>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -125,11 +161,16 @@ function ApplicationBody({ application }: { application: Application }) {
         ) : null}
         <section className="card cardp stack">
           <h2 className="h">Replies</h2>
-          {replies.length === 0 ? <p className="small">No replies in this sample.</p> : null}
+          {replies.length === 0 ? (
+            <p className="small">
+              {sample ? "No replies in this sample." : "No replies yet."}
+            </p>
+          ) : null}
           {replies.map((reply) => (
             <article key={reply.id} className="stack">
               <div className="row wrap">
-                <b>{text(reply.senderName)}</b> <span className="small">{reply.senderAddress}</span>
+                <b>{text(reply.senderName)}</b>{" "}
+                <span className="small">{reply.senderAddress}</span>
                 <span className="small">{reply.receivedAt}</span>
               </div>
               <div className="small">{reply.subject}</div>
@@ -139,7 +180,11 @@ function ApplicationBody({ application }: { application: Application }) {
         </section>
         <section className="card cardp stack">
           <h2 className="h">History</h2>
-          {history.length === 0 ? <p className="small">No history in this sample.</p> : null}
+          {history.length === 0 ? (
+            <p className="small">
+              {sample ? "No history in this sample." : "No history yet."}
+            </p>
+          ) : null}
           <div className="steps">
             {history.map((entry) => (
               <div key={`${entry.at}-${entry.by}-${entry.text}`}>
@@ -147,7 +192,9 @@ function ApplicationBody({ application }: { application: Application }) {
                   <b>{entry.by}</b>
                   <div className="small">{entry.at}</div>
                   <PlainText value={entry.text} />
-                  {entry.verdict !== null ? <div className="small">{entry.verdict}</div> : null}
+                  {entry.verdict !== null ? (
+                    <div className="small">{entry.verdict}</div>
+                  ) : null}
                 </div>
               </div>
             ))}
@@ -184,16 +231,40 @@ function ApplicationBody({ application }: { application: Application }) {
   );
 }
 
-export function ApplicationPage() {
-  const { id } = useParams();
-  if (id === undefined || id === "") {
+function BackOnly() {
+  return (
+    <div className="pad stack">
+      <div className="row">
+        <JobsBack />
+      </div>
+    </div>
+  );
+}
+
+function headingOf(view: ApplicationView | undefined): string | undefined {
+  if (view?.kind === "application") return jobHeading(view.application.job);
+  if (view?.kind === "list-only") return jobHeading(view.job);
+  return undefined;
+}
+
+function SampleApplication({ id }: { readonly id: string | undefined }) {
+  const view = id === undefined || id === "" ? undefined : applicationView(id);
+  useReportJobHeading(headingOf(view));
+  return <SampleContent view={view} />;
+}
+
+function SampleContent({
+  view,
+}: {
+  readonly view: ApplicationView | undefined;
+}) {
+  if (view === undefined) {
     return (
       <div className="pad">
         <p>This job is not in the sample board.</p>
       </div>
     );
   }
-  const view = applicationView(id);
   if (view.kind === "unknown") {
     return (
       <div className="pad stack">
@@ -213,5 +284,59 @@ export function ApplicationPage() {
       </div>
     );
   }
-  return <ApplicationBody application={view.application} />;
+  return (
+    <ApplicationBody application={view.application} sample />
+  );
+}
+
+// The job for the id in the address. The page is keyed by the id, so one job's data never shows under another address.
+function LiveApplication({ id }: { readonly id: string }) {
+  const { state, retry } = useLiveResource<Application, Failure>({
+    cacheKey: `application:${id}`,
+    load: (signal) => getApplication(id, { signal }),
+    failed: "failed",
+  });
+  useReportJobHeading(state.status === "ready" ? jobHeading(state.value.job) : undefined);
+  return <ApplicationStateView state={state} retry={retry} />;
+}
+
+// The job page's loading, failed and loaded states. Loading and the refresh line are reported to the shell's status
+// line. The Jobs link stays in the page for loading and failure.
+export function ApplicationStateView({
+  state,
+  retry,
+}: {
+  readonly state: LoadState<Application, Failure>;
+  readonly retry: () => void;
+}) {
+  usePageStatus(loadStatusText(state));
+  return (
+    <KeepFocus ready={state.status === "ready"}>
+      {state.status === "ready" ? (
+        <ApplicationBody application={state.value} sample={false} />
+      ) : (
+        <div className="pad stack">
+          <div className="row">
+            <JobsBack />
+          </div>
+          {state.status === "failed" ? (
+            <FailureMessage message={failureMessage(state.failure)} onRetry={retry} />
+          ) : null}
+        </div>
+      )}
+    </KeepFocus>
+  );
+}
+
+function failureMessage(failure: Failure): string {
+  if (failure === "forbidden") return FORBIDDEN_MESSAGE;
+  if (failure === "not-found") return "No job has this id.";
+  return "Couldn't load this job.";
+}
+
+export function ApplicationPage() {
+  const { id } = useParams();
+  if (SAMPLE_DATA) return <SampleApplication id={id} />;
+  if (id === undefined || id === "") return <BackOnly />;
+  return <LiveApplication key={id} id={id} />;
 }

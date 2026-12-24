@@ -8,7 +8,7 @@ CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md).
 | Push to `dev` | Check, then deploy the site and the dev backend (below) | [dev](https://cephilab.tail6bc98a.ts.net/job-dev/) |
 | Push to `main` | Check, then deploy | [prod](https://cephilab.tail6bc98a.ts.net/jobs/) |
 
-Both URLs work only on the tailnet. `/job-dev` and `/jobs` redirect to those trailing-slash addresses. The `dev` site at `/job-dev/` and the `prod` site at `/jobs/` both serve the sample-data [React dashboard](../apps/dashboard/AGENTS.md) built so far (`packSite` stamps `site: "dashboard"`). A pack runs the Vite production build with `base` set to that environment's path so assets and client routes match the browser path after Forgejo nginx strips the prefix. Local `npm run dev --workspace @axoflow/dashboard` stays at `/`.
+Both URLs work only on the tailnet. `/job-dev` and `/jobs` redirect to those trailing-slash addresses. The `dev` site at `/job-dev/` and the `prod` site at `/jobs/` both serve the [React dashboard](../apps/dashboard/AGENTS.md) on invented samples, with a "Sample data" label on every page (`packSite` stamps `site: "dashboard"` and sets `VITE_AXOFLOW_DATA=samples` for its build). They have no API. A pack runs the Vite production build with `base` set to that environment's path so assets and client routes match the browser path after Forgejo nginx strips the prefix. The dashboard at the tailnet address on port 8446 (below) reads the API and shows no samples. Local `npm run dev --workspace @axoflow/dashboard` also reads the API, at `/`, and needs the local backend ([API guide](../packages/api/README.md)); for samples locally, run `VITE_AXOFLOW_DATA=samples npm run dev --workspace @axoflow/dashboard` ([ADR-0042](adr/0042-dashboard-reads-the-api.md)).
 
 ## One-time host setup
 
@@ -201,7 +201,7 @@ The dashboard, after the merge is deployed:
 
 | Check | Command | Expected |
 |---|---|---|
-| The allowed login gets the page | on a chosen device signed in as that login, open `https://cephilab.tail6bc98a.ts.net:8446/` in a browser | The dashboard. It still shows the samples |
+| The allowed login gets the page | on a chosen device signed in as that login, open `https://cephilab.tail6bc98a.ts.net:8446/` in a browser | The dashboard, with the jobs the API returns. No "Sample data" label. An empty list shows empty columns |
 | The allowed login gets the jobs | on the same device: `curl -sS -w '\nHTTP %{http_code}\n' https://cephilab.tail6bc98a.ts.net:8446/api/jobs` (Tailscale adds the login) | `{"jobs":[...]}`, then `HTTP 200` |
 | The other person's laptop cannot connect | on that laptop: `curl -sS -m 20 -w '\nHTTP %{http_code}\n' https://cephilab.tail6bc98a.ts.net:8446/api/jobs` | `HTTP 000` with curl's connection error. Any HTTP code means the Tailscale rule is wrong |
 | A request with no login is refused (cephi-server) | `curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:8131/api/jobs` | The `forbidden` error, then `HTTP 403` |

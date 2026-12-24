@@ -1,0 +1,258 @@
+// The Profile page on the real app routes: React's client renders into the fake DOM, and the test answers each request.
+// An input is changed by calling the handler React was given, because the fake DOM has no typing.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import profileSample from "../../../packages/api/samples/profile.json" with { type: "json" };
+import readingSample from "../../../packages/api/samples/resume-reading.json" with { type: "json" };
+import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
+import { createRenderer, hasInput, visibleText } from "./render.mjs";
+import { createFakeWindow, installGlobals } from "./fakeDom.mjs";
+import { fakeClock, flush } from "./fakes.mjs";
+
+const NO_PROFILE = { profile: null, resumeReading: "ready" };
+const PDF = new File(["%PDF-1.7 invented"], "cv.pdf", { type: "application/pdf" });
+
+let renderer;
+let samples;
+let React;
+let createRoot;
+let app;
+let router;
+let draft;
+let live;
+let originalFetch;
+let restoreGlobals;
+
+before(async () => {
+  originalFetch = globalThis.fetch;
+  samples = await createRenderer({ samples: true });
+  renderer = await createRenderer({ samples: false });
+  app = await renderer.load("/src/app/App.tsx");
+  router = await renderer.load("react-router");
+  ({ draft } = await renderer.load("/src/features/profile/draft.ts"));
+  live = await renderer.load("/src/components/liveResource.ts");
+  React = await import("react");
+  restoreGlobals = installGlobals(createFakeWindow(fakeClock()));
+  ({ createRoot } = await import("react-dom/client"));
+});
+
+after(async () => {
+  restoreGlobals();
+  globalThis.fetch = originalFetch;
+  await renderer.close();
+  await samples.close();
+});
+
+async function mount(url) {
+  live.forgetCachedPages();
+  const window = createFakeWindow(fakeClock());
+  installGlobals(window);
+  draft.reset();
+  const requests = [];
+  globalThis.fetch = (path, init) =>
+    new Promise((resolve, reject) => {
+      requests.push({ url: path, init, resolve, reject });
+      init.signal.addEventListener("abort", () => { reject(new Error("aborted")); });
+    });
+  const doc = window.document;
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+  const tree = React.createElement(router.MemoryRouter, { initialEntries: [url] }, React.createElement(app.AppRoutes));
+  React.act(() => { root.render(tree); });
+  const act = (run) => React.act(async () => { run(); await flush(); await flush(); });
+  const props = (element) => element[Object.keys(element).find((key) => key.startsWith("__reactProps$"))];
+  const page = {
+    window,
+    doc,
+    requests,
+    act,
+    text: () => doc.body.textContent,
+    byId: (id) => doc.getElementById(id),
+    button: (name) =>
+      doc.body.querySelectorAll("button").find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name),
+    link: (name) => doc.getElementById("side").querySelectorAll("a").find((a) => a.textContent === name),
+    click: (name) => act(() => { page.button(name).click(); }),
+    go: (name) => act(() => { page.link(name).click(); }),
+    type: (id, value) => act(() => { props(page.byId(id)).onChange({ target: { value } }); }),
+    choose: async (file) => {
+      await act(() => { props(page.byId("resume-file")).onChange({ target: { files: [file], value: "" } }); });
+      await act(() => {});
+    },
+    submit: () => act(() => { props(doc.body.querySelector("form")).onSubmit({ preventDefault() {} }); }),
+    answer: (index, status, body) =>
+      act(() => { requests[index].resolve(new Response(body === undefined ? "" : JSON.stringify(body), { status })); }),
+    unmount: () => { React.act(() => { root.unmount(); }); },
+  };
+  return page;
+}
+
+test("with no profile the portal opens on the upload step, once", async () => {
+  const page = await mount("/");
+  assert.deepEqual(page.requests.map((r) => r.url), ["/api/jobs", "/api/profile"]);
+  await page.answer(1, 200, NO_PROFILE);
+  await page.answer(2, 200, NO_PROFILE);
+  assert.match(page.text(), /Start with your résumé/);
+  assert.match(page.text(), /PDF, up to 5 MB/);
+  assert.match(page.text(), /sent to Anthropic's Claude API to be read, and stored on your server/);
+  await page.go("Jobs");
+  await page.answer(page.requests.length - 1, 200, jobsSample);
+  assert.equal(page.requests.filter((r) => r.url === "/api/profile").length, 2, "Jobs asks for no profile");
+  assert.doesNotMatch(page.text(), /Start with your résumé/);
+  page.unmount();
+});
+
+test("the board stays with a saved profile or a failed request, and other addresses open as asked", async () => {
+  for (const [status, body] of [[200, profileSample], [500, undefined]]) {
+    const page = await mount("/");
+    await page.answer(1, status, body);
+    await page.answer(0, 200, jobsSample);
+    assert.ok(page.doc.body.querySelector('[data-column="Found"]'));
+    page.unmount();
+  }
+  const job = await mount("/jobs/12");
+  assert.deepEqual(job.requests.map((r) => r.url), ["/api/jobs/12"]);
+  job.unmount();
+});
+
+test("a reading fills the form, and Save sends the edited values once", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(PDF);
+  assert.equal(page.requests[1].url, "/api/profile/resume");
+  assert.match(page.text(), /Reading your résumé\. This can take a minute or two\./);
+  assert.ok(page.button("Cancel"));
+  await page.answer(1, 200, readingSample);
+  assert.match(page.text(), /Nothing is saved until you press Save profile/);
+  assert.match(page.text(), /An ID or passport number was left out/);
+  assert.match(page.text(), /Compare these details with your résumé/);
+  assert.equal(page.byId("pf-name").value, "Priya Raman");
+  assert.equal(page.byId("pf-website").value, "");
+  assert.equal(page.window.listeners.get("beforeunload").size, 1, "leaving the tab asks first");
+
+  await page.type("pf-name", "Priya R.");
+  await page.click("Remove project 1");
+  await page.submit();
+  await page.submit();
+  assert.equal(page.requests.length, 3, "one request for two presses");
+  const sent = JSON.parse(page.requests[2].init.body);
+  assert.equal(sent.version, null);
+  assert.equal(sent.resumeId, "7");
+  assert.equal(sent.details.name, "Priya R.");
+  assert.deepEqual(sent.details.projects, []);
+  await page.answer(2, 200, profileSample.profile);
+  assert.ok(page.button("Edit"));
+  assert.ok(page.button("Upload a new résumé"));
+  assert.match(page.text(), /priya-raman\.pdf/);
+  assert.match(page.text(), /Not given/);
+  assert.equal(page.window.listeners.get("beforeunload").size, 0);
+  page.unmount();
+});
+
+test("unsaved values survive a visit to Jobs", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.click("Fill in by hand");
+  await page.type("pf-name", "Ada");
+  await page.go("Jobs");
+  await page.go("Profile");
+  assert.equal(page.byId("pf-name").value, "Ada");
+  page.unmount();
+});
+
+test("a failed reading offers the same file again, or the form", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(PDF);
+  await page.answer(1, 503, { code: "parser_unavailable", message: "x" });
+  assert.match(page.text(), /not available right now/);
+  await page.click("Try again");
+  await page.act(() => {});
+  assert.equal(page.requests[2].init.body, page.requests[1].init.body);
+  await page.answer(2, 422, { code: "resume_unreadable", message: "x" });
+  assert.match(page.text(), /could not be read/);
+  await page.click("Fill in by hand");
+  assert.equal(page.byId("pf-name").value, "");
+  page.unmount();
+});
+
+test("leaving the page or pressing Cancel ends the reading", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(PDF);
+  await page.click("Cancel");
+  assert.equal(page.requests[1].init.signal.aborted, true);
+  await page.choose(PDF);
+  await page.go("Jobs");
+  assert.equal(page.requests[2].init.signal.aborted, true);
+  page.unmount();
+});
+
+test("a wrong file sends nothing, and a server with no key offers the form", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(new File(["x"], "cv.docx", { type: "application/msword" }));
+  assert.match(page.text(), /Choose a PDF file\./);
+  assert.equal(page.requests.length, 1);
+  page.unmount();
+
+  const off = await mount("/profile");
+  await off.answer(0, 200, { profile: null, resumeReading: "not_set_up" });
+  assert.match(off.text(), /not set up on the server/);
+  assert.equal(off.byId("resume-file"), null);
+  await off.click("Fill in by hand");
+  assert.ok(off.byId("pf-name"));
+  off.unmount();
+});
+
+test("a refused save moves to the field, and a stale one keeps what was typed", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, profileSample);
+  await page.click("Edit");
+  await page.type("pf-name", "Someone Else");
+  await page.submit();
+  assert.equal(JSON.parse(page.requests[1].init.body).version, 1);
+  await page.answer(1, 400, { code: "invalid_request", message: "email: Enter an email address such as name@example.com." });
+  assert.equal(page.doc.activeElement, page.byId("pf-email"));
+  assert.equal(page.byId("pf-email").getAttribute("aria-describedby"), "pf-email-error");
+  await page.submit();
+  await page.answer(2, 409, { code: "profile_changed", message: "x" });
+  assert.equal(page.byId("pf-name").value, "Someone Else");
+  await page.click("Load the saved profile");
+  await page.answer(3, 200, profileSample);
+  assert.ok(page.button("Edit"));
+  page.unmount();
+});
+
+test("adding an entry focuses its first field, and removing one focuses the next or the Add button", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.click("Fill in by hand");
+  await page.click("Add experience");
+  assert.equal(page.doc.activeElement, page.byId("pf-experience-0-company"));
+  await page.click("Add experience");
+  await page.click("Remove experience 1");
+  assert.equal(page.doc.activeElement, page.byId("pf-experience-0-company"));
+  await page.click("Remove experience 1");
+  assert.equal(page.doc.activeElement, page.byId("pf-experience-add"));
+  page.unmount();
+});
+
+test("a profile that cannot be loaded shows a failure with Retry, not the upload step", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 500);
+  assert.match(page.text(), /Couldn't load your profile\./);
+  assert.ok(page.button("Retry"));
+  assert.doesNotMatch(page.text(), /Start with your résumé/);
+  page.unmount();
+});
+
+test("the sample build shows one invented profile and no control to change it", () => {
+  const html = samples.html("/profile");
+  const main = html.slice(html.indexOf("<main"), html.indexOf("</main>"));
+  assert.match(visibleText(main), /Priya Raman/);
+  assert.match(visibleText(main), /Uploading and editing work only on the live dashboard/);
+  assert.match(visibleText(html), /Sample data/);
+  assert.doesNotMatch(main, /<button/);
+  assert.equal(hasInput(main), false);
+});

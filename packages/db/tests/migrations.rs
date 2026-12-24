@@ -48,7 +48,10 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .await
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
-    assert_eq!(after, 2, "each of the two migration files is recorded once");
+    assert_eq!(
+        after, 3,
+        "each of the three migration files is recorded once"
+    );
 }
 
 #[tokio::test]
@@ -151,6 +154,49 @@ async fn ac17_a_database_at_0001_keeps_its_jobs_and_gains_the_work_rows() {
         .await
         .unwrap();
     assert_eq!(work, 1, "the stored job has its work row");
+    assert!(matches!(
+        store
+            .claim_next(axoflow_pipeline::claim::Queue::Prepare, "loop")
+            .await
+            .unwrap(),
+        axoflow_db::Pickup::Claimed { .. }
+    ));
+}
+
+/// Résumé profile AC16: a database at 0002 that holds jobs gets 0003 once, its jobs are unchanged, and they can still be
+/// claimed.
+#[tokio::test]
+async fn a_database_at_0002_keeps_its_jobs_and_gains_the_profile_tables() {
+    let (store, options) = fresh("to 0003").await;
+    let pool = server_pool(options).await;
+    // Back to what 0002 left: 0003 only adds tables, so removing them and its record is that database.
+    for statement in [
+        "DROP TABLE profile, resumes",
+        "DELETE FROM _sqlx_migrations WHERE version = 3",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let job = store
+        .add(support::new_job("https://example.com/at-0002"))
+        .await
+        .unwrap();
+    let history_before = history_rows(&pool).await;
+
+    store.migrate().await.unwrap();
+    store.migrate().await.unwrap();
+
+    let applied: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version = 3")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(applied, 1);
+    assert_eq!(history_rows(&pool).await, history_before);
+    assert_eq!(
+        format!("{:?}", store.job(job.id).await.unwrap()),
+        format!("{job:?}")
+    );
+    assert_eq!(store.profile().await.unwrap(), None);
     assert!(matches!(
         store
             .claim_next(axoflow_pipeline::claim::Queue::Prepare, "loop")

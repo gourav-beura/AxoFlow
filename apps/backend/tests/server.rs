@@ -19,6 +19,7 @@ use axoflow_backend::server::{
 use axoflow_backend::settings::{Config, Dashboard};
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_pipeline::stage::{Stage, Step};
+use axoflow_resume::ClaudeReader;
 use serde_json::json;
 use support::{
     Script, TOKEN, act, call, fresh, new_job, send_step_and_keep_socket, station, to_awaiting,
@@ -309,6 +310,7 @@ fn config(options: &sqlx::postgres::PgConnectOptions) -> Config {
             hosts: Vec::new(),
             files: None,
         },
+        anthropic_api_key: None,
     }
 }
 
@@ -366,6 +368,7 @@ async fn the_stop_signal_stops_both_listeners() {
             listener: dashboard,
             access,
             files: None,
+            parser: None::<ClaudeReader>,
         }),
         StandIns,
         async move {

@@ -29,3 +29,4 @@ Both are revisited before prod holds real applications.
 - Both accepted risks above.
 - Writes must be JSON only, as the contract says, and must check the `Origin` header against the dashboard's own origin, so a page on another site cannot make the browser send a write.
 - Reconsider the single login if more than one person needs the board.
+- The first write routes came with [ADR-0044](0044-resume-reading-and-profile.md), which checks the `Origin` and accepts both risks for dev with real personal data.

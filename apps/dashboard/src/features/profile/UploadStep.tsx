@@ -1,0 +1,75 @@
+import { useState } from "react";
+import { draft } from "./draft.ts";
+import type { ChosenFile } from "./readFile.ts";
+
+// The first card: a file to read, or the form by hand. Nothing is sent before a file is chosen.
+export function UploadStep({
+  canRead,
+  replaces,
+  problem,
+}: {
+  readonly canRead: boolean;
+  readonly replaces: boolean;
+  readonly problem: string | undefined;
+}) {
+  const [over, setOver] = useState(false);
+  const choose = (file: ChosenFile | undefined): void => {
+    if (file !== undefined) draft.choose(file);
+  };
+
+  return (
+    <div className="pad stack">
+      <section
+        className={over ? "card cardp stack upload over" : "card cardp stack upload"}
+        aria-labelledby="upload-title"
+        onDragOver={(event) => {
+          if (!canRead) return;
+          event.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => { setOver(false); }}
+        onDrop={(event) => {
+          event.preventDefault();
+          setOver(false);
+          if (canRead) choose(event.dataTransfer.files[0]);
+        }}
+      >
+        <h2 id="upload-title" className="ttl">Start with your résumé</h2>
+        {canRead ? (
+          <>
+            <p>
+              Your résumé is sent to Anthropic&apos;s Claude API to be read, and stored on your server. Remove any ID or
+              Social Security number first.
+            </p>
+            <div className="field">
+              <label htmlFor="resume-file">Résumé file</label>
+              <input
+                id="resume-file"
+                className="inp file"
+                type="file"
+                accept="application/pdf,.pdf"
+                aria-describedby="resume-hint"
+                onChange={(event) => {
+                  choose(event.target.files?.[0]);
+                  // So that choosing the same file again is a change.
+                  event.target.value = "";
+                }}
+              />
+              <p id="resume-hint" className="small">PDF, up to 5 MB</p>
+            </div>
+          </>
+        ) : (
+          <p>Reading résumés is not set up on the server.</p>
+        )}
+        {problem === undefined ? null : <p role="alert" className="bad">{problem}</p>}
+        {replaces ? <p>Your saved profile stays as it is until you save a new one.</p> : null}
+        <div className="row wrap">
+          <button type="button" className="btn sec" onClick={() => { draft.byHand(); }}>Fill in by hand</button>
+          {replaces ? (
+            <button type="button" className="btn ghost" onClick={() => { draft.cancel(); }}>Cancel</button>
+          ) : null}
+        </div>
+      </section>
+    </div>
+  );
+}

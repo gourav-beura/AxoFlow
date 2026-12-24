@@ -9,6 +9,7 @@ description = "Postgres adapter: stores jobs and their stage history, and applie
 # sqlx has no default features: no TLS, and no MySQL or SQLite. The migrate! macro needs `macros`.
 [dependencies]
 axoflow-pipeline = { path = "../pipeline" }
+serde_json = "1"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros"] }
 
 # The async tests run on Tokio. sqlx already brings Tokio in for the library.

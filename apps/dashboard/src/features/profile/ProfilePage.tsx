@@ -1,0 +1,134 @@
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import type { ReadFailure } from "../../api/client.ts";
+import { SAMPLE_DATA } from "../../api/config.ts";
+import { loadSampleProfile } from "../../api/load.ts";
+import { FailureMessage, focusPageHeading, FORBIDDEN_MESSAGE, usePageStatus } from "../../components/LoadStatus.tsx";
+import { draft, type State, type View } from "./draft.ts";
+import { ProfileForm } from "./ProfileForm.tsx";
+import { SavedProfile } from "./SavedProfile.tsx";
+import { UploadStep } from "./UploadStep.tsx";
+
+const READ_FAILURES: { readonly [failure in ReadFailure]: string } = {
+  forbidden: FORBIDDEN_MESSAGE,
+  busy: "Another résumé is being read. Wait for it to finish, then try again.",
+  "too-large": "This file is larger than 5 MB.",
+  unreadable: "This file could not be read. Check that it opens without a password.",
+  unavailable: "Reading résumés is not available right now. Try again later, or fill in the form by hand.",
+  failed: "Something went wrong while your résumé was read. Nothing was saved.",
+};
+
+function statusText(view: View): string | undefined {
+  switch (view.step) {
+    case "load":
+      return "Loading your profile";
+    case "reading":
+      return "Reading your résumé. This can take a minute or two.";
+    case "saved":
+      return view.justSaved ? "Profile saved" : undefined;
+    case "form":
+      if (view.form.saving) return "Saving your profile";
+      return view.form.resumeId === null ? undefined : "Your résumé was read. Check the details.";
+    default:
+      return undefined;
+  }
+}
+
+function LiveProfile() {
+  const state: State = useSyncExternalStore(draft.subscribe, draft.get, draft.get);
+  const { view, server } = state;
+  const replaces = Boolean(server?.profile);
+  usePageStatus(statusText(view));
+
+  useEffect(() => {
+    draft.open();
+    return () => { draft.leave(); };
+  }, []);
+
+  // A step that takes away the control that had the focus leaves it on the page's heading, not nowhere.
+  useEffect(() => {
+    if (document.activeElement === document.body) focusPageHeading();
+  }, [view.step]);
+
+  switch (view.step) {
+    case "load":
+      return null;
+    case "load-failed":
+      return (
+        <div className="pad">
+          <FailureMessage
+            message={view.failure === "forbidden" ? FORBIDDEN_MESSAGE : "Couldn't load your profile."}
+            onRetry={() => { draft.reload(); }}
+          />
+        </div>
+      );
+    case "upload":
+      return <UploadStep canRead={server?.resumeReading === "ready"} replaces={replaces} problem={view.problem} />;
+    case "reading":
+      return (
+        <div className="pad stack">
+          <div className="card cardp stack upload">
+            <p className="plain">{view.file.name}</p>
+            <div className="row">
+              <button type="button" className="btn sec" onClick={() => { draft.cancelReading(); }}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      );
+    case "read-failed":
+      return (
+        <div className="pad stack">
+          <div className="card cardp stack upload">
+            <p className="plain">{view.file.name}</p>
+            <p role="alert" className="bad">{READ_FAILURES[view.failure]}</p>
+            <div className="row wrap">
+              <button type="button" className="btn pri" onClick={() => { draft.choose(view.file); }}>Try again</button>
+              <button type="button" className="btn sec" onClick={() => { draft.byHand(); }}>Fill in by hand</button>
+              <button type="button" className="btn ghost" onClick={() => { draft.upload(); }}>Choose another file</button>
+            </div>
+          </div>
+        </div>
+      );
+    case "nothing-found":
+      return (
+        <div className="pad stack">
+          <div className="card cardp stack upload">
+            <p role="alert">Nothing was found in this file. Is it a résumé?</p>
+            <div className="row wrap">
+              <button type="button" className="btn pri" onClick={() => { draft.upload(); }}>Choose another file</button>
+              <button type="button" className="btn sec" onClick={() => { draft.useReading(view.reading); }}>
+                Fill in by hand
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    case "form":
+      return <ProfileForm form={view.form} replaces={replaces} />;
+    case "saved":
+      if (!server?.profile) return null;
+      return (
+        <div className="pad stack profile-read">
+          <div className="row wrap">
+            <button type="button" className="btn pri" onClick={() => { draft.edit(); }}>Edit</button>
+            <button type="button" className="btn sec" onClick={() => { draft.upload(); }}>Upload a new résumé</button>
+          </div>
+          <SavedProfile profile={server.profile} />
+        </div>
+      );
+  }
+}
+
+// A sample build shows one invented profile, read-only, and sends nothing.
+function SampleProfile() {
+  const profile = useMemo(() => loadSampleProfile(), []);
+  return (
+    <div className="pad stack profile-read">
+      <p className="note">Uploading and editing work only on the live dashboard</p>
+      <SavedProfile profile={profile} />
+    </div>
+  );
+}
+
+export function ProfilePage() {
+  return SAMPLE_DATA ? <SampleProfile /> : <LiveProfile />;
+}

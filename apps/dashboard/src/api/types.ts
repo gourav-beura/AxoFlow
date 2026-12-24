@@ -117,3 +117,91 @@ export type Application = {
   history: readonly HistoryEntry[];
   proof: Proof | null;
 };
+
+export type Address = {
+  street: string | null;
+  city: string | null;
+  region: string | null;
+  postalCode: string | null;
+  country: string | null;
+};
+
+export type Education = {
+  school: string | null;
+  degree: string | null;
+  field: string | null;
+  start: string | null;
+  end: string | null;
+};
+
+export type Experience = {
+  company: string | null;
+  title: string | null;
+  location: string | null;
+  start: string | null;
+  end: string | null;
+  highlights: readonly string[];
+};
+
+export type Project = {
+  name: string | null;
+  link: string | null;
+  highlights: readonly string[];
+};
+
+export type Certification = {
+  name: string | null;
+  issuer: string | null;
+  date: string | null;
+};
+
+export type ProfileDetails = {
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  address: Address;
+  linkedin: string | null;
+  github: string | null;
+  website: string | null;
+  summary: string | null;
+  education: readonly Education[];
+  experience: readonly Experience[];
+  projects: readonly Project[];
+  skills: readonly string[];
+  certifications: readonly Certification[];
+};
+
+export type ResumeFile = {
+  fileName: string;
+  uploadedAt: Time;
+};
+
+export type Profile = {
+  version: number;
+  savedAt: Time;
+  resume: ResumeFile | null;
+  details: ProfileDetails;
+};
+
+export type ProfileResponse = {
+  profile: Profile | null;
+  resumeReading: "ready" | "not_set_up";
+};
+
+export type ResumeReading = {
+  resumeId: string;
+  fileName: string;
+  details: ProfileDetails;
+  notices: readonly ("shortened" | "id_number_removed")[];
+};
+
+export type ReadResumeRequest = {
+  fileName: string;
+  contentBase64: string;
+};
+
+export type SaveProfileRequest = {
+  version: number | null;
+  resumeId: string | null;
+  details: ProfileDetails;
+};

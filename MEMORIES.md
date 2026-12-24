@@ -2,6 +2,13 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-24
+
+**Résumé profile**
+- A Playwright route glob such as `**/api/**` also catches Vite's `/src/api/*.ts` modules, and the page stays blank. Match on the URL's path starting with `/api/`.
+- `BetaMessage::parse_output` in the `anthropic` crate reads the model's JSON, so the adapter needs `serde_json` in tests only.
+- schemars leaves an `Option` field out of `required`. The adapter lists every property with a `transform`, which also keeps `null` allowed.
+
 ## 2026-12-23
 
 **Dashboard API**

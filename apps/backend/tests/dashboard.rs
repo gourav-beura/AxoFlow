@@ -26,6 +26,7 @@ use axoflow_backend::settings::{Config, ConfigError, Dashboard, check_stand_in, 
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_db::Store;
 use axoflow_pipeline::stage::Step;
+use axoflow_resume::ClaudeReader;
 use support::db::{act_with, raw_insert_with, salary};
 use support::{TOKEN, act, fresh, new_job, server_pool, station, to_awaiting, you};
 use tokio::net::TcpListener;
@@ -111,7 +112,7 @@ fn access_for(hosts: Vec<String>) -> Access {
 
 /// Serves the dashboard router on a loopback port and returns its address.
 async fn serve_dashboard(store: Store, files: Option<Files>, hosts: Vec<String>) -> SocketAddr {
-    let app = router(store, files, access_for(hosts));
+    let app = router(store, files, access_for(hosts), None::<ClaudeReader>);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -846,6 +847,7 @@ async fn ac6_the_dashboard_and_the_tools_listener_stay_apart() {
         listener: dashboard_listener,
         access: access_for(Vec::new()),
         files: None,
+        parser: None::<ClaudeReader>,
     };
     let server = tokio::spawn(run_all(
         store,

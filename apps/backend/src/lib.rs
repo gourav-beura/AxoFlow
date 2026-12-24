@@ -8,6 +8,8 @@ pub mod commands;
 pub mod dashboard;
 pub mod files;
 pub mod http;
+pub mod profile;
+pub mod resume;
 pub mod runner;
 pub mod server;
 pub mod settings;

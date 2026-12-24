@@ -175,6 +175,12 @@ test("a missing GET /api/events operation fails with a message that names the fi
     assertFails(await checkPackage(dir), "openapi.json");
   }));
 
+test("an error code of the profile routes with no sample fails", () =>
+  withCopy(async (dir) => {
+    writeJson(path.join(dir, "samples", "error-parser-unavailable.json"), { code: "internal", message: "Something." });
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));
+
 test("an answered required question fails on the needs_you sample, not the first application", () =>
   withCopy(async (dir) => {
     const file = path.join(dir, "samples", "application-needs-you.json");

@@ -78,10 +78,12 @@ function validate(value: unknown, schema: unknown, document: OpenApiDocument, pa
   }
   if (value === null) return;
   if (typeof value === "string") {
-    if (typeof schema.minLength === "number" && value.length < schema.minLength) {
+    // Lengths count Unicode characters, as JSON Schema and the server do: an emoji is one, not two.
+    const length = Array.from(value).length;
+    if (typeof schema.minLength === "number" && length < schema.minLength) {
       errors.push(`${path}: shorter than minLength ${String(schema.minLength)}`);
     }
-    if (typeof schema.maxLength === "number" && value.length > schema.maxLength) {
+    if (typeof schema.maxLength === "number" && length > schema.maxLength) {
       errors.push(`${path}: longer than maxLength ${String(schema.maxLength)}`);
     }
     if (typeof schema.pattern === "string") checkPattern(value, schema.pattern, path, errors);
@@ -97,6 +99,9 @@ function validate(value: unknown, schema: unknown, document: OpenApiDocument, pa
     return;
   }
   if (Array.isArray(value)) {
+    if (typeof schema.maxItems === "number" && value.length > schema.maxItems) {
+      errors.push(`${path}: more than maxItems ${String(schema.maxItems)}`);
+    }
     if (schema.uniqueItems === true && new Set(value).size !== value.length) {
       errors.push(`${path}: items are not unique`);
     }

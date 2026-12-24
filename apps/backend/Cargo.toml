@@ -5,12 +5,15 @@ edition = "2024"
 publish = false
 description = "The tools server: the MCP endpoint that agent loops call, the station runner, and the commands for the lease and the limits."
 
-# An app: it connects the core (axoflow-pipeline) and the adapter (axoflow-db) and serves them. Nothing else.
+# An app: it connects the core (axoflow-pipeline) and the adapters (axoflow-db, axoflow-resume) and serves them.
+# Nothing else.
 # rmcp and axum have no default features; each one lists only what the endpoint uses.
 [dependencies]
 axoflow-db = { path = "../../packages/db" }
 axoflow-pipeline = { path = "../../packages/pipeline" }
+axoflow-resume = { path = "../../packages/resume" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.23"
 rmcp = { version = "3.17", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

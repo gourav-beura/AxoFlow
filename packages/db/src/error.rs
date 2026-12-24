@@ -1,3 +1,4 @@
+use axoflow_pipeline::profile::Refused;
 use axoflow_pipeline::stage::{Refusal, Stage, StateError};
 use sqlx::migrate::MigrateError;
 
@@ -43,6 +44,12 @@ pub enum Error {
         setting: &'static str,
         reason: &'static str,
     },
+    /// The profile was saved, or the upload replaced, since it was loaded. Nothing was written.
+    ProfileChanged,
+    /// The details cannot be saved as they are. The reason names the field and holds no value.
+    InvalidProfile(Refused),
+    /// The stored profile is one the rules refuse. Nothing is shown from it.
+    StoredProfile,
 }
 
 /// A posting field that cannot be saved.
@@ -125,6 +132,9 @@ impl core::fmt::Display for Error {
                 stage.as_str()
             ),
             Error::BadSetting { setting, reason } => write!(f, "{setting} {reason}"),
+            Error::ProfileChanged => write!(f, "the profile changed since it was loaded"),
+            Error::InvalidProfile(refused) => write!(f, "{refused}"),
+            Error::StoredProfile => write!(f, "the stored profile is not one the rules accept"),
         }
     }
 }

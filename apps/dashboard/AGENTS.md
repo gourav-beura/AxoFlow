@@ -1,6 +1,6 @@
 # Dashboard
 
-Thin client for watching and steering the pipeline. `/` is the Jobs Kanban board and `/jobs/:id` is one job's page. Both read the backend API: `GET /api/jobs` for the board and `GET /api/jobs/{id}` for a job page. The board and the job page reload every 30 seconds while the tab is visible, show "Loading jobs" until the first answer, show a failure with Retry when there is no data yet, and show "Couldn't refresh, last updated at ..." when a later refresh fails and the last data stays on screen ([ADR-0042](../../docs/adr/0042-dashboard-reads-the-api.md)).
+Thin client for watching and steering the pipeline. `/` is the Jobs Kanban board and `/jobs/:id` is one job's page. `/profile` is your profile. The first two read the backend API: `GET /api/jobs` for the board and `GET /api/jobs/{id}` for a job page. The board and the job page reload every 30 seconds while the tab is visible, show "Loading jobs" until the first answer, show a failure with Retry when there is no data yet, and show "Couldn't refresh, last updated at ..." when a later refresh fails and the last data stays on screen ([ADR-0042](../../docs/adr/0042-dashboard-reads-the-api.md)).
 
 The two Tailscale sites `/job-dev/` and `/jobs/` have no API. `scripts/pack-site.mjs` builds them with `VITE_AXOFLOW_DATA=samples`, which shows the invented samples in [packages/api/samples](../../packages/api/samples) with a "Sample data" label on every page ([ADR-0039](../../docs/adr/0039-both-sites-react-dashboard.md)). Any other build, including `npm run dev` and `npm run build`, reads the API and has no samples in it. Vite `base` and React Router `basename` follow each environment path so `useLocation().pathname` stays `/` and `/jobs/:id`.
 
@@ -11,8 +11,9 @@ The two Tailscale sites `/job-dev/` and `/jobs/` have no API. `scripts/pack-site
 - A card is one job. Its column comes from its stage and outcome by the table in [ARCHITECTURE.md](../../ARCHITECTURE.md). The API sends no column.
 - Opening a card shows the job page for `GET /api/jobs/{id}`. In a sample build it shows the matching sample when one exists, or the board-list fields when it does not.
 - Requests are sent only from `src/api/client.ts`, to the origin's root, with no login or token added: Tailscale Serve sets the login. Each answer is checked against the contract before anything from it is shown, and an answer that fails the check is a failed load.
+- `/profile` uploads a PDF résumé, shows the form and the saved profile ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)). It is the only page that writes. Unsaved values stay in memory in `features/profile/draft.ts`, never in browser storage. Every value is shown as plain text. While there is no profile, `app/FirstOpen.tsx` opens `/` on it, once per page load. A sample build shows one invented profile and sends nothing.
 - Home, Review, Today, Sources, Activity, Outreach, and Controls are placeholders.
-- This slice is display-only: no skip, save, pause, resume, approve, send-back, answer, mark submitted, restore, or record-outcome action.
+- The job pages are display-only: no skip, save, pause, resume, approve, send-back, answer, mark submitted, restore, or record-outcome action.
 - Taking over the live form needs the browser lease, so the worker pauses its own steps meanwhile.
 - It shows personal data and can trigger applications, so never expose it publicly.
 

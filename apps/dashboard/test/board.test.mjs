@@ -224,7 +224,7 @@ test("the application column caps line length", () => {
 });
 
 const SCHEMA = fileURLToPath(new URL("../src/api/schema.ts", import.meta.url));
-const NAV_LABELS = ["Home", "Jobs", "Review", "Today", "Sources", "Activity", "Outreach", "Controls"];
+const NAV_LABELS = ["Home", "Jobs", "Review", "Today", "Sources", "Profile", "Activity", "Outreach", "Controls"];
 const PLACEHOLDERS = ["Home", "Review", "Today", "Sources", "Activity", "Outreach", "Controls"];
 
 /** @type {{ html: (url: string) => string, close: () => Promise<void> } | undefined} */

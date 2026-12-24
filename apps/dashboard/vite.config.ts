@@ -22,8 +22,14 @@ export default defineConfig({
         target: DEV_BACKEND,
         changeOrigin: true,
         configure: (proxy) => {
-          proxy.on("proxyReq", (proxyRequest) => {
+          proxy.on("proxyReq", (proxyRequest, incoming) => {
             proxyRequest.setHeader("Tailscale-User-Login", process.env.AXOFLOW_DASHBOARD_LOGIN ?? DEV_LOGIN);
+            // The backend takes a write only from its own page, and the proxy changes Host but not Origin. The dev
+            // server's own origin becomes the backend's; any other is passed on, and refused.
+            const { origin, host } = incoming?.headers ?? {};
+            if (origin !== undefined && (origin === `http://${host}` || origin === `https://${host}`)) {
+              proxyRequest.setHeader("Origin", DEV_BACKEND);
+            }
           });
         },
       },

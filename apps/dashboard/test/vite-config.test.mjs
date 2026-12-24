@@ -28,6 +28,21 @@ test("the development server proxies /api to the local backend and adds the deve
   assert.deepEqual(headers, { "Tailscale-User-Login": "dev@example.com" });
 });
 
+test("the proxy gives the backend its own origin for the dev server's writes, and passes any other on", async () => {
+  const { default: config } = await import(path.join(appDir, "vite.config.ts"));
+  let handler;
+  config.server.proxy["/api"].configure({ on: (_event, run) => (handler = run) });
+  const sent = (origin) => {
+    const headers = {};
+    handler({ setHeader: (name, value) => (headers[name] = value) }, { headers: { host: "localhost:5173", origin } });
+    return headers.Origin;
+  };
+  assert.equal(sent("http://localhost:5173"), "http://127.0.0.1:8788");
+  assert.equal(sent("https://evil.example"), undefined);
+  assert.equal(sent("null"), undefined);
+  assert.equal(sent(undefined), undefined);
+});
+
 test("a production build contains neither the proxy nor the development login", () => {
   const outDir = mkdtempSync(path.join(tmpdir(), "axoflow-dashboard-build-"));
   try {
@@ -60,6 +75,9 @@ test("a default production build holds no sample job and no sample label, and as
     const text = readAll(outDir);
     assert.equal(text.includes("Northwind Analytics"), false, "the build holds a sample job");
     assert.equal(text.includes("Sample data"), false, "the build holds the sample label");
+    assert.equal(text.includes("Priya Raman"), false, "the build holds the sample profile");
+    assert.equal(text.includes("ANTHROPIC_API_KEY"), false, "the build names the key setting");
+    assert.equal(text.includes("api.anthropic.com"), false, "the build holds an Anthropic address");
     // The request code is the only place that sends "no-store" requests; "/api/jobs" also appears in the bundled contract.
     assert.match(text, /cache:`no-store`,signal:/, "the build holds the request code");
   } finally {

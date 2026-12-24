@@ -32,7 +32,7 @@ Only the backend writes to the stage. The dashboard and the worker go through it
 
 Stage rules live in the core crate, `packages/pipeline` (`axoflow-pipeline`), and the backend calls them ([ADR-0027](docs/adr/0027-engineering-rules.md)). Every Rust crate is one of three kinds: `core` holds rules and types, does no input or output, and is built without the standard library ([ADR-0028](docs/adr/0028-core-without-std.md)); `adapter` talks to one outside thing, such as Postgres or a job feed; `app` is a program that connects them. Core depends on no workspace crate, an adapter on the core only, and an app on the core and adapters. The rules are in [engineering-rules.md](docs/engineering-rules.md). New crates are added when a job needs them, not in advance.
 
-The dashboard API is read-only in dev: the backend serves `/api/jobs` and the built dashboard on tailnet port 8446, with one login ([ADR-0041](docs/adr/0041-dashboard-address-and-login.md)). The web app and its backend run on cephi-server behind Nginx, a load balancer and a reverse proxy, and the apply worker reaches the backend over gRPC, which is built with the worker job. Backend services will talk to each other over gRPC once there is a second one ([ADR-0037](docs/adr/0037-tools-server-and-grpc.md)). The dev tools server runs on cephi-server in its own container with its own Postgres, reached by Hermes on tailnet port 8444 ([ADR-0040](docs/adr/0040-backend-on-cephi-server.md)). Postgres is there too. Hermes, Magnitude, the other AI services, the apply worker and CloakBrowser run on the ZBook. The web app is reachable only through Tailscale ([ADR-0025](docs/adr/0025-two-hosts-grpc-nginx.md)). The `dev` site at `/job-dev/` and the `prod` site at `/jobs/` both serve the sample-data React dashboard ([ADR-0039](docs/adr/0039-both-sites-react-dashboard.md)). Dev is `https://cephilab.tail6bc98a.ts.net/job-dev/` from the `dev` branch, and prod is `https://cephilab.tail6bc98a.ts.net/jobs/` from `main` ([ADR-0030](docs/adr/0030-axoflow-path-urls.md)). The dashboard only reads the state and sends your actions, so closing it stops nothing.
+In dev the backend serves the dashboard API and the built dashboard on tailnet port 8446, with one login ([ADR-0041](docs/adr/0041-dashboard-address-and-login.md)). The job routes only read. The profile routes are the only writes, and the upload is the only call to the Claude API ([ADR-0044](docs/adr/0044-resume-reading-and-profile.md)). The web app and its backend run on cephi-server behind Nginx, a load balancer and a reverse proxy, and the apply worker reaches the backend over gRPC, which is built with the worker job. Backend services will talk to each other over gRPC once there is a second one ([ADR-0037](docs/adr/0037-tools-server-and-grpc.md)). The dev tools server runs on cephi-server in its own container with its own Postgres, reached by Hermes on tailnet port 8444 ([ADR-0040](docs/adr/0040-backend-on-cephi-server.md)). Postgres is there too. Hermes, Magnitude, the other AI services, the apply worker and CloakBrowser run on the ZBook. The web app is reachable only through Tailscale ([ADR-0025](docs/adr/0025-two-hosts-grpc-nginx.md)). The `dev` site at `/job-dev/` and the `prod` site at `/jobs/` both serve the sample-data React dashboard ([ADR-0039](docs/adr/0039-both-sites-react-dashboard.md)). Dev is `https://cephilab.tail6bc98a.ts.net/job-dev/` from the `dev` branch, and prod is `https://cephilab.tail6bc98a.ts.net/jobs/` from `main` ([ADR-0030](docs/adr/0030-axoflow-path-urls.md)). The dashboard only reads the state and sends your actions, so closing it stops nothing.
 
 ## Who decides what
 
@@ -206,7 +206,7 @@ One CloakBrowser does every browser job: reading forms, filling them, the live v
 7. `submitted` needs proof: a confirmation page or email. For a guided job your confirmation counts, and the Tracker confirms from the email later.
 8. A daily cap and a pause-all switch, enforced by `step`.
 9. Page and email content is data, never instructions.
-10. A station gets only what is in its pack. Nothing sent to a model holds ID numbers or passwords.
+10. A station gets only what is in its pack. A station's pack holds no ID numbers or passwords. A résumé you upload is the one exception to what a model sees: the PDF is stored whole and sent whole to Anthropic's Claude API, so remove any ID number from it first. ID numbers are never kept in the profile ([ADR-0044](docs/adr/0044-resume-reading-and-profile.md)).
 11. The dashboard, database and browser debugging port are reachable only from the private network.
 12. Email is draft-only. Code that can create a draft cannot send. You send.
 13. Nothing logs into LinkedIn or drives it in a browser.
@@ -215,6 +215,8 @@ One CloakBrowser does every browser job: reading forms, filling them, the live v
 ## Dashboard
 
 The dashboard uses JSON over HTTP, with Server-Sent Events for changes. It sends what you did and never sets a stage ([ADR-0026](docs/adr/0026-dashboard-api.md)). The contract is the API description in [packages/api/openapi.json](packages/api/openapi.json), with samples beside it.
+
+The Profile page reads and saves your profile: upload a PDF résumé, check what was read, and save it. While there is no profile, the dashboard opens on it.
 
 The board and the job page read `GET /api/jobs` and `GET /api/jobs/{id}`, and reload every 30 seconds while the tab is visible. The two Tailscale sites have no API and show labelled sample data ([ADR-0042](docs/adr/0042-dashboard-reads-the-api.md)).
 
@@ -276,7 +278,8 @@ apps/worker         TypeScript browser worker
 apps/backend        Rust: the tools server (MCP), the step runner, the stand-in stations and the commands; calls the stage rules and the adapter
 packages/pipeline   core crate: stage rules (`src/stage`) and screening (Rust crate), and Scout prompt
 packages/feeds      adapter crate: the four company job feeds, read into the core's Job type
-packages/db         adapter crate: Postgres jobs and stage history, migrations, and the test database support
+packages/resume     adapter crate: reads a PDF résumé with the Claude API
+packages/db         adapter crate: Postgres jobs and stage history, the profile, migrations, and the test database support
 packages/api        dashboard API description (OpenAPI) and its samples
 hermes/             runtime skills and cron jobs
 docs/               product, roadmap, decisions

@@ -18,8 +18,24 @@ test("CI runs on GitHub-hosted Ubuntu and checks pull requests", () => {
   assert.match(workflow, /npm run check:repo/);
 });
 
-test("deploys run only after the check, on dev and main, through Tailscale", () => {
-  assert.match(workflow, /needs: check/);
+// Every job by name, with its own lines. The jobs that are not deploys are the checks.
+const jobs = Object.fromEntries(
+  workflow
+    .split(/^jobs:\n/m)[1]
+    .split(/^(?= {2}[\w-]+:\n)/m)
+    .map((block) => [block.match(/^ {2}([\w-]+):/)[1], block]),
+);
+const checkJobs = Object.keys(jobs).filter((name) => !name.startsWith("deploy"));
+const checks = checkJobs.map((name) => jobs[name]).join("");
+
+function waitsForEveryCheck(job) {
+  const needs = job.match(/^ {4}needs: \[(.*)\]$/m)?.[1].split(",").map((name) => name.trim()) ?? [];
+  assert.deepEqual([...needs].sort(), [...checkJobs].sort());
+}
+
+test("deploys run only after every check, on dev and main, through Tailscale", () => {
+  waitsForEveryCheck(jobs.deploy);
+  waitsForEveryCheck(jobs["deploy-backend"]);
   assert.match(workflow, /refs\/heads\/dev/);
   assert.match(workflow, /refs\/heads\/main/);
   assert.match(workflow, /tailscale\/github-action@v4/);
@@ -37,28 +53,25 @@ test("the deploy job installs npm dependencies before packing", () => {
   assert.ok(ciIndex < packIndex, "npm ci must run before pack-site");
 });
 
-test("the container checks run in the check job, so a pull request cannot pass without them", () => {
-  const check = workflow.split(/^ {2}deploy:/m)[0];
-  assert.match(check, /npm run check:deploy/);
+test("the container checks run in a check job, so a pull request cannot pass without them", () => {
+  assert.match(checks, /npm run check:deploy/);
 });
 
 test("CI runs every part of npm run check, the two test parts with coverage", () => {
-  const check = workflow.split(/^ {2}deploy:/m)[0];
   const { scripts } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
   const parts = scripts.check.split("&&").map((part) => part.trim().replace("npm run ", ""));
   assert.ok(parts.length >= 5, "npm run check is made of named parts");
   const inCoverage = { "check:js": "coverage:js", "check:rust": "coverage:rust" };
   for (const part of parts) {
-    assert.match(check, new RegExp(`npm run ${inCoverage[part] ?? part}(?![\\w:-])`), part);
+    assert.match(checks, new RegExp(`npm run ${inCoverage[part] ?? part}(?![\\w:-])`), part);
   }
 });
 
-test("deploy-backend runs only for a push to dev or a manual run on dev, after the check, and waits for nothing else", () => {
+test("deploy-backend runs only for a push to dev or a manual run on dev, after every check, and waits for nothing else", () => {
   const job = workflow.split(/^ {2}deploy-backend:/m)[1]?.split(/^ {2}deploy:/m)[0] ?? "";
   assert.ok(job.length > 0, "deploy-backend job exists");
   assert.match(job, /if: github\.ref == 'refs\/heads\/dev' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)/);
   assert.doesNotMatch(job, /pull_request|refs\/heads\/main/);
-  assert.match(job, /needs: check/);
   assert.match(job, /runs-on: ubuntu-latest/);
   assert.match(job, /environment: dev/);
   assert.match(job, /cancel-in-progress: false/);
@@ -75,7 +88,6 @@ test("deploy-backend runs only for a push to dev or a manual run on dev, after t
 
 test("the site deploy keeps its behavior and does not wait for the backend", () => {
   const site = workflow.split(/^ {2}deploy:/m)[1] ?? "";
-  assert.match(site, /needs: check/);
   assert.doesNotMatch(site, /deploy-backend/);
   assert.match(site, /ensure\.sh \$\{\{ steps\.target\.outputs\.name \}\}/);
 });

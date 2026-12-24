@@ -14,50 +14,83 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  repo-rules:
+    name: Repo rules
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.2.0
-        with:
-          node-version: "22"
-          cache: npm
-      - name: Require Node 22.18 or later
-        run: |
-          node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 18)) { console.error(process.versions.node); process.exit(1); }'
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --component rustfmt --component clippy --component llvm-tools-preview
-          rustup default stable
-      - name: Install cargo-llvm-cov
-        run: cargo install cargo-llvm-cov --version 0.9.4 --locked
-      - run: npm ci
-      - name: Require Docker
-        run: docker info
-      - name: Repo rules (links, skills, crate layers)
+      - uses: ./.github/actions/setup
+      - name: Links, skills and crate layers
         run: npm run check:repo
-      - name: Format
+
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          rust-components: rustfmt
+      - name: Check formatting
         run: npm run check:format
+
+  lint:
+    name: Lint and type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          rust-components: clippy
       - name: Lint and type check
         run: npm run check:lint
-      - name: JavaScript tests with coverage
+
+  test-js:
+    name: JavaScript tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Tests with coverage
         shell: bash
         run: |
           npm run coverage:js 2>&1 | tee "$RUNNER_TEMP/coverage-js.txt"
           { echo '### JavaScript coverage'; echo '```'; grep -E '^ℹ|^# ' "$RUNNER_TEMP/coverage-js.txt" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - name: Rust tests with coverage
+
+  test-rust:
+    name: Rust tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          rust-components: llvm-tools-preview
+      - name: Install cargo-llvm-cov
+        run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - name: Require Docker
+        run: docker info
+      - name: Tests with coverage
         shell: bash
         run: |
           npm run coverage:rust 2>&1 | tee "$RUNNER_TEMP/coverage-rust.txt"
           { echo '### Rust coverage'; echo '```'; sed -n '/^Filename/,/^TOTAL/p' "$RUNNER_TEMP/coverage-rust.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - name: Check the dev backend's container image and scripts
+
+  containers:
+    name: Container checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Require Docker
+        run: docker info
+      - name: The dev backend's container image and scripts
         run: npm run check:deploy
 
   deploy-backend:
     # The dev backend on cephi-server. Only a push to dev, or a manual run on dev, sends the image; a pull request and
     # main never do. The site's deploy job below does not wait for this one.
     if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: check
+    needs: [repo-rules, format, lint, test-js, test-rust, containers]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -133,7 +166,7 @@ jobs:
 
   deploy:
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
-    needs: check
+    needs: [repo-rules, format, lint, test-js, test-rust, containers]
     runs-on: ubuntu-latest
     permissions:
       contents: read

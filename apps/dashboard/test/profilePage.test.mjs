@@ -1,6 +1,7 @@
 // The Profile page on the real app routes: React's client renders into the fake DOM, and the test answers each request.
 // An input is changed by calling the handler React was given, because the fake DOM has no typing.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import profileSample from "../../../packages/api/samples/profile.json" with { type: "json" };
 import readingSample from "../../../packages/api/samples/resume-reading.json" with { type: "json" };
@@ -378,4 +379,107 @@ test("a save whose file a later upload removed keeps what was typed and can be s
   await page.submit();
   assert.equal(JSON.parse(page.requests[4].init.body).resumeId, null);
   page.unmount();
+});
+
+const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+
+test("on the read-only profile a value of several lines takes the full width of its card", () => {
+  const html = samples.html("/profile");
+  for (const label of ["Summary", "Highlights", "Skills"]) {
+    assert.match(html, new RegExp(`<div class="wide"><dt>${label}</dt>`), label);
+  }
+  assert.doesNotMatch(html, /<div class="wide"><dt>Name</);
+  assert.match(css, /\.values > \.wide \{\s*grid-column: 1 \/ -1;/);
+});
+
+test("a 409 on a form with a résumé, when the stored profile did change, offers to load it", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(PDF);
+  await page.answer(1, 200, readingSample);
+  await page.submit();
+  await page.answer(2, 409, { code: "profile_changed", message: "x" });
+  await page.answer(3, 200, profileSample);
+  assert.match(page.text(), /The profile changed since you loaded it/);
+  assert.doesNotMatch(page.text(), /Upload the file again/);
+  assert.equal(page.byId("pf-name").value, "Priya Raman");
+  assert.ok(page.button("Load the saved profile"));
+  page.unmount();
+});
+
+test("a long file name wraps wherever it is shown", async () => {
+  const html = samples.html("/profile");
+  assert.match(html, /<p class="small plain">Résumé: /);
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(new File(["x"], `${"a".repeat(190)}.doc`, { type: "application/msword" }));
+  assert.ok(page.doc.body.querySelector('[role="alert"]').getAttribute("class").split(" ").includes("plain"));
+  page.unmount();
+});
+
+test("the drop highlight stays while the file moves inside the card", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  const card = () => page.doc.body.querySelector("section");
+  const drag = (name, relatedTarget) =>
+    page.act(() => {
+      const element = card();
+      const key = Object.keys(element).find((k) => k.startsWith("__reactProps$"));
+      element[key][name]({ preventDefault() {}, currentTarget: element, relatedTarget });
+    });
+  await drag("onDragOver");
+  await drag("onDragLeave", page.byId("resume-file"));
+  assert.match(card().getAttribute("class"), /\bover\b/);
+  await drag("onDragLeave", page.doc.body);
+  assert.doesNotMatch(card().getAttribute("class"), /\bover\b/);
+  page.unmount();
+});
+
+test("with more contrast the inputs take the ink border", () => {
+  const block = css.slice(css.indexOf("@media (prefers-contrast: more)"));
+  assert.match(block, /\.inp[^{}]*\{\s*border-color: var\(--ink\);/);
+});
+
+test("Save keeps the focus while it runs, and a second press sends nothing", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.click("Fill in by hand");
+  page.button("Save profile").focus();
+  await page.submit();
+  for (const name of ["Save profile", "Cancel"]) {
+    assert.equal(page.button(name).getAttribute("disabled"), null, name);
+    assert.equal(page.button(name).getAttribute("aria-disabled"), "true", name);
+  }
+  await page.submit();
+  await page.click("Cancel");
+  assert.equal(page.requests.length, 2);
+  await page.answer(1, 500);
+  assert.equal(page.doc.activeElement, page.button("Save profile"));
+  assert.equal(page.button("Save profile").getAttribute("aria-disabled"), null);
+  page.unmount();
+});
+
+test("the upload card is lit by a spotlight and the reading line shines, and nothing else does", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  const card = page.doc.body.querySelector("section");
+  assert.match(card.getAttribute("class"), /\bspotlight-card\b/);
+  await page.choose(PDF);
+  const shiny = page.doc.body.querySelectorAll(".shiny-text");
+  assert.deepEqual(shiny.map((e) => e.textContent), ["Reading your résumé. This can take a minute or two."]);
+  await page.answer(1, 200, readingSample);
+  assert.equal(page.doc.body.querySelectorAll(".shiny-text").length, 0);
+  assert.equal(page.doc.body.querySelectorAll(".spotlight-card").length, 0);
+  page.unmount();
+});
+
+test("the two effects use the app's colours and hold still under reduced motion and more contrast", () => {
+  const read = (name) => readFileSync(new URL(`../src/components/react-bits/${name}.css`, import.meta.url), "utf8");
+  for (const name of ["SpotlightCard", "ShinyText"]) {
+    const effect = read(name);
+    assert.doesNotMatch(effect, /#[0-9a-f]{3,8}\b|rgba?\(/i, `${name} uses tokens only`);
+    assert.match(effect, /prefers-reduced-motion/, name);
+    assert.match(effect, /data-reduced-motion="reduce"|prefers-reduced-motion: no-preference/, name);
+    assert.match(effect, /prefers-contrast: more/, name);
+  }
 });

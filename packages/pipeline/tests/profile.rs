@@ -50,36 +50,76 @@ fn every_key_is_required_and_unknown_keys_are_refused() {
     assert!(serde_json::from_value::<Details>(address).is_err());
 }
 
+/// Text that holds an ID number: a reading blanks it and a save refuses it.
+const ID_NUMBERS: &[&str] = &[
+    "123-45-6789",
+    "123 45 6789",
+    "My number: 123\u{2013}45\u{2013}6789.",
+    "SSN 123456789",
+    "Social Security number: 123456789",
+    "social-security no. 123.45.6789",
+    "Passport No: X1234567",
+    "passport number is 123456789",
+    // More than one separator between the groups.
+    "123 - 45 - 6789",
+    "123  45  6789",
+    "SSN: 123 - 45 - 6789",
+    "SSN 123  45  6789",
+    // Fewer than six digits after a label.
+    "SSN: 6789",
+    "SSN 6789",
+    "SSN (last four): 6789",
+    "SSN (last 4) 6789",
+    "Social Security number: 6789",
+    "Passport no. 12345",
+    // Other text or a slash between the label and the digits.
+    "SSN/TIN: 123456789",
+    "Passport number (US): 123456789",
+    "Passport (USA) 123456789",
+    "SSN for payroll: 123456789",
+    "Passport issued in India 123456789",
+    // A slash between the groups, and masked first digits.
+    "SSN 123/45/6789",
+    "Social Security: 123 / 45 / 6789",
+    "SSN: XXX-XX-6789",
+    "SSN: ***-**-6789",
+    "SSN xxx xx 6789",
+    // Passport numbers with letters among the digits.
+    "Passport number: ABC123456",
+    "Passport No: 12AB34567",
+    "Passport number: C01X00T47",
+];
+
+/// Text that only looks like one, such as a year, a phone number, a postal code or a count.
+const NOT_ID_NUMBERS: &[&str] = &[
+    "+1 (555) 010-1234",
+    "555-010-1234",
+    "60614-1234",
+    "2019 - 2024",
+    "Jan 2020 to Present",
+    "Passport 2019 - 2020 program",
+    "Social Security Administration 2019",
+    "Social Security Administration, 2019 - 2023",
+    "Social Security Administration: 2019-2023",
+    "Built the Passport login library for 40000 users",
+    "Passport services desk, +1 555 123 4567",
+    "Worked with the Social Security Administration from 2015",
+    "+91 98765 43210",
+    // A range of years right after a label.
+    "Passport, 2019-2021",
+    "Social Security, 2019-2023",
+    "Passport 2019-2021",
+    "Passport (2019-2021)",
+    "Social Security 2019\u{2013}2023",
+    // A phone number or a count with other words after the label.
+    "Passport office helpline: 5551234567",
+    "Passport Seva support desk 9876543210",
+    "Passport.js auth layer: 100000 users",
+];
+
 #[test]
 fn a_reading_leaves_out_id_numbers_and_says_so() {
-    for text in [
-        "123-45-6789",
-        "123 45 6789",
-        "My number: 123\u{2013}45\u{2013}6789.",
-        "SSN 123456789",
-        "Social Security number: 123456789",
-        "social-security no. 123.45.6789",
-        "Passport No: X1234567",
-        "passport number is 123456789",
-        // More than one separator between the groups.
-        "123 - 45 - 6789",
-        "123  45  6789",
-        "SSN: 123 - 45 - 6789",
-        "SSN 123  45  6789",
-        // Fewer than six digits after a label.
-        "SSN: 6789",
-        "SSN 6789",
-        "SSN (last four): 6789",
-        "SSN (last 4) 6789",
-        "Social Security number: 6789",
-        "Passport no. 12345",
-        // Other text or a slash between the label and the digits.
-        "SSN/TIN: 123456789",
-        "Passport number (US): 123456789",
-        "Passport (USA) 123456789",
-        "SSN for payroll: 123456789",
-        "Passport issued in India 123456789",
-    ] {
+    for &text in ID_NUMBERS {
         let reading = read_details(Details {
             summary: some(text),
             skills: vec!["Rust".into(), text.into()],
@@ -100,25 +140,13 @@ fn a_reading_leaves_out_id_numbers_and_says_so() {
 
 #[test]
 fn phone_numbers_postal_codes_and_years_are_not_id_numbers() {
-    for text in [
-        "+1 (555) 010-1234",
-        "555-010-1234",
-        "60614-1234",
-        "2019 - 2024",
-        "Jan 2020 to Present",
-        "Passport 2019 - 2020 program",
-        "Social Security Administration 2019",
-        "Social Security Administration, 2019 - 2023",
-        "Social Security Administration: 2019-2023",
-        "Built the Passport login library for 40000 users",
-        "Passport services desk, +1 555 123 4567",
-        "Worked with the Social Security Administration from 2015",
-        "+91 98765 43210",
-    ] {
+    for &text in NOT_ID_NUMBERS {
         let mut details = minimal();
         details.phone = some(text);
+        details.summary = some(text);
         let reading = read_details(details.clone());
         assert_eq!(reading.details.phone.as_deref(), Some(text));
+        assert_eq!(reading.details.summary.as_deref(), Some(text));
         assert!(reading.notices.is_empty(), "{text}");
         assert!(check_details(details).is_ok(), "{text}");
     }

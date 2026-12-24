@@ -85,6 +85,8 @@ export function getProfile(
 
 // The server gives the reading 120 seconds, so the browser waits a little longer for its answer.
 const READ_TIMEOUT_MS = 150_000;
+// A save that gets no answer ends, so that the form can be used again.
+export const SAVE_TIMEOUT_MS = 30_000;
 
 export type ReadFailure =
   | "forbidden"
@@ -160,7 +162,8 @@ export async function saveProfile(
   body: SaveProfileRequest,
   options: RequestOptions,
 ): Promise<SaveOutcome> {
-  const response = await postJson("/api/profile", body, options);
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(SAVE_TIMEOUT_MS)]);
+  const response = await postJson("/api/profile", body, { ...options, signal });
   if (response?.status === 403) return { ok: false, failure: "forbidden" };
   if (response?.status === 409) return { ok: false, failure: "changed" };
   if (response?.status === 400) {

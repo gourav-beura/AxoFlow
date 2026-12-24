@@ -638,18 +638,20 @@ fn a_failure_logs_its_kind_and_request_id_and_nothing_else() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    let mut expected: Vec<String> = FAILURES
-        .iter()
-        .map(|(failure, _)| failure_line(&ReadError::new(*failure, Some("req_test".to_string()))))
-        .collect();
-    expected.extend(
-        [
-            "dashboard: the résumé failed: a database query failed",
-            "dashboard: the résumé could not be answered",
-            "dashboard: the profile failed: the stored profile is not one the rules accept",
-            "dashboard: the profile could not be answered",
-        ]
-        .map(str::to_string),
-    );
+    // Written out, so that a line that lost its kind of failure or its request ID fails.
+    let expected = [
+        "dashboard: reading a résumé failed: no answer in time (request req_test)",
+        "dashboard: reading a résumé failed: the API could not be reached (request req_test)",
+        "dashboard: reading a résumé failed: the API refused the call (request req_test)",
+        "dashboard: reading a résumé failed: the API rejected the file (request req_test)",
+        "dashboard: reading a résumé failed: the model declined (request req_test)",
+        "dashboard: reading a résumé failed: the answer was cut off (request req_test)",
+        "dashboard: reading a résumé failed: the answer did not match the schema (request req_test)",
+        "dashboard: reading a résumé failed: the reply could not be read (request req_test)",
+        "dashboard: the résumé failed: a database query failed",
+        "dashboard: the résumé could not be answered",
+        "dashboard: the profile failed: the stored profile is not one the rules accept",
+        "dashboard: the profile could not be answered",
+    ];
     assert_eq!(stderr.lines().collect::<Vec<_>>(), expected);
 }

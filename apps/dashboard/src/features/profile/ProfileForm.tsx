@@ -77,8 +77,14 @@ export function ProfileForm({ form, replaces }: { readonly form: Form; readonly 
           </div>
         )}
         <div className="row wrap">
-          <button type="submit" className="btn pri" disabled={saving}>Save profile</button>
-          <button type="button" className="btn sec" disabled={saving} onClick={() => { draft.cancel(); }}>
+          {/* Off while a save runs, and not disabled, so that the focus stays. */}
+          <button type="submit" className="btn pri" aria-disabled={saving || undefined}>Save profile</button>
+          <button
+            type="button"
+            className="btn sec"
+            aria-disabled={saving || undefined}
+            onClick={() => { if (!saving) draft.cancel(); }}
+          >
             Cancel
           </button>
         </div>

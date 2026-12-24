@@ -6,7 +6,7 @@ function Values({ specs, fields }: { readonly specs: readonly FieldSpec[]; reado
   return (
     <dl className="values">
       {specs.map((spec) => (
-        <div key={spec.key}>
+        <div key={spec.key} className={spec.multiline ? "wide" : undefined}>
           <dt>{spec.label.replace(", one per line", "")}</dt>
           <dd className="plain">{fields[spec.key] ? fields[spec.key] : <span className="small">Not given</span>}</dd>
         </div>
@@ -20,7 +20,7 @@ export function SavedProfile({ profile }: { readonly profile: Profile }) {
   const { fields, lists } = toForm(profile.details);
   return (
     <>
-      <p className="small">
+      <p className="small plain">
         Résumé: {profile.resume?.fileName ?? "Not given"}. Saved {new Date(profile.savedAt).toLocaleString()}.
       </p>
       {SECTIONS.map((section) => (

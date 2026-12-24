@@ -4,6 +4,7 @@ import {
   getProfile,
   readResume,
   saveProfile,
+  SAVE_TIMEOUT_MS,
   type ReadFailure,
 } from "../../api/client.ts";
 import type { ProfileResponse, ResumeReading } from "../../api/types.ts";
@@ -166,7 +167,7 @@ async function read(file: ChosenFile): Promise<void> {
 async function changed(form: Form, signal: AbortSignal): Promise<Form> {
   const stale: Form = { ...form, problem: "changed", stale: true };
   if (form.resumeId === null) return stale;
-  const fresh = await getProfile({ signal });
+  const fresh = await getProfile({ signal: AbortSignal.any([signal, AbortSignal.timeout(SAVE_TIMEOUT_MS)]) });
   if (ended(signal) || !fresh.ok || (fresh.value.profile?.version ?? null) !== form.baseVersion) return stale;
   set({ ...state, server: fresh.value });
   // Nothing typed is saved yet, so leaving the tab still asks.

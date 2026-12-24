@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SpotlightCard } from "../../components/react-bits/SpotlightCard.tsx";
 import { draft } from "./draft.ts";
 import type { ChosenFile } from "./readFile.ts";
 
@@ -21,7 +22,7 @@ export function UploadStep({
 
   return (
     <div className="pad stack">
-      <section
+      <SpotlightCard
         className={over ? "card cardp stack upload over" : "card cardp stack upload"}
         aria-labelledby="upload-title"
         onDragOver={(event) => {
@@ -29,7 +30,11 @@ export function UploadStep({
           event.preventDefault();
           setOver(true);
         }}
-        onDragLeave={() => { setOver(false); }}
+        onDragLeave={(event) => {
+          // Moving onto a part of the card is not leaving it.
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+          setOver(false);
+        }}
         onDrop={(event) => {
           event.preventDefault();
           setOver(false);
@@ -63,7 +68,7 @@ export function UploadStep({
         ) : (
           <p>Reading résumés is not set up on the server.</p>
         )}
-        {problem === undefined ? null : <p key={attempt} role="alert" className="bad again">{problem}</p>}
+        {problem === undefined ? null : <p key={attempt} role="alert" className="bad again plain">{problem}</p>}
         {replaces ? <p>Your saved profile stays as it is until you save a new one.</p> : null}
         <div className="row wrap">
           <button type="button" className="btn sec" onClick={() => { draft.byHand(); }}>Fill in by hand</button>
@@ -71,7 +76,7 @@ export function UploadStep({
             <button type="button" className="btn ghost" onClick={() => { draft.cancel(); }}>Cancel</button>
           ) : null}
         </div>
-      </section>
+      </SpotlightCard>
     </div>
   );
 }

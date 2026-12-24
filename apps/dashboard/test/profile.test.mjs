@@ -49,6 +49,23 @@ test("the writes post JSON to their own paths, and each status is its own failur
   assert.deepEqual(got, { ok: true, value: profileSample });
 });
 
+test("a save that gets no answer ends, so the form can be used again", async (t) => {
+  const asked = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    asked.push(ms);
+    return AbortSignal.abort();
+  });
+  const fetch = (url, init) =>
+    new Promise((resolve, reject) => {
+      // With no time limit the request never ends, which the test shows as an answer of its own.
+      if (init.signal.aborted) reject(new Error("aborted"));
+      else setTimeout(() => { resolve(new Response("", { status: 418 })); }, 50);
+    });
+  const got = await saveProfile({ version: null, resumeId: null, details }, { signal, fetch });
+  assert.deepEqual(asked, [30_000]);
+  assert.deepEqual(got, { ok: false, failure: "failed" });
+});
+
 test("lengths count characters, not UTF-16 units, and a list over maxItems is refused", () => {
   const check = (change) => parseAgainstSchema({ ...details, ...change }, "ProfileDetails", contract);
   assert.doesNotThrow(() => check({ name: "\u{1F600}".repeat(200) }));

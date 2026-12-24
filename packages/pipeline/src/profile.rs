@@ -490,37 +490,64 @@ static SSN: Lazy<Regex> = Lazy::new(|| {
     compile(r"(?:^|[^0-9])[0-9]{3}[\s\p{Pd}]+[0-9]{2}[\s\p{Pd}]+[0-9]{4}(?:[^0-9]|$)")
 });
 
-/// Digits after words that name an SSN, Social Security or passport number. A year, a phone number or a postal code
-/// has no such label.
-static LABELLED: Lazy<[Regex; 4]> = Lazy::new(|| {
-    const SSN_LABEL: &str = r"(?:ssn|s\.s\.n\.?)";
-    const OTHER_LABEL: &str = r"(?:social[\s\p{Pd}]*security|passport)";
-    // What may stand between a label and its number: punctuation, a short remark in brackets and the words of a label.
-    const FILL: &str = r#"(?:[\s.:#=()/\\|,'"\p{Pd}]|\([^()0-9]{0,40}\)|last\s*(?:4|four)|(?:ends?|ending)\s*(?:in|with)|card|number|num|no|id|is|tin|itin|ssn|usa|us|u\.s\.a?|digits?|of)*"#;
+/// What names a number as an ID number. A year, a phone number or a postal code has no such label.
+const SSN_LABEL: &str = r"(?:ssn|s\.s\.n\.?)";
+const OTHER_LABEL: &str = r"(?:social[\s\p{Pd}]*security|passport)";
+/// What may stand between a label and its number: punctuation, a short remark in brackets, the words of a label and
+/// the masked first groups of a number.
+const FILL: &str = r#"(?:[\s.:#=()/\\|,'"\p{Pd}]|\([^()0-9]{0,40}\)|(?:x{2,}|[*•●]+)|last\s*(?:4|four)|(?:ends?|ending)\s*(?:in|with)|card|number|num|no|id|is|tin|itin|ssn|usa|us|u\.s\.a?|digits?|of)*"#;
+
+/// Digits after a label.
+static LABELLED: Lazy<[Regex; 5]> = Lazy::new(|| {
     // What says that a few digits after a label are part of a number and not, say, a year.
     const MARK: &str = r"(?:[:#=]|number|num|no|last\s*(?:4|four)|(?:ends?|ending)\s*(?:in|with))";
     const LETTERS: &str = r"(?:[a-z]{1,2}\s?)?";
     let label = format!("(?i)(?:^|[^a-z])(?:{SSN_LABEL}|{OTHER_LABEL})");
     let ssn = format!("(?i)(?:^|[^a-z]){SSN_LABEL}");
     [
-        // Six or more digits. One hyphen or dot, or any spaces, between them, so that "2019 - 2020" is left alone.
+        // Six or more digits, with one hyphen or dot, or any spaces, between them.
         compile(&format!(
             r"{label}{FILL}{LETTERS}[0-9](?:(?:\s*|[.\p{{Pd}}])[0-9]){{5,}}"
+        )),
+        // The three groups of a Social Security number with slashes, which dates do not have.
+        compile(&format!(
+            r"{label}{FILL}[0-9]{{3}}\s*/\s*[0-9]{{2}}\s*/\s*[0-9]{{4}}"
         )),
         // An SSN is never a year, so four digits are enough, with anything that splits them.
         compile(&format!(
             r"{ssn}{FILL}{LETTERS}[0-9](?:[\s.\p{{Pd}}]*[0-9]){{3,}}"
         )),
         compile(&format!(r"{label}{FILL}{MARK}{FILL}{LETTERS}[0-9]{{4,}}")),
-        // Other words between: only an unbroken number, of six digits after a colon or a sign, or of eight.
+        // Other words between: only an unbroken number of eight or nine digits. A phone number is longer.
         compile(&format!(
-            r"{label}[^0-9\n]{{0,40}}?(?:[:#=]\s*{LETTERS}[0-9]{{6,}}|[^a-z0-9\n](?:[a-z]{{1,2}})?[0-9]{{8,}})"
+            r"{label}[^0-9\n]{{0,40}}?[^a-z0-9\n](?:[a-z]{{1,2}})?[0-9]{{8,9}}(?:[^0-9]|$)"
         )),
     ]
 });
 
+/// The word of letters and digits after a label, as some passport numbers are.
+static LABELLED_WORD: Lazy<Regex> = Lazy::new(|| {
+    compile(&format!(
+        r"(?i)(?:^|[^a-z])(?:{SSN_LABEL}|{OTHER_LABEL}){FILL}([a-z0-9]{{6,12}})(?:[^a-z0-9]|$)"
+    ))
+});
+
+/// Two years with a dash between them, which after a label is a time and not a number.
+static YEAR_RANGE: Lazy<Regex> =
+    Lazy::new(|| compile(r"\b(?:19|20)[0-9]{2}\s*\p{Pd}\s*(?:19|20)[0-9]{2}\b"));
+
 fn has_id_number(text: &str) -> bool {
-    SSN.is_match(text) || LABELLED.iter().any(|pattern| pattern.is_match(text))
+    if SSN.is_match(text) {
+        return true;
+    }
+    let text = YEAR_RANGE.replace_all(text, " ; ");
+    let text = text.as_ref();
+    LABELLED.iter().any(|pattern| pattern.is_match(text))
+        || LABELLED_WORD.captures_iter(text).any(|found| {
+            found
+                .get(1)
+                .is_some_and(|word| word.as_str().chars().filter(char::is_ascii_digit).count() >= 6)
+        })
 }
 
 #[expect(

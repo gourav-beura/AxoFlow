@@ -5,6 +5,10 @@
 // does, and no event fires for it.
 
 class FakeNode {
+  contains(node) {
+    return containsNode(this, node);
+  }
+
   constructor(ownerDocument) {
     this.ownerDocument = ownerDocument;
     this.childNodes = [];

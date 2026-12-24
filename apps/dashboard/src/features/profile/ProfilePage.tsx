@@ -2,7 +2,13 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { ReadFailure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { loadSampleProfile } from "../../api/load.ts";
-import { FailureMessage, focusPageHeading, FORBIDDEN_MESSAGE, usePageStatus } from "../../components/LoadStatus.tsx";
+import {
+  FailureMessage,
+  focusPageHeading,
+  FORBIDDEN_MESSAGE,
+  READING_TEXT,
+  usePageStatus,
+} from "../../components/LoadStatus.tsx";
 import { draft, type State, type View } from "./draft.ts";
 import { ProfileForm } from "./ProfileForm.tsx";
 import { SavedProfile } from "./SavedProfile.tsx";
@@ -23,7 +29,7 @@ function statusText(view: View): string | undefined {
     case "load":
       return "Loading your profile";
     case "reading":
-      return "Reading your résumé. This can take a minute or two.";
+      return READING_TEXT;
     case "saved":
       return view.justSaved ? "Profile saved" : undefined;
     case "form":

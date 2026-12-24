@@ -13,6 +13,8 @@ The two Tailscale sites `/job-dev/` and `/jobs/` have no API. `scripts/pack-site
 - Requests are sent only from `src/api/client.ts`, to the origin's root, with no login or token added: Tailscale Serve sets the login. Each answer is checked against the contract before anything from it is shown, and an answer that fails the check is a failed load.
 - `/profile` uploads a PDF résumé, shows the form and the saved profile ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)). It is the only page that writes. Unsaved values stay in memory in `features/profile/draft.ts`, never in browser storage. Every value is shown as plain text. While there is no profile, `app/FirstOpen.tsx` opens `/` on it, once per page load. A sample build shows one invented profile and sends nothing.
 - Home, Review, Today, Sources, Activity, Outreach, and Controls are placeholders.
+- `src/components/react-bits/` holds the two effects adapted from React Bits, with their license: the spotlight on the upload step's card and the sheen on the "Reading your résumé" status line. Neither adds a package, both use the app's colour tokens, and both hold still under reduced motion and more contrast. No other screen uses them.
+- A save that gets no answer in 30 seconds ends as a failed save, and the typed values stay.
 - The job pages are display-only: no skip, save, pause, resume, approve, send-back, answer, mark submitted, restore, or record-outcome action.
 - Taking over the live form needs the browser lease, so the worker pauses its own steps meanwhile.
 - It shows personal data and can trigger applications, so never expose it publicly.

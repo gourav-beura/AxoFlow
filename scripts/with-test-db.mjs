@@ -1,7 +1,8 @@
-// Runs a command against a throwaway Postgres container. The container has a random name, a random password, the
-// label `axoflow-test`, its data in memory only, and a random port on 127.0.0.1. It is removed when the command ends,
-// whether it passes, fails or is interrupted. The command gets the address as AXOFLOW_TEST_DATABASE_URL and never
-// sees DATABASE_URL or any PG* variable (docs/adr/0033-postgres-adapter-and-stage-rules.md).
+// Runs a command against a throwaway Postgres container and a throwaway MinIO container. Each has a random name, a
+// random password, the label `axoflow-test`, its data in memory only, and a random port on 127.0.0.1. Both are removed
+// when the command ends, whether it passes, fails or is interrupted. The command gets the addresses as
+// AXOFLOW_TEST_DATABASE_URL and AXOFLOW_TEST_STORAGE_URL, and never sees DATABASE_URL or any PG* variable
+// (docs/adr/0033-postgres-adapter-and-stage-rules.md, docs/adr/0049-resume-files-in-minio.md).
 //
 // Usage: node scripts/with-test-db.mjs -- <command> [arguments]
 import { spawn, spawnSync } from "node:child_process";
@@ -12,7 +13,13 @@ import { fileURLToPath } from "node:url";
 // Postgres 18.7 on bookworm, pinned by digest. It is the only version the tests are run against.
 export const IMAGE =
   "postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0";
+// The object store, pinned by digest: the image the server runs.
+export const STORAGE_IMAGE =
+  "cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7";
 export const LABEL = "axoflow-test";
+// Lists the store with the client the image holds, which shows that it answers and takes its credentials.
+const STORAGE_READY =
+  'MC_HOST_local="http://$MINIO_ROOT_USER:$MINIO_ROOT_PASSWORD@127.0.0.1:9000" mc --config-dir /tmp/.mc ls local';
 // How long Postgres may take to answer. AXOFLOW_TEST_DB_WAIT_MS shortens it, for the script's own tests.
 const DEFAULT_WAIT_MS = 90_000;
 const POLL_MS = 500;
@@ -64,18 +71,18 @@ export function checkDocker(env) {
 
 // Reads the host port Docker gave the container's Postgres port on 127.0.0.1. It retries for a few seconds, and stops
 // retrying at once when an interrupt arrives. If the port still cannot be read, the message carries what Docker printed.
-async function publishedPort(name, env, interrupted) {
+async function publishedPort(name, env, interrupted, containerPort = "5432/tcp", what = "test database") {
   const deadline = Date.now() + 10_000;
   let out = { status: 1, stdout: "", stderr: "" };
   while (Date.now() < deadline && !interrupted()) {
-    out = docker(["port", name, "5432/tcp"], env);
+    out = docker(["port", name, containerPort], env);
     const match = /127\.0\.0\.1:(\d+)/.exec(out.stdout ?? "");
     if (out.status === 0 && match) return Number(match[1]);
     await sleep(POLL_MS);
   }
   if (interrupted()) return 0;
   const said = `${out.stdout ?? ""}${out.stderr ?? ""}`.trim().replace(/\s+/g, " ");
-  throw new Error(`could not read the port of the test database${said ? `: docker port said ${said}` : ""}`);
+  throw new Error(`could not read the port of the ${what}${said ? `: docker port said ${said}` : ""}`);
 }
 
 function sleep(ms) {
@@ -111,6 +118,23 @@ async function waitForPostgres(name, env, interrupted, waitMs) {
   const reason = lastLogLine(name, env);
   throw new Error(
     `the test database did not start in time (state ${state || "unknown"})${reason ? `: ${reason}` : ""}`,
+  );
+}
+
+// Waits until the object store lists its buckets, and stops at once if its container has stopped.
+async function waitForStorage(name, env, interrupted, waitMs) {
+  const deadline = Date.now() + waitMs;
+  let state = "";
+  while (Date.now() < deadline && !interrupted()) {
+    if (docker(["exec", name, "sh", "-c", STORAGE_READY], env).status === 0) return;
+    state = (docker(["inspect", "--format", "{{.State.Status}}", name], env).stdout ?? "").trim();
+    if (state === "exited" || state === "dead") break;
+    await sleep(POLL_MS);
+  }
+  if (interrupted()) return;
+  const reason = lastLogLine(name, env);
+  throw new Error(
+    `the test file store did not start (state ${state || "unknown"})${reason ? `: ${reason}` : ""}`,
   );
 }
 
@@ -171,7 +195,13 @@ export async function main(argv, baseEnv = process.env) {
       throw new Error("AXOFLOW_EXTERNAL_TEST_DB must be a postgres:// URL with a user, on 127.0.0.1 with a port");
     }
     delete env.AXOFLOW_EXTERNAL_TEST_DB;
-    return run(command, scrubbedEnv({ ...env, AXOFLOW_TEST_DATABASE_URL: external }), () => {});
+    const storage = env.AXOFLOW_EXTERNAL_TEST_STORAGE;
+    delete env.AXOFLOW_EXTERNAL_TEST_STORAGE;
+    if (storage && !/^http:\/\/\w+:\w+@127\.0\.0\.1:\d+$/.test(storage)) {
+      throw new Error("AXOFLOW_EXTERNAL_TEST_STORAGE must be http://key:secret@127.0.0.1:port");
+    }
+    const storageEnv = storage ? { AXOFLOW_TEST_STORAGE_URL: storage } : {};
+    return run(command, scrubbedEnv({ ...env, ...storageEnv, AXOFLOW_TEST_DATABASE_URL: external }), () => {});
   }
   let endpoint = dockerEndpoint(env);
   if (endpoint === "") {
@@ -189,6 +219,16 @@ export async function main(argv, baseEnv = process.env) {
   const name = `axoflow-test-${randomBytes(6).toString("hex")}`;
   const password = randomBytes(24).toString("hex");
   const dockerEnv = { ...env, POSTGRES_PASSWORD: password };
+  const storageName = `${name}-minio`;
+  const storageKey = `test${randomBytes(6).toString("hex")}`;
+  const storageSecret = randomBytes(24).toString("hex");
+  const storageDockerEnv = {
+    ...env,
+    MINIO_ROOT_USER: storageKey,
+    MINIO_ROOT_PASSWORD: storageSecret,
+    MINIO_BROWSER: "off",
+  };
+  let storageStarted = false;
 
   // The handlers are installed before the first container call, so an interrupt at any point, including during the
   // image download, still removes this run's container. An interrupt stops whatever is running: the docker run, or the
@@ -239,7 +279,57 @@ export async function main(argv, baseEnv = process.env) {
     // An interrupt that arrives while the port is read stops the command before it starts.
     if (interrupted) throw new Error("the run was interrupted");
     const url = `postgres://postgres:${password}@127.0.0.1:${port}/postgres`;
-    const childEnv = scrubbedEnv({ ...env, AXOFLOW_TEST_DATABASE_URL: url });
+    storageStarted = true;
+    const store = await dockerRun(
+      [
+        "run",
+        "--detach",
+        "--name",
+        storageName,
+        "--label",
+        LABEL,
+        "--tmpfs",
+        "/data:mode=1777",
+        "--publish",
+        "127.0.0.1::9000",
+        "--env",
+        "MINIO_ROOT_USER",
+        "--env",
+        "MINIO_ROOT_PASSWORD",
+        "--env",
+        "MINIO_BROWSER",
+        STORAGE_IMAGE,
+        "server",
+        "/data",
+      ],
+      storageDockerEnv,
+      (child) => {
+        running = child;
+      },
+    );
+    running = null;
+    if (store.status !== 0) {
+      const reason = lastLine(store.stderr);
+      throw new Error(
+        `the test file store could not be started${reason ? `: ${reason}` : ""}; check that Docker can run the minio image`,
+      );
+    }
+    if (interrupted) throw new Error("the run was interrupted");
+    await waitForStorage(storageName, env, () => interrupted !== null, waitMs);
+    if (interrupted) throw new Error("the run was interrupted");
+    const storagePort = await publishedPort(
+      storageName,
+      env,
+      () => interrupted !== null,
+      "9000/tcp",
+      "test file store",
+    );
+    if (interrupted) throw new Error("the run was interrupted");
+    const childEnv = scrubbedEnv({
+      ...env,
+      AXOFLOW_TEST_DATABASE_URL: url,
+      AXOFLOW_TEST_STORAGE_URL: `http://${storageKey}:${storageSecret}@127.0.0.1:${storagePort}`,
+    });
     status = await run(command, childEnv, (child) => {
       running = child;
     });
@@ -249,6 +339,7 @@ export async function main(argv, baseEnv = process.env) {
     status = 1;
   } finally {
     for (const [signal, handler] of interrupts) process.off(signal, handler);
+    if (storageStarted) removeContainer(storageName, env);
     removeContainer(name, env);
   }
   return interrupted ? INTERRUPT_STATUS[interrupted] : status;

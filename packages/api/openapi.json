@@ -438,6 +438,27 @@
       }
     },
     "/api/profile/resume": {
+      "get": {
+        "operationId": "getResume",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfRead" }],
+        "summary": "Download your own résumé.",
+        "description": "The PDF saved with your profile, byte for byte, after its size and SHA-256 are checked. There is no id: the session says whose it is. It is sent with `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. 404 when you have no résumé.",
+        "responses": {
+          "200": {
+            "description": "The PDF.",
+            "content": {
+              "application/pdf": {
+                "schema": { "type": "string", "format": "binary" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/StorageUnavailable" }
+        }
+      },
       "post": {
         "operationId": "readResume",
         "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
@@ -1439,7 +1460,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable", "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed", "reset_code_invalid"]
+            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable", "storage_unavailable", "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed", "reset_code_invalid"]
           },
           "message": { "type": "string", "minLength": 1 }
         }
@@ -1618,7 +1639,7 @@
         }
       },
       "NotFound": {
-        "description": "No job has this id.",
+        "description": "No job has this id, or the account has no résumé.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" },
@@ -1717,12 +1738,24 @@
         }
       },
       "ParserUnavailable": {
-        "description": "Reading résumés is not set up, or the Claude API did not answer.",
+        "description": "`parser_unavailable`: reading résumés is not set up, or the Claude API did not answer. `storage_unavailable`: the file store is not set up or did not answer. Nothing was saved.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" },
             "examples": {
-              "parserUnavailable": { "externalValue": "samples/error-parser-unavailable.json" }
+              "parserUnavailable": { "externalValue": "samples/error-parser-unavailable.json" },
+              "storageUnavailable": { "externalValue": "samples/error-storage-unavailable.json" }
+            }
+          }
+        }
+      },
+      "StorageUnavailable": {
+        "description": "The file store that holds résumés is not set up or did not answer.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "storageUnavailable": { "externalValue": "samples/error-storage-unavailable.json" }
             }
           }
         }

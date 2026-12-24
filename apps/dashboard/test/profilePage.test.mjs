@@ -255,6 +255,7 @@ test("a profile that cannot be loaded shows a failure with Retry, not the upload
 });
 
 test("the sample build shows one invented profile and no control to change it", () => {
+  assert.doesNotMatch(samples.html("/profile"), /Preview résumé|Download résumé/);
   const html = samples.html("/profile");
   const main = html.slice(html.indexOf("<main"), html.indexOf("</main>"));
   assert.match(visibleText(main), /Priya Raman/);
@@ -607,3 +608,352 @@ test("under reduced motion the light stays at the top of the card and the sheen 
   assert.notEqual(outside, sheen);
   assert.doesNotMatch(outside, /animation: shiny-text/);
 });
+
+// The résumé buttons (AC14, AC16). PDF.js needs a canvas and a worker, which this DOM has not, so the engine that draws
+// is replaced here; the real one is checked in a browser.
+const PDF_BYTES = "%PDF-1.7 stored";
+const stored = () => new Response(PDF_BYTES, { status: 200, headers: { "Content-Type": "application/pdf" } });
+
+async function fakeEngine({ pages = 3, fails = false } = {}) {
+  const { pdfEngine } = await renderer.load("/src/features/profile/ResumePreview.tsx");
+  const real = pdfEngine.open;
+  const log = { opened: [], drawn: [], ended: 0 };
+  pdfEngine.open = async (bytes, signal) => {
+    log.opened.push(new TextDecoder().decode(bytes));
+    signal.addEventListener("abort", () => { log.ended += 1; });
+    if (fails) throw new Error("password protected");
+    return {
+      pages,
+      draw(number, holder, width) {
+        log.drawn.push([number, width]);
+        holder.textContent = `words of page ${number}`;
+        return { done: Promise.resolve(), cancel() {} };
+      },
+    };
+  };
+  return { log, restore: () => { pdfEngine.open = real; } };
+}
+
+// The file is read and handed on over several turns.
+const settle = async (page) => {
+  for (let turn = 0; turn < 4; turn += 1) await page.act(() => {});
+};
+
+const dialog = (page) => page.doc.body.querySelector("dialog");
+
+async function savedPage() {
+  const page = await mount("/profile");
+  await page.answer(0, 200, profileSample);
+  return page;
+}
+
+// The links the page makes to save a file, and what each would save it as.
+function watchLinks(page) {
+  const links = [];
+  const create = page.doc.createElement.bind(page.doc);
+  page.doc.createElement = (tag) => {
+    const element = create(tag);
+    if (tag === "a") links.push(element);
+    return element;
+  };
+  return links;
+}
+
+const respond = async (page, response) => {
+  await page.act(() => { page.requests.at(-1).resolve(response); });
+  await settle(page);
+};
+
+test("Download résumé asks once and saves the bytes under the uploaded name", async () => {
+  const page = await savedPage();
+  const links = watchLinks(page);
+  await page.click("Download résumé");
+  await page.click("Download résumé");
+  assert.deepEqual(page.requests.map((r) => r.url), ["/api/profile", "/api/profile/resume"], "one request for two presses");
+  assert.equal(page.requests[1].init.method, "GET");
+  assert.equal(page.button("Download résumé").getAttribute("aria-disabled"), "true");
+  await respond(page, stored());
+  assert.equal(links.length, 1);
+  assert.equal(links[0].download, profileSample.profile.resume.fileName);
+  assert.match(links[0].href, /^blob:/);
+  assert.equal(page.button("Download résumé").getAttribute("aria-disabled"), null);
+  page.unmount();
+});
+
+test("a download that fails says so as an alert, saves nothing and can be tried again", async () => {
+  const page = await savedPage();
+  const links = watchLinks(page);
+  await page.click("Download résumé");
+  await respond(page, new Response("{}", { status: 503, headers: { "Content-Type": "application/json" } }));
+  assert.equal(links.length, 0);
+  const alert = page.doc.body.querySelector('[role="alert"]');
+  assert.equal(alert.textContent, "Couldn't download your résumé. Try again.");
+  await page.click("Download résumé");
+  assert.equal(page.doc.body.querySelector('[role="alert"]'), null);
+  await respond(page, stored());
+  assert.equal(links.length, 1);
+  page.unmount();
+});
+
+test("with no résumé there is no preview or download, and nothing is asked for", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, { ...profileSample, profile: { ...profileSample.profile, resume: null } });
+  assert.equal(page.button("Preview résumé"), undefined);
+  assert.equal(page.button("Download résumé"), undefined);
+  assert.equal(page.requests.length, 1);
+  page.unmount();
+});
+
+test("Preview résumé draws every page in a dialog, and Close returns the focus and ends the document", async () => {
+  const engine = await fakeEngine();
+  const page = await savedPage();
+  assert.equal(engine.log.opened.length, 0, "nothing of PDF.js before the first press");
+  await page.click("Preview résumé");
+  assert.ok(dialog(page).open);
+  assert.match(dialog(page).textContent, /Loading your résumé…/);
+  assert.equal(page.button("Preview résumé").getAttribute("aria-disabled"), "true");
+  await respond(page, stored());
+  assert.deepEqual(engine.log.opened, [PDF_BYTES]);
+  assert.match(dialog(page).textContent, /3 pages/);
+  assert.match(dialog(page).textContent, /words of page 1words of page 2words of page 3/);
+  assert.deepEqual(engine.log.drawn, [[1, 600], [2, 600], [3, 600]]);
+
+  // A narrower window draws the pages again at the new width.
+  dialog(page).querySelector(".preview-pages").layoutWidth = 300;
+  await page.act(() => { for (const run of page.window.listeners.get("resize")) run(); });
+  assert.deepEqual(engine.log.drawn.slice(3), [[1, 300], [2, 300], [3, 300]]);
+
+  await page.click("Close");
+  assert.equal(dialog(page), null);
+  assert.equal(engine.log.ended, 1);
+  assert.equal(page.doc.activeElement, page.button("Preview résumé"));
+  assert.equal(page.window.listeners.get("resize").size, 0);
+  engine.restore();
+  page.unmount();
+});
+
+test("Escape, which closes the dialog, returns the focus, and a request still running is ended", async () => {
+  const engine = await fakeEngine();
+  const page = await savedPage();
+  await page.click("Preview résumé");
+  await page.act(() => { dialog(page).close(); });
+  assert.equal(dialog(page), null);
+  assert.equal(page.requests[1].init.signal.aborted, true);
+  assert.equal(page.doc.activeElement, page.button("Preview résumé"));
+  engine.restore();
+  page.unmount();
+});
+
+test("leaving the page with the preview open ends the document", async () => {
+  const engine = await fakeEngine({ pages: 1 });
+  const page = await savedPage();
+  await page.click("Preview résumé");
+  await respond(page, stored());
+  assert.match(dialog(page).textContent, /1 page/);
+  await page.go("Jobs");
+  assert.equal(dialog(page), null);
+  assert.equal(engine.log.ended, 1);
+  engine.restore();
+  page.unmount();
+});
+
+test("a PDF that cannot be shown, or a failed load, says so, and Download still works", async () => {
+  for (const [engineOptions, answer] of [
+    [{ fails: true }, stored],
+    [{}, () => new Response("{}", { status: 500 })],
+  ]) {
+    const engine = await fakeEngine(engineOptions);
+    const page = await savedPage();
+    const links = watchLinks(page);
+    await page.click("Preview résumé");
+    await respond(page, answer());
+    assert.match(dialog(page).textContent, /Couldn't show your résumé\./);
+    assert.doesNotMatch(dialog(page).textContent, /Loading/);
+    await page.act(() => { dialog(page).querySelector('[aria-label="Download résumé"]').click(); });
+    await respond(page, stored());
+    assert.equal(links.length, 1);
+    engine.restore();
+    page.unmount();
+  }
+});
+
+test("the check step previews the chosen file with no request, and typed values stay", async () => {
+  const engine = await fakeEngine({ pages: 2 });
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(PDF);
+  await page.answer(1, 200, readingSample);
+  await page.type("pf-name", "Priya R.");
+  await page.click("Preview résumé");
+  await settle(page);
+  assert.deepEqual(engine.log.opened, ["%PDF-1.7 invented"]);
+  assert.equal(page.requests.length, 2);
+  assert.match(dialog(page).textContent, /2 pages/);
+  await page.click("Close");
+  assert.equal(page.byId("pf-name").value, "Priya R.");
+
+  // Still there after a visit to Jobs, since the form is.
+  await page.go("Jobs");
+  await page.go("Profile and criteria");
+  assert.ok(page.button("Preview résumé"));
+  engine.restore();
+  page.unmount();
+});
+
+test("a form filled by hand has no preview, and one from a reading that found nothing has", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.click("Fill in by hand");
+  assert.equal(page.button("Preview résumé"), undefined);
+  await page.click("Cancel");
+  await page.choose(PDF);
+  const empty = { ...readingSample, notices: [], details: emptyDetails(readingSample.details) };
+  await page.answer(1, 200, empty);
+  await page.click("Fill in by hand");
+  assert.ok(page.button("Preview résumé"));
+  page.unmount();
+});
+
+test("the pages can be reached by keyboard, so that they can be scrolled", async () => {
+  const engine = await fakeEngine();
+  const page = await savedPage();
+  await page.click("Preview résumé");
+  const area = dialog(page).querySelector(".preview-body");
+  assert.equal(area.getAttribute("tabindex"), "0");
+  assert.equal(area.getAttribute("role"), "region");
+  assert.equal(area.getAttribute("aria-label"), "Résumé pages");
+  engine.restore();
+  page.unmount();
+});
+
+test("a change of width keeps the pages, their room and the reader's place while they are drawn again", async () => {
+  const { pdfEngine } = await renderer.load("/src/features/profile/ResumePreview.tsx");
+  const real = pdfEngine.open;
+  let cancelled = 0;
+  pdfEngine.open = async () => ({
+    pages: 2,
+    draw(number, holder, width) {
+      // The first drawing fills the page. A later one is still under way.
+      if (width === 600) {
+        holder.textContent = `words of page ${number}`;
+        holder.style.height = "800px";
+      }
+      return { done: new Promise(() => {}), cancel() { cancelled += 1; } };
+    },
+  });
+  const page = await savedPage();
+  await page.click("Preview résumé");
+  await respond(page, stored());
+  const holders = dialog(page).querySelectorAll(".preview-page");
+  const area = dialog(page).querySelector(".preview-body");
+  // The pages one under the other, 12px apart, in an area that shows them from scrollTop on.
+  area.getBoundingClientRect = () => ({ top: 0 });
+  holders.forEach((holder, index) => {
+    holder.getBoundingClientRect = () => {
+      const top = holders.slice(0, index).reduce((sum, h) => sum + parseFloat(h.style.height) + 12, 0) - area.scrollTop;
+      const height = parseFloat(holder.style.height);
+      return { top, height, bottom: top + height };
+    };
+  });
+  // Half way down the second page.
+  area.scrollTop = 812 + 400;
+  await page.act(() => { area.dispatchEvent({ type: "scroll", target: area, bubbles: false }); });
+  // A window that grows taller too can pull the area back before the app hears of the resize.
+  area.scrollTop = 900;
+  dialog(page).querySelector(".preview-pages").layoutWidth = 300;
+  await page.act(() => { for (const run of page.window.listeners.get("resize")) run(); });
+  const after = dialog(page).querySelectorAll(".preview-page");
+  assert.ok(after.length === 2 && after.every((holder, index) => holder === holders[index]), "the same pages");
+  assert.equal(cancelled, 2, "the old drawings are ended");
+  assert.equal(dialog(page).textContent.includes("words of page 1words of page 2"), true, "not blank");
+  assert.deepEqual(after.map((holder) => holder.style.height), ["400px", "400px"]);
+  assert.equal(area.scrollTop, 412 + 200, "half way down the second page, as before");
+  pdfEngine.open = real;
+  page.unmount();
+});
+
+// PDF.js itself needs a worker and a canvas, so a stand-in takes its place and the app's own engine drives it.
+test("the engine draws at the screen's density with a text layer, keeps the old picture until the new one is ready, and ends the document", async () => {
+  const { pdfEngine, pdfLibrary } = await renderer.load("/src/features/profile/ResumePreview.tsx");
+  const realLoad = pdfLibrary.load;
+  const page = await savedPage();
+  page.window.devicePixelRatio = 2;
+  const asked = [];
+  const renders = [];
+  let destroyed = 0;
+  let finish;
+  pdfLibrary.load = async () => ({
+    GlobalWorkerOptions: {},
+    getDocument(options) {
+      asked.push(options);
+      return {
+        destroy: async () => { destroyed += 1; },
+        promise: Promise.resolve({
+          numPages: 1,
+          getPage: async () => ({
+            userUnit: 1,
+            getViewport: ({ scale }) => ({ width: 100 * scale, height: 200 * scale }),
+            streamTextContent: () => "words",
+            render(options) {
+              renders.push(options);
+              return { promise: new Promise((resolve) => { finish = resolve; }), cancel() {} };
+            },
+          }),
+        }),
+      };
+    },
+    TextLayer: class {
+      constructor({ container }) { this.container = container; }
+      async render() { this.container.textContent = "Ada Byron"; }
+      cancel() {}
+    },
+  });
+  const controller = new AbortController();
+  const pdf = await pdfEngine.open(new Uint8Array([1]), controller.signal);
+  assert.equal(asked[0].enableXfa, false);
+  assert.match(asked[0].wasmUrl, /assets\/pdfjs\/wasm\/$/);
+
+  const holder = page.doc.createElement("div");
+  const first = pdf.draw(1, holder, 300);
+  await flush();
+  finish();
+  await first.done;
+  const [canvas, layer] = holder.childNodes;
+  assert.deepEqual([canvas.width, canvas.height], [600, 1200]);
+  assert.deepEqual(renders[0].transform, [2, 0, 0, 2, 0, 0]);
+  assert.equal(canvas.getAttribute("aria-hidden"), "true");
+  assert.equal(layer.getAttribute("class"), "textLayer");
+  assert.equal(layer.textContent, "Ada Byron");
+  assert.equal(holder.childNodes.length, 2, "no layer for links");
+
+  const second = pdf.draw(1, holder, 150);
+  await flush();
+  assert.equal(holder.childNodes[0], canvas, "the old picture stays");
+  assert.equal(holder.style.height, "300px");
+  finish();
+  await second.done;
+  assert.notEqual(holder.childNodes[0], canvas);
+  assert.equal(holder.childNodes[0].width, 300);
+
+  assert.equal(destroyed, 0);
+  controller.abort();
+  assert.equal(destroyed, 1);
+  pdfLibrary.load = realLoad;
+  page.unmount();
+});
+
+// A static import would put PDF.js in the code that every visit loads.
+test("PDF.js is imported only when it is first asked for", () => {
+  const source = readFileSync(new URL("../src/features/profile/ResumePreview.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /^(?:import|export)\s+(?!type\s)(?:[^;()=]*?\sfrom\s+)?["']pdfjs-dist\/[^"'?]*pdf(?:\.min)?\.mjs["']/m);
+  assert.match(source, /import\("pdfjs-dist\/legacy\/build\/pdf\.mjs"\)/);
+});
+
+// The sample reading with every value taken out, in the same shape.
+function emptyDetails(details) {
+  return Object.fromEntries(Object.entries(details).map(([key, value]) => {
+    if (Array.isArray(value)) return [key, []];
+    if (value !== null && typeof value === "object") return [key, emptyDetails(value)];
+    return [key, typeof value === "string" ? "" : null];
+  }));
+}

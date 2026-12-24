@@ -11,8 +11,8 @@ export const STAGES = [
   "filled", "with_you", "submitted", "confirmed", "needs_you", "saved", "skipped", "failed",
 ];
 
-// The operations ADR-0026 names, ADR-0044's profile routes, ADR-0046's answers routes and ADR-0047's account routes, and
-// nothing else.
+// The operations ADR-0026 names, ADR-0044's profile routes, ADR-0046's answers routes, ADR-0047's account routes and
+// ADR-0049's résumé download, and nothing else.
 const EXPECTED_OPERATIONS = {
   "get /api/jobs": "listJobs",
   "post /api/jobs": "createJob",
@@ -27,6 +27,7 @@ const EXPECTED_OPERATIONS = {
   "get /api/profile": "getProfile",
   "post /api/profile": "saveProfile",
   "post /api/profile/resume": "readResume",
+  "get /api/profile/resume": "getResume",
   "get /api/answers": "getAnswers",
   "post /api/answers": "saveAnswers",
   "get /api/session": "getSession",
@@ -40,6 +41,7 @@ const ACTIONS_NEEDING_STAGE_RULES = ["send-back", "skip", "save", "pause", "resu
 const FORBIDDEN_REQUEST_FIELDS = ["stage", "column", "outcome"];
 const ERROR_CODES = ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal",
   "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable",
+  "storage_unavailable",
   "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed",
   "reset_code_invalid"];
 // Answered without a session, so they need not list 401 for a missing one.
@@ -123,7 +125,7 @@ async function runChecks(dir, errors) {
       if (!op.operationId) fail("openapi.json", `${key} has no operationId`);
       if (!op.summary || /\n/.test(op.summary)) fail("openapi.json", `${key} needs a one-line summary`);
       if (EXPECTED_OPERATIONS[key] !== op.operationId) {
-        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046 or ADR-0047 names`);
+        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046, ADR-0047 or ADR-0049 names`);
       }
 
       if (method === "post" && op.requestBody?.required !== true) {
@@ -146,7 +148,8 @@ async function runChecks(dir, errors) {
       if (method === "post") needed.push("400", "415");
       if (!PUBLIC_OPERATIONS.includes(key)) needed.push("401");
       if (route.includes("{id}")) needed.push("404");
-      if (ACTIONS_NEEDING_STAGE_RULES.some((action) => route.endsWith(`/${action}`))) needed.push("409");
+      // The job actions only: /api/profile/resume ends in the same word.
+      if (ACTIONS_NEEDING_STAGE_RULES.some((action) => route === `/api/jobs/{id}/${action}`)) needed.push("409");
       for (const status of needed) {
         if (!statuses.includes(status)) fail("openapi.json", `${label} must list ${status}`);
       }
@@ -155,6 +158,8 @@ async function runChecks(dir, errors) {
         const response = resolve(rawResponse);
         for (const [mediaType, content] of Object.entries(response?.content ?? {})) {
           const schema = content?.schema ? content.schema : undefined;
+          // A file answer is the file itself, so there is no JSON sample for it.
+          if (mediaType === "application/pdf") continue;
           if (mediaType === "text/event-stream") {
             checkExamples(label, content, undefined, mediaType, `${status} response`, true);
             continue;

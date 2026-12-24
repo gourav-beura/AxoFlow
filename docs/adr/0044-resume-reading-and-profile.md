@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-23)
 
+Note: [ADR-0049](0049-resume-files-in-minio.md) moves the PDF's bytes from `resumes` to MinIO, and adds a download and a preview of your own résumé.
+
 Note: [ADR-0047](0047-accounts.md) gives each profile and résumé an owner, so there is one profile for each account, not one in all, and each write also needs a session.
 
 ## Context

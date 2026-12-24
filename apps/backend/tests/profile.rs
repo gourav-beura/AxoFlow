@@ -25,11 +25,14 @@ use axoflow_backend::settings::{Config, Dashboard};
 use axoflow_db::Store;
 use axoflow_pipeline::profile::{Details, Experience};
 use axoflow_resume::{Failure, ReadError};
+use axoflow_storage::{Storage, sha256_hex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use support::{SESSION_ACCOUNT, SESSION_COOKIE, TOKEN, fresh, new_job, server_pool, sign_in};
+use support::{
+    SESSION_ACCOUNT, SESSION_COOKIE, TOKEN, fresh, new_job, server_pool, sign_in, test_storage,
+};
 use tokio::net::TcpListener;
 
 const LOGIN: &str = "dev@example.com";
@@ -84,6 +87,10 @@ impl ResumeParser for Fake {
 }
 
 async fn serve(store: Store, parser: Option<Fake>) -> SocketAddr {
+    serve_files(store, parser, test_storage()).await
+}
+
+async fn serve_files(store: Store, parser: Option<Fake>, storage: Storage) -> SocketAddr {
     sign_in(&store).await;
     let access = Access::new(&Dashboard {
         login: LOGIN.to_string(),
@@ -91,7 +98,7 @@ async fn serve(store: Store, parser: Option<Fake>) -> SocketAddr {
         hosts: vec!["dash.example.ts.net:8446".to_string()],
         files: None,
     });
-    let app = router(store, None, access, parser);
+    let app = router(store, None, access, parser, Some(storage));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -254,7 +261,8 @@ async fn an_upload_shows_the_reading_and_a_save_stores_what_you_confirmed() {
     let pool = server_pool(options).await;
     let before = jobs_side(&pool).await;
     let fake = Fake::default();
-    let addr = serve(store, Some(fake.clone())).await;
+    let storage = test_storage();
+    let addr = serve_files(store, Some(fake.clone()), storage.clone()).await;
     assert_eq!(
         get_profile(addr).await,
         json!({ "profile": null, "resumeReading": "ready" })
@@ -286,12 +294,16 @@ async fn an_upload_shows_the_reading_and_a_save_stores_what_you_confirmed() {
     assert_eq!(saved["details"], json!(edited));
     assert_eq!(saved["resume"]["fileName"], "ada-cv.pdf");
     assert_eq!(get_profile(addr).await["profile"], saved);
-    let bytes: Vec<u8> =
-        sqlx::query_scalar("SELECT r.pdf FROM profile p JOIN resumes r ON r.id = p.resume_id")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(bytes, PDF);
+    let (pdf, key, size, sha): (Option<Vec<u8>>, String, i64, String) = sqlx::query_as(
+        "SELECT r.pdf, r.storage_key, r.size_bytes, r.sha256 FROM profile p JOIN resumes r ON r.id = p.resume_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pdf, None, "the row holds no PDF");
+    assert_eq!(size, i64::try_from(PDF.len()).unwrap());
+    assert_eq!(sha, sha256_hex(PDF));
+    assert_eq!(storage.get(&key).await.unwrap(), PDF);
     assert_eq!(jobs_side(&pool).await, before);
 
     // A second save from the version that was loaded before changes nothing.

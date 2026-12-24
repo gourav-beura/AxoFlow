@@ -51,10 +51,7 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .await
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
-    assert_eq!(
-        after, 5,
-        "each of the five migration files is recorded once"
-    );
+    assert_eq!(after, 6, "each of the six migration files is recorded once");
 }
 
 #[tokio::test]
@@ -295,4 +292,69 @@ async fn a_database_at_0004_keeps_its_rows_and_the_first_account_claims_them() {
             .unwrap(),
         axoflow_db::Pickup::Claimed { .. }
     ));
+}
+
+/// Résumé files AC4: 0006 rewrites no row, and a row holds its PDF or a named file, never both and never neither.
+#[tokio::test]
+async fn a_database_at_0005_keeps_every_pdf_and_gains_the_file_columns() {
+    let options = at_version(5).await;
+    let pool = server_pool(options.clone()).await;
+    let store = Store::connect_with(options).await.unwrap();
+    let me = support::owner(&store).await;
+    for (name, account) in [("owned.pdf", Some(me.account_id)), ("unclaimed.pdf", None)] {
+        sqlx::query(
+            "INSERT INTO resumes (file_name, pdf, uploaded_at_ms, account_id) VALUES ($1, $2, 1000, $3)",
+        )
+        .bind(name)
+        .bind(PDF.to_vec())
+        .bind(account)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    store.migrate().await.unwrap();
+    store.migrate().await.unwrap();
+
+    let kept: Vec<Vec<u8>> = sqlx::query_scalar("SELECT pdf FROM resumes ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, vec![PDF.to_vec(), PDF.to_vec()]);
+    assert_eq!(store.unmoved_resumes().await.unwrap().len(), 2);
+
+    let file = support::stored_file();
+    let other = support::stored_file();
+    for (change, key, sha) in [
+        ("both places", file.key.as_str(), file.sha256.as_str()),
+        (
+            "a key that names another hash",
+            file.key.as_str(),
+            other.sha256.as_str(),
+        ),
+        ("a key of another shape", "resumes/x", file.sha256.as_str()),
+    ] {
+        let clear = if change == "both places" {
+            "pdf"
+        } else {
+            "NULL"
+        };
+        let refused = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE resumes SET pdf = {clear}, storage_key = $1, size_bytes = 1, sha256 = $2"
+        )))
+        .bind(key)
+        .bind(sha)
+        .execute(&pool)
+        .await;
+        assert!(refused.is_err(), "{change}");
+    }
+    for statement in [
+        "UPDATE resumes SET pdf = NULL",
+        "UPDATE resumes SET pdf = NULL, size_bytes = 1",
+    ] {
+        assert!(
+            sqlx::query(statement).execute(&pool).await.is_err(),
+            "{statement}"
+        );
+    }
 }

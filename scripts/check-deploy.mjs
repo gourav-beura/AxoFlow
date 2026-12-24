@@ -222,13 +222,15 @@ async function main() {
     db: `axoflow-test-deploy-${id}-db`,
     backend: `axoflow-test-deploy-${id}-backend`,
     volume: `axoflow-test-deploy-${id}-vol`,
+    minio: `axoflow-test-deploy-${id}-minio`,
+    minioVolume: `axoflow-test-deploy-${id}-minio-vol`,
     repo: `axoflow-test-backend-${id}`,
   };
   const root = mkdtempSync(path.join(os.tmpdir(), "axoflow deploy check "));
   state.cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   state.cleanups.push(() => {
-    for (const name of [names.backend, names.db]) runSync("docker", ["rm", "-f", name]);
-    runSync("docker", ["volume", "rm", "-f", names.volume]);
+    for (const name of [names.backend, names.db, names.minio]) runSync("docker", ["rm", "-f", name]);
+    for (const name of [names.volume, names.minioVolume]) runSync("docker", ["volume", "rm", "-f", name]);
     runSync("docker", ["network", "rm", `${names.project}_default`]);
     for (const tag of [...state.images]) runSync("docker", ["image", "rm", "-f", tag]);
   });
@@ -244,6 +246,7 @@ async function main() {
   const dbPort = await freePort();
   const backendPort = await freePort();
   const dashboardPort = await freePort();
+  const storePort = await freePort();
   const commit = randomHex(20);
   const badCommit = randomHex(20);
   state.backendPort = backendPort;
@@ -259,6 +262,11 @@ async function main() {
     AXOFLOW_BACKEND_PORT: String(backendPort),
     AXOFLOW_DASHBOARD_PORT: String(dashboardPort),
     AXOFLOW_DB_CONNECT_PORT: "5432",
+    AXOFLOW_MINIO_CONTAINER: names.minio,
+    AXOFLOW_MINIO_VOLUME: names.minioVolume,
+    AXOFLOW_MINIO_PORT: String(storePort),
+    // The backend shares the database's network, where the store answers by its service name.
+    AXOFLOW_STORAGE_CONNECT: "http://minio:9000",
     AXOFLOW_BACKEND_NETWORK_MODE: `container:${names.db}`,
     AXOFLOW_MACHINE: "x86_64",
     AXOFLOW_TAILSCALE: path.join(bin, "tailscale"),
@@ -329,6 +337,8 @@ async function main() {
   const token = tokenOf(backendEnvPath);
   const dbPassword = readFileSync(path.join(installed, "db.env"), "utf8").match(/^POSTGRES_PASSWORD=(.*)$/m)?.[1] ?? "";
   check(token.length >= 32 && dbPassword.length >= 16, "setup generates a token and a database password");
+  const storeSecret = readFileSync(path.join(installed, "minio.env"), "utf8").match(/^MINIO_ROOT_PASSWORD=(.*)$/m)?.[1] ?? "";
+  check(storeSecret.length >= 32 && !`${applied.stdout}${applied.stderr}`.includes(storeSecret), "setup generates the file store's secret and prints it nowhere");
   check(!history.includes(token) && !imageEnv.includes(token) && !history.includes(dbPassword), "the image's settings and history hold no token or password");
   const tailscaleCalls = existsSync(tailscaleLog) ? readFileSync(tailscaleLog, "utf8") : "";
   check(tailscaleCalls.includes(`serve --bg --https=8444 http://127.0.0.1:${backendPort}`), "setup asks Tailscale for HTTPS 8444");
@@ -379,8 +389,9 @@ async function main() {
   const backup = await run("bash", [path.join(installed, "backend-backup.sh"), "dev", "nightly"], { env: setupEnv });
   check(backup.status === 0, `a nightly backup is written (${backup.stderr.trim()})`);
   const backupFile = backup.stdout.match(/backup written: (.*)$/m)?.[1]?.trim() ?? "";
-  check(backupFile !== "" && existsSync(backupFile), "the backup file exists under its final name");
-  check(backupFile !== "" && (statSync(backupFile).mode & 0o777) === 0o600, "the backup is mode 600");
+  const dumpFile = path.join(backupFile, "database.dump");
+  check(backupFile !== "" && existsSync(dumpFile), "the backup set exists under its final name with its dump");
+  check(backupFile !== "" && (statSync(backupFile).mode & 0o777) === 0o700 && (statSync(dumpFile).mode & 0o777) === 0o600, "the set is mode 700 and its dump 600");
 
   // ---- a second job after the backup, then a restore brings the earlier state back ---------------------------------
   await docker(["exec", names.backend, "axoflow-backend", "add", "--platform", "greenhouse", "--company", "Beta", "--title", "Lead", "--url", "https://example.com/jobs/2"]);
@@ -397,7 +408,7 @@ async function main() {
   // Both leave the data as it was and the backend answering.
   await docker(["exec", names.backend, "axoflow-backend", "add", "--platform", "greenhouse", "--company", "Gamma", "--title", "Ops", "--url", "https://example.com/jobs/3"]);
   check((await totalJobs(names.backend, token)) === 2, "a third job is added before the damaged restores");
-  const dump = readFileSync(backupFile);
+  const dump = readFileSync(dumpFile);
   const truncated = path.join(root, "truncated.dump");
   writeFileSync(truncated, dump.subarray(0, Math.floor(dump.length / 2)));
   const cut = await restoreCommand(truncated);
@@ -500,7 +511,8 @@ async function main() {
   const badTag = repoTag(badCommit);
   state.images.push(badTag);
   const brokenFile = path.join(root, "Dockerfile.broken");
-  writeFileSync(brokenFile, `FROM ${repoTag(third)}\nLABEL org.opencontainers.image.revision="${badCommit}"\nENTRYPOINT ["/bin/false"]\n`);
+  const broken = `[ "$0" = check-storage ] && exec /usr/local/bin/axoflow-backend check-storage; exit 1`;
+  writeFileSync(brokenFile, `FROM ${repoTag(third)}\nLABEL org.opencontainers.image.revision="${badCommit}"\nENTRYPOINT ${JSON.stringify(["/bin/sh", "-c", broken])}\n`);
   const badBuild = await docker(["build", "--label", LABEL, "--file", brokenFile, "--tag", badTag, emptyContext]);
   check(badBuild.status === 0, "a broken test image is built on top of the good one");
   const rolledBack = await deploy(badCommit);
@@ -541,6 +553,46 @@ async function main() {
   const noApi = await get("/api/unknown");
   check(noApi.status === 401 && noApi.type.startsWith("application/json"), `an API path without a session is a JSON 401 (${noApi.status} ${noApi.type})`);
   check(!signedOut.body.includes(login), "the refusal does not contain the login");
+
+  // ---- résumé files: the move, a backup, an emptied store and a restore ------------------------------------------
+  say("résumé files");
+  const sql = async (query) => (await docker(["exec", names.db, "psql", "-U", "axoflow", "-d", "axoflow", "-v", "ON_ERROR_STOP=1", "-Atc", query])).stdout.trim();
+  const mc = (...args) =>
+    docker(["exec", names.minio, "sh", "-c", 'MC_HOST_local="http://$MINIO_ROOT_USER:$MINIO_ROOT_PASSWORD@127.0.0.1:9000" exec mc --config-dir /tmp/.mc "$@"', "mc", ...args]);
+  for (const text of ["%PDF-1.7 first invented", "%PDF-1.7 second invented"]) {
+    await sql(`INSERT INTO resumes (file_name, pdf, uploaded_at_ms) VALUES ('invented.pdf', decode('${Buffer.from(text).toString("hex")}', 'hex'), 1)`);
+  }
+  // A dump as an earlier version made it: the PDFs are in the rows.
+  const oldDump = path.join(installed, "backups", "old.dump");
+  const dumped = await run("bash", ["-c", 'docker exec "$0" pg_dump --format=custom -U axoflow -d axoflow >"$1"', names.db, oldDump]);
+  check(dumped.status === 0, "a .dump file holding the PDFs is made", dumped.stderr);
+
+  const move = await docker(["exec", names.backend, "axoflow-backend", "move-resumes"]);
+  check(move.status === 0 && /moved 2 résumés/.test(move.stdout), "move-resumes moves both PDFs to the store", `${move.stdout}${move.stderr}`);
+  check((await sql("SELECT count(*) FROM resumes WHERE pdf IS NOT NULL")) === "0", "no row keeps a PDF after the move");
+  const keys = (await sql("SELECT storage_key FROM resumes ORDER BY id")).split("\n").filter(Boolean);
+  const storedRight = async () => {
+    for (const key of keys) {
+      const got = await mc("cat", `local/axoflow/${key}`);
+      if (got.status !== 0 || createHash("sha256").update(got.stdout).digest("hex") !== key.slice(-64)) return false;
+    }
+    return keys.length === 2;
+  };
+  check(await storedRight(), "each stored file has the SHA-256 in its name");
+
+  const withFiles = await run("bash", [path.join(installed, "backend-backup.sh"), "dev", "nightly"], { env: setupEnv });
+  const set = withFiles.stdout.match(/backup written: (.*)$/m)?.[1]?.trim() ?? "";
+  check(withFiles.status === 0 && set !== "" && readdirSync(path.join(set, "files")).length === 2, "a backup set holds both files", `${withFiles.stdout}${withFiles.stderr}`);
+
+  const emptied = await mc("rm", "--recursive", "--force", "local/axoflow/resumes");
+  check(emptied.status === 0 && (await mc("cat", `local/axoflow/${keys[0]}`)).status !== 0, "the store is emptied", emptied.stderr);
+  const fromSet = await restoreCommand(set);
+  check(fromSet.status === 0 && /2 résumé files were put back/.test(fromSet.stdout), "the restore puts the files back", `${fromSet.stdout}${fromSet.stderr}`);
+  check(await storedRight(), "after the restore each file is in the store again");
+
+  const fromDump = await restoreCommand(oldDump);
+  check(fromDump.status === 0 && /moved 2 résumés/.test(fromDump.stdout), "a restored .dump file has its PDFs moved", `${fromDump.stdout}${fromDump.stderr}`);
+  check((await sql("SELECT count(*) FROM resumes WHERE pdf IS NOT NULL")) === "0", "no row keeps a PDF after that move");
 
   // ---- the prod environment is refused -----------------------------------------------------------------------------
   const prod = await run("bash", [path.join(deployDir, "backend-setup.sh"), "prod"], { env: setupEnv });

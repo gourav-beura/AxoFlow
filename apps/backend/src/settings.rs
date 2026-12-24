@@ -4,6 +4,8 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use axoflow_storage::Storage;
+
 /// The address when `AXOFLOW_TOOLS_ADDR` is not set. Loopback only.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:8787";
 
@@ -31,6 +33,67 @@ pub struct Config {
     pub dashboard: Dashboard,
     /// The Claude API key, from `ANTHROPIC_API_KEY`. None, when it is not set or blank, reads no résumés.
     pub anthropic_api_key: Option<ApiKey>,
+    /// The object store that holds the résumé files. None, when none of its four variables is set, reads no résumés.
+    pub storage: Option<StorageSettings>,
+}
+
+/// The four settings of the object store. They are set together or not at all. Its `Debug` output holds no key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorageSettings {
+    endpoint: String,
+    bucket: String,
+    access_key: ApiKey,
+    secret_key: ApiKey,
+}
+
+/// The variables of the object store: the address, the bucket and the two credentials.
+const STORAGE_NAMES: [&str; 4] = [
+    "AXOFLOW_STORAGE_ENDPOINT",
+    "AXOFLOW_STORAGE_BUCKET",
+    "AXOFLOW_STORAGE_ACCESS_KEY",
+    "AXOFLOW_STORAGE_SECRET_KEY",
+];
+
+impl StorageSettings {
+    /// None when none of the four is set. When only some are, the first missing one is named, never a value.
+    pub fn from_lookup(
+        get: &impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<StorageSettings>, ConfigError> {
+        let values = STORAGE_NAMES.map(|name| get(name).filter(|value| !value.trim().is_empty()));
+        if values.iter().all(Option::is_none) {
+            return Ok(None);
+        }
+        let [endpoint, bucket, access_key, secret_key] = values;
+        let missing = |index: usize| ConfigError::Missing(STORAGE_NAMES[index]);
+        let key = |value: Option<String>, index: usize| {
+            value
+                .as_deref()
+                .and_then(ApiKey::new)
+                .ok_or_else(|| missing(index))
+        };
+        let settings = StorageSettings {
+            endpoint: endpoint.ok_or_else(|| missing(0))?,
+            bucket: bucket.ok_or_else(|| missing(1))?,
+            access_key: key(access_key, 2)?,
+            secret_key: key(secret_key, 3)?,
+        };
+        settings.open()?;
+        Ok(Some(settings))
+    }
+
+    /// The store these settings name. Nothing is sent.
+    pub fn open(&self) -> Result<Storage, ConfigError> {
+        Storage::new(
+            &self.endpoint,
+            &self.bucket,
+            self.access_key.expose(),
+            self.secret_key.expose(),
+        )
+        .map_err(|_| ConfigError::Invalid {
+            name: "AXOFLOW_STORAGE_ENDPOINT",
+            reason: "and AXOFLOW_STORAGE_BUCKET must be http://host:port and a name of lower-case letters, digits and hyphens",
+        })
+    }
 }
 
 /// A secret key. Its `Debug` output does not hold it, and no message does.
@@ -120,7 +183,9 @@ impl Config {
         let hosts = parse_hosts(&get("AXOFLOW_TOOLS_HOSTS").unwrap_or_default())?;
         let dashboard = Dashboard::from_lookup(&get)?;
         let anthropic_api_key = get("ANTHROPIC_API_KEY").and_then(|key| ApiKey::new(&key));
+        let storage = StorageSettings::from_lookup(&get)?;
         Ok(Config {
+            storage,
             database_url,
             addr,
             token,
@@ -137,6 +202,17 @@ impl Config {
     )]
     pub fn from_env() -> Result<Config, ConfigError> {
         Config::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// Reads only the object store's settings, for the commands that use it. They must be set.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the commands read the storage settings here, as serve does"
+    )]
+    pub fn storage_from_env() -> Result<Storage, ConfigError> {
+        StorageSettings::from_lookup(&|name: &str| std::env::var(name).ok())?
+            .ok_or(ConfigError::Missing(STORAGE_NAMES[0]))?
+            .open()
     }
 
     /// Reads only the database URL, for the commands.

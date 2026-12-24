@@ -6,11 +6,13 @@
 #
 # In order: it refuses a setup that is missing or scripts that differ from the commit's copies; it loads the image; it
 # makes a pre-change backup when a database exists (the database container is started first when the data is there but
-# the container is not; a failed backup stops here, and the running version is untouched); it starts the new image and
-# checks it (the container carries the commit, an authenticated tools/list returns board and step, and the dashboard
+# the container is not; a failed or incomplete backup stops here, and the running version is untouched); it starts the
+# file store and has the new image put, read back and match a small file in it (a failure stops here too); it starts the
+# new image and checks it (the container carries the commit, an authenticated tools/list returns board and step, and the dashboard
 # answers 403 without a Tailscale login and 401 with one and no session); on failure it
 # starts the previous version and checks that. The database is never restored here. It keeps the current image and the
-# one before it. See docs/adr/0040-backend-on-cephi-server.md and docs/deploy.md.
+# one before it. Then it moves the résumé PDFs still in Postgres to the file store; a failed move leaves the new version
+# running, exits non-zero and says the command to run again. See docs/adr/0040-backend-on-cephi-server.md and docs/deploy.md.
 set -euo pipefail
 # A dropped SSH session or a cancelled CI job must not stop a deploy halfway, with the new version started and not
 # checked: the script goes on without a reader, so that it still goes back to the previous version when it has to.
@@ -74,7 +76,8 @@ if [[ -d "$incoming" ]]; then
 fi
 
 # Checks what the installed copies are before anything is loaded or started.
-[[ -f "$AXOFLOW_DIR/setup-done" && -f "$AXOFLOW_DIR/db.env" && -f "$AXOFLOW_DIR/backend.env" ]] ||
+[[ -f "$AXOFLOW_DIR/setup-done" && -f "$AXOFLOW_DIR/db.env" && -f "$AXOFLOW_DIR/backend.env" &&
+  -f "$AXOFLOW_DIR/minio.env" ]] ||
   fail "the setup is not applied in $AXOFLOW_DIR: run deploy/backend-setup.sh $AXOFLOW_ENVIRONMENT --apply from this commit"
 [[ -f "$run_dir/image.tar.gz" && -f "$run_dir/scripts.sha256" ]] ||
   fail "the image and the scripts manifest of this commit were not received in $incoming"
@@ -112,6 +115,14 @@ if (( database_exists == 1 )); then
   [[ -n "$backup_file" ]] || fail "the backup before the change did not name its file; the running version is untouched"
   record "backup written: $backup_file"
 fi
+
+# The store is checked with the new image before that image serves: its settings, its network and its client.
+say "starting the file store and checking it"
+axoflow_compose "$image" up -d minio >/dev/null ||
+  fail "the file store could not be started; the running version is untouched"
+axoflow_wait_for_storage || fail "the file store did not answer; the running version is untouched"
+axoflow_compose "$image" run --rm --no-deps -T backend check-storage >/dev/null ||
+  fail "the new version could not put a file in the store and read it back; the running version is untouched"
 
 # Points the next run's rollback at the version that ran before this one, but not when this commit replaces itself.
 rollback_target() {
@@ -197,4 +208,12 @@ fi
   esac
 done
 say "running and checked"
+
+# After the check, so that a failed move leaves the site working. The command prints counts and row IDs only.
+if ! moved=$("$AXOFLOW_DOCKER" exec "$AXOFLOW_BACKEND_CONTAINER" axoflow-backend move-resumes 2>&1); then
+  warn "$moved"
+  warn "the new version is running, but not every résumé was moved to the file store. Run it again: docker exec $AXOFLOW_BACKEND_CONTAINER axoflow-backend move-resumes"
+  fail "the move of the résumé files did not finish"
+fi
+say "$moved"
 exit 0

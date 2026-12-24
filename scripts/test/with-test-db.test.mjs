@@ -8,10 +8,11 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { withTempDir } from "./temp.mjs";
-import { IMAGE, isLocalEndpoint, scrubbedEnv } from "../with-test-db.mjs";
+import { IMAGE, isLocalEndpoint, scrubbedEnv, STORAGE_IMAGE } from "../with-test-db.mjs";
 
 // The remote check sets this for the whole run; these tests are about the Docker path unless they set it themselves.
 delete process.env.AXOFLOW_EXTERNAL_TEST_DB;
+delete process.env.AXOFLOW_EXTERNAL_TEST_STORAGE;
 
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "with-test-db.mjs");
 
@@ -155,7 +156,7 @@ test("the script waits for Postgres over TCP before it runs the command", () => 
     const log = fakeDocker(dir, { readyAfter: 2 });
     const result = run(dir, ["--", "node", "-e", "process.exit(0)"]);
     assert.equal(result.status, 0);
-    const execs = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("exec "));
+    const execs = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("exec ") && !line.includes("-minio sh -c"));
     assert.ok(execs.length >= 3, "pg_isready was tried until it answered");
     assert.ok(execs.every((line) => line.includes("pg_isready -h 127.0.0.1")), "the check is over TCP");
   });
@@ -344,5 +345,43 @@ test("an external database that is not on loopback is refused", () => {
     const result = run(dir, ["--", "node", "-e", "process.exit(0)"], { AXOFLOW_EXTERNAL_TEST_DB: url });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /on 127\.0\.0\.1/);
+  });
+});
+
+const PINNED_STORE = /cgr\.dev\/chainguard\/minio@sha256:[0-9a-f]{64}/;
+
+test("the command also gets a throwaway file store on loopback, and both containers are removed", () => {
+  withTempDir((dir) => {
+    const log = fakeDocker(dir, { port: 60002 });
+    const script = `const u = process.env.AXOFLOW_TEST_STORAGE_URL ?? "";
+      process.exit(/^http:\\/\\/test[0-9a-f]+:[0-9a-f]+@127\\.0\\.0\\.1:60002$/.test(u) ? 0 : 3)`;
+    const result = run(dir, ["--", "node", "-e", script]);
+    assert.equal(result.status, 0, result.stderr);
+    const calls = readFileSync(log, "utf8");
+    assert.match(calls, /run --detach --name axoflow-test-[0-9a-f]+-minio --label axoflow-test/);
+    assert.ok(calls.includes(`${STORAGE_IMAGE} server /data`), "the pinned store image is run");
+    assert.match(calls, /rm -f axoflow-test-[0-9a-f]+-minio/);
+    assert.match(calls, /rm -f axoflow-test-[0-9a-f]+\n/);
+    assert.doesNotMatch(calls, /MINIO_ROOT_PASSWORD=/, "the password is in no argument");
+  });
+});
+
+test("the server, the tests and the remote check run one file store image", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  for (const file of ["deploy/backend-env.sh", "deploy/remote-check.sh"]) {
+    const found = PINNED_STORE.exec(readFileSync(path.join(root, file), "utf8"))?.[0];
+    assert.equal(found, STORAGE_IMAGE, file);
+  }
+});
+
+test("an external file store that is not on loopback is refused", () => {
+  withTempDir((dir) => {
+    fakeDocker(dir);
+    const result = run(dir, ["--", "node", "-e", "process.exit(0)"], {
+      AXOFLOW_EXTERNAL_TEST_DB: "postgres://postgres:secret@127.0.0.1:5432/postgres",
+      AXOFLOW_EXTERNAL_TEST_STORAGE: "http://key:secret@203.0.113.7:9000",
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /@127\.0\.0\.1:port/);
   });
 });

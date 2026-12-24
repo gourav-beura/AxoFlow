@@ -1,18 +1,21 @@
-//! The profile routes: `GET /api/profile`, `POST /api/profile/resume` and `POST /api/profile`, in the shape of
+//! The profile routes: `GET /api/profile`, `GET` and `POST /api/profile/resume` and `POST /api/profile`, in the shape of
 //! `packages/api/openapi.json`. The checks in front of the whole listener run first and name the account. Each write then
 //! passes the checks in `writes.rs` (docs/adr/0044-resume-reading-and-profile.md). No log line or error body holds a value, a file name or a key.
+//! A résumé's file is kept in the object store, and is read back and matched before its row is written
+//! (docs/adr/0049-resume-files-in-minio.md).
 
 use std::sync::Arc;
 
-use axoflow_db::{Error, Owner, Store, StoredProfile};
+use axoflow_db::{Error, Owner, ResumePlace, Store, StoredFile, StoredProfile};
 use axoflow_pipeline::profile::{
     Details, FileProblem, MAX_FILE_BYTES, check_resume_file, read_details,
 };
+use axoflow_storage::{Storage, new_key, sha256_hex};
 use axum::Extension;
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
-use axum::response::Response;
-use axum::routing::{get, post};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
@@ -35,20 +38,23 @@ struct Shared<P> {
     store: Store,
     access: Arc<Access>,
     parser: Option<P>,
+    storage: Option<Storage>,
     /// Held while a résumé is read, so that only one paid call runs at a time.
     reading: Mutex<()>,
 }
 
-/// The three profile routes. Without a parser, reading is not set up and the rest works.
+/// The profile routes. Without a parser or a file store, reading is not set up and the rest works.
 pub fn routes<P: ResumeParser>(
     store: Store,
     access: Arc<Access>,
     parser: Option<P>,
+    storage: Option<Storage>,
 ) -> axum::Router {
     let state = Arc::new(Shared {
         store,
         access,
         parser,
+        storage,
         reading: Mutex::new(()),
     });
     axum::Router::new()
@@ -56,7 +62,10 @@ pub fn routes<P: ResumeParser>(
             "/api/profile",
             get(get_profile::<P>).post(save_profile::<P>),
         )
-        .route("/api/profile/resume", post(read_resume::<P>))
+        .route(
+            "/api/profile/resume",
+            get(download_resume::<P>).post(read_resume::<P>),
+        )
         .with_state(state)
 }
 
@@ -89,7 +98,7 @@ async fn get_profile<P: ResumeParser>(
         },
         Err(error) => return failed("the profile", &error),
     };
-    let reading = if state.parser.is_some() {
+    let reading = if state.parser.is_some() && state.storage.is_some() {
         "ready"
     } else {
         "not_set_up"
@@ -121,7 +130,7 @@ async fn read_resume<P: ResumeParser>(
             return invalid("The file name is longer than 200 characters.");
         }
     };
-    let Some(parser) = &state.parser else {
+    let (Some(parser), Some(storage)) = (&state.parser, &state.storage) else {
         return refusal(
             StatusCode::SERVICE_UNAVAILABLE,
             "parser_unavailable",
@@ -135,6 +144,10 @@ async fn read_resume<P: ResumeParser>(
             "Another résumé is being read. Wait for it to finish.",
         );
     };
+    // Asked before the paid call, so that a store that is down is said at once and nothing is read.
+    if storage.ensure_bucket().await.is_err() {
+        return storage_unavailable();
+    }
     // The future is dropped when the browser leaves, which drops the call to the API.
     let details = match parser.read(pdf.clone()).await {
         Ok(details) => details,
@@ -157,7 +170,11 @@ async fn read_resume<P: ResumeParser>(
     };
     let reading = read_details(details);
     // Stored only after a reading, so a failed one leaves no row.
-    let id = match state.store.add_resume(&owner, &file_name, &pdf).await {
+    let file = match keep(storage, &pdf).await {
+        Ok(file) => file,
+        Err(refused) => return refused,
+    };
+    let id = match state.store.add_resume(&owner, &file_name, &file).await {
         Ok(id) => id,
         Err(error) => return failed("the résumé", &error),
     };
@@ -169,6 +186,81 @@ async fn read_resume<P: ResumeParser>(
             "details": reading.details,
             "notices": reading.notices,
         }),
+    )
+}
+
+/// Puts an uploaded PDF in the store under a new name and reads it back, before any row names it.
+async fn keep(storage: &Storage, pdf: &[u8]) -> Result<StoredFile, Response> {
+    let key = new_key(pdf).map_err(|_| internal("the résumé"))?;
+    match storage.put_checked(&key, pdf).await {
+        Ok(()) => Ok(StoredFile {
+            key,
+            size_bytes: i64::try_from(pdf.len()).map_err(|_| internal("the résumé"))?,
+            sha256: sha256_hex(pdf),
+        }),
+        Err(axoflow_storage::Error::Unavailable) => Err(storage_unavailable()),
+        Err(error) => {
+            eprintln!("dashboard: an upload was not stored: {error}");
+            Err(internal("the résumé"))
+        }
+    }
+}
+
+/// The account's own résumé, the one its saved profile links. The route takes no ID or name: the account comes from
+/// the session alone. A stored file is sent only after its size and SHA-256 match the row.
+async fn download_resume<P: ResumeParser>(
+    State(state): State<Arc<Shared<P>>>,
+    Extension(owner): Extension<Owner>,
+) -> Response {
+    let file = match state.store.resume_file(owner.account_id).await {
+        Ok(Some(file)) => file,
+        Ok(None) => {
+            return refusal(StatusCode::NOT_FOUND, "not_found", "There is no résumé.");
+        }
+        Err(error) => return failed("the résumé", &error),
+    };
+    let pdf = match file.place {
+        // Not moved yet: the bytes are the row's own.
+        ResumePlace::Database(pdf) => pdf,
+        ResumePlace::Store(stored) => {
+            let Some(storage) = &state.storage else {
+                return storage_unavailable();
+            };
+            match storage.get(&stored.key).await {
+                Ok(bytes)
+                    if i64::try_from(bytes.len()) == Ok(stored.size_bytes)
+                        && sha256_hex(&bytes) == stored.sha256 =>
+                {
+                    bytes
+                }
+                Err(axoflow_storage::Error::Unavailable) => return storage_unavailable(),
+                _ => {
+                    eprintln!(
+                        "dashboard: the stored file of résumé {} is missing or does not match",
+                        file.id
+                    );
+                    return internal("the résumé");
+                }
+            }
+        }
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "application/pdf"),
+            (header::CONTENT_DISPOSITION, "attachment"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        pdf,
+    )
+        .into_response()
+}
+
+fn storage_unavailable() -> Response {
+    refusal(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "storage_unavailable",
+        "Résumé files are not available right now. Try again later.",
     )
 }
 

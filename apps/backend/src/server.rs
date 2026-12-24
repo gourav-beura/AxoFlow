@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use axoflow_db::Store;
 use axoflow_resume::ClaudeReader;
+use axoflow_storage::Storage;
 use tokio::sync::watch;
 
 use crate::access::Access;
@@ -23,13 +24,14 @@ use crate::tools::Tools;
 /// How long running steps may finish after a stop signal.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
-/// The dashboard's listener and what it checks and serves: the access check, the built files if any, and what reads a
-/// résumé, if anything does.
+/// The dashboard's listener and what it checks and serves: the access check, the built files if any, what reads a
+/// résumé, if anything does, and the store its files are kept in, if one is set up.
 pub struct DashboardEndpoint<P = ClaudeReader> {
     pub listener: tokio::net::TcpListener,
     pub access: Access,
     pub files: Option<Files>,
     pub parser: Option<P>,
+    pub storage: Option<Storage>,
 }
 
 /// Runs the server with the stand-ins until a stop signal, with the grace above.
@@ -56,6 +58,10 @@ where
             .map_err(|_| eprintln!("ANTHROPIC_API_KEY cannot be used, so résumés are not read"))
             .ok()
     });
+    let storage = match &config.storage {
+        Some(settings) => Some(settings.open().map_err(|error| error.to_string())?),
+        None => None,
+    };
     let store = Store::connect(&config.database_url)
         .await
         .map_err(|error| error.to_string())?;
@@ -71,6 +77,7 @@ where
         access: Access::new(&config.dashboard),
         files,
         parser,
+        storage,
     };
     run_all(
         store,
@@ -160,7 +167,13 @@ where
                 .listener
                 .local_addr()
                 .map_err(|_| "the dashboard listener has no address".to_string())?;
-            let app = dashboard::router(store, endpoint.files, endpoint.access, endpoint.parser);
+            let app = dashboard::router(
+                store,
+                endpoint.files,
+                endpoint.access,
+                endpoint.parser,
+                endpoint.storage,
+            );
             println!("dashboard listening on {dashboard_addr}");
             Some(
                 axum::serve(endpoint.listener, app).with_graceful_shutdown(async move {

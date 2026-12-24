@@ -101,7 +101,8 @@ async fn an_account_reaches_only_its_own_rows() {
     let pool = server_pool(options).await;
     let a = owner(&store).await;
     let b = account(&store, "b@example.com", [2; 32]).await;
-    let resume = store.add_resume(&a, "a.pdf", b"%PDF-a").await.unwrap();
+    let file = support::stored_file();
+    let resume = store.add_resume(&a, "a.pdf", &file).await.unwrap();
     let saved = store
         .save_profile(&a, None, Some(resume), details("Ada"))
         .await
@@ -117,7 +118,10 @@ async fn an_account_reaches_only_its_own_rows() {
         Err(Error::ProfileChanged)
     ));
     // An upload and a save by B remove none of A's résumés.
-    let own = store.add_resume(&b, "b.pdf", b"%PDF-b").await.unwrap();
+    let own = store
+        .add_resume(&b, "b.pdf", &support::stored_file())
+        .await
+        .unwrap();
     store
         .save_profile(&b, None, Some(own), details("Bea"))
         .await
@@ -125,12 +129,16 @@ async fn an_account_reaches_only_its_own_rows() {
     store.save_answers(&b, vec![answer("no")]).await.unwrap();
     assert_eq!(store.profile(a.account_id).await.unwrap(), Some(saved));
     assert_eq!(store.answers(a.account_id).await.unwrap().len(), 1);
-    let pdf: Vec<u8> = sqlx::query_scalar("SELECT pdf FROM resumes WHERE id = $1")
+    let key: String = sqlx::query_scalar("SELECT storage_key FROM resumes WHERE id = $1")
         .bind(resume)
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(pdf, b"%PDF-a");
+    assert_eq!(key, file.key);
+    assert_eq!(
+        store.resume_file(b.account_id).await.unwrap().unwrap().id,
+        own
+    );
 
     let linked = sqlx::query("UPDATE profile SET resume_id = $1 WHERE account_id = $2")
         .bind(resume)
@@ -161,7 +169,7 @@ async fn an_ended_or_expired_session_reads_and_writes_nothing() {
     assert_eq!(store.session(second.session).await.unwrap(), Some(second));
     for outcome in [
         store
-            .add_resume(&first, "a.pdf", b"%PDF-a")
+            .add_resume(&first, "a.pdf", &support::stored_file())
             .await
             .map(|_| ()),
         store

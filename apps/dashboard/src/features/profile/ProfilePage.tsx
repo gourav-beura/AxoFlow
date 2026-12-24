@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ReadFailure } from "../../api/client.ts";
+import { getResume, type ReadFailure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { loadSampleAnswers, loadSampleProfile } from "../../api/load.ts";
 import {
@@ -14,8 +14,10 @@ import { useMood, type Mood } from "../../components/MoodContext.tsx";
 import { AnswersForm } from "./AnswersForm.tsx";
 import { AnswersSection, SavedAnswers } from "./AnswersSection.tsx";
 import { answersDraft, type AnswersView } from "./answersDraft.ts";
+import { DownloadResume } from "./DownloadResume.tsx";
 import { draft, type State, type View } from "./draft.ts";
 import { ProfileForm } from "./ProfileForm.tsx";
+import { ResumePreview } from "./ResumePreview.tsx";
 import { SavedProfile } from "./SavedProfile.tsx";
 import { UploadStep } from "./UploadStep.tsx";
 
@@ -160,7 +162,7 @@ function LiveProfile() {
             <p role="alert">Nothing was found in this file. Is it a résumé?</p>
             <div className="row wrap">
               <button type="button" className="btn pri" onClick={() => { draft.upload(); }}>Choose another file</button>
-              <button type="button" className="btn sec" onClick={() => { draft.useReading(view.reading); }}>
+              <button type="button" className="btn sec" onClick={() => { draft.useReading(view.reading, view.file); }}>
                 Fill in by hand
               </button>
             </div>
@@ -177,12 +179,27 @@ function LiveProfile() {
             <button type="button" className="btn pri" onClick={() => { draft.edit(); }}>Edit</button>
             <button type="button" className="btn sec" onClick={() => { draft.upload(); }}>Upload a new résumé</button>
           </div>
-          <SavedProfile profile={server.profile} />
+          <SavedProfile
+            profile={server.profile}
+            actions={
+              server.profile.resume ? (
+                <>
+                  <ResumePreview fileName={server.profile.resume.fileName} load={savedResume} />
+                  <DownloadResume fileName={server.profile.resume.fileName} load={savedResume} />
+                </>
+              ) : null
+            }
+          />
           <AnswersSection />
         </div>
       );
   }
 }
+
+const savedResume = async (signal: AbortSignal): Promise<Blob | undefined> => {
+  const outcome = await getResume({ signal });
+  return outcome.ok ? outcome.value : undefined;
+};
 
 // A sample build shows one invented profile and its answers, read-only, and sends nothing.
 function SampleProfile() {

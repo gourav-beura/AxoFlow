@@ -1506,3 +1506,130 @@ textarea.inp {
     outline: 1px solid var(--ink);
   }
 }
+
+/* The résumé preview (ResumePreview.tsx): a native dialog in the prototype's dialog box and scrim. No motion. */
+.preview {
+  width: min(840px, calc(100vw - 16px));
+  height: calc(100dvh - 32px);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border-radius: 18px;
+  color: inherit;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+}
+.preview[open] {
+  display: flex;
+  flex-direction: column;
+}
+.preview::backdrop {
+  background: var(--scrim);
+}
+.preview-bar {
+  flex: none;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+/* The page count sits under the title, so that the buttons stay on its line at 320px. */
+.preview-title {
+  flex: 1;
+}
+.preview-bar h2 {
+  white-space: nowrap;
+  font-size: 17px;
+  line-height: 22px;
+  letter-spacing: normal;
+  color: inherit;
+}
+/* A failed download's message takes a line of its own, under the buttons. */
+.preview-bar > .bad {
+  flex-basis: 100%;
+  order: 1;
+}
+.preview-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* The scroll bar's room is kept from the start, so that the pages are measured once. */
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  /* The margin is the room for the focus ring, which the dialog would cut off at its edges. */
+  margin: 4px;
+  padding: 8px;
+  border-radius: 13px;
+  /* The preview keeps the reader's place itself when the pages change size. */
+  overflow-anchor: none;
+}
+.preview-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* A page is white paper in both themes. --total-scale-factor is set as the page is drawn. */
+.preview-page {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: #fff;
+  /* Outside the box, so that the picture and the text have the whole size they were drawn at. */
+  outline: 1px solid var(--line);
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+.preview-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* PDF.js's text layer (pdfjs-dist web/pdf_viewer.css, Apache-2.0): invisible words over the picture, to be selected and
+   read aloud. */
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent {
+  display: contents;
+}
+.textLayer ::selection {
+  background: rgba(106, 69, 209, 0.3);
+}
+.textLayer[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.textLayer[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.textLayer[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
+}

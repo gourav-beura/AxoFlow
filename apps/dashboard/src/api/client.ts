@@ -133,6 +133,28 @@ export function getAnswers(
   return getJson<AnswersResponse>("/api/answers", "AnswersResponse", options);
 }
 
+// A file of up to 5 MB on a slow connection. The server itself gives up on its file store within 30 seconds.
+const FILE_TIMEOUT_MS = 60_000;
+
+// The account's own résumé, as the server holds it.
+export async function getResume(options: RequestOptions): Promise<Outcome<Blob>> {
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(FILE_TIMEOUT_MS)]);
+  try {
+    const response = await send("/api/profile/resume", {
+      method: "GET",
+      headers: { Accept: "application/pdf" },
+      cache: "no-store",
+      signal,
+    }, options);
+    if (response.status === 403) return { ok: false, failure: "forbidden" };
+    if (response.status === 404) return { ok: false, failure: "not-found" };
+    if (response.status !== 200 || !response.headers.get("Content-Type")?.startsWith("application/pdf")) return FAILED;
+    return { ok: true, value: await response.blob() };
+  } catch {
+    return FAILED;
+  }
+}
+
 // The server gives the reading 120 seconds, so the browser waits a little longer for its answer.
 const READ_TIMEOUT_MS = 150_000;
 // A save that gets no answer ends, so that the form can be used again.

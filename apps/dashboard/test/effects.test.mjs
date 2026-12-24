@@ -14,11 +14,11 @@ let app;
 before(async () => { app = await createApp(); });
 after(async () => { await app.close(); });
 
-test("LICENSE.md names each component, and the package still depends on nothing new", () => {
+test("LICENSE.md names each component, and the effects bring no dependency of their own", () => {
   const license = read("LICENSE.md");
   for (const name of NAMES) assert.match(license, new RegExp(name));
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.deepEqual(Object.keys(manifest.dependencies).sort(), ["react", "react-dom", "react-router"]);
+  assert.deepEqual(Object.keys(manifest.dependencies).sort(), ["pdfjs-dist", "react", "react-dom", "react-router"]);
 });
 
 test("their styles use colour tokens only, and nothing draws on a canvas", () => {

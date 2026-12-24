@@ -40,6 +40,15 @@ axoflow_backend_load() {
   # container:<database> to share the database's network instead, because Docker Desktop's host mode differs.
   AXOFLOW_BACKEND_NETWORK_MODE="${AXOFLOW_BACKEND_NETWORK_MODE:-host}"
   AXOFLOW_DB_IMAGE="${AXOFLOW_DB_IMAGE:-postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0}"
+  # The object store that holds the résumé files (docs/adr/0049-resume-files-in-minio.md): its own MinIO, published on
+  # loopback only, with the console off. The bucket is made by the backend and by a restore.
+  AXOFLOW_MINIO_CONTAINER="${AXOFLOW_MINIO_CONTAINER:-axoflow-minio-dev}"
+  AXOFLOW_MINIO_VOLUME="${AXOFLOW_MINIO_VOLUME:-axoflow-minio-dev}"
+  AXOFLOW_MINIO_PORT="${AXOFLOW_MINIO_PORT:-8141}"
+  AXOFLOW_MINIO_IMAGE="${AXOFLOW_MINIO_IMAGE:-cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7}"
+  AXOFLOW_BUCKET=axoflow
+  # The store's address as seen from the backend. With host networking that is the published port.
+  AXOFLOW_STORAGE_CONNECT="${AXOFLOW_STORAGE_CONNECT:-http://127.0.0.1:$AXOFLOW_MINIO_PORT}"
   AXOFLOW_DB_NAME=axoflow
   AXOFLOW_DB_USER=axoflow
   AXOFLOW_BACKUP_KEEP_NIGHTLY=14
@@ -56,6 +65,8 @@ axoflow_backend_load() {
   export AXOFLOW_TAILNET_PORT AXOFLOW_DB_CONNECT_PORT AXOFLOW_BACKEND_NETWORK_MODE AXOFLOW_DB_IMAGE
   export AXOFLOW_DB_NAME AXOFLOW_DB_USER AXOFLOW_TAILNET_URL
   export AXOFLOW_DASHBOARD_PORT AXOFLOW_DASHBOARD_TAILNET_PORT AXOFLOW_DASHBOARD_TAILNET_URL
+  export AXOFLOW_MINIO_CONTAINER AXOFLOW_MINIO_VOLUME AXOFLOW_MINIO_PORT AXOFLOW_MINIO_IMAGE AXOFLOW_BUCKET
+  export AXOFLOW_STORAGE_CONNECT
   return 0
 }
 
@@ -257,15 +268,81 @@ axoflow_wait_for_answer() {
   return 1
 }
 
+# ---- the file store ------------------------------------------------------------------------------------------------
+# MinIO's own client appears in these scripts only. It is in the store's image, so a backup and a restore need no backend
+# image. The credentials are the container's own variables, expanded inside it, so none is in an argument on this machine.
+
+axoflow_mc_run='MC_HOST_local="http://$MINIO_ROOT_USER:$MINIO_ROOT_PASSWORD@127.0.0.1:9000" exec mc --config-dir /tmp/.mc "$@"'
+
+# Runs mc in the store's container, with no standard input, so that a caller's loop keeps its own.
+axoflow_mc() {
+  "$AXOFLOW_DOCKER" exec "$AXOFLOW_MINIO_CONTAINER" sh -c "$axoflow_mc_run" mc "$@" </dev/null
+}
+
+# As axoflow_mc, with standard input passed to mc.
+axoflow_mc_stdin() {
+  "$AXOFLOW_DOCKER" exec -i "$AXOFLOW_MINIO_CONTAINER" sh -c "$axoflow_mc_run" mc "$@"
+}
+
+# Waits up to 60 seconds for the file store to list its buckets.
+axoflow_wait_for_storage() {
+  local waited=0
+  while (( waited < 60 )); do
+    if axoflow_mc ls local >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  return 1
+}
+
+# The SHA-256 of one file, or of standard input, in hex.
+axoflow_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum ${1+"$1"} | cut -d' ' -f1
+  else
+    shasum -a 256 ${1+"$1"} | cut -d' ' -f1
+  fi
+}
+
+# Prints the names of the stored files that a dump names, one on each line. They are read from the dump itself, so they
+# are those of the moment the dump was made. A dump from before the file store names none.
+axoflow_dump_keys() {
+  "$AXOFLOW_DOCKER" exec -i "$AXOFLOW_DB_CONTAINER" pg_restore --data-only --table=resumes --file=- <"$1" |
+    python3 -c '
+import re, sys
+column = None
+rows = False
+for line in sys.stdin:
+    line = line.rstrip("\n")
+    header = re.match(r"COPY public\.resumes \((.*)\) FROM stdin;$", line)
+    if header:
+        names = header.group(1).split(", ")
+        column = names.index("storage_key") if "storage_key" in names else None
+        rows = True
+    elif line == "\\.":
+        rows = False
+    elif rows and column is not None:
+        key = line.split("\t")[column]
+        if key == "\\N":
+            continue
+        if not re.fullmatch(r"resumes/[0-9a-f]{32}-[0-9a-f]{64}", key):
+            sys.exit("a résumé row of the dump names a file this script cannot read")
+        print(key)
+'
+}
+
 # Runs docker compose for the dev backend, with the values above exported for the compose file. Compose's own messages
-# can quote lines of backend.env and db.env (a parse error, a `$` in a value), so they are shown only in a terminal: the
+# can quote lines of backend.env, db.env and minio.env (a parse error, a `$` in a value), so they are shown only in a terminal: the
 # output of a CI job or of cron gets the exit status and the command that shows them on the server.
 axoflow_compose() {
   AXOFLOW_BACKEND_IMAGE="$1"
   shift
   export AXOFLOW_BACKEND_IMAGE AXOFLOW_BACKEND_CONTAINER AXOFLOW_DB_CONTAINER AXOFLOW_DB_VOLUME AXOFLOW_DB_IMAGE
   export AXOFLOW_BACKEND_PORT AXOFLOW_DB_PORT AXOFLOW_BACKEND_NETWORK_MODE AXOFLOW_DASHBOARD_PORT
-  export AXOFLOW_DASHBOARD_TAILNET_URL
+  export AXOFLOW_DASHBOARD_TAILNET_URL AXOFLOW_MINIO_CONTAINER AXOFLOW_MINIO_VOLUME AXOFLOW_MINIO_IMAGE
+  export AXOFLOW_MINIO_PORT
   if [[ -t 2 ]]; then
     (cd "$AXOFLOW_DIR" && "$AXOFLOW_DOCKER" compose -p "$AXOFLOW_PROJECT" -f backend.compose.yml "$@")
     return
@@ -273,7 +350,7 @@ axoflow_compose() {
   local status=0
   (cd "$AXOFLOW_DIR" && "$AXOFLOW_DOCKER" compose -p "$AXOFLOW_PROJECT" -f backend.compose.yml "$@") 2>/dev/null || status=$?
   if (( status != 0 )); then
-    axoflow_warn "docker compose failed (exit $status). Its messages are not shown, because they can quote backend.env or db.env. To see what it says about the files, run in a terminal on the server: cd $AXOFLOW_DIR && . ./backend-env.sh && axoflow_backend_load $AXOFLOW_ENVIRONMENT && axoflow_compose $AXOFLOW_BACKEND_IMAGE config --quiet"
+    axoflow_warn "docker compose failed (exit $status). Its messages are not shown, because they can quote backend.env, db.env or minio.env. To see what it says about the files, run in a terminal on the server: cd $AXOFLOW_DIR && . ./backend-env.sh && axoflow_backend_load $AXOFLOW_ENVIRONMENT && axoflow_compose $AXOFLOW_BACKEND_IMAGE config --quiet"
   fi
   return "$status"
 }

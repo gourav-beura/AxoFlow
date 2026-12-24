@@ -219,7 +219,8 @@ test("each tab is marked current on its own page", () => {
 test("on a narrow window the status wraps, the search is a 44px place to press and the tabs need no wide gap", () => {
   assert.match(css, /\.think \.status \{\s*flex: 1 1 0;\s*min-width: 0;/);
   const narrow = css.slice(css.indexOf("@media (max-width: 899px)"), css.indexOf("@media (max-width: 700px)"));
-  assert.match(narrow, /\.search::after \{[^}]*inset: -8px 0;/);
+  assert.match(narrow, /\.search::after \{[^}]*inset: -8px 0;\s*z-index: -1;/);
+  assert.match(narrow, /\.search \{\s*position: relative;\s*isolation: isolate;/);
   assert.match(narrow, /#toolbar \{\s*row-gap: 16px;/);
   assert.match(narrow, /\.seg \{\s*row-gap: 2px;/);
   assert.match(narrow, /\.seg button \{\s*height: 44px;/);

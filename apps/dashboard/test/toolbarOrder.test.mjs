@@ -17,14 +17,16 @@ after(async () => {
   await renderer.close();
 });
 
-async function toolbarOrder(narrow) {
+async function toolbarOrder(narrow, resized) {
   const window = createFakeWindow(fakeClock());
   const restore = installGlobals(window);
   const originalMatchMedia = globalThis.matchMedia;
+  let isNarrow = narrow;
+  const listeners = new Set();
   globalThis.matchMedia = (query) => ({
-    matches: narrow && query === "(max-width: 899px)",
-    addEventListener() {},
-    removeEventListener() {},
+    get matches() { return query === "(max-width: 899px)" && isNarrow; },
+    addEventListener(type, listener) { listeners.add(listener); },
+    removeEventListener(type, listener) { listeners.delete(listener); },
   });
   globalThis.fetch = () => new Promise(() => {});
   try {
@@ -39,6 +41,13 @@ async function toolbarOrder(narrow) {
       root.render(React.createElement(router.MemoryRouter, { initialEntries: ["/"] }, React.createElement(app.AppRoutes)));
       await flush();
     });
+    if (resized !== undefined) {
+      await React.act(async () => {
+        isNarrow = resized;
+        for (const listener of listeners) listener();
+        await flush();
+      });
+    }
     const toolbar = window.document.getElementById("toolbar");
     const order = toolbar
       .querySelectorAll("button, input")
@@ -54,4 +63,9 @@ async function toolbarOrder(narrow) {
 test("a narrow window has the search after the theme button, and a wide one before it", async () => {
   assert.deepEqual(await toolbarOrder(true), ["theme", "search"]);
   assert.deepEqual(await toolbarOrder(false), ["search", "theme"]);
+});
+
+test("an open window that crosses the narrow width moves the search", async () => {
+  assert.deepEqual(await toolbarOrder(false, true), ["theme", "search"]);
+  assert.deepEqual(await toolbarOrder(true, false), ["search", "theme"]);
 });

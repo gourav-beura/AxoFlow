@@ -6,8 +6,8 @@ export const FORBIDDEN_MESSAGE =
 
 const LOADING_TEXT = "Loading jobs";
 
-// The shell's one polite status line. It is in the page from the first render and stays there while its text changes,
-// so a screen reader announces each change. With no text it is empty and takes no space (see .status:empty in app.css).
+// The shell's one polite status line. It stays in the page while its text changes, so a screen reader announces each
+// change after moves inside the app. On a page opened by its address the first text arrives with the region itself. With no text it is empty and takes no space (see .status:empty in app.css).
 export function StatusLine({ text }: { readonly text: string | undefined }) {
   return (
     <p role="status" className="status small">
@@ -48,6 +48,17 @@ export function usePageStatus(text: string | undefined): void {
 // to the page body when the button goes.
 export function focusPageHeading(): void {
   document.getElementById("view-heading")?.focus({ preventScroll: true });
+}
+
+// Whether a blur means the focus really left the element: it went to another control, or to nowhere from an element
+// still in the page. A switch to another window blurs the element but leaves it the active one, and a removed element
+// is detached, so neither counts.
+export function focusLeft(event: {
+  readonly target: EventTarget;
+  readonly relatedTarget: EventTarget | null;
+}): boolean {
+  if (event.relatedTarget !== null) return true;
+  return event.target instanceof Node && event.target.isConnected && document.activeElement !== event.target;
 }
 
 export function FailureMessage({

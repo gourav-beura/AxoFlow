@@ -12,6 +12,8 @@ import { JobCard } from "../../components/JobCard.tsx";
 import { KeepFocus } from "../../components/KeepFocus.tsx";
 import {
   FailureMessage,
+  focusLeft,
+  focusPageHeading,
   FORBIDDEN_MESSAGE,
   loadStatusText,
   usePageStatus,
@@ -64,7 +66,8 @@ export function BoardStateView({
 }
 
 // The link of the card that has the focus. A card that moves to another column is a new element with the same link, so
-// the board puts the focus back on it when a refresh removed the one that had it.
+// the board puts the focus back on it when a refresh removed the one that had it. When the card left the board, the
+// toolbar heading takes the focus.
 function focusedCardOf(target: EventTarget): string | undefined {
   if (!(target instanceof Element)) return undefined;
   return target.closest("a.kc")?.getAttribute("href") ?? undefined;
@@ -91,7 +94,12 @@ export function BoardView({
     const card = Array.from(cols.querySelectorAll<HTMLElement>("a.kc")).find(
       (element) => element.getAttribute("href") === link,
     );
-    card?.focus({ preventScroll: true });
+    if (card === undefined) {
+      focusedCard.current = undefined;
+      focusPageHeading();
+      return;
+    }
+    card.focus({ preventScroll: true });
   });
 
   return (
@@ -123,9 +131,7 @@ export function BoardView({
           if (link !== undefined) focusedCard.current = link;
         }}
         onBlur={(event) => {
-          // A focus that moved to another control, or to the page body from an element still in the page, is
-          // left where it went. A focus lost because its card was removed has no relatedTarget and a detached target.
-          if (event.relatedTarget !== null || event.target.isConnected) focusedCard.current = undefined;
+          if (focusLeft(event)) focusedCard.current = undefined;
         }}
       >
         {columns.map((column) => {

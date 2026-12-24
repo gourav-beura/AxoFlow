@@ -122,6 +122,7 @@ function makeEvent(type, target, init = {}) {
     target,
     currentTarget: null,
     bubbles: init.bubbles ?? true,
+    relatedTarget: init.relatedTarget ?? null,
     defaultPrevented: false,
     propagationStopped: false,
     button: 0,
@@ -266,12 +267,23 @@ class FakeElement extends FakeNode {
     if (!this.isConnected || doc.activeElement === this) return;
     const previous = doc.activeElement;
     if (previous !== null && previous !== doc.body) {
-      previous.dispatchEvent(makeEvent("blur", previous, { bubbles: false }));
-      previous.dispatchEvent(makeEvent("focusout", previous));
+      // A browser has the body as the active element while the old element's blur events run.
+      doc.activeElement = doc.body;
+      previous.dispatchEvent(makeEvent("blur", previous, { bubbles: false, relatedTarget: this }));
+      previous.dispatchEvent(makeEvent("focusout", previous, { relatedTarget: this }));
     }
     doc.activeElement = this;
     this.dispatchEvent(makeEvent("focus", this, { bubbles: false }));
     this.dispatchEvent(makeEvent("focusin", this));
+  }
+
+  // The focus leaving for nowhere, as after a click on empty space.
+  blur() {
+    const doc = this.ownerDocument;
+    if (doc.activeElement !== this) return;
+    doc.activeElement = doc.body;
+    this.dispatchEvent(makeEvent("blur", this, { bubbles: false }));
+    this.dispatchEvent(makeEvent("focusout", this));
   }
 
   // A click, as the event a user's press sends to the element.
@@ -365,6 +377,14 @@ export function installGlobals(window) {
       else Object.defineProperty(globalThis, name, descriptor);
     }
   };
+}
+
+// The browser window losing focus while the tab stays visible: the focused element gets the blur events and stays the
+// active element.
+export function blurWindow(document) {
+  const element = document.activeElement;
+  element.dispatchEvent(makeEvent("blur", element, { bubbles: false }));
+  element.dispatchEvent(makeEvent("focusout", element));
 }
 
 // Changes the page's visibility the way a browser does: the state changes, then visibilitychange is sent to the document.

@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
 import { createRenderer } from "./render.mjs";
-import { createFakeWindow, installGlobals, setVisibility } from "./fakeDom.mjs";
+import { blurWindow, createFakeWindow, installGlobals, setVisibility } from "./fakeDom.mjs";
 import { fakeClock } from "./fakes.mjs";
 
 const HEADING = `${applicationFound.job.company} · ${applicationFound.job.title}`;
@@ -284,5 +284,83 @@ test("the toolbar heading takes the focus when the route changes, not when data 
   assert.equal(heading(page.doc).focusCalls, 1, "a job's name and the data do not move the focus");
   await page.click(linkNamed(page.doc.getElementById("tabbar"), "Home"));
   assert.equal(heading(page.doc).focusCalls, 2, "a route change moves the focus");
+  await page.unmount();
+});
+
+test("a refresh that fails on the job page keeps the job and shows the refresh line, and the next success removes it", async () => {
+  const page = await mount(`/jobs/${applicationFound.job.id}`);
+  await page.answer(0, 200, applicationFound);
+  await page.tick(30_000);
+  await page.answer(1, 500);
+  assert.equal(heading(page.doc).textContent, HEADING, "the loaded job stays on screen");
+  assert.match(statusText(page.doc), /^Couldn't refresh, last updated at /);
+  await page.tick(30_000);
+  await page.answer(2, 200, applicationFound);
+  assert.equal(statusText(page.doc), "");
+  await page.unmount();
+});
+
+const card = (doc, id) => cards(doc).find((element) => element.getAttribute("href") === `/jobs/${id}`);
+const movedToFound = { jobs: jobsSample.jobs.map((job) => (job.id === "j_003" ? { ...job, stage: "found" } : job)) };
+const withoutCard = { jobs: jobsSample.jobs.filter((job) => job.id !== "j_003") };
+
+// The board, loaded, with the focus on the card for j_003.
+async function boardWithFocusedCard() {
+  const page = await mount("/");
+  await page.answer(0, 200, jobsSample);
+  card(page.doc, "j_003").focus();
+  return page;
+}
+
+async function refresh(page, body) {
+  await page.tick(30_000);
+  await page.answer(page.requests.length - 1, 200, body);
+}
+
+test("a window that loses focus keeps the card's focus through a refresh that moves the card", async () => {
+  const page = await boardWithFocusedCard();
+  blurWindow(page.doc);
+  await refresh(page, movedToFound);
+  assert.equal(page.doc.activeElement.getAttribute("href"), "/jobs/j_003");
+  await page.unmount();
+});
+
+test("a focus the user took off a card is not pulled back by a refresh", async () => {
+  const page = await boardWithFocusedCard();
+  card(page.doc, "j_003").blur();
+  await refresh(page, movedToFound);
+  assert.ok(page.doc.activeElement === page.doc.body);
+  await page.unmount();
+});
+
+test("when a refresh removes the focused card the heading takes the focus, and the card does not pull it back", async () => {
+  const page = await boardWithFocusedCard();
+  await refresh(page, withoutCard);
+  assert.ok(page.doc.activeElement === heading(page.doc));
+  heading(page.doc).blur();
+  await refresh(page, jobsSample);
+  assert.ok(page.doc.activeElement === page.doc.body);
+  await page.unmount();
+});
+
+test("data that arrives while the window is unfocused moves the focus from Retry to the heading", async () => {
+  const page = await mount("/");
+  await page.answer(0, 500);
+  buttonNamed(page.doc, "Retry").focus();
+  blurWindow(page.doc);
+  await page.tick(30_000);
+  await page.answer(1, 200, jobsSample);
+  assert.ok(page.doc.activeElement === heading(page.doc));
+  await page.unmount();
+});
+
+test("data that arrives after the user took the focus off Retry leaves the focus alone", async () => {
+  const page = await mount("/");
+  await page.answer(0, 500);
+  buttonNamed(page.doc, "Retry").focus();
+  buttonNamed(page.doc, "Retry").blur();
+  await page.tick(30_000);
+  await page.answer(1, 200, jobsSample);
+  assert.ok(page.doc.activeElement === page.doc.body);
   await page.unmount();
 });

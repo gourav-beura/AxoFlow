@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { getJobs, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
@@ -22,6 +22,7 @@ import {
   usePageStatus,
 } from "../../components/LoadStatus.tsx";
 import { isSubmitting } from "../../components/jobStatus.ts";
+import { NO_JOBS_MESSAGE, SessionContext } from "../../components/SessionContext.tsx";
 import { useMood } from "../../components/MoodContext.tsx";
 import { Counter } from "../../components/react-bits/Counter.tsx";
 import type { LoadState } from "../../components/refresh.ts";
@@ -111,6 +112,7 @@ export function BoardView({
   readonly jobs: readonly Job[];
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
+  const account = useContext(SessionContext);
   const showHidden = includeHidden(searchParams.toString());
   const query = searchText(searchParams.toString());
   const searching = query.trim() !== "";
@@ -168,6 +170,7 @@ export function BoardView({
           <span className="small">Saved, skipped, and failed</span>
         </label>
       </div>
+      {account?.hasJobs === false ? <p className="note board-note">{NO_JOBS_MESSAGE}</p> : null}
       <div
         id="cols"
         ref={colsRef}

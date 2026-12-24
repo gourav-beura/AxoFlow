@@ -37,6 +37,9 @@ const DASHBOARD_SCHEMAS = [
   "AnswersResponse",
   "AnswerChange",
   "SaveAnswersRequest",
+  "Session",
+  "LoginRequest",
+  "ResetPasswordRequest",
 ];
 
 function emit(schema) {

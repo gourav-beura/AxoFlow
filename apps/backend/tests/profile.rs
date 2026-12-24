@@ -618,8 +618,8 @@ async fn a_failure_on_the_server_answers_500_with_no_detail() {
         .unwrap();
 
     sqlx::query(
-        "INSERT INTO profile (id, version, details, resume_id, saved_at_ms) \
-         VALUES (1, 1, '{\"name\": \"Ada Byron\"}', NULL, 0)",
+        "INSERT INTO profile (version, details, resume_id, saved_at_ms, account_id) \
+         SELECT 1, '{\"name\": \"Ada Byron\"}', NULL, 0, id FROM accounts",
     )
     .execute(&pool)
     .await

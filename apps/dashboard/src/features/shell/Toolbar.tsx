@@ -6,6 +6,7 @@ import { filterQuery, includeHidden, jobsHref, searchText } from "../../componen
 import { Icon } from "../../components/Icon.tsx";
 import type { JobReport } from "../../components/JobHeadingContext.tsx";
 import { jobStatus } from "../../components/jobStatus.ts";
+import { AccountMenu } from "./AccountMenu.tsx";
 import { ThemeSwitch } from "./ThemeSwitch.tsx";
 
 // The width the stylesheet calls narrow.
@@ -46,7 +47,7 @@ function Search() {
   );
 }
 
-// The page's name, what belongs beside it on the board and on a job, and the theme button at the far right.
+// The page's name, what belongs beside it on the board and on a job, and the theme and account buttons at the far right.
 export function Toolbar({
   title,
   headingRef,
@@ -88,6 +89,7 @@ export function Toolbar({
           </a>
         )}
         <ThemeSwitch />
+        <AccountMenu />
       </div>
       {/* On its own line below, so last in the page too. */}
       {narrow ? searchField : null}

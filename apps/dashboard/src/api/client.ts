@@ -1,17 +1,21 @@
 // The only place that calls fetch for the dashboard. Requests go to the origin's root, with no login, token or cookie
-// added here: Tailscale Serve sets the login on the way in.
+// added here: Tailscale Serve sets the login on the way in, and the browser sends its own session cookie, which this
+// code cannot read.
 import { contract } from "./contract.ts";
 import { parseAgainstSchema } from "./schema.ts";
 import type {
   AnswersResponse,
   Application,
   JobsResponse,
+  LoginRequest,
   Profile,
   ProfileResponse,
   ReadResumeRequest,
+  ResetPasswordRequest,
   ResumeReading,
   SaveAnswersRequest,
   SaveProfileRequest,
+  Session,
 } from "./types.ts";
 
 export type Failure = "forbidden" | "not-found" | "failed";
@@ -29,6 +33,30 @@ export type RequestOptions = {
 
 const FAILED: Outcome<never> = { ok: false, failure: "failed" };
 
+// Which sign-in the page is in. A 401 for a request that was sent before the latest one is old news.
+let sessionNumber = 0;
+const signedOutListeners = new Set<() => void>();
+
+// Calls `listener` when the server says that the session of this page has ended.
+export function onSignedOut(listener: () => void): () => void {
+  signedOutListeners.add(listener);
+  return () => { signedOutListeners.delete(listener); };
+}
+
+export function newSession(): void {
+  sessionNumber += 1;
+}
+
+// A request that needs a session.
+async function send(path: string, init: RequestInit, options: RequestOptions): Promise<Response> {
+  const sentIn = sessionNumber;
+  const response = await (options.fetch ?? fetch)(path, init);
+  if (response.status === 401 && sentIn === sessionNumber) {
+    for (const listener of signedOutListeners) listener();
+  }
+  return response;
+}
+
 // Status decides the failure. The body of an error answer is never read. A 200 answer is shown only when it parses
 // as JSON and matches the named schema in the contract.
 async function getJson<T>(
@@ -36,7 +64,6 @@ async function getJson<T>(
   schemaName: "JobsResponse" | "Application" | "ProfileResponse" | "AnswersResponse",
   options: RequestOptions,
 ): Promise<Outcome<T>> {
-  const send = options.fetch ?? fetch;
   let response: Response;
   try {
     response = await send(path, {
@@ -44,7 +71,7 @@ async function getJson<T>(
       headers: { Accept: "application/json" },
       cache: "no-store",
       signal: options.signal,
-    });
+    }, options);
   } catch {
     return FAILED;
   }
@@ -125,20 +152,23 @@ export type SaveOutcome<T> =
   | { readonly ok: false; readonly failure: "invalid"; readonly message: string };
 
 // A write. The browser adds the Origin header the server checks.
+function writeOf(body: unknown, options: RequestOptions): RequestInit {
+  return {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+    signal: options.signal,
+  };
+}
+
 async function postJson(
   path: string,
   body: unknown,
   options: RequestOptions,
 ): Promise<Response | undefined> {
-  const send = options.fetch ?? fetch;
   try {
-    return await send(path, {
-      method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-      signal: options.signal,
-    });
+    return await send(path, writeOf(body, options), options);
   } catch {
     return undefined;
   }
@@ -198,4 +228,90 @@ export function saveAnswers(
   options: RequestOptions,
 ): Promise<SaveOutcome<AnswersResponse>> {
   return save<AnswersResponse>("/api/answers", body, "AnswersResponse", options);
+}
+
+export type SessionRead =
+  | { readonly kind: "signed-in"; readonly session: Session }
+  | { readonly kind: "signed-out" }
+  | { readonly kind: "failed"; readonly forbidden: boolean };
+
+// The session read gives up as a page's reload does.
+const SESSION_TIMEOUT_MS = 10_000;
+
+// Asks which account this browser is logged in to. A 401 here is an answer, not the end of a session.
+export async function getSession(options: RequestOptions): Promise<SessionRead> {
+  let response: Response;
+  try {
+    response = await (options.fetch ?? fetch)("/api/session", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.any([options.signal, AbortSignal.timeout(SESSION_TIMEOUT_MS)]),
+    });
+  } catch {
+    return { kind: "failed", forbidden: false };
+  }
+  if (response.status === 401) return { kind: "signed-out" };
+  if (response.status !== 200) return { kind: "failed", forbidden: response.status === 403 };
+  const session = await checked<Session>(response, "Session");
+  return session === undefined ? { kind: "failed", forbidden: false } : { kind: "signed-in", session };
+}
+
+const ACCOUNT_FAILURES = {
+  wrong_login: "wrong-login",
+  too_many_attempts: "locked",
+  email_taken: "email-taken",
+  first_account_needed: "first-account-needed",
+  reset_code_invalid: "code-invalid",
+  forbidden: "forbidden",
+} as const;
+
+export type AccountFailure = (typeof ACCOUNT_FAILURES)[keyof typeof ACCOUNT_FAILURES] | "failed";
+
+export type AccountOutcome =
+  | { readonly ok: true; readonly value: Session }
+  | { readonly ok: false; readonly failure: AccountFailure }
+  // The server's words for a refused email or password, `field: sentence`.
+  | { readonly ok: false; readonly failure: "invalid"; readonly message: string };
+
+// Log in, sign up and password reset. None of them needs a session, so a 401 here ends none.
+async function enter(path: string, body: unknown, options: RequestOptions): Promise<AccountOutcome> {
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(SAVE_TIMEOUT_MS)]);
+  let response: Response;
+  try {
+    response = await (options.fetch ?? fetch)(path, writeOf(body, { ...options, signal }));
+  } catch {
+    return { ok: false, failure: "failed" };
+  }
+  if (response.status === 200) {
+    const value = await checked<Session>(response, "Session");
+    return value === undefined ? { ok: false, failure: "failed" } : { ok: true, value };
+  }
+  const error = await checked<{ code: string; message: string }>(response, "Error");
+  if (error?.code === "invalid_request") return { ok: false, failure: "invalid", message: error.message };
+  const known = ACCOUNT_FAILURES as { readonly [code: string]: AccountFailure | undefined };
+  return { ok: false, failure: known[error?.code ?? ""] ?? "failed" };
+}
+
+export function logIn(body: LoginRequest, options: RequestOptions): Promise<AccountOutcome> {
+  return enter("/api/session", body, options);
+}
+
+export function signUp(body: LoginRequest, options: RequestOptions): Promise<AccountOutcome> {
+  return enter("/api/accounts", body, options);
+}
+
+export function resetPassword(body: ResetPasswordRequest, options: RequestOptions): Promise<AccountOutcome> {
+  return enter("/api/password-reset", body, options);
+}
+
+// True when this browser is logged out: the server ended the session, or says there was none.
+export async function logOut(options: RequestOptions): Promise<boolean> {
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(SAVE_TIMEOUT_MS)]);
+  try {
+    const response = await (options.fetch ?? fetch)("/api/session/end", writeOf({}, { ...options, signal }));
+    return response.status === 204 || response.status === 401;
+  } catch {
+    return false;
+  }
 }

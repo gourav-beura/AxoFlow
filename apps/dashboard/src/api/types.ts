@@ -238,3 +238,19 @@ export type AnswerChange = {
 export type SaveAnswersRequest = {
   changes: readonly AnswerChange[];
 };
+
+export type Session = {
+  email: string;
+  hasJobs: boolean;
+};
+
+export type LoginRequest = {
+  email: string;
+  password: string;
+};
+
+export type ResetPasswordRequest = {
+  email: string;
+  code: string;
+  password: string;
+};

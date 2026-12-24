@@ -163,7 +163,7 @@ fn own(addr: SocketAddr) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn borrowed(headers: &[(&'static str, String)]) -> Vec<(&'static str, &str)> {
+fn borrowed<'a>(headers: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
     headers
         .iter()
         .map(|(name, value)| (*name, value.as_str()))

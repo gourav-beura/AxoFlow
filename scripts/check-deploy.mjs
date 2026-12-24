@@ -517,12 +517,11 @@ async function main() {
   check(seeded.status === 0 && /added 8 test jobs/.test(seeded.stdout), "add-test-jobs adds the eight test jobs in the container", `${seeded.stdout}${seeded.stderr}`);
   const refused = await dashboardGet(names.backend, "", dashboardPort);
   check(refused.status === 403, `the dashboard answers 403 without the login (${refused.status})`);
-  const list = await dashboardGet(names.backend, login, dashboardPort);
-  check(list.status === 200, `the dashboard answers 200 with the login (${list.status})`);
-  const contract = await run("node", [path.join(repo, "packages", "api", "scripts", "validate-response.mjs"), "JobsResponse"], { input: list.body });
-  check(contract.status === 0, "the dashboard's /api/jobs matches JobsResponse in openapi.json", contract.stderr);
-  const jobs = JSON.parse(list.body || "{\"jobs\":[]}").jobs ?? [];
-  check(jobs.length === 10, `the list holds the two earlier jobs and the eight test jobs (${jobs.length})`);
+  const signedOut = await dashboardGet(names.backend, login, dashboardPort);
+  check(signedOut.status === 401, `the dashboard answers 401 with the login and no session (${signedOut.status})`);
+  const contract = await run("node", [path.join(repo, "packages", "api", "scripts", "validate-response.mjs"), "Error"], { input: signedOut.body });
+  check(contract.status === 0 && signedOut.body.includes('"signed_out"'), "the refusal is the contract's signed_out error", contract.stderr);
+  check((await totalJobs(names.backend, token)) === 10, "the board holds the two earlier jobs and the eight test jobs");
 
   // The built files, from the image itself, on the same origin as the API.
   const get = (route) => dashboardGet(names.backend, login, dashboardPort, route);
@@ -540,8 +539,8 @@ async function main() {
   const noAsset = await get("/assets/missing.js");
   check(noAsset.status === 404, `a missing asset is 404 (${noAsset.status})`);
   const noApi = await get("/api/unknown");
-  check(noApi.status === 404 && noApi.type.startsWith("application/json") && noApi.body.includes('"not_found"'), `an unknown API path is a JSON 404 (${noApi.status} ${noApi.type})`);
-  check(!list.body.includes(login), "the list does not contain the login");
+  check(noApi.status === 401 && noApi.type.startsWith("application/json"), `an API path without a session is a JSON 401 (${noApi.status} ${noApi.type})`);
+  check(!signedOut.body.includes(login), "the refusal does not contain the login");
 
   // ---- the prod environment is refused -----------------------------------------------------------------------------
   const prod = await run("bash", [path.join(deployDir, "backend-setup.sh"), "prod"], { env: setupEnv });

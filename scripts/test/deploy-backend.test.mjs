@@ -684,18 +684,20 @@ case "$1" in
     ;;
   exec)
     if [[ "$*" == *curl* ]]; then
-      # The configuration comes on stdin. The dashboard check asks for a status code: 403 without the login, 200 with it.
+      # The configuration comes on stdin. The dashboard check asks for a status code: 403 without the login, 401 with it.
       config=$(cat)
       running=$(cat "$state/running" 2>/dev/null || true)
       if [[ ! -f "$state/stopped" ]] && grep -qx "$running" "$state/healthy" 2>/dev/null; then
         if [[ "$*" == *"%{http_code}"* ]]; then
           # A line "<commit> <fault>" in the dashboard file makes that commit's dashboard answer wrongly: "open" lets
-          # anyone in, "closed" refuses the login too, and "absent" is an image from before the dashboard.
+          # anyone in, "closed" refuses the login too, "sessionless" shows the jobs to a login with no session, and "absent" is
+          # an image from before the dashboard.
           case "$(sed -n "s/^$running //p" "$state/dashboard" 2>/dev/null)" in
             open) echo 200 ;;
             closed) echo 403 ;;
+            sessionless) if [[ "$config" == *Tailscale-User-Login* ]]; then echo 200; else echo 403; fi ;;
             absent) exit 7 ;;
-            *) if [[ "$config" == *Tailscale-User-Login* ]]; then echo 200; else echo 403; fi ;;
+            *) if [[ "$config" == *Tailscale-User-Login* ]]; then echo 401; else echo 403; fi ;;
           esac
           exit 0
         fi
@@ -860,6 +862,7 @@ test("a new version that cannot be started is replaced by the previous one, whic
 for (const [fault, meaning, codes] of [
   ["open", "answers 200 without the login", "200 without the login and 200 with it"],
   ["closed", "answers 403 with the login", "403 without the login and 403 with it"],
+  ["sessionless", "answers a login with no session", "403 without the login and 200 with it"],
   ["absent", "has no dashboard", "000 without the login and 000 with it"],
 ]) {
   test(`a new version whose dashboard ${meaning} fails the deploy, and an older one with no dashboard is restored`, async () => {
@@ -870,7 +873,7 @@ for (const [fault, meaning, codes] of [
       assert.notEqual(result.status, 0, "the deploy fails");
       assert.match(
         result.stdout,
-        new RegExp(`the new version answers board and step, but its dashboard check failed: /api/jobs answered HTTP ${codes} \\(expected 403 and 200\\); starting the previous version again`),
+        new RegExp(`the new version answers board and step, but its dashboard check failed: /api/jobs answered HTTP ${codes} \\(expected 403 and 401\\); starting the previous version again`),
       );
       assert.match(result.stdout, new RegExp(`the previous version \\(${COMMIT.current}\\) is running again and answers`));
       assert.equal(readFileSync(path.join(fixture.state, "running"), "utf8").trim(), COMMIT.current);
@@ -1519,7 +1522,7 @@ test("the dashboard check sends the login only through standard input, and only 
   assert.match(check, /--config -/, "curl reads its settings from standard input");
   assert.match(check, /Tailscale-User-Login: %s/, "the login is a header in the settings, not an argument");
   assert.doesNotMatch(check, /-H|--header/, "no header is given as an argument");
-  assert.match(check, /\[\[ "\$code_without" == 403 && "\$code_with" == 200 \]\]/);
+  assert.match(check, /\[\[ "\$code_without" == 403 && "\$code_with" == 401 \]\]/);
   assert.match(read("deploy/backend-deploy.sh"), /axoflow_wait_for_answer "\$commit" dashboard/);
   assert.doesNotMatch(read("deploy/backend-deploy.sh"), /axoflow_wait_for_answer "\$back" dashboard/, "a rollback is judged by board and step");
   assert.doesNotMatch(read("deploy/backend-restore.sh"), /dashboard/, "a restore is judged by board and step");

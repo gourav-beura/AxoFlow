@@ -1,6 +1,6 @@
 # Backend
 
-The dashboard listener (`127.0.0.1:8788` by default and `127.0.0.1:8131` on the server, `/api/jobs`, the built files from `AXOFLOW_DASHBOARD_FILES`) is in `dashboard.rs`, `access.rs` and `files.rs`. Each request passes the login and host check in `access.rs` before anything else. `add-test-jobs` (`test_jobs.rs`) adds the invented jobs for the board and is idempotent by link.
+The dashboard listener (`127.0.0.1:8788` by default and `127.0.0.1:8131` on the server, `/api/jobs`, the built files from `AXOFLOW_DASHBOARD_FILES`) is in `dashboard.rs`, `access.rs` and `files.rs`. Each request passes the Tailscale and host check in `access.rs`, then the session check in `session.rs`, before anything else ([ADR-0047](../../docs/adr/0047-accounts.md)). Only the session read, login, sign-up and password reset are public. `accounts.rs` holds those routes and logout, `password.rs` the Argon2id hashing and the limit on guesses. A handler takes the `Owner` from the request, never an account ID from the client. No log line or error body holds an email, a password, a code or a token. `add-test-jobs` (`test_jobs.rs`) adds the invented jobs for the board and is idempotent by link.
 
 `answers.rs` holds the two `/api/answers` routes ([ADR-0046](../../docs/adr/0046-application-answers.md)), and `writes.rs` the checks on every write (own `Origin`, JSON, size, strict body) and the refusals. No log line or error body holds an answer, and no MCP tool returns one.
 
@@ -14,7 +14,7 @@ The tools server: the MCP endpoint that agent loops call (`board` and `step`), t
 - `src/runner.rs`: runs one station on a claim with a time limit, renews the claim at the renewal interval while it works, and reports the result as one move. A refused renewal stops the station and returns `claim_lost`.
 - `src/stations/`: the station trait, and `stand_in.rs`, the three stand-ins (Scout, Writer, Reviewer) that answer the same way every time. Their history names start with `stand-in-`.
 - `src/server.rs`: `serve`. It migrates the database, listens on loopback, sweeps the leases that run out once per renewal interval, and on Ctrl-C or SIGTERM lets running steps finish for up to 10 seconds.
-- `src/commands.rs`: `add`, `pause`, `resume` and `cap`.
+- `src/commands.rs`: `add`, `pause`, `resume`, `cap` and `reset-code`.
 - `tests/`: the endpoint over HTTP, the runner with scripted stations, the server (the sweep on its timer, the stop grace, SIGTERM and SIGINT), and the commands and settings. `tests/support/mod.rs` reuses the adapter's test support by path.
 
 ## Rules

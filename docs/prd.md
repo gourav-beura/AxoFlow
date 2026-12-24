@@ -4,7 +4,7 @@ Status: draft, 2026-12-21. The story is in [product](product.md), the design in 
 
 ## User and setting
 
-- One user. No accounts, logins or multi-user data.
+- Candidates with their own account, profile, résumé and answers ([ADR-0047](adr/0047-accounts.md)). Jobs are found and applied to for the first account only, for now.
 - The AI services run on a ZBook Fury with Ubuntu; the web app and its backend run on a second server ([ADR-0025](adr/0025-two-hosts-grpc-nginx.md)).
 - The dashboard is reachable from the private network only. No phone access for now.
 
@@ -100,7 +100,7 @@ The numbers here are estimates until measured.
 
 ## Not now
 
-Phone access, automatic sending of email, automating LinkedIn and more than one user.
+Phone access, automatic sending of email, automating LinkedIn, public access, and jobs for a second candidate.
 
 ## Open
 

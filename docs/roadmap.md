@@ -17,6 +17,8 @@ Target: a working first version in 2 to 3 days.
 - [x] **Built:** the Profile page: upload a PDF résumé, have Claude read it, check and save it ([ADR-0044](adr/0044-resume-reading-and-profile.md)). Adding the API key to `backend.env` is the user's step ([deploy](deploy.md)). 
 - [x] **Built:** application answers on the Profile page: visa and sponsorship per country, work preferences, target titles and exclusions, and the voluntary US questions ([ADR-0046](adr/0046-application-answers.md)). Nothing uses them yet. Next, screening can read the saved titles and exclusions, and the apply worker the rest.
 - [x] **Built:** the dashboard looks and moves like the prototype: its shell, cards, job page, mascot and theme button ([ADR-0045](adr/0045-dashboard-follows-the-prototype.md)). The parts that need data the API does not have are left out.
+- [x] **Built:** accounts: sign up, log in, log out and a reset code, with the profile, résumés and answers owned by an account ([ADR-0047](adr/0047-accounts.md)). Turning them on is the user's step ([deploy](deploy.md#turning-on-accounts)).
+- [ ] **Next, for more candidates:** `job-ingest` saves a posting once and keeps each candidate's progress apart; `scout-live` matches per candidate and names the candidate a Hermes step acts for. Before the dashboard is public, it needs its own host name.
 - [ ] **Day 1, still open:** the rest of the contract (approvals, send-back, skip, save, pause, resume, events) is built.
 - [ ] **Day 2:** the writing, answering and review [skills](skills.md), web search, Scout, Writer and Reviewer on real providers, brief approval in the dashboard, link intake with guided mode, cold-email drafts, Sheet sync.
 - [ ] **Day 3:** filler and gate for Greenhouse in dry run, the live card, then the first real submissions.
@@ -37,7 +39,7 @@ Start with Greenhouse and Ashby. Then Lever (the old notes say it puts a CAPTCHA
 - How the right code email is picked when several arrive.
 - How a hostile posting is kept from influencing results in automatic mode.
 - Which providers have API keys, and which only a subscription.
-- Who it applies for, and their target roles and locations.
+- The first candidate's target roles and locations.
 - The Google Sheet, shared with the service account once it exists.
 - The Outlook account, and whether it is personal or work.
 - Whether Hermes' local model calls tools reliably enough to run the loops.

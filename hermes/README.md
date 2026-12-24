@@ -63,3 +63,5 @@ cargo run -p axoflow-backend -- cap 60
 ```
 
 Quote values that have spaces. `board` on the endpoint shows the result.
+
+The tools and these commands act for the first account only ([ADR-0047](../docs/adr/0047-accounts.md)). Hermes needs no account. A forgotten dashboard password is reset with `reset-code <email>` ([deploy](../docs/deploy.md#a-forgotten-password)).

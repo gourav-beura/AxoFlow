@@ -17,6 +17,14 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - `assert.equal` on two fake DOM elements that differ takes tens of seconds to print, so a test run looks hung.
 - serde ignores unknown fields beside an internally tagged unit variant, even with `deny_unknown_fields`, so `Reply::Declined {}` has braces.
 
+## 2026-12-24
+
+**Accounts**
+- `npm run check:remote | tail` hides the exit code. Redirect to a file and read `$?`.
+- `cargo test` stops at the first test binary that fails, so a failure in the backend leaves the later crates untested.
+- A test that inserts a row by hand has to name the owner now: `profile` has no `id` column after migration 0005.
+- The profile page's answers section unmounts when the form opens, which cancels its request. A dashboard test of a 401 during an edit has to make the save fail instead.
+
 ## 2026-12-23
 
 **Dashboard API**

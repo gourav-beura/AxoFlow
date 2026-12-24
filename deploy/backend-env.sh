@@ -214,8 +214,8 @@ sys.exit(0 if sorted(tool["name"] for tool in tools) == ["board", "step"] else 1
 '
 }
 
-# The dashboard's check, run in the container with the tailnet host name: /api/jobs answers 403 without the login and
-# 200 with it. The login is read from backend.env and sent to curl through stdin, so it is in no argument and no output.
+# The dashboard's check, run in the container with the tailnet host name: /api/jobs answers 403 without the Tailscale
+# login and 401 with it, because no session is sent. The check creates no account. The login is read from backend.env and sent to curl through stdin, so it is in no argument and no output.
 # Only a deploy of the new commit runs it; a rollback or a restore judges the older image by board and step alone.
 axoflow_dashboard_answers() {
   local login code_without code_with
@@ -233,8 +233,8 @@ axoflow_dashboard_answers() {
     printf 'header = "Tailscale-User-Login: %s"\n' "$login"
   } | "$AXOFLOW_DOCKER" exec -i "$AXOFLOW_BACKEND_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
     --config - "http://127.0.0.1:$AXOFLOW_DASHBOARD_PORT/api/jobs" 2>/dev/null) || true
-  [[ "$code_without" == 403 && "$code_with" == 200 ]] && return 0
-  AXOFLOW_DASHBOARD_FAILURE="/api/jobs answered HTTP ${code_without:-000} without the login and ${code_with:-000} with it (expected 403 and 200)"
+  [[ "$code_without" == 403 && "$code_with" == 401 ]] && return 0
+  AXOFLOW_DASHBOARD_FAILURE="/api/jobs answered HTTP ${code_without:-000} without the login and ${code_with:-000} with it (expected 403 and 401)"
   return 1
 }
 

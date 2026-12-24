@@ -6,7 +6,7 @@
 #   bash deploy/backend-setup.sh dev --apply    makes the changes the plan lists
 #
 # It checks first (the processor, the commands, the Compose plugin, the ports, Tailscale Serve and the crontab) and stops,
-# changing nothing, when something is in the way. It asks for the dashboard's one login on standard input when backend.env
+# changing nothing, when something is in the way. It asks for the dashboard's one login, the one that may create the first account, on standard input when backend.env
 # has no valid one, checks it, and keeps it in backend.env only: it is printed nowhere. A blank or malformed login line is
 # replaced; every other line is kept. It never touches the :443 Tailscale Serve
 # entry, the Forgejo nginx or the two site containers. It prints no secret. A second --apply keeps the existing secrets and volume and adds no second
@@ -258,7 +258,7 @@ if (( have_backend_env == 1 && need_login == 1 )) && grep -q '^AXOFLOW_DASHBOARD
 fi
 dashboard_login=""
 if (( apply == 1 && need_login == 1 )); then
-  echo "Enter the one Tailscale login allowed to open the dashboard (for example name@example.com), then press Enter. It is kept in backend.env and not printed:" >&2
+  echo "Enter the one Tailscale login that may create the first account (for example name@example.com), then press Enter. It is kept in backend.env and not printed:" >&2
   IFS= read -r dashboard_login || true
   login_is_valid "$dashboard_login" ||
     stop "the dashboard login is not valid: give one login with a single @ and no spaces, quotes, dollar sign, #, backslash, comma or ="

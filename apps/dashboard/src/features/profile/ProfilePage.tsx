@@ -47,7 +47,8 @@ const TALK_MS = 2200;
 
 // Only a step that happens while the page is open counts: coming back to the page says nothing.
 function useTalking(view: View): boolean {
-  const [talking, setTalking] = useState(false);
+  // Counts the things said, so a second one starts the time again. 0 is not talking.
+  const [talk, setTalk] = useState(0);
   const before = useRef(view);
 
   useEffect(() => {
@@ -55,16 +56,16 @@ function useTalking(view: View): boolean {
     before.current = view;
     const read = was.step === "reading" && view.step === "form";
     const saved = was.step === "form" && view.step === "saved" && view.justSaved;
-    if (read || saved) setTalking(true);
+    if (read || saved) setTalk((count) => count + 1);
   }, [view]);
 
   useEffect(() => {
-    if (!talking) return undefined;
-    const timer = window.setTimeout(() => { setTalking(false); }, TALK_MS);
+    if (talk === 0) return undefined;
+    const timer = window.setTimeout(() => { setTalk(0); }, TALK_MS);
     return () => { window.clearTimeout(timer); };
-  }, [talking]);
+  }, [talk]);
 
-  return talking;
+  return talk > 0;
 }
 
 function moodFor(view: View): Mood | undefined {

@@ -130,6 +130,22 @@ test("listen over an upload card that can read, work while reading and saving, t
   await page.unmount();
 });
 
+test("a save while the mascot still talks about the reading talks for 2.2 seconds from the save", async () => {
+  const page = await app.mount("/profile");
+  await page.answer("/api/profile", 200, NO_PROFILE);
+  await page.choose(PDF);
+  await page.answer("/api/profile/resume", 200, readingSample);
+  await page.tick(2000);
+  await page.act(() => { page.props(page.doc.body.querySelector("form")).onSubmit({ preventDefault() {} }); });
+  await page.answer("/api/profile", 200, profileSample.profile);
+  assert.equal(page.mood(), "talk");
+  await page.tick(2199);
+  assert.equal(page.mood(), "talk");
+  await page.tick(1);
+  assert.equal(page.mood(), "idle");
+  await page.unmount();
+});
+
 test("a server that cannot read does not listen", async () => {
   const page = await app.mount("/profile");
   await page.answer("/api/profile", 200, { profile: null, resumeReading: "not_set_up" });

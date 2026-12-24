@@ -13,9 +13,12 @@ export function when(value: string): string {
 }
 
 function payRange(salary: Posting["salary"]): string | null {
-  if (salary === null || (salary.min === null && salary.max === null)) return null;
-  const amounts = [salary.min, salary.max].filter((amount) => amount !== null).map((amount) => amount.toLocaleString());
-  return `${amounts.join("–")} ${salary.currency}`;
+  if (salary === null) return null;
+  const { min, max, currency } = salary;
+  // With one end missing the row says which end it has, so a floor or a ceiling is not read as the pay.
+  if (min === null) return max === null ? null : `Up to ${max.toLocaleString()} ${currency}`;
+  if (max === null) return `From ${min.toLocaleString()} ${currency}`;
+  return `${min.toLocaleString()}–${max.toLocaleString()} ${currency}`;
 }
 
 const sentence = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);

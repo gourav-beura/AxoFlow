@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
-import { createApp, createRenderer, visibleText } from "./render.mjs";
+import applicationSubmitted from "../../../packages/api/samples/application-submitted.json" with { type: "json" };
+import { createApp, createRenderer, jobFieldList, visibleText } from "./render.mjs";
 
 const PLACEHOLDERS = [["/home", "Home"], ["/review", "Review"], ["/today", "Today"], ["/activity", "Activity"],
   ["/outreach", "Outreach"], ["/sources", "Sources"], ["/controls", "Controls"]];
@@ -97,4 +98,76 @@ test("the job page shows one section at a time, keeps the choice over a refresh,
 test("the Details card is 330px wide and goes below the main column under 1100px", () => {
   assert.match(css, /\.jside\s*\{[^}]*flex:\s*0 0 330px/);
   assert.match(css, /@media \(max-width: 1100px\)\s*\{\s*\.jside\s*\{\s*flex:\s*1 1 100%/);
+});
+
+test("a refresh that removes the chosen section goes back to the first one", async () => {
+  const id = applicationSubmitted.job.id;
+  const address = `/api/jobs/${id}`;
+  const page = await app.mount(`/jobs/${id}`);
+  await page.answer(address, 200, applicationSubmitted);
+  const tabs = () => page.doc.querySelector('[aria-label="Job sections"]').querySelectorAll("button");
+  const shown = () => page.doc.querySelectorAll("div[data-tab]").filter((panel) => !panel.hasAttribute("hidden")).map((panel) => panel.getAttribute("data-tab"));
+  await page.click(tabs().find((tab) => tab.textContent === "Proof"));
+  assert.deepEqual(shown(), ["proof"]);
+  await page.tick(30_000);
+  await page.answer(address, 200, { ...applicationSubmitted, proof: null });
+  assert.deepEqual(shown(), ["brief"]);
+  assert.equal(tabs()[0].getAttribute("aria-pressed"), "true");
+  // The section coming back does not take the choice back.
+  await page.tick(30_000);
+  await page.answer(address, 200, applicationSubmitted);
+  assert.deepEqual(shown(), ["brief"]);
+  await page.unmount();
+});
+
+test("the mascot works on the page of a job being submitted, unless it is paused", async () => {
+  const id = applicationFound.job.id;
+  const address = `/api/jobs/${id}`;
+  const page = await app.mount(`/jobs/${id}`);
+  const answer = (change) => page.answer(address, 200, { ...applicationFound, job: { ...applicationFound.job, ...change } });
+  await answer({ stage: "submitting" });
+  assert.equal(page.mood(), "work");
+  await page.tick(30_000);
+  await answer({ stage: "submitting", paused: true });
+  assert.equal(page.mood(), "idle");
+  await page.tick(30_000);
+  await answer({ stage: "submitting" });
+  assert.equal(page.mood(), "work");
+  await page.go("Home");
+  assert.equal(page.mood(), "idle", "leaving the job ends it");
+  await page.unmount();
+});
+
+test("a pay range with one end says which end it is", async () => {
+  const pay = async (salary) => {
+    const html = await samples.component("/src/features/application/ApplicationPage.tsx", "ApplicationBody", {
+      application: { ...applicationFound, posting: { ...applicationFound.posting, salary } },
+      sample: false,
+    });
+    return jobFieldList(html).find((field) => field.label === "Pay range")?.value;
+  };
+  const amount = (value) => value.toLocaleString();
+  assert.equal(await pay({ min: 70000, max: 85000, currency: "GBP" }), `${amount(70000)}–${amount(85000)} GBP`);
+  assert.equal(await pay({ min: 70000, max: null, currency: "GBP" }), `From ${amount(70000)} GBP`);
+  assert.equal(await pay({ min: null, max: 85000, currency: "GBP" }), `Up to ${amount(85000)} GBP`);
+  assert.equal(await pay({ min: null, max: null, currency: "GBP" }), undefined);
+  assert.equal(await pay(null), undefined);
+});
+
+test("the running-text cap does not narrow a paragraph that is a card", () => {
+  assert.match(css, /\.jmain p\.card,\s*\.jmain p\.note\s*\{\s*max-width: none;/);
+});
+
+test("under reduced motion a press still shows, without moving", () => {
+  const still = [".nav", ".btn", ".ibtn", ".seg button", ".kc", ".sw", "#tabbar a"];
+  for (const prefix of ["", '[data-reduced-motion="reduce"] ']) {
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , body]) => /transform:\s*none/.test(body) && /opacity:\s*0\.7/.test(body));
+    const selectors = rules.flatMap(([, list]) => list.split(",").map((item) => item.trim()));
+    for (const name of still) assert.ok(selectors.includes(`${prefix}${name}:active`), `${prefix}${name}`);
+  }
+});
+
+test("a press on a card being submitted scales its light with it", () => {
+  assert.match(css, /\.star-border:active[\s,][^{}]*\{\s*transform: scale\(0\.97\)/);
+  assert.match(css, /\.star-border \.kc:active\s*\{\s*transform: none;/);
 });

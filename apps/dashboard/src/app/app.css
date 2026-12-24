@@ -251,9 +251,14 @@ svg {
 .ibtn:active,
 .seg button:active,
 .kc:active,
+.star-border:active,
 .sw:active,
 #tabbar a:active {
   transform: scale(0.97);
+}
+/* A card being submitted is pressed together with the light around it. */
+.star-border .kc:active {
+  transform: none;
 }
 
 #main {
@@ -280,6 +285,8 @@ svg {
   line-height: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* The heading takes the focus when the route changes, so it is read out. Nothing can be done on it, so it has no ring. */
 .ttl:focus,
@@ -393,15 +400,18 @@ a.btn.sec {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 20px;
-  padding: 0 8px;
+  min-height: 20px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 8px;
   border-radius: 10px;
   font-size: 12px;
   font-weight: 600;
   line-height: 16px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .chip .dot {
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 3px;
@@ -553,6 +563,13 @@ a.btn.sec {
 .strip .sep,
 .strip .dim {
   color: var(--sec);
+}
+/* The count of shown jobs stays in the page so it is announced. Empty, it takes no space. */
+.strip .dim:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
 }
 .strip .sp {
   margin-left: auto;
@@ -713,13 +730,6 @@ a.btn.sec {
   display: block;
   min-width: 0;
 }
-.kc .chip {
-  height: auto;
-  min-height: 20px;
-  padding: 2px 8px;
-  white-space: normal;
-  max-width: 100%;
-}
 @keyframes flash {
   from {
     background: var(--blue-bg);
@@ -745,6 +755,10 @@ a.btn.sec {
 /* The column fills the space beside Details, as the prototype's does. Running text keeps a readable line. */
 .jmain p {
   max-width: 40rem;
+}
+.jmain p.card,
+.jmain p.note {
+  max-width: none;
 }
 .jmain > .stack + .stack {
   margin-top: 0;
@@ -1197,6 +1211,7 @@ textarea.inp {
   .ibtn,
   .seg button,
   .kc,
+  .star-border,
   #tabbar a {
     transition: transform 100ms ease-out;
   }
@@ -1228,6 +1243,10 @@ textarea.inp {
   .sw:active,
   #tabbar a:active {
     transform: none;
+    opacity: 0.7;
+  }
+  .star-border:active {
+    transform: none;
   }
 }
 
@@ -1244,6 +1263,10 @@ textarea.inp {
 [data-reduced-motion="reduce"] .seg button:active,
 [data-reduced-motion="reduce"] #tabbar a:active,
 [data-reduced-motion="reduce"] .sw:active {
+  transform: none;
+  opacity: 0.7;
+}
+[data-reduced-motion="reduce"] .star-border:active {
   transform: none;
 }
 
@@ -1271,7 +1294,7 @@ textarea.inp {
   }
   .search,
   .seg,
-  .ibtn {
+  .ibtn:not(:focus-visible) {
     outline: 1px solid var(--ink);
   }
 }

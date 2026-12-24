@@ -30,11 +30,17 @@ function store(initial, blocked = false) {
 
 // Runs with the given storage and system theme as the browser globals.
 async function withBrowser(storage, dark, run) {
-  const names = { localStorage: storage, matchMedia: () => ({ matches: dark, addEventListener() {}, removeEventListener() {} }) };
+  const system = { dark, listeners: new Set() };
+  const matchMedia = () => ({
+    get matches() { return system.dark; },
+    addEventListener: (type, listener) => { system.listeners.add(listener); },
+    removeEventListener: (type, listener) => { system.listeners.delete(listener); },
+  });
+  const names = { localStorage: storage, matchMedia };
   const before = Object.fromEntries(Object.keys(names).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   for (const [name, value] of Object.entries(names)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   try {
-    await run();
+    await run(system);
   } finally {
     for (const [name, descriptor] of Object.entries(before)) {
       if (descriptor === undefined) delete globalThis[name];
@@ -57,6 +63,29 @@ test("the button switches the theme, stores the choice, and choosing the system 
       await page.unmount();
     });
   }
+});
+
+test("with no choice stored, a change of the system theme is followed while the app is open", async () => {
+  await withBrowser(store(), false, async (system) => {
+    const page = await app.mount("/");
+    assert.ok(page.button("Switch to dark theme"));
+    for (const [dark, name] of [[true, "Switch to light theme"], [false, "Switch to dark theme"]]) {
+      await page.act(() => {
+        system.dark = dark;
+        for (const run of system.listeners) run();
+      });
+      assert.ok(page.button(name), name);
+    }
+    await page.unmount();
+    assert.equal(system.listeners.size, 0);
+  });
+});
+
+test("under more contrast the theme button's ink outline leaves the focus ring alone", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  const block = css.slice(css.indexOf("@media (prefers-contrast: more)"));
+  assert.match(block, /\.ibtn:not\(:focus-visible\)\s*\{\s*outline: 1px solid var\(--ink\)/);
+  assert.doesNotMatch(block, /\.ibtn\s*[,{]/);
 });
 
 test("blocked storage never throws, and the switch still works for the visit", async () => {

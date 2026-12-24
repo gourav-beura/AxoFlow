@@ -1,5 +1,6 @@
 // The board's cards, strip, search and the flash and live border that report a change.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import { createApp, jobCards } from "./render.mjs";
@@ -59,7 +60,46 @@ test("every stage and outcome has its label, tone and icon, and the activity tex
 test("the letter square keeps an emoji whole and gives a name one of five tints", async () => {
   const mark = (name) => app.renderer.component("/src/components/CompanyMark.tsx", "CompanyMark", { name });
   assert.match(await mark("👩‍💻 Labs"), /class="av a[0-4]" aria-hidden="true">👩‍💻</);
-  assert.equal(await mark("Northwind"), await mark("Northwind"));
+  // The tint is the one the prototype's own hash gives.
+  const source = readFileSync(new URL("../design/prototype/app.js", import.meta.url), "utf8");
+  const hash = new Function(`${/^const hash = .*$/m.exec(source)[0]}\nreturn hash;`)();
+  for (const name of ["Northwind", "Maple", "Brightline Health", "Acme", "Zed", "👩‍💻 Labs", "𝔘nicode"]) {
+    assert.match(await mark(name), new RegExp(`class="av a${String(hash(name) % 5)}"`), name);
+  }
+});
+
+test("a card's left stripe takes the tone of its status, not of its column", async () => {
+  const page = await app.mount("/");
+  await page.answer("/api/jobs", 200, board(
+    job("a", { stage: "found" }),
+    job("b", { stage: "submitted", outcome: "rejected" }),
+    job("c", { stage: "submitted", outcome: "pending" }),
+    job("d", { stage: "needs_you" }),
+  ));
+  const stripe = (id) => page.doc.querySelectorAll("a.kc").find((card) => card.getAttribute("href") === `/jobs/${id}`).style["--st"];
+  assert.deepEqual(["a", "b", "c", "d"].map(stripe), ["gray", "red", "green", "orange"].map((tone) => `var(--dot-${tone})`));
+  await page.unmount();
+});
+
+test("every chip wraps inside its box, so one long value never widens the page", async () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  const rules = [...css.matchAll(/(?:^|\n)\s*(?:[^\n{}]*,\s*)?\.chip\s*\{([^}]*)\}/g)].map((match) => match[1]).join(";");
+  assert.doesNotMatch(css, /\.chip[^{}]*\{[^}]*white-space:\s*nowrap/);
+  for (const decl of [/max-width:\s*100%/, /min-width:\s*0/, /min-height:\s*20px/, /overflow-wrap:\s*anywhere/]) assert.match(rules, decl);
+  assert.doesNotMatch(rules, /(?:^|[;\s])height:\s*20px/);
+});
+
+test("need you counts the jobs in the Needs you column, whatever is hidden or searched", async () => {
+  const page = await app.mount("/");
+  await page.answer("/api/jobs", 200, board(
+    job("a", { stage: "needs_you" }),
+    job("b", { stage: "awaiting_approval" }),
+    job("c", { stage: "with_you" }),
+    job("d", { stage: "found" }),
+    job("e", { stage: "failed" }),
+  ));
+  assert.match(page.doc.querySelector("div.strip").textContent, /^5 jobs·3 need you/);
+  await page.unmount();
 });
 
 const job = (id, change) => ({ ...jobsSample.jobs.find((item) => item.stage === "found" && item.company !== null), id, ...change });
@@ -112,6 +152,78 @@ test("a card flashes once, for 1.4 seconds, when a refresh moves it to another c
     assert.deepEqual(flashing(), []);
     await page.unmount();
   }
+});
+
+// The board with one card that a refresh has just moved, so it is flashing.
+async function movedCard() {
+  const page = await app.mount("/");
+  await page.answer("/api/jobs", 200, board(job("a"), job("b")));
+  await page.tick(30_000);
+  const moved = board(job("a", { stage: "awaiting_approval" }), job("b"));
+  await page.answer("/api/jobs", 200, moved);
+  assert.equal(page.doc.querySelectorAll("a.flash").length, 1);
+  return { page, moved };
+}
+
+test("a change of the search or the switch ends the flash and starts none", async () => {
+  for (const change of [
+    (page) => page.act(() => { page.props(page.doc.querySelector('[aria-label="Search jobs"]')).onChange({ target: { value: "a" } }); }),
+    (page) => page.click(page.button("Show saved, skipped, and failed")),
+  ]) {
+    const { page } = await movedCard();
+    await change(page);
+    assert.equal(page.doc.querySelectorAll("a.kc").length, 2);
+    assert.equal(page.doc.querySelectorAll("a.flash").length, 0);
+    await page.unmount();
+  }
+});
+
+test("nothing flashes on return to the board", async () => {
+  const { page, moved } = await movedCard();
+  await page.click(page.doc.querySelector("a.kc"));
+  assert.equal(page.doc.querySelectorAll("a.kc").length, 0);
+  await page.click(page.doc.getElementById("toolbar").querySelectorAll("a").find((a) => a.textContent === "Jobs"));
+  assert.equal(page.doc.querySelectorAll("a.kc").length, 2);
+  assert.equal(page.doc.querySelectorAll("a.flash").length, 0);
+  for (const request of page.requests.filter((item) => item.url === "/api/jobs" && !item.done)) {
+    request.done = true;
+    await page.act(() => { request.resolve(new Response(JSON.stringify(moved), { status: 200 })); });
+  }
+  assert.equal(page.doc.querySelectorAll("a.flash").length, 0);
+  await page.unmount();
+});
+
+test("the search text and the switch survive a visit to a job and back, and typing sends no request", async () => {
+  const page = await app.mount("/");
+  await page.answer("/api/jobs", 200, board(job("a", { company: "Northwind" }), job("b", { company: "Maple" })));
+  const box = () => page.doc.querySelector('[aria-label="Search jobs"]');
+  const toggle = () => page.button("Show saved, skipped, and failed");
+  const sent = page.requests.length;
+  await page.click(toggle());
+  for (const value of ["n", "no", "north"]) {
+    await page.act(() => { page.props(box()).onChange({ target: { value } }); });
+  }
+  assert.equal(page.requests.length, sent, "the loaded jobs are filtered, and nothing is asked");
+  await page.click(page.doc.querySelector("a.kc"));
+  const back = page.doc.getElementById("toolbar").querySelectorAll("a").find((a) => a.textContent === "Jobs");
+  assert.equal(back.getAttribute("href"), "/?hidden=1&q=north");
+  await page.click(back);
+  assert.equal(box().getAttribute("value") ?? box().value, "north");
+  assert.equal(toggle().getAttribute("aria-checked"), "true");
+  assert.equal(page.doc.querySelectorAll("a.kc").length, 1);
+  await page.unmount();
+});
+
+test("the count of shown jobs is in a live region that is there before the search", async () => {
+  const page = await app.mount("/");
+  await page.answer("/api/jobs", 200, board(job("a", { company: "Northwind" }), job("b", { company: "Maple" })));
+  const region = page.doc.querySelector("div.strip").querySelector('[aria-live="polite"]');
+  assert.ok(region, "the region is in the page before anything is typed");
+  assert.equal(region.textContent, "");
+  await page.act(() => { page.props(page.doc.querySelector('[aria-label="Search jobs"]')).onChange({ target: { value: "zzz" } }); });
+  assert.equal(page.doc.querySelector("div.strip").querySelector('[aria-live="polite"]'), region);
+  assert.equal(region.textContent, "Showing 0 of 2 jobs");
+  await page.unmount();
 });
 
 test("a card with the focus keeps it when a refresh moves it", async () => {

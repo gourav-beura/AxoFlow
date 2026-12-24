@@ -393,6 +393,15 @@ test("on the read-only profile a value of several lines takes the full width of 
   assert.match(css, /\.values > \.wide \{\s*display: block;/);
 });
 
+test("the saved profile is two columns, with its sections in the prototype's places", () => {
+  const html = samples.html("/profile");
+  const columns = html.slice(html.indexOf('<div class="two">')).split('<div class="stack">').slice(1);
+  const names = columns.map((column) => [...column.matchAll(/<section class="stack" aria-label="([^"]*)"/g)].map((match) => match[1]));
+  assert.deepEqual(names, [["Contact", "Links", "Summary", "Skills"], ["Experience", "Education", "Projects", "Certifications"]]);
+  assert.match(css, /\.two \{\s*display: flex;/);
+  assert.match(css, /\.two > div \{\s*flex: 1 1 440px;/);
+});
+
 test("a 409 on a form with a résumé, when the stored profile did change, offers to load it", async () => {
   const page = await mount("/profile");
   await page.answer(0, 200, NO_PROFILE);

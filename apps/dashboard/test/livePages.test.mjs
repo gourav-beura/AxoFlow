@@ -273,7 +273,7 @@ test("when the data arrives after Retry had the focus, the focus goes to the hea
   await page.unmount();
 });
 
-test("when the job arrives after the Jobs link had the focus, the focus goes to the heading", async () => {
+test("when the job arrives after the Jobs link had the focus, the link keeps it", async () => {
   const page = await mount(`/jobs/${applicationFound.job.id}`);
   await page.answer(0, 500);
   const link = jobsBack(page.doc);

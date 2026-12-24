@@ -150,12 +150,10 @@ export function BoardView({
         <span>
           <b><Counter value={needYou} /></b> need you
         </span>
-        {searching ? (
-          <>
-            <span className="sep">·</span>
-            <span className="dim">{`Showing ${String(matching.length)} of ${String(jobs.length)} jobs`}</span>
-          </>
-        ) : null}
+        {searching ? <span className="sep">·</span> : null}
+        <span className="dim" aria-live="polite" aria-atomic="true">
+          {searching ? `Showing ${String(matching.length)} of ${String(jobs.length)} jobs` : ""}
+        </span>
         <label className="row sp">
           <button
             type="button"

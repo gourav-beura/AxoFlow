@@ -219,9 +219,9 @@ test("job field labels are associated with their values for a screen reader", ()
   assert.match(src, /<dd>\{field\.value\}<\/dd>/);
 });
 
-test("the application column caps line length", () => {
+test("running text on the application page caps line length", () => {
   const css = readFileSync(APP_CSS, "utf8");
-  assert.match(css, /\.jmain\s*\{[^}]*max-width:\s*40rem/s);
+  assert.match(css, /\.jmain p\s*\{[^}]*max-width:\s*40rem/s);
 });
 
 // The current nav link, with its icon, is Jobs.

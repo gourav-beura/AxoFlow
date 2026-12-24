@@ -34,7 +34,7 @@ test("packSite packs the Vite production dashboard for prod", () => {
     const assets = readdirSync(path.join(out, "assets"));
     assert.ok(assets.some((file) => file.endsWith(".js")));
     assert.ok(assets.some((file) => file.endsWith(".css")));
-    assert.match(packedCss(out), /url\([^)]*\/jobs\/[^)]*axoflow-icon-64[^)]*\)/);
+    assertCssUnderBase(packedCss(out), "/jobs/");
     assert.deepEqual(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")), {
       environment: "prod",
       commit: "abc123",
@@ -42,6 +42,13 @@ test("packSite packs the Vite production dashboard for prod", () => {
     });
   });
 });
+
+// Whatever the stylesheet loads is inline or under the site's own path.
+function assertCssUnderBase(css, base) {
+  for (const [, address] of css.matchAll(/url\(\s*["']?([^"')]+)/g)) {
+    assert.ok(address.startsWith("data:") || address.startsWith(base), address);
+  }
+}
 
 test("packSite packs the Vite production dashboard for dev", () => {
   withTempDir((dir) => {
@@ -57,7 +64,7 @@ test("packSite packs the Vite production dashboard for dev", () => {
     const assets = readdirSync(path.join(out, "assets"));
     assert.ok(assets.some((file) => file.endsWith(".js")));
     assert.ok(assets.some((file) => file.endsWith(".css")));
-    assert.match(packedCss(out), /\/job-dev\//);
+    assertCssUnderBase(packedCss(out), "/job-dev/");
     assert.deepEqual(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")), {
       environment: "dev",
       commit: "abc123",

@@ -740,6 +740,10 @@ a.btn.sec {
 .jmain {
   flex: 1 1 520px;
   min-width: 0;
+}
+
+/* The column fills the space beside Details, as the prototype's does. Running text keeps a readable line. */
+.jmain p {
   max-width: 40rem;
 }
 .jmain > .stack + .stack {

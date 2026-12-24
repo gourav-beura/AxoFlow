@@ -1,3 +1,4 @@
+use axoflow_pipeline::answers;
 use axoflow_pipeline::profile::Refused;
 use axoflow_pipeline::stage::{Refusal, Stage, StateError};
 use sqlx::migrate::MigrateError;
@@ -50,6 +51,12 @@ pub enum Error {
     InvalidProfile(Refused),
     /// The stored profile is one the rules refuse. Nothing is shown from it.
     StoredProfile,
+    /// An answer was saved since it was loaded. Nothing was written.
+    AnswersChanged,
+    /// The answers cannot be saved as they are. The reason names the question and holds no value.
+    InvalidAnswers(answers::Refused),
+    /// A stored answer is one the rules refuse. Nothing is shown from it.
+    StoredAnswers,
 }
 
 /// A posting field that cannot be saved.
@@ -135,6 +142,9 @@ impl core::fmt::Display for Error {
             Error::ProfileChanged => write!(f, "the profile changed since it was loaded"),
             Error::InvalidProfile(refused) => write!(f, "{refused}"),
             Error::StoredProfile => write!(f, "the stored profile is not one the rules accept"),
+            Error::AnswersChanged => write!(f, "the answers changed since they were loaded"),
+            Error::InvalidAnswers(refused) => write!(f, "{refused}"),
+            Error::StoredAnswers => write!(f, "a stored answer is not one the rules accept"),
         }
     }
 }

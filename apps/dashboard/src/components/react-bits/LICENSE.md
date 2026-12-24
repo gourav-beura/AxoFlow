@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `SpotlightCard` | `https://reactbits.dev/r/SpotlightCard-TS-CSS.json` | Only the pointer-following light is kept. The themes, other options, grain, border glow, canvas colour parsing and animation loop are removed. It lights the upload card and the placeholder card. |
 | `ShinyText` | `https://reactbits.dev/r/ShinyText-TS-CSS.json` | Only the sweeping band is kept, on the "Reading your résumé" line. The other options and the animation loop are removed. |
-| `Counter` | `https://reactbits.dev/r/Counter-TS-CSS.json` | Only rolling digit columns are kept. It is plain text at rest and rolls with a CSS animation under 400ms with no overshoot. The spring engine, formatting options, motion blur, mask, intro spin and observers are removed. |
+| `Counter` | `https://reactbits.dev/r/Counter-TS-CSS.json` | Only rolling digit columns are kept, for the board's counts and the answers form's. It is plain text at rest and rolls with a CSS animation under 400ms with no overshoot. The spring engine, formatting options, motion blur, mask, intro spin and observers are removed. |
 | `StarBorder` | `https://reactbits.dev/r/StarBorder-TS-CSS.json` | Only the light travelling around a border is kept, as one CSS gradient over the card being submitted. The canvas, themes, trail, sparkle, pulses, pointer handling and options are removed. |
 
 The colours are the app's tokens. All four hold still or are off under reduced motion, and the light effects are off with more contrast.

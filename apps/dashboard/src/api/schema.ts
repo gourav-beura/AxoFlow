@@ -99,6 +99,9 @@ function validate(value: unknown, schema: unknown, document: OpenApiDocument, pa
     return;
   }
   if (Array.isArray(value)) {
+    if (typeof schema.minItems === "number" && value.length < schema.minItems) {
+      errors.push(`${path}: fewer than minItems ${String(schema.minItems)}`);
+    }
     if (typeof schema.maxItems === "number" && value.length > schema.maxItems) {
       errors.push(`${path}: more than maxItems ${String(schema.maxItems)}`);
     }

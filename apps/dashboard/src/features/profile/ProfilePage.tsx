@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReadFailure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
-import { loadSampleProfile } from "../../api/load.ts";
+import { loadSampleAnswers, loadSampleProfile } from "../../api/load.ts";
 import {
   FailureMessage,
   focusPageHeading,
@@ -11,6 +11,9 @@ import {
   usePageStatus,
 } from "../../components/LoadStatus.tsx";
 import { useMood, type Mood } from "../../components/MoodContext.tsx";
+import { AnswersForm } from "./AnswersForm.tsx";
+import { AnswersSection, SavedAnswers } from "./AnswersSection.tsx";
+import { answersDraft, type AnswersView } from "./answersDraft.ts";
 import { draft, type State, type View } from "./draft.ts";
 import { ProfileForm } from "./ProfileForm.tsx";
 import { SavedProfile } from "./SavedProfile.tsx";
@@ -42,22 +45,29 @@ function statusText(view: View): string | undefined {
   }
 }
 
-// How long the mascot talks after a résumé was read or a profile saved.
+// What the answers have to say, ahead of the profile's own status: a save that runs, or one that has just ended.
+function answersStatus(view: AnswersView): string | undefined {
+  if (view.step === "form") return view.form.saving ? "Saving your answers" : undefined;
+  return view.step === "saved" && view.justSaved ? "Answers saved" : undefined;
+}
+
+// How long the mascot talks after a résumé was read, or a profile or the answers saved.
 const TALK_MS = 2200;
 
 // Only a step that happens while the page is open counts: coming back to the page says nothing.
-function useTalking(view: View): boolean {
+function useTalking(view: View, answers: AnswersView): boolean {
   // Counts the things said, so a second one starts the time again. 0 is not talking.
   const [talk, setTalk] = useState(0);
-  const before = useRef(view);
+  const before = useRef({ view, answers });
 
   useEffect(() => {
     const was = before.current;
-    before.current = view;
-    const read = was.step === "reading" && view.step === "form";
-    const saved = was.step === "form" && view.step === "saved" && view.justSaved;
-    if (read || saved) setTalk((count) => count + 1);
-  }, [view]);
+    before.current = { view, answers };
+    const read = was.view.step === "reading" && view.step === "form";
+    const saved = was.view.step === "form" && view.step === "saved" && view.justSaved;
+    const answered = was.answers.step === "form" && answers.step === "saved" && answers.justSaved;
+    if (read || saved || answered) setTalk((count) => count + 1);
+  }, [view, answers]);
 
   useEffect(() => {
     if (talk === 0) return undefined;
@@ -78,19 +88,29 @@ function LiveProfile() {
   const state: State = useSyncExternalStore(draft.subscribe, draft.get, draft.get);
   const { view, server } = state;
   const replaces = Boolean(server?.profile);
-  usePageStatus(statusText(view));
-  useMood(moodFor(view));
-  useMood(useTalking(view) ? "talk" : undefined);
+  const answers = useSyncExternalStore(answersDraft.subscribe, answersDraft.get, answersDraft.get);
+  const answersForm = answers.step === "form" ? answers.form : undefined;
+  usePageStatus(answersForm === undefined ? (answersStatus(answers) ?? statusText(view)) : answersStatus(answers));
+  useMood(answersForm?.saving ? "work" : moodFor(view));
+  useMood(useTalking(view, answers) ? "talk" : undefined);
+
+  useEffect(() => {
+    if (answers.step === "form") draft.settle();
+  }, [answers.step]);
 
   useEffect(() => {
     draft.open();
-    return () => { draft.leave(); };
+    // An open answers form keeps the profile it opened under, so that coming back shows the form at once.
+    return () => { if (!answersDraft.editing()) draft.leave(); };
   }, []);
 
   // A step that takes away the control that had the focus leaves it on the page's heading, not nowhere.
   useEffect(() => {
     if (document.activeElement === document.body) focusPageHeading();
-  }, [view.step]);
+  }, [view.step, answers.step]);
+
+  // Only one form at a time: the answers form takes the page's place.
+  if (answersForm !== undefined) return <AnswersForm form={answersForm} />;
 
   switch (view.step) {
     case "load":
@@ -158,18 +178,24 @@ function LiveProfile() {
             <button type="button" className="btn sec" onClick={() => { draft.upload(); }}>Upload a new résumé</button>
           </div>
           <SavedProfile profile={server.profile} />
+          <AnswersSection />
         </div>
       );
   }
 }
 
-// A sample build shows one invented profile, read-only, and sends nothing.
+// A sample build shows one invented profile and its answers, read-only, and sends nothing.
 function SampleProfile() {
   const profile = useMemo(() => loadSampleProfile(), []);
+  const answers = useMemo(() => loadSampleAnswers(), []);
   return (
     <div className="pad stack profile-read">
       <p className="note">Uploading and editing work only on the live dashboard</p>
       <SavedProfile profile={profile} />
+      <section className="stack" aria-labelledby="answers-title">
+        <h2 className="answers-title" id="answers-title">Application answers</h2>
+        <SavedAnswers entries={answers} />
+      </section>
     </div>
   );
 }

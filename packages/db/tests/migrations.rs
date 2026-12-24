@@ -49,8 +49,8 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
     assert_eq!(
-        after, 3,
-        "each of the three migration files is recorded once"
+        after, 4,
+        "each of the four migration files is recorded once"
     );
 }
 
@@ -197,6 +197,71 @@ async fn a_database_at_0002_keeps_its_jobs_and_gains_the_profile_tables() {
         format!("{job:?}")
     );
     assert_eq!(store.profile().await.unwrap(), None);
+    assert!(matches!(
+        store
+            .claim_next(axoflow_pipeline::claim::Queue::Prepare, "loop")
+            .await
+            .unwrap(),
+        axoflow_db::Pickup::Claimed { .. }
+    ));
+}
+
+/// Application answers AC16: a database at 0003 that holds jobs, a profile and a résumé gets 0004 once, those rows are
+/// unchanged, and the jobs can still be claimed.
+#[tokio::test]
+async fn a_database_at_0003_keeps_its_rows_and_gains_the_answers_table() {
+    use axoflow_pipeline::profile::Details;
+
+    let (store, options) = fresh("to 0004").await;
+    let pool = server_pool(options).await;
+    // Back to what 0003 left: 0004 only adds a table, so removing it and its record is that database.
+    for statement in [
+        "DROP TABLE application_answers",
+        "DELETE FROM _sqlx_migrations WHERE version = 4",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let job = store
+        .add(support::new_job("https://example.com/at-0003"))
+        .await
+        .unwrap();
+    let resume = store
+        .add_resume("cv.pdf", b"%PDF-1.7 invented")
+        .await
+        .unwrap();
+    let details = Details {
+        name: Some("Ada Byron".to_string()),
+        email: Some("ada@example.com".to_string()),
+        ..Details::default()
+    };
+    let profile = store
+        .save_profile(None, Some(resume), details)
+        .await
+        .unwrap();
+    let history_before = history_rows(&pool).await;
+
+    store.migrate().await.unwrap();
+    store.migrate().await.unwrap();
+
+    let applied: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version = 4")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(applied, 1);
+    assert_eq!(history_rows(&pool).await, history_before);
+    assert_eq!(store.profile().await.unwrap(), Some(profile));
+    let pdf: Vec<u8> = sqlx::query_scalar("SELECT pdf FROM resumes WHERE id = $1")
+        .bind(resume)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(pdf, b"%PDF-1.7 invented");
+    assert_eq!(
+        format!("{:?}", store.job(job.id).await.unwrap()),
+        format!("{job:?}")
+    );
+    assert_eq!(store.answers().await.unwrap(), Vec::new());
     assert!(matches!(
         store
             .claim_next(axoflow_pipeline::claim::Queue::Prepare, "loop")

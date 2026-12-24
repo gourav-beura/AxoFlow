@@ -11,7 +11,7 @@ export const STAGES = [
   "filled", "with_you", "submitted", "confirmed", "needs_you", "saved", "skipped", "failed",
 ];
 
-// The operations ADR-0026 names and ADR-0044's profile routes, and nothing else.
+// The operations ADR-0026 names, ADR-0044's profile routes and ADR-0046's answers routes, and nothing else.
 const EXPECTED_OPERATIONS = {
   "get /api/jobs": "listJobs",
   "post /api/jobs": "createJob",
@@ -26,12 +26,15 @@ const EXPECTED_OPERATIONS = {
   "get /api/profile": "getProfile",
   "post /api/profile": "saveProfile",
   "post /api/profile/resume": "readResume",
+  "get /api/answers": "getAnswers",
+  "post /api/answers": "saveAnswers",
 };
 
 const ACTIONS_NEEDING_STAGE_RULES = ["send-back", "skip", "save", "pause", "resume"];
 const FORBIDDEN_REQUEST_FIELDS = ["stage", "column", "outcome"];
 const ERROR_CODES = ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal",
-  "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable"];
+  "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable",
+  "answers_changed"];
 const APPROVAL_CODES = ["brief_changed", "flagged", "not_found", "wrong_stage"];
 
 // Never throws: a failure the checks did not foresee is reported against the description.
@@ -111,7 +114,7 @@ async function runChecks(dir, errors) {
       if (!op.operationId) fail("openapi.json", `${key} has no operationId`);
       if (!op.summary || /\n/.test(op.summary)) fail("openapi.json", `${key} needs a one-line summary`);
       if (EXPECTED_OPERATIONS[key] !== op.operationId) {
-        fail("openapi.json", `${key} is not one of the operations ADR-0026 or ADR-0044 names`);
+        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044 or ADR-0046 names`);
       }
 
       if (method === "post" && op.requestBody?.required !== true) {

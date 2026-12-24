@@ -3,12 +3,14 @@
 import { contract } from "./contract.ts";
 import { parseAgainstSchema } from "./schema.ts";
 import type {
+  AnswersResponse,
   Application,
   JobsResponse,
   Profile,
   ProfileResponse,
   ReadResumeRequest,
   ResumeReading,
+  SaveAnswersRequest,
   SaveProfileRequest,
 } from "./types.ts";
 
@@ -31,7 +33,7 @@ const FAILED: Outcome<never> = { ok: false, failure: "failed" };
 // as JSON and matches the named schema in the contract.
 async function getJson<T>(
   path: string,
-  schemaName: "JobsResponse" | "Application" | "ProfileResponse",
+  schemaName: "JobsResponse" | "Application" | "ProfileResponse" | "AnswersResponse",
   options: RequestOptions,
 ): Promise<Outcome<T>> {
   const send = options.fetch ?? fetch;
@@ -83,6 +85,12 @@ export function getProfile(
   return getJson<ProfileResponse>("/api/profile", "ProfileResponse", options);
 }
 
+export function getAnswers(
+  options: RequestOptions,
+): Promise<Outcome<AnswersResponse>> {
+  return getJson<AnswersResponse>("/api/answers", "AnswersResponse", options);
+}
+
 // The server gives the reading 120 seconds, so the browser waits a little longer for its answer.
 const READ_TIMEOUT_MS = 150_000;
 // A save that gets no answer ends, so that the form can be used again.
@@ -110,8 +118,8 @@ const READ_FAILURES: { readonly [status: number]: ReadFailure } = {
   503: "unavailable",
 };
 
-export type SaveOutcome =
-  | { readonly ok: true; readonly value: Profile }
+export type SaveOutcome<T> =
+  | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly failure: "forbidden" | "changed" | "failed" }
   // The server's words for a refused value, `field: sentence`.
   | { readonly ok: false; readonly failure: "invalid"; readonly message: string };
@@ -158,12 +166,15 @@ export async function readResume(
   return value === undefined ? { ok: false, failure: "failed" } : { ok: true, value };
 }
 
-export async function saveProfile(
-  body: SaveProfileRequest,
+// A save ends after `SAVE_TIMEOUT_MS`. 409 means that what was loaded is out of date.
+async function save<T>(
+  path: string,
+  body: unknown,
+  schemaName: string,
   options: RequestOptions,
-): Promise<SaveOutcome> {
+): Promise<SaveOutcome<T>> {
   const signal = AbortSignal.any([options.signal, AbortSignal.timeout(SAVE_TIMEOUT_MS)]);
-  const response = await postJson("/api/profile", body, { ...options, signal });
+  const response = await postJson(path, body, { ...options, signal });
   if (response?.status === 403) return { ok: false, failure: "forbidden" };
   if (response?.status === 409) return { ok: false, failure: "changed" };
   if (response?.status === 400) {
@@ -171,6 +182,20 @@ export async function saveProfile(
     if (error !== undefined) return { ok: false, failure: "invalid", message: error.message };
   }
   if (response?.status !== 200) return { ok: false, failure: "failed" };
-  const value = await checked<Profile>(response, "Profile");
+  const value = await checked<T>(response, schemaName);
   return value === undefined ? { ok: false, failure: "failed" } : { ok: true, value };
+}
+
+export function saveProfile(
+  body: SaveProfileRequest,
+  options: RequestOptions,
+): Promise<SaveOutcome<Profile>> {
+  return save<Profile>("/api/profile", body, "Profile", options);
+}
+
+export function saveAnswers(
+  body: SaveAnswersRequest,
+  options: RequestOptions,
+): Promise<SaveOutcome<AnswersResponse>> {
+  return save<AnswersResponse>("/api/answers", body, "AnswersResponse", options);
 }

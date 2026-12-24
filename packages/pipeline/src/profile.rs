@@ -466,7 +466,7 @@ impl Walk {
 
 /// Removes control characters, which Postgres and the page cannot keep, and the white space around the text. A tab or
 /// line break becomes a space, except that text of several lines keeps its line breaks.
-fn clean(text: &str, keep_lines: bool) -> String {
+pub(crate) fn clean(text: &str, keep_lines: bool) -> String {
     let text = if keep_lines {
         text.replace("\r\n", "\n").replace('\r', "\n")
     } else {
@@ -549,7 +549,7 @@ static LABELLED_WORD: Lazy<Regex> = Lazy::new(|| {
 static YEAR_RANGE: Lazy<Regex> =
     Lazy::new(|| compile(r"\b(?:19|20)[0-9]{2}\s*\p{Pd}\s*(?:(?:19|20)[0-9]{2}|[0-9]{2})\b"));
 
-fn has_id_number(text: &str) -> bool {
+pub(crate) fn has_id_number(text: &str) -> bool {
     if SSN.is_match(text) {
         return true;
     }

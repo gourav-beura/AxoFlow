@@ -215,6 +215,11 @@ class FakeElement extends FakeNode {
     return this.tagName.toLowerCase();
   }
 
+  // react-dom sets a select's value through its options.
+  get options() {
+    return this.tagName === "SELECT" ? this.querySelectorAll("option") : undefined;
+  }
+
   setAttribute(name, value) {
     this.attributes.set(name, String(value));
   }
@@ -288,6 +293,10 @@ class FakeElement extends FakeNode {
     doc.activeElement = doc.body;
     this.dispatchEvent(makeEvent("blur", this, { bubbles: false }));
     this.dispatchEvent(makeEvent("focusout", this));
+  }
+
+  scrollIntoView() {
+    this.scrollCalls = (this.scrollCalls ?? 0) + 1;
   }
 
   // A click, as the event a user's press sends to the element.

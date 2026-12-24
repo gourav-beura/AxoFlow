@@ -20,6 +20,7 @@ let createRoot;
 let app;
 let router;
 let draft;
+let answersDraft;
 let live;
 let originalFetch;
 let restoreGlobals;
@@ -32,6 +33,7 @@ before(async () => {
   router = await renderer.load("react-router");
   ({ draft } = await renderer.load("/src/features/profile/draft.ts"));
   live = await renderer.load("/src/components/liveResource.ts");
+  ({ answersDraft } = await renderer.load("/src/features/profile/answersDraft.ts"));
   React = await import("react");
   restoreGlobals = installGlobals(createFakeWindow(fakeClock()));
   ({ createRoot } = await import("react-dom/client"));
@@ -49,9 +51,13 @@ async function mount(url) {
   const window = createFakeWindow(fakeClock());
   installGlobals(window);
   draft.reset();
+  answersDraft.reset();
   const requests = [];
   globalThis.fetch = (path, init) =>
     new Promise((resolve, reject) => {
+      // The answers section below a saved profile loads on its own, and answersPage.test.mjs tests it. Its request
+      // stays unanswered here and is not counted among the profile's.
+      if (path === "/api/answers") return;
       requests.push({ url: path, init, resolve, reject });
       init.signal.addEventListener("abort", () => { reject(new Error("aborted")); });
     });
@@ -395,7 +401,9 @@ test("on the read-only profile a value of several lines takes the full width of 
 
 test("the saved profile is two columns, with its sections in the prototype's places", () => {
   const html = samples.html("/profile");
-  const columns = html.slice(html.indexOf('<div class="two">')).split('<div class="stack">').slice(1);
+  // The profile's columns end where the application answers begin.
+  const profile = html.slice(html.indexOf('<div class="two">'), html.indexOf('id="answers-title"'));
+  const columns = profile.split('<div class="stack">').slice(1);
   const names = columns.map((column) => [...column.matchAll(/<section class="stack" aria-label="([^"]*)"/g)].map((match) => match[1]));
   assert.deepEqual(names, [["Contact", "Links", "Summary", "Skills"], ["Experience", "Education", "Projects", "Certifications"]]);
   assert.match(css, /\.two \{\s*display: flex;/);

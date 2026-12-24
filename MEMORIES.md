@@ -9,6 +9,14 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - `BetaMessage::parse_output` in the `anthropic` crate reads the model's JSON, so the adapter needs `serde_json` in tests only.
 - schemars leaves an `Option` field out of `required`. The adapter lists every property with a `transform`, which also keeps `null` allowed.
 
+## 2026-12-24
+
+**Application answers**
+- The fake DOM renders a controlled `<select>` only because `FakeElement.options` exists; react-dom reads it.
+- A rolling `Counter` has both the old and new digits in `textContent`, so a test ticks 400 ms before it reads a count.
+- `assert.equal` on two fake DOM elements that differ takes tens of seconds to print, so a test run looks hung.
+- serde ignores unknown fields beside an internally tagged unit variant, even with `deny_unknown_fields`, so `Reply::Declined {}` has braces.
+
 ## 2026-12-23
 
 **Dashboard API**

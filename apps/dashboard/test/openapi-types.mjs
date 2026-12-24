@@ -30,6 +30,13 @@ const DASHBOARD_SCHEMAS = [
   "ResumeReading",
   "ReadResumeRequest",
   "SaveProfileRequest",
+  "AnswerQuestion",
+  "CountryCode",
+  "AnswerReply",
+  "AnswerEntry",
+  "AnswersResponse",
+  "AnswerChange",
+  "SaveAnswersRequest",
 ];
 
 function emit(schema) {

@@ -46,3 +46,4 @@ VITE_AXOFLOW_DATA=samples npm run dev --workspace @axoflow/dashboard   # the lab
 ```
 
 The check, `scripts/check.mjs`, and its tests are in `scripts/` and `test/`. Board mapping, sample loading, requests, refresh and screen states run with `node --test`. The screen tests render through `test/render.mjs`, which takes the sample setting as an option. The root `npm run check` runs this check too. For a quick loop while you edit `src/`, run the check command above alone.
+- Text is set in Figtree from `src/app/fonts/`, never from another host ([ADR-0048](../../docs/adr/0048-figtree-font.md)).

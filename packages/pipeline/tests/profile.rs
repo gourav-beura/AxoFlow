@@ -61,6 +61,24 @@ fn a_reading_leaves_out_id_numbers_and_says_so() {
         "social-security no. 123.45.6789",
         "Passport No: X1234567",
         "passport number is 123456789",
+        // More than one separator between the groups.
+        "123 - 45 - 6789",
+        "123  45  6789",
+        "SSN: 123 - 45 - 6789",
+        "SSN 123  45  6789",
+        // Fewer than six digits after a label.
+        "SSN: 6789",
+        "SSN 6789",
+        "SSN (last four): 6789",
+        "SSN (last 4) 6789",
+        "Social Security number: 6789",
+        "Passport no. 12345",
+        // Other text or a slash between the label and the digits.
+        "SSN/TIN: 123456789",
+        "Passport number (US): 123456789",
+        "Passport (USA) 123456789",
+        "SSN for payroll: 123456789",
+        "Passport issued in India 123456789",
     ] {
         let reading = read_details(Details {
             summary: some(text),
@@ -89,6 +107,11 @@ fn phone_numbers_postal_codes_and_years_are_not_id_numbers() {
         "2019 - 2024",
         "Jan 2020 to Present",
         "Passport 2019 - 2020 program",
+        "Social Security Administration 2019",
+        "Social Security Administration, 2019 - 2023",
+        "Social Security Administration: 2019-2023",
+        "Built the Passport login library for 40000 users",
+        "Passport services desk, +1 555 123 4567",
         "Worked with the Social Security Administration from 2015",
         "+91 98765 43210",
     ] {

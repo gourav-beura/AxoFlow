@@ -561,3 +561,95 @@ fn the_key_is_optional_and_never_shown() {
     );
     assert!(!format!("{config:?}").contains("invented-key-value"));
 }
+
+/// Every kind of failed reading, with the answer it gets.
+const FAILURES: [(Failure, u16); 8] = [
+    (Failure::TimedOut, 503),
+    (Failure::Unreachable, 503),
+    (Failure::ApiRefused, 503),
+    (Failure::Rejected, 422),
+    (Failure::Declined, 422),
+    (Failure::CutOff, 422),
+    (Failure::SchemaFailed, 422),
+    (Failure::BadReply, 422),
+];
+
+fn assert_internal(answer: &Answer) {
+    assert_eq!(answer.status, 500, "{}", answer.body);
+    validates("Error", &answer.body);
+    assert_eq!(
+        answer.json(),
+        json!({
+            "code": "internal",
+            "message": "Something went wrong on the server. Try again in a moment."
+        })
+    );
+}
+
+/// The edge cases: a database that fails after a reading, and a stored profile the core refuses. Each gets a 500 with no
+/// detail, and nothing is stored. This also runs as the child of the log test below.
+#[tokio::test]
+async fn a_failure_on_the_server_answers_500_with_no_detail() {
+    let (store, options) = fresh("profile server failures").await;
+    let pool = server_pool(options).await;
+    let fake = Fake::default();
+    let addr = serve(store, Some(fake.clone())).await;
+    for (failure, status) in FAILURES {
+        *fake.failure.lock().unwrap() = Some(failure);
+        let answer = post(addr, "/api/profile/resume", &upload(PDF)).await;
+        assert_eq!(answer.status, status, "{failure:?}: {}", answer.body);
+    }
+    *fake.failure.lock().unwrap() = None;
+
+    sqlx::query("ALTER TABLE resumes RENAME TO resumes_gone")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_internal(&post(addr, "/api/profile/resume", &upload(PDF)).await);
+    assert_eq!(count(&pool, "resumes_gone").await, 0);
+    sqlx::query("ALTER TABLE resumes_gone RENAME TO resumes")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    sqlx::query(
+        "INSERT INTO profile (id, version, details, resume_id, saved_at_ms) \
+         VALUES (1, 1, '{\"name\": \"Ada Byron\"}', NULL, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let headers = own(addr);
+    assert_internal(&send(addr, "GET", "/api/profile", &borrowed(&headers), "").await);
+}
+
+/// AC12: what the real routes write to stderr when things fail. It is read from a copy of this test binary, and every
+/// line is one of these, so a line that holds a file name, a value or a reply fails the test.
+#[test]
+fn a_failure_logs_its_kind_and_request_id_and_nothing_else() {
+    let this = std::env::current_exe().unwrap();
+    let output = Command::new(this)
+        .args([
+            "a_failure_on_the_server_answers_500_with_no_detail",
+            "--exact",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let mut expected: Vec<String> = FAILURES
+        .iter()
+        .map(|(failure, _)| failure_line(&ReadError::new(*failure, Some("req_test".to_string()))))
+        .collect();
+    expected.extend(
+        [
+            "dashboard: the résumé failed: a database query failed",
+            "dashboard: the résumé could not be answered",
+            "dashboard: the profile failed: the stored profile is not one the rules accept",
+            "dashboard: the profile could not be answered",
+        ]
+        .map(str::to_string),
+    );
+    assert_eq!(stderr.lines().collect::<Vec<_>>(), expected);
+}

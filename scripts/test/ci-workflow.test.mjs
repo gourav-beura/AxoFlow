@@ -15,7 +15,7 @@ test("CI runs on GitHub-hosted Ubuntu and checks pull requests", () => {
   assert.match(workflow, /runs-on: ubuntu-latest/);
   assert.doesNotMatch(workflow, /self-hosted/);
   assert.match(workflow, /pull_request:/);
-  assert.match(workflow, /npm run check/);
+  assert.match(workflow, /npm run check:repo/);
 });
 
 test("deploys run only after the check, on dev and main, through Tailscale", () => {
@@ -40,7 +40,17 @@ test("the deploy job installs npm dependencies before packing", () => {
 test("the container checks run in the check job, so a pull request cannot pass without them", () => {
   const check = workflow.split(/^ {2}deploy:/m)[0];
   assert.match(check, /npm run check:deploy/);
-  assert.match(check, /npm run check\n/);
+});
+
+test("CI runs every part of npm run check, the two test parts with coverage", () => {
+  const check = workflow.split(/^ {2}deploy:/m)[0];
+  const { scripts } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+  const parts = scripts.check.split("&&").map((part) => part.trim().replace("npm run ", ""));
+  assert.ok(parts.length >= 5, "npm run check is made of named parts");
+  const inCoverage = { "check:js": "coverage:js", "check:rust": "coverage:rust" };
+  for (const part of parts) {
+    assert.match(check, new RegExp(`npm run ${inCoverage[part] ?? part}(?![\\w:-])`), part);
+  }
 });
 
 test("deploy-backend runs only for a push to dev or a manual run on dev, after the check, and waits for nothing else", () => {

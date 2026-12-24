@@ -518,9 +518,10 @@ static LABELLED: Lazy<[Regex; 8]> = Lazy::new(|| {
             r"{ssn}{FILL}{LETTERS}[0-9](?:[\s.\p{{Pd}}]*[0-9]){{3,}}"
         )),
         compile(&format!(r"{label}{FILL}{MARK}{FILL}{LETTERS}[0-9]{{4,}}")),
-        // Masked first digits, then the last four. The mask itself says that the digits are part of a number.
+        // Masked first digits, then the last four. The mask itself says that the digits are part of a number. One
+        // bullet or asterisk is a separator and not a mask.
         compile(&format!(
-            r"{label}{FILL}(?:x{{2,}}|[*•●]+)[\s\p{{Pd}}x*•●]*[0-9]{{4}}"
+            r"{label}{FILL}(?:x{{2,}}|[*•●]{{2,}})[\s\p{{Pd}}x*•●]*[0-9]{{4}}"
         )),
         // Other words between: an unbroken number of eight or nine digits. A phone number is longer.
         compile(&format!(

@@ -459,6 +459,19 @@ test("Cancel asks before it throws away a reading or typed values, and a change 
   page.unmount();
 });
 
+test("Save takes the discard question back, and a failed save does not bring it back", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.click("Fill in by hand");
+  await page.type("pf-name", "Asha Rao");
+  await page.click("Cancel");
+  await page.submit();
+  await page.answer(1, 500);
+  assert.doesNotMatch(page.text(), /Discarding/);
+  assert.ok(page.button("Cancel"));
+  page.unmount();
+});
+
 test("a reading that found nothing is announced by a new element", async () => {
   const page = await mount("/profile");
   await page.answer(0, 200, NO_PROFILE);

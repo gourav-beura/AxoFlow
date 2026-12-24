@@ -128,6 +128,10 @@ const NOT_ID_NUMBERS: &[&str] = &[
     "Passport 2019-21",
     "Passport (2019-21)",
     "Social Security, 2019-21",
+    // A single bullet between a label and a year is a separator, not a mask.
+    "Passport \u{2022} 2019",
+    "US Passport \u{2022} 2019",
+    "Social Security \u{2022} 2019 \u{2013} Present",
 ];
 
 #[test]

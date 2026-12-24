@@ -43,6 +43,7 @@ export function ProfileForm({ form, replaces }: { readonly form: Form; readonly 
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
+        setAsked(undefined);
         draft.save();
       }}
     >

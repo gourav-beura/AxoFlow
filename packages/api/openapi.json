@@ -977,7 +977,8 @@
         "properties": {
           "fileName": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 200
           },
           "contentBase64": {
             "type": "string",

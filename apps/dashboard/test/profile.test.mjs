@@ -29,7 +29,7 @@ test("the writes post JSON to their own paths, and each status is its own failur
   assert.equal(read.requests[0].init.method, "POST");
   assert.equal(read.requests[0].init.headers["Content-Type"], "application/json");
   assert.deepEqual(JSON.parse(read.requests[0].init.body), body);
-  for (const [status, failure] of [[403, "forbidden"], [409, "busy"], [413, "too-large"], [422, "unreadable"], [503, "unavailable"], [500, "failed"], [400, "failed"]]) {
+  for (const [status, failure] of [[403, "forbidden"], [409, "busy"], [413, "too-large"], [422, "unreadable"], [503, "unavailable"], [500, "failed"], [400, "rejected"]]) {
     const got = await readResume(body, { signal, fetch: answering(status).fetch });
     assert.deepEqual(got, { ok: false, failure }, String(status));
   }

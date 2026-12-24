@@ -11,6 +11,9 @@ const NOTICES = {
 const PROBLEMS = {
   changed: "The profile changed since you loaded it. What you typed is still here.",
   forbidden: "This login or address is not allowed to use the dashboard.",
+  "file-gone":
+    "A later upload removed this résumé file, so it is no longer attached. What you typed is still here. " +
+    "Save profile to keep it. Upload the file again to attach it.",
   failed: "The profile was not saved. Try again.",
 } as const;
 
@@ -39,7 +42,7 @@ export function ProfileForm({ form, replaces }: { readonly form: Form; readonly 
         ))}
         {SECTIONS.map((section) =>
           section.kind === "list" ? (
-            <EntryList key={section.title} section={section} entries={values.lists[section.list]} error={error} />
+            <EntryList key={section.title} section={section} entries={values.lists[section.list]} error={error} locked={saving} />
           ) : (
             <section key={section.title} className="stack" aria-label={section.title}>
               <h2 className="h">{section.title}</h2>
@@ -51,6 +54,7 @@ export function ProfileForm({ form, replaces }: { readonly form: Form; readonly 
                     spec={spec}
                     value={values.fields[spec.key] ?? ""}
                     message={error?.path === spec.key ? error.message : undefined}
+                    locked={saving}
                     onChange={(value) => {
                       draft.change((now) => ({ ...now, fields: { ...now.fields, [spec.key]: value } }));
                     }}

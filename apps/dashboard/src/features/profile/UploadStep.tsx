@@ -7,10 +7,12 @@ export function UploadStep({
   canRead,
   replaces,
   problem,
+  attempt,
 }: {
   readonly canRead: boolean;
   readonly replaces: boolean;
   readonly problem: string | undefined;
+  readonly attempt: number | undefined;
 }) {
   const [over, setOver] = useState(false);
   const choose = (file: ChosenFile | undefined): void => {
@@ -61,7 +63,7 @@ export function UploadStep({
         ) : (
           <p>Reading résumés is not set up on the server.</p>
         )}
-        {problem === undefined ? null : <p role="alert" className="bad">{problem}</p>}
+        {problem === undefined ? null : <p key={attempt} role="alert" className="bad again">{problem}</p>}
         {replaces ? <p>Your saved profile stays as it is until you save a new one.</p> : null}
         <div className="row wrap">
           <button type="button" className="btn sec" onClick={() => { draft.byHand(); }}>Fill in by hand</button>

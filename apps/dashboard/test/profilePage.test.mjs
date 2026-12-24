@@ -256,3 +256,126 @@ test("the sample build shows one invented profile and no control to change it", 
   assert.doesNotMatch(main, /<button/);
   assert.equal(hasInput(main), false);
 });
+
+const locked = (element) => element.getAttribute("readOnly") !== null;
+
+test("a new résumé over a saved profile says it replaces it, Cancel returns, and Save sends the version", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, profileSample);
+  await page.click("Upload a new résumé");
+  await page.choose(PDF);
+  await page.answer(1, 200, readingSample);
+  assert.match(page.text(), /Saving replaces your saved profile\./);
+  await page.click("Cancel");
+  assert.ok(page.button("Edit"), "Cancel returns to the saved profile");
+  assert.match(page.text(), /priya-raman\.pdf/);
+  await page.click("Upload a new résumé");
+  await page.choose(PDF);
+  await page.answer(2, 200, { ...readingSample, resumeId: "9" });
+  await page.submit();
+  const sent = JSON.parse(page.requests[3].init.body);
+  assert.equal(sent.version, profileSample.profile.version);
+  assert.equal(sent.resumeId, "9");
+  page.unmount();
+});
+
+test("nothing can be changed while a save runs", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.click("Fill in by hand");
+  await page.click("Add experience");
+  await page.type("pf-name", "Ada");
+  await page.submit();
+  assert.ok(locked(page.byId("pf-name")));
+  assert.ok(locked(page.byId("pf-experience-0-company")));
+  assert.notEqual(page.button("Add experience").getAttribute("disabled"), null);
+  assert.notEqual(page.button("Remove experience 1").getAttribute("disabled"), null);
+  await page.type("pf-name", "typed too late");
+  assert.equal(page.byId("pf-name").value, "Ada");
+  await page.answer(1, 500);
+  assert.ok(!locked(page.byId("pf-name")));
+  page.unmount();
+});
+
+test("a refused entry's message stays with that entry, and goes when it is removed", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.click("Fill in by hand");
+  await page.click("Add experience");
+  await page.click("Add experience");
+  await page.type("pf-experience-1-location", "Pune");
+  await page.submit();
+  await page.answer(1, 400, { code: "invalid_request", message: "experience[1].company: Enter a company or a job title." });
+  await page.click("Remove experience 1");
+  assert.equal(page.byId("pf-experience-0-company").getAttribute("aria-invalid"), "true");
+  assert.match(page.text(), /Not saved\./);
+  await page.click("Remove experience 1");
+  await page.click("Add experience");
+  assert.equal(page.byId("pf-experience-0-company").getAttribute("aria-invalid"), null);
+  assert.doesNotMatch(page.text(), /Not saved/);
+  page.unmount();
+});
+
+test("a file the server or the page rejects does not offer to try again", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(new File(["not one"], "cv.pdf", { type: "application/pdf" }));
+  assert.match(page.text(), /This file is not a PDF\./);
+  await page.choose(new File(["%PDF-"], `${"a".repeat(197)}.pdf`, { type: "application/pdf" }));
+  assert.match(page.text(), /name is longer than 200 characters/);
+  assert.equal(page.requests.length, 1);
+  await page.choose(PDF);
+  await page.answer(1, 400, { code: "invalid_request", message: "x" });
+  assert.match(page.text(), /was not accepted/);
+  assert.equal(page.button("Try again"), undefined);
+  assert.ok(page.button("Choose another file"));
+  page.unmount();
+});
+
+test("the same problem twice is announced again", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  const big = (name) => new File([new Uint8Array(5 * 1024 * 1024 + 1)], name, { type: "application/pdf" });
+  const alert = () => page.doc.body.querySelector('[role="alert"]');
+  await page.choose(big("one.pdf"));
+  const first = alert();
+  assert.match(first.textContent, /one\.pdf: This file is larger than 5 MB\./);
+  await page.choose(big("one.pdf"));
+  assert.notEqual(alert(), first, "a new alert is put in the page");
+  page.unmount();
+});
+
+test("after a stale save, Cancel shows the profile as it is now", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, profileSample);
+  await page.click("Edit");
+  await page.submit();
+  await page.answer(1, 409, { code: "profile_changed", message: "x" });
+  await page.click("Cancel");
+  assert.equal(page.requests[2].init.method, "GET");
+  const details = { ...profileSample.profile.details, name: "Saved Elsewhere" };
+  await page.answer(2, 200, { ...profileSample, profile: { ...profileSample.profile, version: 2, details } });
+  assert.match(page.text(), /Saved Elsewhere/);
+  await page.click("Edit");
+  await page.submit();
+  assert.equal(JSON.parse(page.requests[3].init.body).version, 2);
+  page.unmount();
+});
+
+test("a save whose file a later upload removed keeps what was typed and can be saved", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, NO_PROFILE);
+  await page.choose(PDF);
+  await page.answer(1, 200, readingSample);
+  assert.match(page.text(), /Your résumé was read\./);
+  assert.doesNotMatch(page.text(), /Check the details/);
+  await page.submit();
+  await page.answer(2, 409, { code: "profile_changed", message: "x" });
+  await page.answer(3, 200, NO_PROFILE);
+  assert.match(page.text(), /Upload the file again/);
+  assert.equal(page.byId("pf-name").value, "Priya Raman");
+  assert.equal(page.window.listeners.get("beforeunload").size, 1);
+  await page.submit();
+  assert.equal(JSON.parse(page.requests[4].init.body).resumeId, null);
+  page.unmount();
+});

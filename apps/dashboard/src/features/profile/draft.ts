@@ -9,14 +9,16 @@ import {
 import type { ProfileResponse, ResumeReading } from "../../api/types.ts";
 import {
   emptyForm,
+  entryGone,
   fieldError,
   isBlank,
+  tieToEntry,
   toDetails,
   toForm,
   type FieldError,
   type FormValues,
 } from "./formValues.ts";
-import { fileProblem, toBase64, type ChosenFile } from "./readFile.ts";
+import { fileProblem, MAX_NAME_PROBLEM, NOT_PDF_PROBLEM, startsAsPdf, toBase64, type ChosenFile } from "./readFile.ts";
 
 export type Form = {
   readonly values: FormValues;
@@ -26,7 +28,9 @@ export type Form = {
   readonly resumeId: string | null;
   readonly notices: ResumeReading["notices"];
   readonly saving: boolean;
-  readonly problem?: "changed" | "forbidden" | "failed" | "invalid";
+  readonly problem?: "changed" | "file-gone" | "forbidden" | "failed" | "invalid";
+  // Another save replaced the profile this form opened on, so the one held here is out of date.
+  readonly stale?: boolean;
   readonly error?: FieldError;
   readonly message?: string;
 };
@@ -35,7 +39,7 @@ export type View =
   | { readonly step: "load" }
   | { readonly step: "load-failed"; readonly failure: "forbidden" | "not-found" | "failed" }
   | { readonly step: "saved"; readonly justSaved: boolean }
-  | { readonly step: "upload"; readonly problem?: string }
+  | { readonly step: "upload"; readonly problem?: string; readonly attempt?: number }
   | { readonly step: "reading"; readonly file: ChosenFile }
   | { readonly step: "read-failed"; readonly file: ChosenFile; readonly failure: ReadFailure }
   | { readonly step: "nothing-found"; readonly reading: ResumeReading }
@@ -50,6 +54,8 @@ const listeners = new Set<() => void>();
 // The request that is running, if one is. A new one, or leaving, ends it.
 let running: AbortController | undefined;
 let warning = false;
+// Counts refused files, so that the same problem twice is said twice.
+let attempts = 0;
 
 const warn = (event: BeforeUnloadEvent): void => { event.preventDefault(); };
 
@@ -70,6 +76,13 @@ function set(next: State): void {
 }
 
 const show = (view: View): void => { set({ ...state, view }); };
+
+function refuseFile(file: ChosenFile, problem: string): void {
+  attempts += 1;
+  // A name that is itself the problem is too long to repeat.
+  const said = problem === MAX_NAME_PROBLEM ? problem : `${file.name}: ${problem}`;
+  show({ step: "upload", problem: said, attempt: attempts });
+}
 
 function begin(): AbortSignal {
   running?.abort();
@@ -115,16 +128,22 @@ async function load(): Promise<void> {
 async function read(file: ChosenFile): Promise<void> {
   const problem = fileProblem(file);
   if (problem !== undefined) {
-    show({ step: "upload", problem });
+    refuseFile(file, problem);
     return;
   }
   const signal = begin();
   show({ step: "reading", file });
   let contentBase64: string;
   try {
+    const isPdf = await startsAsPdf(file);
+    if (ended(signal)) return;
+    if (!isPdf) {
+      refuseFile(file, NOT_PDF_PROBLEM);
+      return;
+    }
     contentBase64 = await toBase64(file);
   } catch {
-    if (!ended(signal)) show({ step: "upload", problem: "This file could not be opened. Choose it again." });
+    if (!ended(signal)) refuseFile(file, "This file could not be opened. Choose it again.");
     return;
   }
   if (ended(signal)) return;
@@ -142,21 +161,31 @@ async function read(file: ChosenFile): Promise<void> {
   );
 }
 
+// A stale answer, made into what the page can offer. The same version means that a later upload removed the file this
+// form was read from: the form lets go of the file, keeps what was typed and can be saved.
+async function changed(form: Form, signal: AbortSignal): Promise<Form> {
+  const stale: Form = { ...form, problem: "changed", stale: true };
+  if (form.resumeId === null) return stale;
+  const fresh = await getProfile({ signal });
+  if (ended(signal) || !fresh.ok || (fresh.value.profile?.version ?? null) !== form.baseVersion) return stale;
+  set({ ...state, server: fresh.value });
+  // Nothing typed is saved yet, so leaving the tab still asks.
+  return { ...form, problem: "file-gone", resumeId: null, opened: "" };
+}
+
 async function save(): Promise<void> {
   if (state.view.step !== "form" || state.view.form.saving) return;
-  const { values, opened, baseVersion, resumeId, notices } = state.view.form;
+  const { values, opened, baseVersion, resumeId, notices, stale } = state.view.form;
   // Without the last attempt's error.
-  const current: Form = { values, opened, baseVersion, resumeId, notices, saving: false };
+  const current: Form = { values, opened, baseVersion, resumeId, notices, saving: false, ...(stale ? { stale } : {}) };
   const signal = begin();
   show({ step: "form", form: { ...current, saving: true } });
+  // The form takes no change while this runs, so the answer is about the values it shows.
   const outcome = await saveProfile(
     { version: current.baseVersion, resumeId: current.resumeId, details: toDetails(current.values) },
     { signal },
   );
-  // Typing may have gone on while the request ran, so the answer is applied to the form as it is now.
-  const now = draft.get().view;
-  if (ended(signal) || now.step !== "form") return;
-  const latest = { ...now.form, saving: false };
+  if (ended(signal)) return;
   if (outcome.ok) {
     set({
       server: { profile: outcome.value, resumeReading: state.server?.resumeReading ?? "not_set_up" },
@@ -164,14 +193,20 @@ async function save(): Promise<void> {
     });
     return;
   }
-  if (outcome.failure !== "invalid") {
-    show({ step: "form", form: { ...latest, problem: outcome.failure } });
+  if (outcome.failure === "changed") {
+    const next = await changed(current, signal);
+    if (!ended(signal)) show({ step: "form", form: next });
     return;
   }
-  const error = fieldError(outcome.message);
+  if (outcome.failure !== "invalid") {
+    show({ step: "form", form: { ...current, problem: outcome.failure } });
+    return;
+  }
+  const found = fieldError(outcome.message);
+  const error = found ? tieToEntry(found, current.values) : undefined;
   show({
     step: "form",
-    form: { ...latest, problem: "invalid", message: outcome.message, ...(error ? { error } : {}) },
+    form: { ...current, problem: "invalid", message: outcome.message, ...(error ? { error } : {}) },
   });
 }
 
@@ -208,12 +243,29 @@ export const draft = {
     if (profile) show(form(toForm(profile.details), null, []));
   },
   cancel(): void {
+    // After a stale save the profile held here is old, so it is asked for again.
+    if (state.view.step === "form" && state.view.form.stale) {
+      void load();
+      return;
+    }
     running?.abort();
     show(home());
   },
   change(update: (values: FormValues) => FormValues): void {
-    if (state.view.step !== "form") return;
-    show({ step: "form", form: { ...state.view.form, values: update(state.view.form.values) } });
+    if (state.view.step !== "form" || state.view.form.saving) return;
+    const { error, message, problem, ...rest } = state.view.form;
+    const values = update(rest.values);
+    // A refused entry that is removed takes its message with it.
+    const form: Form = entryGone(error, values)
+      ? { ...rest, values }
+      : {
+          ...rest,
+          values,
+          ...(error ? { error } : {}),
+          ...(message === undefined ? {} : { message }),
+          ...(problem === undefined ? {} : { problem }),
+        };
+    show({ step: "form", form });
   },
   save(): void { void save(); },
   reset(): void {

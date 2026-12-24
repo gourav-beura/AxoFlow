@@ -695,6 +695,9 @@ textarea.inp {
   height: auto;
   padding: 6px 10px;
 }
+.profile .inp[readonly] {
+  color: var(--sec);
+}
 .inp[aria-invalid="true"] {
   border-color: var(--dot-red);
 }
@@ -706,7 +709,8 @@ textarea.inp {
   line-height: 20px;
 }
 .upload.over {
-  border: 2px dashed var(--accent);
+  border-style: dashed;
+  border-color: var(--accent);
 }
 .values {
   display: grid;
@@ -800,7 +804,8 @@ textarea.inp {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .route {
+  .route,
+  .again {
     animation: fade 180ms ease;
   }
   .sw::after {

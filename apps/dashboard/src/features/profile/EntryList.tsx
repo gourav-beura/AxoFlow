@@ -8,12 +8,15 @@ export function Field({
   spec,
   value,
   message,
+  locked,
   onChange,
 }: {
   readonly path: string;
   readonly spec: FieldSpec;
   readonly value: string;
   readonly message: string | undefined;
+  // Read-only, and not disabled, so that the focus stays where it is.
+  readonly locked: boolean;
   readonly onChange: (value: string) => void;
 }) {
   const id = fieldId(path);
@@ -27,6 +30,7 @@ export function Field({
           className="inp"
           rows={4}
           value={value}
+          readOnly={locked}
           onChange={(event) => { onChange(event.target.value); }}
           {...described}
         />
@@ -39,6 +43,7 @@ export function Field({
           inputMode={spec.type}
           autoComplete={spec.autoComplete ?? "off"}
           value={value}
+          readOnly={locked}
           onChange={(event) => { onChange(event.target.value); }}
           {...described}
         />
@@ -56,10 +61,12 @@ export function EntryList({
   section,
   entries,
   error,
+  locked,
 }: {
   readonly section: ListSection;
   readonly entries: readonly Entry[];
   readonly error: FieldError | undefined;
+  readonly locked: boolean;
 }) {
   const { list, fields, one, title } = section;
   const pending = useRef<string | undefined>(undefined);
@@ -90,7 +97,8 @@ export function EntryList({
                   path={path}
                   spec={spec}
                   value={entry.fields[spec.key] ?? ""}
-                  message={error?.path === path ? error.message : undefined}
+                  message={error?.entry === entry.key && error.field === spec.key ? error.message : undefined}
+                  locked={locked}
                   onChange={(value) => {
                     setEntries((now) =>
                       now.map((item) =>
@@ -107,6 +115,7 @@ export function EntryList({
               type="button"
               className="btn sec"
               aria-label={`Remove ${one} ${String(index + 1)}`}
+              disabled={locked}
               onClick={() => {
                 pending.current =
                   index < entries.length - 1 ? fieldId(`${list}[${String(index)}].${first}`) : addId;
@@ -123,6 +132,7 @@ export function EntryList({
           type="button"
           id={addId}
           className="btn sec"
+          disabled={locked}
           aria-describedby={error?.path === `${list}.add` ? `${addId}-error` : undefined}
           onClick={() => {
             pending.current = fieldId(`${list}[${String(entries.length)}].${first}`);

@@ -233,7 +233,27 @@ export function fieldId(path: string): string {
   return `pf-${path.replace(/[^a-zA-Z0-9]+/g, "-").replace(/-$/, "")}`;
 }
 
-export type FieldError = { readonly path: string; readonly message: string };
+// `entry` and `field` are set for a field of a list entry. The entry's key stays with it when an earlier one is removed,
+// which its index in the path does not.
+export type FieldError = {
+  readonly path: string;
+  readonly message: string;
+  readonly entry?: number;
+  readonly field?: string;
+};
+
+export function tieToEntry(error: FieldError, { lists }: FormValues): FieldError {
+  const match = /^(experience|education|projects|certifications)\[(\d+)\]\.(\w+)$/.exec(error.path);
+  const field = match?.[3];
+  if (match === null || field === undefined) return error;
+  const entry = lists[match[1] as ListName][Number(match[2])]?.key;
+  return entry === undefined ? error : { ...error, entry, field };
+}
+
+export function entryGone(error: FieldError | undefined, { lists }: FormValues): boolean {
+  const key = error?.entry;
+  return key !== undefined && !Object.values(lists).some((entries) => entries.some((entry) => entry.key === key));
+}
 
 // The server's `field: sentence`, as the control to move to. A line in a list box is that box, and a whole list is its
 // Add button. Undefined when the message names no field.

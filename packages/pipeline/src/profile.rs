@@ -484,20 +484,43 @@ fn clean(text: &str, keep_lines: bool) -> String {
     js_trim(&kept).to_string()
 }
 
-/// A Social Security number by its shape: three, two and four digits split by hyphens (of any kind) or spaces.
-static SSN: Lazy<Regex> =
-    Lazy::new(|| compile(r"(?:^|[^0-9])[0-9]{3}[\s\p{Pd}][0-9]{2}[\s\p{Pd}][0-9]{4}(?:[^0-9]|$)"));
+/// A Social Security number by its shape: three, two and four digits split by hyphens (of any kind) or spaces, however
+/// many of them.
+static SSN: Lazy<Regex> = Lazy::new(|| {
+    compile(r"(?:^|[^0-9])[0-9]{3}[\s\p{Pd}]+[0-9]{2}[\s\p{Pd}]+[0-9]{4}(?:[^0-9]|$)")
+});
 
-/// Six or more digits after words that name an SSN, Social Security or passport number. A year, a phone number or a
-/// postal code has no such label.
-static LABELLED: Lazy<Regex> = Lazy::new(|| {
-    compile(
-        r"(?i)(?:^|[^a-z])(?:ssn|s\.s\.n\.?|social[\s\p{Pd}]*security|passport)(?:\s*(?:card|number|num|no|id|is))*[\s.:#=()\p{Pd}]*(?:[a-z]{1,2}\s?)?[0-9](?:[\s.\p{Pd}]?[0-9]){5,}",
-    )
+/// Digits after words that name an SSN, Social Security or passport number. A year, a phone number or a postal code
+/// has no such label.
+static LABELLED: Lazy<[Regex; 4]> = Lazy::new(|| {
+    const SSN_LABEL: &str = r"(?:ssn|s\.s\.n\.?)";
+    const OTHER_LABEL: &str = r"(?:social[\s\p{Pd}]*security|passport)";
+    // What may stand between a label and its number: punctuation, a short remark in brackets and the words of a label.
+    const FILL: &str = r#"(?:[\s.:#=()/\\|,'"\p{Pd}]|\([^()0-9]{0,40}\)|last\s*(?:4|four)|(?:ends?|ending)\s*(?:in|with)|card|number|num|no|id|is|tin|itin|ssn|usa|us|u\.s\.a?|digits?|of)*"#;
+    // What says that a few digits after a label are part of a number and not, say, a year.
+    const MARK: &str = r"(?:[:#=]|number|num|no|last\s*(?:4|four)|(?:ends?|ending)\s*(?:in|with))";
+    const LETTERS: &str = r"(?:[a-z]{1,2}\s?)?";
+    let label = format!("(?i)(?:^|[^a-z])(?:{SSN_LABEL}|{OTHER_LABEL})");
+    let ssn = format!("(?i)(?:^|[^a-z]){SSN_LABEL}");
+    [
+        // Six or more digits. One hyphen or dot, or any spaces, between them, so that "2019 - 2020" is left alone.
+        compile(&format!(
+            r"{label}{FILL}{LETTERS}[0-9](?:(?:\s*|[.\p{{Pd}}])[0-9]){{5,}}"
+        )),
+        // An SSN is never a year, so four digits are enough, with anything that splits them.
+        compile(&format!(
+            r"{ssn}{FILL}{LETTERS}[0-9](?:[\s.\p{{Pd}}]*[0-9]){{3,}}"
+        )),
+        compile(&format!(r"{label}{FILL}{MARK}{FILL}{LETTERS}[0-9]{{4,}}")),
+        // Other words between: only an unbroken number, of six digits after a colon or a sign, or of eight.
+        compile(&format!(
+            r"{label}[^0-9\n]{{0,40}}?(?:[:#=]\s*{LETTERS}[0-9]{{6,}}|[^a-z0-9\n](?:[a-z]{{1,2}})?[0-9]{{8,}})"
+        )),
+    ]
 });
 
 fn has_id_number(text: &str) -> bool {
-    SSN.is_match(text) || LABELLED.is_match(text)
+    SSN.is_match(text) || LABELLED.iter().any(|pattern| pattern.is_match(text))
 }
 
 #[expect(

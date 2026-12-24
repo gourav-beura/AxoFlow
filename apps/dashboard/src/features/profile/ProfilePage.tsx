@@ -14,6 +14,7 @@ const READ_FAILURES: { readonly [failure in ReadFailure]: string } = {
   "too-large": "This file is larger than 5 MB.",
   unreadable: "This file could not be read. Check that it opens without a password.",
   unavailable: "Reading résumés is not available right now. Try again later, or fill in the form by hand.",
+  rejected: "This file was not accepted. Choose a PDF whose name has at most 200 characters.",
   failed: "Something went wrong while your résumé was read. Nothing was saved.",
 };
 
@@ -27,7 +28,7 @@ function statusText(view: View): string | undefined {
       return view.justSaved ? "Profile saved" : undefined;
     case "form":
       if (view.form.saving) return "Saving your profile";
-      return view.form.resumeId === null ? undefined : "Your résumé was read. Check the details.";
+      return view.form.resumeId === null ? undefined : "Your résumé was read.";
     default:
       return undefined;
   }
@@ -62,7 +63,7 @@ function LiveProfile() {
         </div>
       );
     case "upload":
-      return <UploadStep canRead={server?.resumeReading === "ready"} replaces={replaces} problem={view.problem} />;
+      return <UploadStep canRead={server?.resumeReading === "ready"} replaces={replaces} problem={view.problem} attempt={view.attempt} />;
     case "reading":
       return (
         <div className="pad stack">
@@ -81,7 +82,9 @@ function LiveProfile() {
             <p className="plain">{view.file.name}</p>
             <p role="alert" className="bad">{READ_FAILURES[view.failure]}</p>
             <div className="row wrap">
-              <button type="button" className="btn pri" onClick={() => { draft.choose(view.file); }}>Try again</button>
+              {view.failure === "rejected" ? null : (
+                <button type="button" className="btn pri" onClick={() => { draft.choose(view.file); }}>Try again</button>
+              )}
               <button type="button" className="btn sec" onClick={() => { draft.byHand(); }}>Fill in by hand</button>
               <button type="button" className="btn ghost" onClick={() => { draft.upload(); }}>Choose another file</button>
             </div>

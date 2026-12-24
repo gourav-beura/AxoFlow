@@ -91,6 +91,7 @@ export type ReadFailure =
   | "busy"
   | "too-large"
   | "unreadable"
+  | "rejected"
   | "unavailable"
   | "failed";
 
@@ -99,6 +100,7 @@ export type ReadOutcome =
   | { readonly ok: false; readonly failure: ReadFailure };
 
 const READ_FAILURES: { readonly [status: number]: ReadFailure } = {
+  400: "rejected",
   403: "forbidden",
   409: "busy",
   413: "too-large",

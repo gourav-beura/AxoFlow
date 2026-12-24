@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-23)
 
+Note: [ADR-0047](0047-accounts.md) replaces the one-login rule: any Tailscale user passes this check, an account and a session decide who is asking, and `AXOFLOW_DASHBOARD_LOGIN` only says who may create the first account. The address, the `Host` check and the device rule stand.
+
 ## Context
 
 The dashboard is a static site on the two sites (`/job-dev/` and `/jobs/`), which are reachable only on the tailnet, and it shows samples. To show the real job list, the backend has to serve the built dashboard and a read-only API. Those pages carry no login, so the API cannot sit on those sites, which anyone on the tailnet can open. The tools server stays on its own port (8444) for Hermes, with its token.

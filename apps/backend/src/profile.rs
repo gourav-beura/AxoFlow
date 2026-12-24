@@ -209,18 +209,18 @@ async fn accept<T: DeserializeOwned>(
     request: Request,
     limit: usize,
 ) -> Result<T, Response> {
-    let headers = request.headers();
-    if !access.same_origin(headers) {
+    let (parts, body) = request.into_parts();
+    if !access.same_origin(&parts.headers) {
         return Err(forbidden());
     }
-    if !is_json(headers) {
+    if !is_json(&parts.headers) {
         return Err(refusal(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "unsupported_media_type",
             "The body must be application/json.",
         ));
     }
-    let body = bounded(headers, limit, request.into_body()).await?;
+    let body = bounded(&parts.headers, limit, body).await?;
     serde_json::from_slice(&body).map_err(|_| invalid("The request is not valid."))
 }
 

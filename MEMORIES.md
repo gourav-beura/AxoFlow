@@ -42,7 +42,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - Forgejo nginx runs in Docker, so it reaches the AxoFlow sites by container name on the `forgejo_forgejo` network. A proxy to `127.0.0.1` from that container would miss the host.
 - cephi-server has Docker and Tailscale Serve. It has no GitHub Actions runner; the Anydea runners there are Forgejo runners.
 - The GitHub repo is public, so CI uses GitHub-hosted runners.
-- `npm run check` starts a throwaway Postgres container, so the CI check job needs Docker on the GitHub-hosted runner.
+- `npm run check` starts a throwaway Postgres container, so the CI Rust test and container check jobs need Docker on the GitHub-hosted runner.
 
 **Database and stage rules**
 - A `CHECK` constraint passes when it evaluates to NULL. `left_for_saved = 'needs_you'` is NULL when the column is NULL, so a check written that way passes a bad row. The migration writes these with `IS NOT DISTINCT FROM`.

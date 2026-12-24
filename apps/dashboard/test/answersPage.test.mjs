@@ -38,8 +38,14 @@ after(async () => {
 });
 
 // The Profile page with a saved profile, and the answers given.
-async function open(answers = NONE, status = 200) {
-  const page = await app.mount("/profile");
+async function open(answers = NONE, status = 200, options = {}) {
+  const page = await app.mount("/profile", options);
+  // Under StrictMode a first request is made and dropped, and only the one still waited for is answered.
+  const answer = page.answer;
+  page.answer = (...args) => {
+    for (const request of page.requests) if (request.init.signal?.aborted) request.done = true;
+    return answer(...args);
+  };
   await page.answer("/api/profile", 200, profileSample);
   await page.answer("/api/answers", status, answers);
   page.text = () => page.doc.body.textContent;
@@ -204,25 +210,90 @@ test("Add with no country chosen says so", async () => {
   await page.unmount();
 });
 
-test("after a save or Cancel the page comes back to the answers section", async () => {
-  const page = await open();
-  const back = () => {
-    const edit = page.button("Edit answers");
-    assert.equal(page.doc.activeElement, edit);
-    assert.equal(edit.closest("section").scrollCalls, 1);
-  };
-  await page.press("Edit answers");
-  await page.press("Cancel");
-  back();
-  await page.press("Edit answers");
-  await page.submit();
-  back();
-  await page.press("Edit answers");
+// Every way out of the form: what is pressed, then what the server says if the answers are asked for again. `lands` is
+// the control the focus is left on.
+const typed = async (page) => {
   await page.change(page.byId("aq-start_availability"), { value: "In May" });
   await page.submit();
-  await page.answer("/api/answers", 200, { answers: [answered("start_availability", null, "In May")] });
-  back();
+};
+const unclear = async (page) => {
+  await typed(page);
+  await page.answer("/api/answers", 500, {});
+  await page.press("Cancel");
+  await page.press("Discard changes");
+};
+const stale = async (page) => {
+  await typed(page);
+  await page.answer("/api/answers", 409, { code: "answers_changed", message: "x" });
+  await page.press("Load the saved answers");
+};
+const EXITS = [
+  ["Cancel", (page) => page.press("Cancel"), undefined, "Edit answers"],
+  ["Save with nothing changed", (page) => page.submit(), undefined, "Edit answers"],
+  [
+    "Save",
+    async (page) => {
+      await typed(page);
+      await page.answer("/api/answers", 200, NONE);
+    },
+    undefined,
+    "Edit answers",
+  ],
+  ["Cancel after an unclear save", unclear, [200, NONE], "Edit answers"],
+  ["Cancel after an unclear save, offline", unclear, [500, {}], "Retry"],
+  ["Load the saved answers", stale, [200, NONE], "Edit answers"],
+  ["Load the saved answers, failing", stale, [500, {}], "Retry"],
+];
+
+for (const strict of [false, true]) {
+  const mode = strict ? " in StrictMode" : "";
+  for (const [name, leave, reply, lands] of EXITS) {
+    test(`${name} comes back to the answers section${mode}`, async () => {
+      const page = await open(NONE, 200, { strict });
+      const section = () => page.byId("answers-title").closest("section");
+      await page.press("Edit answers");
+      await leave(page);
+      if (reply !== undefined) {
+        assert.match(section().textContent, /Loading your answers/);
+        assert.ok(section().scrollCalls > 0, "the loading text is brought into view");
+        section().scrollCalls = 0;
+        await page.answer("/api/answers", ...reply);
+      }
+      assert.ok(section().scrollCalls > 0, "the section is brought into view");
+      assert.equal(page.doc.activeElement, page.button(lands));
+      await page.unmount();
+    });
+  }
+}
+
+test("Retry after a failed load lands on the answers it loaded", async () => {
+  const page = await open({}, 500);
+  const section = page.byId("answers-title").closest("section");
+  assert.equal(section.scrollCalls ?? 0, 0, "opening the page does not move it");
+  await page.press("Retry");
+  await page.answer("/api/answers", 200, NONE);
+  assert.ok(section.scrollCalls > 0);
+  assert.equal(page.doc.activeElement, page.button("Edit answers"));
   await page.unmount();
+});
+
+test("a control moved to while the answers load keeps the focus", async () => {
+  const page = await open();
+  await page.press("Edit answers");
+  await stale(page);
+  const section = page.byId("answers-title").closest("section");
+  const other = page.button("Edit");
+  await page.act(() => { other.focus(); });
+  section.scrollCalls = 0;
+  await page.answer("/api/answers", 200, NONE);
+  assert.equal(page.doc.activeElement, other);
+  assert.equal(section.scrollCalls, 0);
+  await page.unmount();
+});
+
+test("the section stops short of the toolbar, so the focus ring is whole", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.answers-section \{\s*scroll-margin-top: 16px;/);
 });
 
 test("cancelling after a save with no clear answer asks the server again", async () => {

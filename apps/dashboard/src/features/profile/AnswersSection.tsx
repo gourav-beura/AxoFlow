@@ -97,24 +97,26 @@ export function AnswersSection() {
     return () => { answersDraft.leave(); };
   }, []);
 
-  // After Save answers or Cancel, the page comes back to this section and not to the top of the profile.
+  // However the form is left, and after Retry, the page comes back to this section and not to the top of the profile.
+  // While the answers load it is only brought into view; then the focus goes to its button, Edit answers or Retry.
   const section = useRef<HTMLElement>(null);
-  const editButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (view.step !== "saved" || !answersDraft.takeReturn()) return;
+    if (view.step === "form") return;
+    const settled = view.step !== "load";
+    if (!(settled ? answersDraft.takeReturn() : answersDraft.returning())) return;
     // A control you have moved to since keeps the focus.
     const active = document.activeElement;
     if (active !== document.body && active?.id !== "view-heading") return;
     section.current?.scrollIntoView({ block: "start" });
-    editButton.current?.focus({ preventScroll: true });
+    if (settled) section.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [view.step]);
 
   return (
-    <section ref={section} className="stack" aria-labelledby="answers-title">
+    <section ref={section} className="stack answers-section" aria-labelledby="answers-title">
       <div className="row wrap">
         <h2 className="answers-title" id="answers-title">Application answers</h2>
         {view.step === "saved" ? (
-          <button ref={editButton} type="button" className="btn sec" onClick={() => { answersDraft.edit(); }}>
+          <button type="button" className="btn sec" onClick={() => { answersDraft.edit(); }}>
             Edit answers
           </button>
         ) : null}

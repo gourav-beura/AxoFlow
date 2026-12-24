@@ -1078,6 +1078,10 @@ textarea.inp {
   text-align: left;
 }
 /* Application answers: titles, question groups and the rows of the saved view. */
+/* The page scrolls back to the section, and stops short of the toolbar: the ring on its button stays whole. */
+.answers-section {
+  scroll-margin-top: 16px;
+}
 .answers-title {
   font-size: 15px;
   line-height: 20px;

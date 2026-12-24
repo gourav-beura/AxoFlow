@@ -129,8 +129,10 @@ const START: AnswersView = { step: "load" };
 let view: AnswersView = START;
 const listeners = new Set<() => void>();
 let running: AbortController | undefined;
-// The form has closed, and the section has not yet taken the focus back.
+// The form has closed or Retry was pressed, and the section has not yet taken the focus back.
 let returning = false;
+// The section is gone, unless it opens again before the next microtask.
+let leaving = false;
 let warning = false;
 
 const warn = (event: BeforeUnloadEvent): void => { event.preventDefault(); };
@@ -138,6 +140,8 @@ const warn = (event: BeforeUnloadEvent): void => { event.preventDefault(); };
 export const hasChanges = (form: AnswersForm): boolean => changesOf(form.loaded, form.values).length > 0;
 
 function show(next: AnswersView): void {
+  // However the form is left, the page comes back to the answers section.
+  if (view.step === "form" && next.step !== "form") returning = true;
   view = next;
   const needed = view.step === "form" && hasChanges(view.form);
   if (needed !== warning) {
@@ -182,7 +186,6 @@ async function save(): Promise<void> {
   const changes = changesOf(loaded, values);
   if (changes.length === 0) {
     // Nothing to send. After a stale save the answers held here are old, so they are asked for again.
-    returning = true;
     if (stale) void load();
     else show({ step: "saved", justSaved: false, entries: loaded });
     return;
@@ -193,7 +196,6 @@ async function save(): Promise<void> {
   const outcome = await saveAnswers({ changes }, { signal });
   if (signal.aborted) return;
   if (outcome.ok) {
-    returning = true;
     show({ step: "saved", justSaved: true, entries: outcome.value.answers });
     return;
   }
@@ -215,16 +217,27 @@ export const answersDraft = {
   // The section is shown.
   // A load that the form's own buttons started is not started again.
   open(): void {
+    leaving = false;
     if (view.step === "load" && running?.signal.aborted !== false) void load();
   },
   // The section is gone. A form that was left is still there; anything else is asked for again.
+  // React's StrictMode takes a new section away and puts it back at once, so this waits to see that it stays gone.
   leave(): void {
     if (view.step === "form") return;
-    returning = false;
-    running?.abort();
-    show(START);
+    leaving = true;
+    queueMicrotask(() => {
+      if (!leaving) return;
+      leaving = false;
+      running?.abort();
+      show(START);
+      returning = false;
+    });
   },
-  reload(): void { void load(); },
+  // Retry, or Load the saved answers.
+  reload(): void {
+    returning = true;
+    void load();
+  },
   edit(): void {
     if (view.step === "saved") {
       show({ step: "form", form: { loaded: view.entries, values: toValues(view.entries), saving: false } });
@@ -232,7 +245,6 @@ export const answersDraft = {
   },
   cancel(): void {
     if (view.step !== "form") return;
-    returning = true;
     if (view.form.stale) {
       void load();
       return;
@@ -245,15 +257,17 @@ export const answersDraft = {
     show({ step: "form", form: { ...view.form, values: update(view.form.values) } });
   },
   save(): void { void save(); },
-  // Whether the form has just closed. It says so once.
+  // Whether the section is to take the page back. `takeReturn` says so once.
+  returning: (): boolean => returning,
   takeReturn(): boolean {
     const was = returning;
     returning = false;
     return was;
   },
   reset(): void {
-    returning = false;
+    leaving = false;
     running?.abort();
     show(START);
+    returning = false;
   },
 };

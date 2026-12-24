@@ -13,6 +13,7 @@ Two checks, in this order ([ADR-0047](../../docs/adr/0047-accounts.md)):
 
 1. Tailscale Serve sets the caller's login. The browser code sends none. A request without exactly one login, or with another `Host` name, gets 403. This keeps the dashboard private; it does not say which account is asking.
 2. A session cookie, `__Host-axoflow_session`, which the browser holds and sends by itself. Every `/api` request without a session that stands gets 401 `signed_out`, except sign up, log in and the password reset.
+3. The header `AxoFlow-Account`: the email of the account the page shows, as UTF-8 in base64url without padding. Another tab can change the cookie, so every POST that needs a session, except logout, must carry it, and a read that carries it is checked too. Another account's session, or a write without the header, gets 401 `signed_out`.
 
 Call the API with a path from the origin's root, such as `/api/jobs`, never a relative one.
 
@@ -105,6 +106,8 @@ cargo run -q -p axoflow-backend -- serve
 curl -s -c /tmp/axoflow-cookie -H 'Tailscale-User-Login: dev@example.com' -H 'Origin: http://127.0.0.1:8788' -H 'Content-Type: application/json' -d '{"email":"dev@example.com","password":"an invented local password"}' http://127.0.0.1:8788/api/accounts
 curl -s -b /tmp/axoflow-cookie -H 'Tailscale-User-Login: dev@example.com' http://127.0.0.1:8788/api/jobs
 curl -s -b /tmp/axoflow-cookie -H 'Tailscale-User-Login: dev@example.com' http://127.0.0.1:8788/api/jobs/1
+# A write also names the account, in base64url:
+curl -s -b /tmp/axoflow-cookie -H 'Tailscale-User-Login: dev@example.com' -H 'Origin: http://127.0.0.1:8788' -H 'Content-Type: application/json' -H "AxoFlow-Account: $(printf dev@example.com | base64 | tr '+/' '-_' | tr -d '=')" -d '{"changes":[]}' http://127.0.0.1:8788/api/answers
 ```
 
 Stop the backend with Ctrl-C. Remove the database with `docker rm -f axoflow-dev-db`.

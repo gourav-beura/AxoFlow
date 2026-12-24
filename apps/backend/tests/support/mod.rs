@@ -33,6 +33,9 @@ pub const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 pub const SESSION_COOKIE: &str =
     "__Host-axoflow_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
+/// The header that names that account: its email in base64url.
+pub const SESSION_ACCOUNT: (&str, &str) = ("AxoFlow-Account", "b3duZXJAZXhhbXBsZS5jb20");
+
 /// Creates the first account, signed in with `SESSION_COOKIE`.
 pub async fn sign_in(store: &Store) -> Owner {
     let token = SESSION_COOKIE.split_once('=').unwrap().1;

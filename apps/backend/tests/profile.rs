@@ -29,7 +29,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use support::{SESSION_COOKIE, TOKEN, fresh, new_job, server_pool, sign_in};
+use support::{SESSION_ACCOUNT, SESSION_COOKIE, TOKEN, fresh, new_job, server_pool, sign_in};
 use tokio::net::TcpListener;
 
 const LOGIN: &str = "dev@example.com";
@@ -160,6 +160,7 @@ fn own(addr: SocketAddr) -> Vec<(&'static str, String)> {
         ("Host", addr.to_string()),
         ("Tailscale-User-Login", LOGIN.to_string()),
         ("Cookie", SESSION_COOKIE.to_string()),
+        (SESSION_ACCOUNT.0, SESSION_ACCOUNT.1.to_string()),
         ("Origin", format!("http://{addr}")),
         ("Content-Type", "application/json".to_string()),
     ]
@@ -458,7 +459,7 @@ async fn a_write_must_come_from_the_dashboards_own_page_as_json() {
         vec![tailnet, ("Origin", "https://dash.example.ts.net")],
     ];
     for extra in &refused {
-        let mut headers = vec![login, cookie, json_type];
+        let mut headers = vec![login, cookie, SESSION_ACCOUNT, json_type];
         headers.extend(extra.iter().copied());
         for path in ["/api/profile/resume", "/api/profile"] {
             let answer = send(addr, "POST", path, &headers, &body).await;
@@ -469,6 +470,7 @@ async fn a_write_must_come_from_the_dashboards_own_page_as_json() {
     let allowed = [
         login,
         cookie,
+        SESSION_ACCOUNT,
         json_type,
         tailnet,
         ("Origin", "https://dash.example.ts.net:8446"),
@@ -481,6 +483,7 @@ async fn a_write_must_come_from_the_dashboards_own_page_as_json() {
         let headers = [
             login,
             cookie,
+            SESSION_ACCOUNT,
             own_host,
             ("Origin", &http),
             ("Content-Type", content_type),

@@ -16,8 +16,18 @@ function Menu({ account }: { readonly account: Account }) {
     const outside = (event: Event): void => {
       if (event.target instanceof Node && box.current?.contains(event.target) === false) setOpen(false);
     };
+    // Heard on the document: a press with the mouse leaves the focus outside the menu in Safari.
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
     document.addEventListener("pointerdown", outside);
-    return () => { document.removeEventListener("pointerdown", outside); };
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
   }, [open]);
 
   const leave = async (): Promise<void> => {
@@ -28,6 +38,8 @@ function Menu({ account }: { readonly account: Account }) {
     if (!(await account.logOut())) {
       setLeaving(false);
       setFailed(true);
+      // The panel may have been closed meanwhile, and a person must hear that they are still logged in.
+      setOpen(true);
     }
   };
 
@@ -35,11 +47,6 @@ function Menu({ account }: { readonly account: Account }) {
     <div
       ref={box}
       className="account-menu"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
-        setOpen(false);
-        button.current?.focus();
-      }}
       onBlur={(event) => {
         // A press on empty space names no new element, and the listener above sees it.
         if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
@@ -66,6 +73,7 @@ function Menu({ account }: { readonly account: Account }) {
         <button type="button" className="btn sec" aria-disabled={leaving} onClick={() => { void leave(); }}>
           Log out
         </button>
+        <p role="status" className="small account-status">{leaving ? "Logging out" : ""}</p>
       </div>
     </div>
   );

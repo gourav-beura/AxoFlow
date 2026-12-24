@@ -28,7 +28,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 ## 2026-12-23
 
 **Dashboard API**
-- `Tailscale-User-Login` must be exactly one header and must equal the login, in any ASCII letter case. A second copy is refused, so a proxy that appends a header cannot widen access.
+- `Tailscale-User-Login` must be exactly one header with a Tailscale login in it. A second copy is refused, so a proxy that appends a header cannot get a request through. Since accounts, any one login passes; `AXOFLOW_DASHBOARD_LOGIN` only says who may create the first account.
 - The setup script's `crontab -l` stub in tests must exit after listing. A stub that reads standard input swallows the login that setup reads from the same stream.
 - The deploy test fixture's `backend.env` needs `AXOFLOW_DASHBOARD_LOGIN`, or the dashboard check fails and every deploy test waits for its probe limit.
 - Setup prompts must not print an example that is the test login, or a test that checks the login is in no output fails.

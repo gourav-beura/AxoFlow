@@ -16,6 +16,9 @@ use crate::writes::{internal, signed_out};
 /// for every path.
 pub const COOKIE: &str = "__Host-axoflow_session";
 
+/// The header in which a page names the account it shows: the email in base64url, because a header holds no other text.
+pub const ACCOUNT_HEADER: &str = "axoflow-account";
+
 const TOKEN_BYTES: usize = 32;
 
 /// Set with the token, for the 30 days a session lasts.
@@ -113,8 +116,27 @@ fn is_public(method: &Method, path: &str) -> bool {
     }
 }
 
+/// Whether the request is meant for the account the session is for. A page holds what it shows, and what is typed into
+/// it, for one account, while its cookie is the browser's, which another tab can change. So a write names its account,
+/// and a read that names one is checked too, so that another account's data never reaches the page to be saved back.
+/// Logout is not asked: it ends whatever session the browser holds.
+fn for_this_account(method: &Method, path: &str, headers: &HeaderMap, email: &str) -> bool {
+    if path == "/api/session/end" {
+        return true;
+    }
+    let mut named = headers.get_all(ACCOUNT_HEADER).iter();
+    match (named.next(), named.next()) {
+        (None, _) => method == Method::GET || method == Method::HEAD,
+        (Some(only), None) => URL_SAFE_NO_PAD
+            .decode(only.as_bytes())
+            .is_ok_and(|name| name == email.as_bytes()),
+        _ => false,
+    }
+}
+
 /// The middleware behind the Tailscale and `Host` check: every other `/api` request needs a session, and its handler
-/// gets the `Owner`. Without one nothing else is read or written. The built files need none.
+/// gets the `Owner`. Without one, or for another account than the request names, nothing else is read or written. The
+/// built files need none.
 pub(crate) async fn require_session(
     State(store): State<Store>,
     mut request: Request,
@@ -126,11 +148,13 @@ pub(crate) async fn require_session(
         return next.run(request).await;
     }
     match current(&store, request.headers()).await {
-        Ok(Some(owner)) => {
+        Ok(Some(owner))
+            if for_this_account(request.method(), path, request.headers(), &owner.email) =>
+        {
             request.extensions_mut().insert(owner);
             next.run(request).await
         }
-        Ok(None) => signed_out(),
+        Ok(_) => signed_out(),
         Err(()) => internal("the session"),
     }
 }
@@ -189,6 +213,30 @@ mod tests {
         for text in ["", "ABCD", "IIII-IIII-IIII-IIII"] {
             assert_eq!(reset_code_hash(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_write_names_the_session_s_account_and_a_read_that_names_one_is_checked() {
+        let named = |names: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for name in names {
+                let value = URL_SAFE_NO_PAD.encode(name);
+                headers.append(ACCOUNT_HEADER, HeaderValue::from_str(&value).unwrap());
+            }
+            headers
+        };
+        let asked = |method: &Method, path: &str, names: &[&str]| {
+            for_this_account(method, path, &named(names), "zoë@example.com")
+        };
+        let own = "zoë@example.com";
+        for method in [Method::GET, Method::POST] {
+            assert!(asked(&method, "/api/profile", &[own]));
+            assert!(!asked(&method, "/api/profile", &["ada@example.com"]));
+            assert!(!asked(&method, "/api/profile", &[own, own]));
+        }
+        assert!(asked(&Method::GET, "/api/profile", &[]));
+        assert!(!asked(&Method::POST, "/api/profile", &[]));
+        assert!(asked(&Method::POST, "/api/session/end", &[]));
     }
 
     #[test]

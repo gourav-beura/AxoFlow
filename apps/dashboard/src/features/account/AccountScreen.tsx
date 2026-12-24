@@ -77,7 +77,13 @@ function Field({
 }
 
 // The screen of a browser with no session: one card, with one of the three forms on it.
-export function AccountScreen({ onSignedIn }: { readonly onSignedIn: (session: Session) => void }) {
+export function AccountScreen({
+  ended,
+  onSignedIn,
+}: {
+  readonly ended: boolean;
+  readonly onSignedIn: (session: Session) => void;
+}) {
   const [mode, setMode] = useState<Mode>("log-in");
   const [values, setValues] = useState<Values>({ email: "", code: "", password: "" });
   const [shown, setShown] = useState(false);
@@ -152,7 +158,20 @@ export function AccountScreen({ onSignedIn }: { readonly onSignedIn: (session: S
         <Axolotl state={busy ? "work" : "idle"} size={88} />
         <p className="account-name">AxoFlow</p>
         <SpotlightCard className="card cardp stack account-card" aria-labelledby="account-title">
-          <h1 id="account-title" className="ttl" tabIndex={-1} ref={heading}>{title}</h1>
+          <h1
+            id="account-title"
+            className="ttl"
+            tabIndex={-1}
+            ref={heading}
+            aria-describedby={ended ? "account-ended" : undefined}
+          >
+            {title}
+          </h1>
+          {ended ? (
+            <p id="account-ended" className="small">
+              Your session ended. Log in to the same account to keep your unsaved changes.
+            </p>
+          ) : null}
           {mode === "reset" ? (
             <p className="small">Ask the owner for a code. It works once, for 1 hour.</p>
           ) : null}

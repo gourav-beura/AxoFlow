@@ -29,7 +29,8 @@ use axoflow_pipeline::stage::Step;
 use axoflow_resume::ClaudeReader;
 use support::db::{act_with, raw_insert_with, salary};
 use support::{
-    SESSION_COOKIE, TOKEN, act, fresh, new_job, server_pool, sign_in, station, to_awaiting, you,
+    SESSION_ACCOUNT, SESSION_COOKIE, TOKEN, act, fresh, new_job, server_pool, sign_in, station,
+    to_awaiting, you,
 };
 use tokio::net::TcpListener;
 
@@ -104,7 +105,11 @@ async fn as_owner(addr: SocketAddr, method: &str, path: &str) -> Answer {
         addr,
         method,
         path,
-        &[("Tailscale-User-Login", LOGIN), ("Cookie", SESSION_COOKIE)],
+        &[
+            ("Tailscale-User-Login", LOGIN),
+            ("Cookie", SESSION_COOKIE),
+            SESSION_ACCOUNT,
+        ],
     )
     .await
 }

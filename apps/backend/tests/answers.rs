@@ -28,7 +28,7 @@ use axoflow_pipeline::profile::Details;
 use axoflow_resume::ReadError;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use support::{SESSION_COOKIE, fresh, server_pool, sign_in};
+use support::{SESSION_ACCOUNT, SESSION_COOKIE, fresh, server_pool, sign_in};
 use tokio::net::TcpListener;
 
 const LOGIN: &str = "dev@example.com";
@@ -167,6 +167,7 @@ fn own(addr: SocketAddr) -> Vec<(&'static str, String)> {
         ("Host", addr.to_string()),
         ("Tailscale-User-Login", LOGIN.to_string()),
         ("Cookie", SESSION_COOKIE.to_string()),
+        (SESSION_ACCOUNT.0, SESSION_ACCOUNT.1.to_string()),
         ("Origin", format!("http://{addr}")),
         ("Content-Type", "application/json".to_string()),
     ]

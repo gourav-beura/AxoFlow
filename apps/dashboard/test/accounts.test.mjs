@@ -1,6 +1,7 @@
 // The session gate, the account forms and the account menu on the real app routes. The test answers each request.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import answersSample from "../../../packages/api/samples/answers.json" with { type: "json" };
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import profileSample from "../../../packages/api/samples/profile.json" with { type: "json" };
 import sessionSample from "../../../packages/api/samples/session.json" with { type: "json" };
@@ -111,6 +112,14 @@ async function signedIn(url, session = sessionSample) {
   return page;
 }
 
+const pressEscape = (page) =>
+  page.act(() => {
+    page.doc.dispatchEvent({ type: "keydown", key: "Escape", bubbles: false, stopPropagation() {} });
+  });
+
+const sentAccount = (request) => request.init.headers["AxoFlow-Account"];
+const asHeader = (email) => Buffer.from(email).toString("base64url");
+
 async function logOut(page) {
   await page.click("Account");
   await page.click("Log out");
@@ -126,8 +135,10 @@ test("no page shows while the session is checked, and a failed check can be trie
   await page.answer("/api/session", 500);
   assert.match(page.text(), /Couldn't check your login\./);
   await page.click("Retry");
+  assert.equal(page.doc.activeElement, page.byId("view-heading"), "the focus stays in the page");
   await page.answer("/api/session", 200, sessionSample);
   assert.notEqual(page.byId("toolbar"), null);
+  assert.equal(page.doc.activeElement, page.byId("view-heading"));
   assert.ok(page.urls().includes("/api/profile"), "the address that was opened is the one shown");
 });
 
@@ -198,9 +209,28 @@ test("the account button opens the email and Log out, and Escape closes it and r
 
   const logOutButton = page.button("Log out");
   await page.act(() => { logOutButton.focus(); });
-  await page.act(() => { page.props(page.byId("account-panel").parentNode).onKeyDown({ key: "Escape" }); });
+  await pressEscape(page);
   assert.equal(button.getAttribute("aria-expanded"), "false");
   assert.equal(page.doc.activeElement, button);
+
+  // Safari leaves the focus where it was when a button is pressed with the mouse.
+  await page.act(() => { page.doc.activeElement = page.doc.body; });
+  await page.click("Account");
+  await pressEscape(page);
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.equal(page.doc.activeElement, button);
+});
+
+test("log out says that it is running, and a failure is shown though the panel was closed", async () => {
+  const page = await signedIn("/");
+  await page.click("Account");
+  await page.click("Log out");
+  assert.ok(page.byId("account-panel").textContent.includes("Logging out"));
+  await page.click("Account");
+  assert.equal(page.button("Account").getAttribute("aria-expanded"), "false");
+  await page.answer("/api/session/end", 500);
+  assert.equal(page.button("Account").getAttribute("aria-expanded"), "true");
+  assert.match(page.text(), /Couldn't log out\. Try again\./);
 });
 
 test("a log out that fails says so and stays logged in", async () => {
@@ -224,6 +254,55 @@ test("logging out leaves nothing of the account on screen or in memory", async (
   const before = page.requests.length;
   await page.logIn(OTHER);
   assert.ok(page.urls().slice(before).includes("/api/profile"), "the profile is asked for again, not taken from memory");
+});
+
+test("logging out empties the answers and the loaded pages", async () => {
+  const page = await signedIn("/profile");
+  await page.answer("/api/profile", 200, profileSample);
+  await page.answer("/api/answers", 200, answersSample);
+  await page.act(() => { answersDraft.edit(); });
+  assert.equal(answersDraft.get().step, "form");
+  await logOut(page);
+  assert.equal(answersDraft.get().step, "load");
+
+  const board = await signedIn("/");
+  await board.answer("/api/jobs", 200, jobsSample);
+  assert.notEqual(live.cachedState("board"), undefined);
+  await logOut(board);
+  assert.equal(live.cachedState("board"), undefined);
+  await board.logIn(OTHER);
+  assert.ok(!board.text().includes(jobsSample.jobs[0].company), "the last account's jobs are not shown to the next");
+});
+
+test("every request for an account's data names the account the page shows", async () => {
+  const first = { email: "zoë@example.org", hasJobs: true };
+  const page = await signedIn("/profile", first);
+  await page.answer("/api/profile", 200, profileSample);
+  await page.act(() => { draft.byHand(); });
+  await page.act(() => { draft.save(); });
+  const sent = page.requests.filter((request) => request.url !== "/api/session");
+  assert.ok(sent.some((request) => request.init.method === "POST"));
+  for (const request of sent) assert.equal(sentAccount(request), asHeader(first.email), request.url);
+
+  // Another tab logged in as someone else, so the server refuses the save. The page asks for a login and says why.
+  await page.answer("/api/profile", 401, SIGNED_OUT);
+  assert.equal(page.doc.title, "Log in · AxoFlow");
+  assert.match(page.text(), /Your session ended\. Log in to the same account to keep your unsaved changes\./);
+
+  const before = page.requests.length;
+  await page.logIn(OTHER);
+  const next = page.requests.slice(before).filter((request) => request.url !== "/api/session");
+  assert.ok(next.length > 0);
+  for (const request of next) assert.equal(sentAccount(request), asHeader(OTHER.email), request.url);
+});
+
+test("a login screen that no session ended on does not say that one did", async () => {
+  const page = await signedIn("/");
+  await logOut(page);
+  assert.doesNotMatch(page.text(), /Your session ended/);
+  const fresh = await mount("/");
+  await fresh.answer("/api/session", 401, SIGNED_OUT);
+  assert.doesNotMatch(fresh.text(), /Your session ended/);
 });
 
 test("a session that ends by itself keeps the drafts for the same account only", async () => {

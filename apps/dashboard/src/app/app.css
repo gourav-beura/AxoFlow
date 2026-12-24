@@ -1342,6 +1342,10 @@ textarea.inp {
   font-weight: 700;
   letter-spacing: -0.02em;
 }
+/* Retry, on the failed login check, under the centred message. */
+.account-column > [role="alert"] .row {
+  justify-content: center;
+}
 .account-card {
   align-self: stretch;
   text-align: left;
@@ -1364,10 +1368,16 @@ textarea.inp {
   width: max-content;
   min-width: 180px;
   max-width: min(280px, calc(100vw - 32px));
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 .board-note {
-  margin: 12px 20px 0;
+  margin: 12px 20px;
+}
+@media (max-width: 899px) {
+  .board-note {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

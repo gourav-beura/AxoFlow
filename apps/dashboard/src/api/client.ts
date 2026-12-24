@@ -43,14 +43,29 @@ export function onSignedOut(listener: () => void): () => void {
   return () => { signedOutListeners.delete(listener); };
 }
 
-export function newSession(): void {
+// The account the page shows, as its header holds it: the email in base64url.
+let account: string | undefined;
+
+const base64url = (text: string): string =>
+  btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(""))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+
+// A sign-in, with the account it is for, or a logout.
+export function newSession(email?: string): void {
   sessionNumber += 1;
+  account = email === undefined ? undefined : base64url(email);
 }
 
-// A request that needs a session.
+// A request that needs a session. It names the account the page shows: the cookie is the browser's, so another tab can
+// make it another account's, and the server then answers 401 instead of reading or writing that account.
 async function send(path: string, init: RequestInit, options: RequestOptions): Promise<Response> {
   const sentIn = sessionNumber;
-  const response = await (options.fetch ?? fetch)(path, init);
+  const named = account === undefined
+    ? init
+    : { ...init, headers: { ...(init.headers as Record<string, string> | undefined), "AxoFlow-Account": account } };
+  const response = await (options.fetch ?? fetch)(path, named);
   if (response.status === 401 && sentIn === sessionNumber) {
     for (const listener of signedOutListeners) listener();
   }

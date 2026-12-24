@@ -16,7 +16,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axoflow_backend::access::{Access, FORBIDDEN_BODY};
 use axoflow_backend::commands::{self, Command as BackendCommand};
@@ -27,6 +27,8 @@ use axoflow_backend::settings::Dashboard;
 use axoflow_db::Store;
 use axoflow_pipeline::profile::Details;
 use axoflow_resume::ReadError;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use support::db::at_version;
@@ -159,6 +161,11 @@ async fn send(
     .unwrap()
 }
 
+/// An email as the account header holds it.
+fn named(email: &str) -> String {
+    URL_SAFE_NO_PAD.encode(email)
+}
+
 /// A request from the dashboard's own page, as the Tailscale login given and with the cookie given.
 async fn request(
     addr: SocketAddr,
@@ -170,13 +177,25 @@ async fn request(
 ) -> Answer {
     let host = addr.to_string();
     let origin = format!("http://{addr}");
-    let headers = [
+    let mut headers = vec![
         ("Host", host.as_str()),
         ("Tailscale-User-Login", login),
         ("Origin", &origin),
         ("Content-Type", "application/json"),
         ("Cookie", cookie),
     ];
+    // As the dashboard's page does, a write names the account that the cookie is for.
+    let account = match method {
+        "POST" if !cookie.is_empty() => {
+            let asked = [headers[0], headers[1], headers[4]];
+            let session = send(addr, "GET", "/api/session", &asked, "").await;
+            (session.status == 200).then(|| named(session.json()["email"].as_str().unwrap()))
+        }
+        _ => None,
+    };
+    if let Some(account) = &account {
+        headers.push(("AxoFlow-Account", account));
+    }
     send(addr, method, path, &headers, body).await
 }
 
@@ -470,6 +489,30 @@ async fn logging_in_sets_a_session_and_logging_out_ends_it() {
     assert_eq!(get(addr, "/api/profile", &first).await.status, 200);
 }
 
+/// AC4: an unknown email takes a hash as a wrong password does, so the time does not tell which emails have an account.
+/// The fastest of three tries is compared, and a hash takes far longer than everything else in a refused login.
+#[tokio::test]
+async fn an_unknown_email_costs_one_hash_too() {
+    let (store, _) = fresh("accounts hash time").await;
+    let addr = serve(store).await;
+    account(addr, OWNER_LOGIN, OWNER).await;
+    let fastest = |email: &'static str| async move {
+        let mut fastest = Duration::MAX;
+        for _ in 0..3 {
+            let started = Instant::now();
+            assert_eq!(log_in(addr, email, NEW_PASSWORD).await.status, 401);
+            fastest = fastest.min(started.elapsed());
+        }
+        fastest
+    };
+    let wrong = fastest(OWNER).await;
+    let unknown = fastest("nobody@example.com").await;
+    assert!(
+        unknown > wrong / 3,
+        "an unknown email answered in {unknown:?}, a wrong password in {wrong:?}"
+    );
+}
+
 /// AC5: ten failures in a row stop the email, known or not, even for the right password; a success clears the count.
 #[tokio::test]
 async fn repeated_failures_stop_further_tries_for_that_email() {
@@ -579,6 +622,69 @@ async fn one_account_cannot_reach_another_s_data() {
     }
     let theirs = get(addr, "/api/profile", &a).await.json();
     assert_eq!(theirs["profile"]["details"]["name"], "Grace");
+}
+
+/// A page of A's whose cookie became B's, by a login in another tab: nothing is read for it and nothing is written,
+/// into either account. A write that names no account is refused too.
+#[tokio::test]
+async fn a_page_of_one_account_writes_nothing_with_another_s_cookie() {
+    let (store, options) = fresh("accounts other page").await;
+    let pool = server_pool(options).await;
+    let addr = serve(store).await;
+    account(addr, OWNER_LOGIN, OWNER).await;
+    let b = account(addr, OTHER_LOGIN, ADA).await;
+    let host = addr.to_string();
+    let origin = format!("http://{addr}");
+    let (a_page, b_page) = (named(OWNER), named(ADA));
+    let headers = |page: Option<&str>| {
+        let mut headers = vec![
+            ("Host", host.clone()),
+            ("Tailscale-User-Login", OTHER_LOGIN.to_string()),
+            ("Origin", origin.clone()),
+            ("Content-Type", "application/json".to_string()),
+            ("Cookie", b.clone()),
+        ];
+        if let Some(page) = page {
+            headers.push(("AxoFlow-Account", page.to_string()));
+        }
+        headers
+    };
+    let ask = |method: &'static str, path: &'static str, page: Option<&str>, body: Value| {
+        let headers = headers(page);
+        async move {
+            let headers: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(name, value)| (*name, value.as_str()))
+                .collect();
+            send(addr, method, path, &headers, &body.to_string()).await
+        }
+    };
+    let writes = [
+        (
+            "/api/profile",
+            profile_save(Value::Null, Value::Null, "Grace"),
+        ),
+        ("/api/profile/resume", upload()),
+        ("/api/answers", answer_save("yes")),
+    ];
+    for (path, body) in &writes {
+        for page in [Some(a_page.as_str()), None] {
+            let answer = ask("POST", path, page, body.clone()).await;
+            assert_eq!(answer.status, 401, "{path} {page:?}: {}", answer.body);
+            assert_eq!(answer.code(), "signed_out");
+        }
+    }
+    for path in ["/api/profile", "/api/answers", "/api/jobs"] {
+        let answer = ask("GET", path, Some(&a_page), json!({})).await;
+        assert_eq!(answer.status, 401, "{path}: {}", answer.body);
+    }
+    for table in ["profile", "resumes", "application_answers"] {
+        assert_eq!(count(&pool, table).await, 0, "{table}");
+    }
+    for (path, body) in &writes {
+        let answer = ask("POST", path, Some(&b_page), body.clone()).await;
+        assert_eq!(answer.status, 200, "{path}: {}", answer.body);
+    }
 }
 
 /// An edge case of the spec: a session that ends while a résumé is read leaves nothing behind.

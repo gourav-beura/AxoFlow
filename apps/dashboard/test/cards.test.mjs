@@ -69,7 +69,7 @@ test("the letter square keeps an emoji whole and gives a name one of five tints"
 });
 
 test("a card's left stripe takes the tone of its status, not of its column", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, board(
     job("a", { stage: "found" }),
     job("b", { stage: "submitted", outcome: "rejected" }),
@@ -90,7 +90,7 @@ test("every chip wraps inside its box, so one long value never widens the page",
 });
 
 test("need you counts the jobs in the Needs you column, whatever is hidden or searched", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, board(
     job("a", { stage: "needs_you" }),
     job("b", { stage: "awaiting_approval" }),
@@ -106,7 +106,7 @@ const job = (id, change) => ({ ...jobsSample.jobs.find((item) => item.stage === 
 const board = (...jobs) => ({ ...jobsSample, jobs });
 
 test("a card shows company over title; with no company the platform is its name once; no title leaves no line", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, board(job("a", { company: null, title: null, platform: "Greenhouse" })));
   const card = page.doc.querySelector("a.kc");
   assert.equal(card.querySelector("b").textContent, "Greenhouse");
@@ -116,7 +116,7 @@ test("a card shows company over title; with no company the platform is its name 
 });
 
 test("the live border is only on a job being submitted and not paused", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, board(
     job("a", { stage: "submitting" }),
     job("b", { stage: "submitting", paused: true }),
@@ -131,7 +131,7 @@ test("the live border is only on a job being submitted and not paused", async ()
 
 test("a card flashes once, for 1.4 seconds, when a refresh moves it to another column", async () => {
   for (const strict of [false, true]) {
-    const page = await app.mount("/", { strict });
+    const page = await app.mount("/jobs", { strict });
     const flashing = () => page.doc.querySelectorAll("a.flash").map((card) => card.getAttribute("href"));
     const first = board(job("a"), job("b"));
     for (const request of page.requests.filter((item) => item.url === "/api/jobs")) {
@@ -156,7 +156,7 @@ test("a card flashes once, for 1.4 seconds, when a refresh moves it to another c
 
 // The board with one card that a refresh has just moved, so it is flashing.
 async function movedCard() {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, board(job("a"), job("b")));
   await page.tick(30_000);
   const moved = board(job("a", { stage: "awaiting_approval" }), job("b"));
@@ -194,7 +194,7 @@ test("nothing flashes on return to the board", async () => {
 });
 
 test("the search text and the switch survive a visit to a job and back, and typing sends no request", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, board(job("a", { company: "Northwind" }), job("b", { company: "Maple" })));
   const box = () => page.doc.querySelector('[aria-label="Search jobs"]');
   const toggle = () => page.button("Show saved, skipped, and failed");
@@ -206,7 +206,7 @@ test("the search text and the switch survive a visit to a job and back, and typi
   assert.equal(page.requests.length, sent, "the loaded jobs are filtered, and nothing is asked");
   await page.click(page.doc.querySelector("a.kc"));
   const back = page.doc.getElementById("toolbar").querySelectorAll("a").find((a) => a.textContent === "Jobs");
-  assert.equal(back.getAttribute("href"), "/?hidden=1&q=north");
+  assert.equal(back.getAttribute("href"), "/jobs?hidden=1&q=north");
   await page.click(back);
   assert.equal(box().getAttribute("value") ?? box().value, "north");
   assert.equal(toggle().getAttribute("aria-checked"), "true");
@@ -215,7 +215,7 @@ test("the search text and the switch survive a visit to a job and back, and typi
 });
 
 test("the count of shown jobs is in a live region that is there before the search", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, board(job("a", { company: "Northwind" }), job("b", { company: "Maple" })));
   const region = page.doc.querySelector("div.strip").querySelector('[aria-live="polite"]');
   assert.ok(region, "the region is in the page before anything is typed");
@@ -227,7 +227,7 @@ test("the count of shown jobs is in a live region that is there before the searc
 });
 
 test("a card with the focus keeps it when a refresh moves it", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, board(job("a")));
   await page.act(() => { page.doc.querySelector("a.kc").focus(); });
   await page.tick(30_000);
@@ -237,7 +237,7 @@ test("a card with the focus keeps it when a refresh moves it", async () => {
 });
 
 test("search matches company or title, says how many it shows, and keeps the column totals and the focus", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, board(job("a", { company: "Northwind", title: "Engineer" }), job("b", { company: "Maple", title: "Writer" })));
   const box = () => page.doc.querySelector('[aria-label="Search jobs"]');
   const type = (value) => page.act(() => { page.props(box()).onChange({ target: { value } }); });
@@ -261,7 +261,7 @@ test("search matches company or title, says how many it shows, and keeps the col
 test("the sample board's cards each carry a status chip with an icon", async () => {
   const samples = await createApp({ samples: true });
   try {
-    for (const card of jobCards(samples.renderer.html("/?hidden=1"))) {
+    for (const card of jobCards(samples.renderer.html("/jobs?hidden=1"))) {
       assert.match(card.html, /class="chip[^"]*">(?:<svg data-icon|<i class="dot)/, card.id);
     }
   } finally {

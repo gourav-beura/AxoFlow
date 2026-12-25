@@ -6,10 +6,10 @@ import { isSubmitting, jobStatus } from "./jobStatus.ts";
 import { StarBorder } from "./react-bits/StarBorder.tsx";
 
 // "Dec 24", in the reader's local time.
-const shortDate = (value: string): string =>
+export const shortDate = (value: string): string =>
   new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-const startsWithRemote = (location: string): boolean => /^\s*remote(?![\p{L}\p{N}])/iu.test(location);
+export const startsWithRemote = (location: string): boolean => /^\s*remote(?![\p{L}\p{N}])/iu.test(location);
 
 export function JobCard({
   to,

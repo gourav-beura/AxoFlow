@@ -57,3 +57,8 @@ export function jobStatus(job: {
 export function isSubmitting(job: { readonly stage: string; readonly paused: boolean }): boolean {
   return job.stage === "submitting" && !job.paused;
 }
+
+// Saved, skipped and failed jobs are set aside: Home leaves them out, and the board shows them behind its switch.
+export function isListed(job: { readonly stage: string }): boolean {
+  return job.stage !== "saved" && job.stage !== "skipped" && job.stage !== "failed";
+}

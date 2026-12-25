@@ -1,0 +1,377 @@
+// The Home page: the acceptance scenarios of the home-page job. Every job here is invented.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
+import { createApp, createRenderer } from "./render.mjs";
+
+let app;
+let samples;
+
+before(async () => {
+  app = await createApp();
+  samples = await createRenderer({ samples: true, base: "/jobs/" });
+});
+after(async () => {
+  await samples.close();
+  await app.close();
+});
+
+const PULL = {
+  on: true,
+  titlesSaved: true,
+  searched: true,
+  running: null,
+  lastFinished: { at: "2026-12-24T18:31:00.000Z", boardsRead: 1021, boards: 1068 },
+  nextAt: "2026-12-25T00:00:00.000Z",
+  leftOutByLocation: 0,
+  leftOutByOther: 0,
+  notShown: 0,
+};
+
+const job = (id, more = {}) => ({
+  ...applicationFound.job,
+  id,
+  company: "acme",
+  title: "Backend Engineer",
+  platform: "greenhouse",
+  source: "company board",
+  stage: "found",
+  location: null,
+  remote: null,
+  activity: null,
+  foundAt: new Date(2026, 11, 20, 12).toISOString(),
+  ...more,
+});
+
+const list = (jobs, pull = {}) => ({ jobs, pull: { ...PULL, ...pull } });
+const many = (count) => Array.from({ length: count }, (_, index) => job(`j${String(index)}`, { company: `co${String(index)}` }));
+
+async function open(jobs, url = "/", pull = {}) {
+  const page = await app.mount(url);
+  await page.answer("/api/jobs", 200, list(jobs, pull));
+  return page;
+}
+
+const links = (page) => page.doc.body.querySelectorAll("a[data-job]");
+const ids = (page) => links(page).map((link) => link.getAttribute("data-job"));
+const text = (page) => page.doc.getElementById("content").textContent;
+const field = (page, label) => page.doc.body.querySelector(`[aria-label="${label}"]`);
+const type = (page, label, value) =>
+  page.act(() => { page.props(field(page, label)).onChange({ target: { value } }); });
+const pressed = (page, name) => page.button(name).getAttribute("aria-pressed");
+const spoken = (page) => page.doc.body.querySelector('[aria-live="polite"]').textContent;
+const linkIn = (page, scope, name) =>
+  page.doc.getElementById(scope).querySelectorAll("a").find((a) => a.textContent === name);
+
+test("Home opens first, at / and /home, and Jobs is at /jobs, each marked in the navigation", async () => {
+  for (const url of ["/", "/home"]) {
+    const page = await open([job("1")], url);
+    assert.equal(page.doc.title, "Home · AxoFlow");
+    assert.deepEqual(ids(page), ["1"]);
+    for (const nav of ["side", "tabbar"]) {
+      const current = page.doc.getElementById(nav).querySelectorAll('a[aria-current="page"]');
+      assert.deepEqual(current.map((a) => a.textContent), ["Home"], `${url} ${nav}`);
+    }
+    await page.unmount();
+  }
+  const board = await open([job("1")], "/jobs");
+  assert.equal(board.doc.title, "Jobs · AxoFlow");
+  assert.ok(board.doc.body.querySelector('[data-column="Found"]'));
+  assert.deepEqual(
+    board.doc.getElementById("side").querySelectorAll('a[aria-current="page"]').map((a) => a.textContent),
+    ["Jobs"],
+  );
+  await board.unmount();
+});
+
+test("with no profile / and /home open the profile page", async () => {
+  for (const url of ["/", "/home"]) {
+    const page = await app.mount(url);
+    await page.answer("/api/profile", 200, { profile: null, resumeReading: "ready" });
+    assert.equal(page.doc.title, "Profile and criteria · AxoFlow", url);
+    await page.unmount();
+  }
+});
+
+test("under the base /jobs/, Home is /jobs and the board is /jobs/jobs, and a sample build labels Home", () => {
+  const home = samples.htmlFromApp("/jobs/");
+  assert.match(home, /class="pad stack home"/);
+  assert.match(home, /Sample data/);
+  assert.doesNotMatch(home, /pull-line|company boards/);
+  assert.match(home, /href="\/jobs\/jobs\/j_001\?from=home"/);
+  assert.match(samples.htmlFromApp("/jobs/jobs"), /id="bview"/);
+});
+
+test("search by title or company, with the count changed and no request", async () => {
+  const page = await open([
+    job("1", { company: "acme", title: "Backend Engineer" }),
+    job("2", { company: "northwind", title: "Data Engineer" }),
+  ]);
+  const sent = page.requests.length;
+  assert.equal(spoken(page), "2 jobs, newest first");
+  await type(page, "Search by title or company", " ACME ");
+  assert.deepEqual(ids(page), ["1"]);
+  assert.equal(spoken(page), "1 of 2 jobs, newest first");
+  await type(page, "Search by title or company", "engineer");
+  assert.deepEqual(ids(page), ["1", "2"]);
+  assert.equal(spoken(page), "2 of 2 jobs, newest first");
+  await type(page, "Search by title or company", "https://example.com/job");
+  assert.deepEqual(ids(page), []);
+  assert.equal(page.requests.length, sent);
+  await page.unmount();
+});
+
+test("source, location and remote filter alone and together", async () => {
+  const page = await open([
+    job("g", { location: "Berlin", remote: false }),
+    job("w1", { platform: "workday", location: "Austin, TX · Pune, India · Remote", remote: true }),
+    job("w2", { platform: "workday", location: "Pune, India", remote: null }),
+    job("n", { platform: "workday", location: null, remote: true }),
+  ]);
+  const source = (value) => page.act(() => { page.props(field(page, "Source")).onChange({ target: { value } }); });
+  assert.deepEqual(field(page, "Source").querySelectorAll("option").map((o) => o.textContent), ["All sources", "Greenhouse", "Workday"]);
+  await source("workday");
+  assert.deepEqual(ids(page), ["w1", "w2", "n"]);
+  await source("");
+  await type(page, "Location", "pune");
+  assert.deepEqual(ids(page), ["w1", "w2"]);
+  await type(page, "Location", "");
+  await page.click(page.button("Remote only"));
+  assert.equal(pressed(page, "Remote only"), "true");
+  assert.deepEqual(ids(page), ["w1", "n"]);
+  await source("workday");
+  await type(page, "Location", "pune");
+  assert.deepEqual(ids(page), ["w1"]);
+  assert.equal(spoken(page), "1 of 4 jobs, newest first");
+  await page.unmount();
+});
+
+test("newest found day first in both views and after filtering", async () => {
+  const at = (day, hour = 12) => ({ foundAt: new Date(2026, 11, day, hour).toISOString() });
+  const page = await open([job("a", at(20)), job("b", at(22)), job("c", at(21)), job("d", at(22, 1))]);
+  assert.deepEqual(ids(page), ["b", "d", "c", "a"]);
+  await page.click(page.button("List"));
+  assert.deepEqual(ids(page), ["b", "d", "c", "a"]);
+  await type(page, "Search by title or company", "acme");
+  assert.deepEqual(ids(page), ["b", "d", "c", "a"]);
+  await page.unmount();
+});
+
+test("a card says one place and how many more, what it knows, and nothing invented", async () => {
+  const page = await open([
+    job("1", { location: "Austin, TX · Pune, India · Berlin, Germany", remote: true, foundAt: new Date().toISOString() }),
+    job("2", { company: null, title: null, platform: "workday", location: null }),
+    job("3", { location: "Remote - US", remote: true }),
+  ]);
+  const [first, second, third] = links(page);
+  assert.match(first.textContent, /Austin, TX \+2 more/);
+  assert.match(first.textContent, /Found today · Greenhouse/);
+  assert.match(first.textContent, /Read description/);
+  assert.equal(first.querySelectorAll("a, button").length, 0, "one keyboard stop");
+  assert.equal(first.querySelectorAll(".chip.gray").length, 2, "the Remote chip and the Found status");
+  assert.match(second.textContent, /Location not stated/);
+  assert.match(second.textContent, /Workday posting/);
+  assert.match(second.textContent, /Workday.*Workday/);
+  assert.match(third.textContent, /Remote - US/);
+  assert.doesNotMatch(third.textContent, /USRemote/);
+  await type(page, "Location", "pune");
+  assert.match(links(page)[0].textContent, /Pune, India \+2 more/);
+  await page.unmount();
+});
+
+test("nothing from the prototype that needs a made-up value or does nothing", async () => {
+  const page = await open([job("1")]);
+  for (const view of ["Cards", "List"]) {
+    await page.click(page.button(view));
+    const shown = `${text(page)} ${page.doc.getElementById("toolbar").textContent}`;
+    assert.doesNotMatch(
+      shown,
+      /match score|Best match|\$|Add your own job|paste|\bPass\b|Save|Applied today|Up next|Saved for later|Ask Axo|Run now|Review next batch/i,
+      view,
+    );
+    const names = page.doc.getElementById("content").querySelectorAll("button").map((b) => b.textContent);
+    assert.deepEqual(names, ["Remote only", "Cards", "List"], view);
+  }
+  await page.unmount();
+});
+
+test("Show more adds 12, moves the focus to the first added job, and a filter starts again", async () => {
+  const page = await open(many(85));
+  assert.equal(links(page).length, 12);
+  await page.click(page.button("Show more (73 left)"));
+  assert.equal(links(page).length, 24);
+  assert.ok(page.button("Show more (61 left)"));
+  assert.ok(page.doc.activeElement === links(page)[12]);
+  assert.deepEqual(links(page).map((link) => link.className.includes("added")), links(page).map((_, i) => i >= 12));
+  await type(page, "Search by title or company", "co");
+  assert.equal(links(page).length, 12);
+  await page.unmount();
+
+  const last = await open(many(13));
+  await last.click(last.button("Show more (1 left)"));
+  assert.equal(links(last).length, 13);
+  assert.equal(last.doc.getElementById("content").querySelectorAll("button").some((b) => /Show more/.test(b.textContent)), false);
+  await last.unmount();
+});
+
+test("cards and list show the same jobs, mark the pressed view and give one link each", async () => {
+  const page = await open(many(3), "/?q=co");
+  const cards = ids(page);
+  assert.equal(pressed(page, "Cards"), "true");
+  await page.click(page.button("List"));
+  assert.equal(pressed(page, "List"), "true");
+  assert.equal(pressed(page, "Cards"), "false");
+  assert.deepEqual(ids(page), cards);
+  const rows = page.doc.body.querySelectorAll("tbody")[0].querySelectorAll("tr");
+  assert.deepEqual(rows.map((row) => row.querySelectorAll("a").length), [1, 1, 1]);
+  assert.deepEqual(
+    page.doc.body.querySelectorAll("th").map((th) => th.textContent),
+    ["Position", "Source", "Location", "Status", "Found"],
+  );
+  assert.equal(links(page)[0].getAttribute("href"), "/jobs/j0?from=home&q=co&view=list");
+  await page.click(page.button("Cards"));
+  assert.deepEqual(ids(page), cards);
+  await page.unmount();
+});
+
+test("the job page's Home link brings back the filters, view, number and scroll position", async () => {
+  const page = await open(many(30), "/?q=co&view=list&n=24");
+  const content = page.doc.getElementById("content");
+  content.scrollTop = 640;
+  await page.click(links(page)[20]);
+  assert.equal(content.scrollTop, 0, "the job page starts at its top");
+  assert.equal(linkIn(page, "toolbar", "Jobs"), undefined);
+  const back = linkIn(page, "toolbar", "Home");
+  assert.equal(back.getAttribute("href"), "/?q=co&view=list&n=24");
+  await page.click(back);
+  assert.equal(links(page).length, 24);
+  assert.equal(pressed(page, "List"), "true");
+  assert.equal(field(page, "Search by title or company").value, "co");
+  assert.equal(content.scrollTop, 640);
+  await page.unmount();
+});
+
+test("Jobs from the navigation has none of Home's search, and a board job page keeps its Jobs link", async () => {
+  const page = await open(many(3), "/?q=co1");
+  assert.equal(linkIn(page, "side", "Jobs").getAttribute("href"), "/jobs");
+  await page.click(links(page)[0]);
+  assert.equal(linkIn(page, "side", "Jobs").getAttribute("href"), "/jobs");
+  await page.click(linkIn(page, "side", "Jobs"));
+  assert.equal(field(page, "Search jobs").value ?? "", "");
+  assert.equal(page.doc.body.querySelectorAll("a.kc").length, 3, "the loaded jobs show at once");
+  await page.click(page.doc.body.querySelectorAll("a.kc")[0]);
+  assert.ok(linkIn(page, "toolbar", "Jobs"));
+  assert.equal(linkIn(page, "toolbar", "Home"), undefined);
+  await page.unmount();
+});
+
+test("a job page reloaded from its address still leads back to Home", async () => {
+  const page = await app.mount("/jobs/12?from=home&q=co");
+  assert.equal(linkIn(page, "toolbar", "Home").getAttribute("href"), "/?q=co");
+  await page.unmount();
+});
+
+test("Home says where the search stands as the board does", async () => {
+  const states = [
+    {},
+    { running: { boardsRead: 4, boards: 9 } },
+    { lastFinished: null },
+    { titlesSaved: false },
+    { on: false },
+    { searched: false },
+    { leftOutByLocation: 3 },
+  ];
+  const line = (page) => page.doc.body.querySelector(".pull-line, .board-note").textContent;
+  for (const state of states) {
+    const home = await open([job("1")], "/", state);
+    const board = await open([job("1")], "/jobs", state);
+    assert.equal(line(home), line(board), JSON.stringify(state));
+    await board.unmount();
+    await home.unmount();
+  }
+});
+
+test("saved, skipped and failed jobs never show, and a job gone on refresh leaves the focus on the heading", async () => {
+  const jobs = [job("1"), job("2"), job("s", { stage: "saved" }), job("k", { stage: "skipped" }), job("f", { stage: "failed" })];
+  const page = await open(jobs, "/?q=acme");
+  assert.deepEqual(ids(page), ["1", "2"]);
+  assert.equal(spoken(page), "2 of 2 jobs, newest first");
+  links(page)[1].focus();
+  await page.tick(30_000);
+  await page.answer("/api/jobs", 200, list([job("1")]));
+  assert.deepEqual(ids(page), ["1"]);
+  assert.equal(field(page, "Search by title or company").value, "acme");
+  assert.ok(page.doc.activeElement === page.doc.getElementById("view-heading"));
+  assert.equal(spoken(page), "1 of 1 job, newest first");
+  await page.unmount();
+});
+
+test("a refresh keeps the typed text and focus, and a chosen source that disappears matches nothing", async () => {
+  const page = await open([job("1"), job("w", { platform: "workday" })], "/?src=workday");
+  const box = field(page, "Search by title or company");
+  box.focus();
+  await type(page, "Search by title or company", "back");
+  await page.tick(30_000);
+  await page.answer("/api/jobs", 200, list([job("1")]));
+  assert.ok(page.doc.activeElement === box);
+  assert.equal(box.value, "back");
+  assert.deepEqual(field(page, "Source").querySelectorAll("option").map((o) => o.textContent), ["All sources", "Greenhouse", "Workday"]);
+  assert.match(text(page), /No jobs match these filters/);
+  await page.unmount();
+});
+
+test("no jobs, no match, loading, failed and a failed refresh each read as they should", async () => {
+  const none = await open([], "/");
+  assert.match(text(none), /Last search finished .*No jobs here yet/);
+  assert.equal(none.doc.getElementById("content").querySelectorAll("input, select, button").length, 0);
+  assert.ok(none.doc.body.querySelector("svg.axo"));
+  await none.unmount();
+
+  const filtered = await open([job("1")], "/?q=zzz&src=greenhouse&view=list");
+  assert.match(text(filtered), /No jobs match these filters/);
+  await filtered.click(filtered.button("Clear filters"));
+  assert.deepEqual(ids(filtered), ["1"]);
+  assert.equal(pressed(filtered, "List"), "true", "the view stays");
+  assert.ok(filtered.doc.activeElement === field(filtered, "Search by title or company"));
+  await filtered.unmount();
+
+  const page = await app.mount("/");
+  assert.match(page.doc.body.textContent, /Loading jobs/);
+  await page.answer("/api/jobs", 500, {});
+  assert.match(text(page), /Couldn't load jobs\./);
+  await page.click(page.button("Retry"));
+  await page.answer("/api/jobs", 200, list([job("1")]));
+  await page.tick(30_000);
+  await page.answer("/api/jobs", 500, {});
+  assert.deepEqual(ids(page), ["1"]);
+  assert.match(text(page), /Couldn't refresh, last updated at/);
+  await page.unmount();
+});
+
+test("one job reads as one, and past the list's limit a note follows the last job", async () => {
+  const one = await open([job("1")]);
+  assert.equal(spoken(one), "1 job, newest first");
+  await one.unmount();
+  const page = await open(many(13), "/", { notShown: 40 });
+  assert.doesNotMatch(text(page), /more jobs match/);
+  await page.click(page.button("Show more (1 left)"));
+  assert.match(text(page), /40 more jobs match\. Search and filters cover the 13 loaded jobs only\./);
+  await page.unmount();
+});
+
+test("untrusted text stays text", async () => {
+  const page = await open([job("1", { title: "<img src=x>", company: "<b>co</b>", location: "<i>x</i>" })]);
+  assert.match(text(page), /<img src=x>/);
+  assert.equal(page.doc.body.querySelectorAll("img, i").length, 0);
+  await page.unmount();
+});
+
+test("on a phone the controls are 44px, the fields 16px, and reduced motion holds cards and rows still", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /@media \(max-width: 899px\) \{\s*\.hbar \.search\.big::after \{\s*display: none;\s*\}\s*\.fsel \{\s*height: 44px;[^}]*font-size: 16px;/);
+  assert.match(css, /\.hbar \.search\.big \{[^}]*height: 44px;/);
+  assert.match(css, /\.jc:active,\s*\.fsel:active,\s*\.sw:active/);
+  assert.match(css, /\[data-reduced-motion="reduce"\] \.jc:active,/);
+  assert.match(css, /prefers-reduced-motion: no-preference\) \{[\s\S]*?\.added \{\s*animation: fade 180ms ease;/);
+});

@@ -3,10 +3,12 @@ import { Link, useLocation, useSearchParams } from "react-router";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { Chip, StatusChip } from "../../components/Chip.tsx";
 import { filterQuery, includeHidden, jobsHref, searchText } from "../../components/hiddenFilter.ts";
+import { homeHref, openedFromHome } from "../../components/homeFilter.ts";
 import { Icon } from "../../components/Icon.tsx";
 import type { JobReport } from "../../components/JobHeadingContext.tsx";
 import { jobStatus } from "../../components/jobStatus.ts";
 import { AccountMenu } from "./AccountMenu.tsx";
+import { jobPath } from "./nav.ts";
 import { ThemeSwitch } from "./ThemeSwitch.tsx";
 
 // The width the stylesheet calls narrow.
@@ -58,15 +60,20 @@ export function Toolbar({
   readonly job: JobReport | undefined;
 }) {
   const { pathname, search } = useLocation();
-  const onJob = pathname.startsWith("/jobs/");
+  const onJob = jobPath(pathname);
+  const fromHome = onJob && openedFromHome(search);
   const narrow = useNarrow();
-  const searchField = pathname === "/" ? <Search /> : null;
+  const searchField = pathname === "/jobs" || pathname === "/jobs/" ? <Search /> : null;
   return (
     <header id="toolbar">
       {onJob ? (
-        <Link to={jobsHref(search)} className="btn ghost">
+        <Link
+          to={fromHome ? homeHref(pathname, search) : jobsHref(search)}
+          state={fromHome ? { restore: true } : undefined}
+          className="btn ghost"
+        >
           <Icon name="back" size={14} stroke={2} />
-          Jobs
+          {fromHome ? "Home" : "Jobs"}
         </Link>
       ) : null}
       <h1 id="view-heading" className="ttl" tabIndex={-1} ref={headingRef}>

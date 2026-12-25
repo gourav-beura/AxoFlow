@@ -1,5 +1,5 @@
 // The tinted square with a company's first letter (design/prototype/app.js, av and hash).
-function tint(name: string): number {
+export function tint(name: string): number {
   let hash = 0;
   for (const character of name) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
   return hash % 5;

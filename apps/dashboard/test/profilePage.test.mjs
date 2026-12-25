@@ -114,7 +114,7 @@ test("the board stays with a saved profile or a failed request, and other addres
     const page = await mount("/");
     await page.answer(1, status, body);
     await page.answer(0, 200, jobsSample);
-    assert.ok(page.doc.body.querySelector('[data-column="Found"]'));
+    assert.ok(page.doc.body.querySelector("div.home"), "Home stays");
     page.unmount();
   }
   const job = await mount("/jobs/12");

@@ -53,7 +53,7 @@ test("the button switches the theme, stores the choice, and choosing the system 
   for (const [dark, first, second] of [[false, "dark", "light"], [true, "light", "dark"]]) {
     const storage = store();
     await withBrowser(storage, dark, async () => {
-      const page = await app.mount("/");
+      const page = await app.mount("/jobs");
       await page.click(page.button(`Switch to ${first} theme`));
       assert.equal(page.doc.documentElement.getAttribute("data-theme"), first);
       assert.equal(storage.values.get(KEY), first);
@@ -67,7 +67,7 @@ test("the button switches the theme, stores the choice, and choosing the system 
 
 test("with no choice stored, a change of the system theme is followed while the app is open", async () => {
   await withBrowser(store(), false, async (system) => {
-    const page = await app.mount("/");
+    const page = await app.mount("/jobs");
     assert.ok(page.button("Switch to dark theme"));
     for (const [dark, name] of [[true, "Switch to light theme"], [false, "Switch to dark theme"]]) {
       await page.act(() => {
@@ -90,7 +90,7 @@ test("under more contrast the theme button's ink outline leaves the focus ring a
 
 test("blocked storage never throws, and the switch still works for the visit", async () => {
   await withBrowser(store([], true), false, async () => {
-    const page = await app.mount("/");
+    const page = await app.mount("/jobs");
     await page.click(page.button("Switch to dark theme"));
     assert.equal(theme.currentTheme(), "dark");
     assert.ok(page.button("Switch to light theme"));

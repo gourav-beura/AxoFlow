@@ -8,8 +8,8 @@ export const NAV_GROUPS: readonly { readonly title: string; readonly items: read
   {
     title: "Pipeline",
     items: [
-      { to: "/home", label: "Home", icon: "home" },
-      { to: "/", label: "Jobs", icon: "board" },
+      { to: "/", label: "Home", icon: "home" },
+      { to: "/jobs", label: "Jobs", icon: "board" },
       { to: "/review", label: "Review", icon: "check" },
       { to: "/today", label: "Today", icon: "sun" },
       { to: "/activity", label: "Activity", icon: "chart" },
@@ -29,20 +29,25 @@ export const NAV_GROUPS: readonly { readonly title: string; readonly items: read
 export const NAV: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 // The narrow window's tab bar. Profile works, so it takes the place the prototype gives Controls.
-export const TABS: readonly (NavItem & { readonly short: string })[] = ["/home", "/", "/review", "/today", "/outreach", "/profile"]
+export const TABS: readonly (NavItem & { readonly short: string })[] = ["/", "/jobs", "/review", "/today", "/outreach", "/profile"]
   .flatMap((to) => NAV.filter((item) => item.to === to))
   .map((item) => ({ ...item, short: item.to === "/profile" ? "Profile" : item.label }));
 
+// One job's page, at /jobs/:id. "/jobs/" alone is the board.
+export function jobPath(pathname: string): boolean {
+  return /^\/jobs\/./.test(pathname);
+}
+
+// Where "Jobs" is the current page: the board and every job page.
 export function jobsPath(pathname: string): boolean {
-  return pathname === "/" || pathname.startsWith("/jobs/");
+  return pathname === "/jobs" || pathname.startsWith("/jobs/");
 }
 
 export function pageTitle(pathname: string, jobHeading: string | undefined): string {
-  if (pathname.startsWith("/jobs/")) {
+  if (jobPath(pathname)) {
     return jobHeading !== undefined && jobHeading !== "" ? jobHeading : "Job";
   }
-  if (pathname === "/") return "Jobs";
-  const item = NAV.find((entry) => entry.to !== "/" && pathname === entry.to);
+  const item = NAV.find((entry) => pathname === entry.to || pathname === `${entry.to}/`);
   return item?.label ?? "AxoFlow";
 }
 

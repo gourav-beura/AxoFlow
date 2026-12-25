@@ -1,5 +1,7 @@
 // The board's two filters live in the address, so they survive opening a job and going back: the hidden-jobs switch and
 // the search text. No request is made for either.
+import { openedFromHome } from "./homeFilter.ts";
+
 const HIDDEN = "hidden";
 const SEARCH = "q";
 
@@ -24,8 +26,9 @@ function kept(search: string): string {
   return filterQuery(includeHidden(search), searchText(search));
 }
 
+// The board's address with its filters. A job opened from Home carries Home's, which never reach the board.
 export function jobsHref(search: string): string {
-  return `/${kept(search)}`;
+  return openedFromHome(search) ? "/jobs" : `/jobs${kept(search)}`;
 }
 
 export function applicationHref(id: string, search: string): string {

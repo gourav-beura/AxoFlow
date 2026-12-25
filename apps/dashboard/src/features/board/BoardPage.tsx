@@ -23,12 +23,12 @@ import {
 } from "../../components/LoadStatus.tsx";
 import { isSubmitting } from "../../components/jobStatus.ts";
 import { useMood } from "../../components/MoodContext.tsx";
+import { FOUND_SOURCE, PullStatus } from "../../components/PullStatus.tsx";
 import { Counter } from "../../components/react-bits/Counter.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { columnForJob, columnsToShow, onDefaultBoard } from "./columns.ts";
 import { movedJobs } from "./movedJobs.ts";
-import { FOUND_SOURCE, PullStatus } from "./PullStatus.tsx";
 
 // The sample site searches for nothing, so it has no search state.
 type BoardData = { readonly jobs: readonly Job[]; readonly pull?: Pull };

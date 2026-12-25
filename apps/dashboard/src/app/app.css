@@ -260,6 +260,8 @@ svg {
 .ibtn:active,
 .seg button:active,
 .kc:active,
+.jc:active,
+.fsel:active,
 .star-border:active,
 .sw:active,
 #tabbar a:active {
@@ -1437,6 +1439,228 @@ textarea.inp {
   }
 }
 
+/* Home: sizes, spacing and type from the prototype's .hbar, .fsel, .jg, .jc and .tbl (design/prototype/style.css). */
+.home > * {
+  flex: none;
+}
+.home .pull-line,
+.home .board-note {
+  margin: 0;
+}
+.hbar .search.big {
+  width: auto;
+  height: 44px;
+  border-radius: 22px;
+  padding: 0 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.fsel {
+  height: 28px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.hloc {
+  width: 160px;
+  padding: 0 12px;
+  cursor: text;
+}
+.hloc::placeholder {
+  color: var(--sec);
+}
+.hloc:active {
+  transform: none;
+}
+.fsel[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+.jg {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 12px;
+}
+.jc {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 6px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.jc:hover {
+  border-color: var(--line2);
+}
+.jc-top {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 10px;
+}
+.jc-top.a0 {
+  background: var(--blue-bg);
+  color: var(--blue-fg);
+}
+.jc-top.a1 {
+  background: var(--orange-bg);
+  color: var(--orange-fg);
+}
+.jc-top.a2 {
+  background: var(--green-bg);
+  color: var(--green-fg);
+}
+.jc-top.a3 {
+  background: var(--pur-bg);
+  color: var(--pur-fg);
+}
+.jc-top.a4 {
+  background: var(--gray-bg);
+  color: var(--gray-fg);
+}
+.jc-h {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.jc-where {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jc-where .small {
+  color: inherit;
+}
+/* The chip would vanish into a gray card's top, so it sits on the surface colour. */
+.jc-h .chip.gray {
+  background: var(--surface);
+}
+.jc h2 {
+  margin: 6px 0 0;
+  font-size: 17px;
+  line-height: 22px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.jc .jc-d {
+  align-self: flex-start;
+  margin-top: auto;
+  padding-left: 0;
+  color: inherit;
+}
+.jc .jc-d:active {
+  transform: none;
+}
+.jc-f {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 6px 4px;
+}
+.jc-co {
+  flex: 1 1 calc(100% - 44px);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jc-f > .chip {
+  margin-left: auto;
+}
+.jc-f .chip,
+.tbl .chip {
+  height: auto;
+  min-height: 20px;
+  padding: 2px 8px;
+  white-space: normal;
+  max-width: 100%;
+}
+.tw {
+  overflow-x: auto;
+}
+.tbl {
+  width: 100%;
+  min-width: 820px;
+  border-collapse: collapse;
+}
+.tbl th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sec);
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.tbl td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.tbl .when {
+  white-space: nowrap;
+}
+.tbl tbody tr:last-child td {
+  border-bottom: 0;
+}
+.trow {
+  position: relative;
+}
+.trow:hover td {
+  background: var(--col);
+}
+.trow:active td {
+  background: var(--fill);
+}
+.lnk {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  max-width: 320px;
+  color: var(--ink);
+  text-decoration: none;
+}
+/* The one link of a row covers the row. */
+.lnk::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.lnk .r {
+  font-size: 12px;
+  color: var(--sec);
+}
+.home-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+@media (max-width: 899px) {
+  .hbar .search.big::after {
+    display: none;
+  }
+  .fsel {
+    height: 44px;
+    border-radius: 22px;
+    padding: 0 14px;
+    font-size: 16px;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .route,
   .again {
@@ -1453,9 +1677,14 @@ textarea.inp {
   .ibtn,
   .seg button,
   .kc,
+  .jc,
+  .fsel,
   .star-border,
   #tabbar a {
     transition: transform 100ms ease-out;
+  }
+  .added {
+    animation: fade 180ms ease;
   }
   .kc.flash {
     animation: flash 1.4s ease-out;
@@ -1482,6 +1711,8 @@ textarea.inp {
   .ibtn:active,
   .seg button:active,
   .kc:active,
+  .jc:active,
+  .fsel:active,
   .sw:active,
   #tabbar a:active {
     transform: none;
@@ -1501,6 +1732,8 @@ textarea.inp {
 [data-reduced-motion="reduce"] .nav:active,
 [data-reduced-motion="reduce"] .btn:active,
 [data-reduced-motion="reduce"] .kc:active,
+[data-reduced-motion="reduce"] .jc:active,
+[data-reduced-motion="reduce"] .fsel:active,
 [data-reduced-motion="reduce"] .ibtn:active,
 [data-reduced-motion="reduce"] .seg button:active,
 [data-reduced-motion="reduce"] #tabbar a:active,
@@ -1540,6 +1773,8 @@ textarea.inp {
   #tabbar,
   .card,
   .kc,
+  .fsel,
+  .search.big,
   .inp,
   .pbar {
     border-color: var(--ink);

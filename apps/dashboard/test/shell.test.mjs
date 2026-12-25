@@ -6,7 +6,7 @@ import applicationFound from "../../../packages/api/samples/application-found.js
 import applicationSubmitted from "../../../packages/api/samples/application-submitted.json" with { type: "json" };
 import { createApp, createRenderer, jobFieldList, visibleText } from "./render.mjs";
 
-const PLACEHOLDERS = [["/home", "Home"], ["/review", "Review"], ["/today", "Today"], ["/activity", "Activity"],
+const PLACEHOLDERS = [["/review", "Review"], ["/today", "Today"], ["/activity", "Activity"],
   ["/outreach", "Outreach"], ["/sources", "Sources"], ["/controls", "Controls"]];
 const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
 
@@ -46,11 +46,11 @@ test("the tab bar has six links, each at least 44px, with Profile named Profile 
 });
 
 test("every page has the theme button last in the toolbar and a Sample data chip on samples; only Jobs has a search", () => {
-  for (const url of ["/", "/jobs/j_002", "/profile", ...PLACEHOLDERS.map(([path]) => path)]) {
+  for (const url of ["/", "/jobs", "/jobs/j_002", "/profile", ...PLACEHOLDERS.map(([path]) => path)]) {
     const bar = toolbar(samples.html(url));
     assert.match(bar, /aria-label="Switch to dark theme"[\s\S]*?<\/button><\/div><\/header>$/, url);
     assert.match(bar, />Sample data</, url);
-    assert.equal(bar.includes('aria-label="Search jobs"'), url === "/", url);
+    assert.equal(bar.includes('aria-label="Search jobs"'), url === "/jobs", url);
   }
 });
 
@@ -133,7 +133,7 @@ test("the mascot works on the page of a job being submitted, unless it is paused
   await page.tick(30_000);
   await answer({ stage: "submitting" });
   assert.equal(page.mood(), "work");
-  await page.go("Home");
+  await page.go("Review");
   assert.equal(page.mood(), "idle", "leaving the job ends it");
   await page.unmount();
 });
@@ -173,7 +173,7 @@ test("a press on a card being submitted scales its light with it", () => {
 });
 
 test("Jobs is the current page on the board and on a job page, in the sidebar and the tab bar", () => {
-  for (const url of ["/", "/jobs/j_002"]) {
+  for (const url of ["/jobs", "/jobs/j_002"]) {
     const html = samples.html(url);
     for (const nav of [side(html), tabbar(html)]) {
       const current = [...nav.matchAll(/<a [^>]*aria-current="page"[^>]*>([\s\S]*?)<\/a>/g)];
@@ -210,7 +210,7 @@ test("in forced colours the focused search field has an outline", () => {
 });
 
 test("each tab is marked current on its own page", () => {
-  for (const [url, label] of [["/home", "Home"], ["/review", "Review"], ["/today", "Today"], ["/outreach", "Outreach"], ["/profile", "Profile"]]) {
+  for (const [url, label] of [["/", "Home"], ["/review", "Review"], ["/today", "Today"], ["/outreach", "Outreach"], ["/profile", "Profile"]]) {
     const current = [...tabbar(samples.html(url)).matchAll(/<a [^>]*aria-current="page"[^>]*>([\s\S]*?)<\/a>/g)];
     assert.deepEqual(current.map(([, inner]) => visibleText(inner)), [label], url);
   }

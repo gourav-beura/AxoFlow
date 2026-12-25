@@ -102,7 +102,7 @@ test("with no titles saved there is one note and one button, and with the search
 test("the search line is not a live region, and the sample site has none", async () => {
   const line = /<div class="small pull-line">[\s\S]*?<\/div>/.exec(await board({}))[0];
   assert.doesNotMatch(line, /aria-live|role="status"/);
-  assert.doesNotMatch(samples.html("/"), /pull-line|company boards/);
+  assert.doesNotMatch(samples.html("/jobs"), /pull-line|company boards/);
 });
 
 test("a card in Found adds its location and the day it was found, and other columns do not", async () => {
@@ -159,7 +159,7 @@ test("past 300 found jobs the counts include the rest and the column says how ma
 });
 
 test("a refresh updates the line and leaves the focus on its link", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, { jobs: [], pull: { ...PULL, running: { boardsRead: 1, boards: 9 }, leftOutByLocation: 2 } });
   const link = page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers");
   await page.act(() => { link.focus(); });
@@ -171,7 +171,7 @@ test("a refresh updates the line and leaves the focus on its link", async () => 
 });
 
 test("a refresh that takes the note away leaves the focus on its link", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, { jobs: [], pull: PULL });
   const link = page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers");
   await page.act(() => { link.focus(); });
@@ -186,12 +186,10 @@ test("a refresh that takes the note away leaves the focus on its link", async ()
 });
 
 test("the link opens the profile at the answers, with the focus on Edit answers", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, { jobs: [], pull: PULL });
   const link = page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers");
   await page.click(link);
-  // A navigation asks for the profile twice; only the last answer is used.
-  await page.answer("/api/profile", 200, profileSample);
   await page.answer("/api/profile", 200, profileSample);
   await page.answer("/api/answers", 200, answersSample);
   assert.equal(page.doc.activeElement.textContent, "Edit answers");
@@ -200,10 +198,9 @@ test("the link opens the profile at the answers, with the focus on Edit answers"
 });
 
 test("a request for the answers that the profile's failed load never met is gone on a later visit", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, { jobs: [], pull: PULL });
   await page.click(page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers"));
-  await page.answer("/api/profile", 500, {});
   await page.answer("/api/profile", 500, {});
   assert.match(page.doc.body.textContent, /Couldn't load your profile\./);
   await page.go("Jobs");

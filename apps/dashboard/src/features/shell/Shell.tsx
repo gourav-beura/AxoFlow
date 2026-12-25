@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { Link, Outlet, useLocation } from "react-router";
 import { Axolotl } from "../../components/Axolotl.tsx";
 import { jobsHref } from "../../components/hiddenFilter.ts";
+import { homeHref } from "../../components/homeFilter.ts";
 import { Icon } from "../../components/Icon.tsx";
 import { JobHeadingContext, type JobReport } from "../../components/JobHeadingContext.tsx";
 import { PageStatusContext, StatusLine } from "../../components/LoadStatus.tsx";
@@ -51,7 +52,12 @@ export function Shell() {
     [pathname],
   );
   const title = pageTitle(pathname, heading);
-  const jobsTo = jobsHref(search);
+  // Home's search and the board's are their own: neither page's link carries the other's.
+  const jobsTo = pathname === "/" ? "/jobs" : jobsHref(search);
+  const homeTo = homeHref(pathname, search);
+  // Home and Jobs lead back to their filters; Jobs is also current on a job page.
+  const target = (to: string): string => (to === "/jobs" ? jobsTo : to === "/" ? homeTo : to);
+  const current = (to: string): boolean => (to === "/jobs" ? jobsPath(pathname) : pathname === to);
   const reducedMotion = prefersReducedMotion();
 
   useEffect(() => {
@@ -86,20 +92,15 @@ export function Shell() {
                     <span>{item.label}</span>
                   </>
                 );
-                // Jobs is also current on a job page, which a NavLink to "/" never marks.
-                return item.to === "/" ? (
+                return (
                   <Link
                     key={item.to}
-                    to={jobsTo}
-                    className={navClass(jobsPath(pathname))}
-                    aria-current={jobsPath(pathname) ? "page" : undefined}
+                    to={target(item.to)}
+                    className={navClass(current(item.to))}
+                    aria-current={current(item.to) ? "page" : undefined}
                   >
                     {inside}
                   </Link>
-                ) : (
-                  <NavLink key={item.to} to={item.to} className={({ isActive }) => navClass(isActive)}>
-                    {inside}
-                  </NavLink>
                 );
               })}
             </div>
@@ -113,22 +114,18 @@ export function Shell() {
           </main>
         </div>
         <nav id="tabbar" aria-label="Main">
-          {TABS.map((item) => {
-            const jobs = item.to === "/";
-            const on = jobs ? jobsPath(pathname) : pathname === item.to;
-            return (
-              <Link
-                key={item.to}
-                to={jobs ? jobsTo : item.to}
-                className={on ? "on" : ""}
-                aria-label={item.label}
-                aria-current={on ? "page" : undefined}
-              >
-                <Icon name={item.icon} size={22} />
-                <span>{item.short}</span>
-              </Link>
-            );
-          })}
+          {TABS.map((item) => (
+            <Link
+              key={item.to}
+              to={target(item.to)}
+              className={current(item.to) ? "on" : ""}
+              aria-label={item.label}
+              aria-current={current(item.to) ? "page" : undefined}
+            >
+              <Icon name={item.icon} size={22} />
+              <span>{item.short}</span>
+            </Link>
+          ))}
         </nav>
       </div>
       </MoodContext.Provider>

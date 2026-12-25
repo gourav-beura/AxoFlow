@@ -35,13 +35,13 @@ test("the API build's first page has no count, columns or sample label, and the 
 });
 
 test("the API build's placeholder pages and nav show no sample label", () => {
-  for (const page of ["/home", "/review", "/controls"]) {
+  for (const page of ["/today", "/review", "/controls"]) {
     assert.doesNotMatch(visibleText(live.html(page)), SUBTITLE_NO_SAMPLE, page);
   }
 });
 
 test("the sample build labels every page as sample data, including job pages and placeholders", () => {
-  for (const page of ["/", "/home", "/jobs/j_002", "/jobs/j_999"]) {
+  for (const page of ["/", "/jobs", "/jobs/j_002", "/jobs/j_999"]) {
     const html = samples.html(page);
     assert.match(html, /Sample data/, page);
   }

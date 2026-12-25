@@ -1,8 +1,9 @@
 //! What a feed read returns, and the entry points that pick the platform.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
-use axoflow_pipeline::Job;
+use axoflow_pipeline::{Job, complete_place, says_remote, states_no_place};
 use serde::Deserialize;
 
 use crate::error::FeedError;
@@ -13,6 +14,11 @@ use crate::{ashby, greenhouse, lever, workday};
 /// The time limit for one request, as the command has always had. A Workday read makes one request per page, so a
 /// whole read can take longer than this.
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The most characters kept of one place,
+const PLACE_CHARS: usize = 500;
+/// and of all the places of a posting together.
+const LOCATION_CHARS: usize = 20_000;
 
 /// The postings of one board, and what was left out.
 #[derive(Debug, Clone)]
@@ -110,6 +116,57 @@ impl Collect {
 /// A text field that counts only if it has something in it.
 pub(crate) fn usable(text: Option<String>) -> Option<String> {
     text.filter(|value| !value.trim().is_empty())
+}
+
+/// The places of one posting joined with ` · `, each once, and cut to the limits above. A placeholder such as "N/A" is
+/// no place. None when no place is left.
+pub(crate) fn join_places(places: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    let mut joined = String::new();
+    let mut length = 0;
+    for place in places {
+        let place: String = place.trim().chars().take(PLACE_CHARS).collect();
+        if states_no_place(&place) || seen.contains(&place) {
+            continue;
+        }
+        let join = if joined.is_empty() { "" } else { " · " };
+        length += join.chars().count() + place.chars().count();
+        if length > LOCATION_CHARS {
+            break;
+        }
+        joined.push_str(join);
+        joined.push_str(&place);
+        seen.insert(place);
+    }
+    (!joined.is_empty()).then_some(joined)
+}
+
+/// One place as a board states it: its text, completed with the state and country the board gives for it. A
+/// placeholder or an empty text is no place.
+pub(crate) fn stated_place(
+    text: &str,
+    state: Option<&str>,
+    country: Option<&str>,
+) -> Option<String> {
+    let text = text.trim();
+    (!states_no_place(text)).then(|| complete_place(text, state, country))
+}
+
+/// The places of a posting as its location. When the board marks the job remote, each place that does not say so gets
+/// " (Remote)".
+pub(crate) fn location_of(places: Vec<String>, remote: bool) -> Option<String> {
+    join_places(places.into_iter().map(|place| {
+        if remote && !says_remote(&place) {
+            format!("{place} (Remote)")
+        } else {
+            place
+        }
+    }))
+}
+
+/// Whether a board's `workplaceType` marks a job as remote.
+pub(crate) fn is_remote(workplace_type: Option<&str>) -> bool {
+    workplace_type.is_some_and(|kind| kind.trim().eq_ignore_ascii_case("remote"))
 }
 
 /// A link to a posting: `http` or `https`, with no spaces or control characters. Anything else, such as `javascript:`,

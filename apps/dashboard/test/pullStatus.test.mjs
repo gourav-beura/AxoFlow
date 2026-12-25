@@ -126,7 +126,7 @@ test("a remote card in Found has a gray Remote chip after its location, unless t
       at("Austin, TX (Remote)", { id: "915", stage: "shortlisted" }),
     ]),
   );
-  const chipped = cards.filter((card) => chip.test(card.html)).map((card) => /\/jobs\/(\d+)/.exec(card.html)[1]);
+  const chipped = cards.filter((card) => chip.test(card.html)).map((card) => card.id);
   assert.deepEqual(chipped, ["910", "914"]);
   assert.match(cards[0].html, /class="loc"[^>]*>[^<]*<\/span><span class="chip gray">Remote</);
 });

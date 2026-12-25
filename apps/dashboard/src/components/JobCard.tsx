@@ -9,6 +9,8 @@ import { StarBorder } from "./react-bits/StarBorder.tsx";
 const shortDate = (value: string): string =>
   new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
+const startsWithRemote = (location: string): boolean => /^\s*remote(?![\p{L}\p{N}])/iu.test(location);
+
 export function JobCard({
   to,
   company,
@@ -33,12 +35,16 @@ export function JobCard({
   readonly guided: boolean;
   // The card has just changed column, so it flashes once.
   readonly moved?: boolean;
-  // Where the job is and when it was found, on a card in Found.
-  readonly found?: { readonly location: string | null; readonly foundAt: string } | undefined;
+  // Where the job is, whether it is remote and when it was found, on a card in Found.
+  readonly found?:
+    | { readonly location: string | null; readonly remote: boolean; readonly foundAt: string }
+    | undefined;
 }) {
   const status = jobStatus({ stage, outcome, activity });
   const live = isSubmitting({ stage, paused });
   const location = found?.location ?? null;
+  // A location that starts with the word says it already.
+  const remote = found?.remote === true && !startsWithRemote(location ?? "");
   // With no company the platform is the card's name, and is not repeated below.
   const name = company ?? platform;
   const card = (
@@ -54,10 +60,11 @@ export function JobCard({
           {title !== null ? <span className="r">{title}</span> : null}
         </span>
       </span>
-      {company !== null || paused || guided || location !== null ? (
+      {company !== null || paused || guided || location !== null || remote ? (
         <span className="m">
           {company !== null ? <span className="pl">{platform}</span> : null}
           {location !== null ? <span className="loc" title={location}>{location}</span> : null}
+          {remote ? <Chip label="Remote" tone="gray" /> : null}
           {paused ? <Chip label="Paused" tone="orange" /> : null}
           {guided ? <Chip label="Guided" tone="gray" /> : null}
         </span>

@@ -3,7 +3,6 @@
 //! too (`GET https://{host}/wday/cxs/{tenant}/{site}{externalPath}`): they hold the description and every location.
 //! Without them, a posting whose list states no location takes the place its link names.
 
-use std::collections::BTreeSet;
 use std::thread;
 use std::time::Duration;
 
@@ -13,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::dates;
 use crate::error::FeedError;
-use crate::feed::{Collect, Feed, usable};
+use crate::feed::{Collect, Feed, join_places, usable};
 use crate::http::Client;
 use crate::platform::{Platform, Workday, decode, encode, workday as parse_board};
 
@@ -27,12 +26,8 @@ const DETAIL_LIMIT: usize = 200;
 const FAILURE_LIMIT: usize = 3;
 /// The most one detail reply may hold: 1 MiB. Up to `DETAIL_LIMIT` of them are kept for each of several sites at once.
 const DETAIL_BODY: u64 = 1024 * 1024;
-/// The most characters kept of a description, which is all the database takes,
+/// The most characters kept of a description, which is all the database takes.
 const DESCRIPTION_CHARS: usize = 200_000;
-/// of one place,
-const PLACE_CHARS: usize = 500;
-/// and of all the places of a posting together.
-const LOCATION_CHARS: usize = 20_000;
 /// The wait between two requests to one board.
 const PAGE_PAUSE: Duration = Duration::from_millis(250);
 
@@ -228,24 +223,13 @@ impl Info {
             .iter()
             .flatten()
             .filter_map(Value::as_str);
-        let mut seen = BTreeSet::new();
-        let mut joined = String::new();
-        let mut length = 0;
-        for place in self.location.as_deref().into_iter().chain(others) {
-            let place: String = place.trim().chars().take(PLACE_CHARS).collect();
-            if states_no_place(&place) || seen.contains(&place) {
-                continue;
-            }
-            let join = if joined.is_empty() { "" } else { " · " };
-            length += join.chars().count() + place.chars().count();
-            if length > LOCATION_CHARS {
-                break;
-            }
-            joined.push_str(join);
-            joined.push_str(&place);
-            seen.insert(place);
-        }
-        (!joined.is_empty()).then_some(joined)
+        join_places(
+            self.location
+                .as_deref()
+                .into_iter()
+                .chain(others)
+                .map(str::to_string),
+        )
     }
 }
 

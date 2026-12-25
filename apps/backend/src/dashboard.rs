@@ -5,15 +5,15 @@
 //! and the password reset. The job reads change nothing: no lease ends, no stage moves and no row is written. Each account
 //! sees its own jobs, and the board also says where the pull of the company boards stands.
 //!
-//! The fields the database does not hold yet are sent empty, as the contract allows: score, remote, activity, flags,
-//! brief, replies and proof. The outcome of a submitted job is `pending`, because nothing can record another yet.
+//! A job is remote when its stored location says so. The fields the database does not hold yet are sent empty, as the
+//! contract allows: score, activity, flags, brief, replies and proof. The outcome of a submitted job is `pending`, because nothing can record another yet.
 
 use std::sync::Arc;
 
 use axoflow_db::{HistoryRow, JobDetail, JobView, Owner, Posting, PullStatus, Store};
 use axoflow_pipeline::matching::wanted_places;
 use axoflow_pipeline::stage::Stage;
-use axoflow_pipeline::{Locations, Salary, wanted_first};
+use axoflow_pipeline::{Locations, Salary, says_remote, wanted_first};
 use axoflow_storage::Storage;
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
@@ -222,6 +222,15 @@ pub fn canonical_id(text: &str) -> Option<i64> {
     text.parse::<i64>().ok()
 }
 
+/// True when the stored location says remote, and null otherwise: nothing says that a job is not remote.
+fn remote_shown(location: Option<&str>) -> Value {
+    if location.is_some_and(says_remote) {
+        json!(true)
+    } else {
+        Value::Null
+    }
+}
+
 /// One card on the board, as the contract describes a `Job`.
 fn job_json(view: &JobView) -> Result<Value, ()> {
     let job = &view.job;
@@ -246,7 +255,7 @@ fn job_json(view: &JobView) -> Result<Value, ()> {
         "platform": job.posting.platform,
         "source": source_shown(view),
         "location": job.posting.location,
-        "remote": null,
+        "remote": remote_shown(job.posting.location.as_deref()),
         "score": null,
         "stage": stage.as_str(),
         "paused": view.paused,

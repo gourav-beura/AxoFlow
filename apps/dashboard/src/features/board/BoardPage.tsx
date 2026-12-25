@@ -224,7 +224,11 @@ export function BoardView({
                     moved={moved.has(job.id)}
                     paused={job.paused}
                     guided={job.guided}
-                    found={column === "Found" ? { location: job.location, foundAt: job.foundAt } : undefined}
+                    found={
+                      column === "Found"
+                        ? { location: job.location, remote: job.remote === true, foundAt: job.foundAt }
+                        : undefined
+                    }
                   />
                 ))}
                 {hidden > 0 ? (

@@ -57,7 +57,8 @@ Not built yet:
 
 The database does not hold these yet, so they come back empty:
 
-- `remote`, `score`, `activity`, `briefVersion`: null.
+- `remote`: true when the stored location says remote, as a whole word, and null otherwise.
+- `score`, `activity`, `briefVersion`: null.
 - `flags`, `replies`: `[]`.
 - `brief`, `proof`: null.
 - `history[].verdict`: null.

@@ -460,11 +460,13 @@ fn read_spot(words: &[Word], items: &[Item], canada_ca: &mut [bool]) -> Spot {
     }
     if !decided {
         // "Ontario CA": a name right before another state's code is a town's name.
+        // The codes were read in the order of their words, so one look finds the code after a name.
         names.retain(|&(_, end, name)| {
-            !spot
-                .regions
-                .iter()
-                .any(|&(start, _, code)| start == end && code.0 != name.0)
+            spot.regions
+                .binary_search_by_key(&end, |&(start, ..)| start)
+                .ok()
+                .and_then(|at| spot.regions.get(at))
+                .is_none_or(|(.., code)| code.0 == name.0)
         });
         // A name that is not in the country the place names is a town's name. Of names in two countries with neither
         // named, the last one counts: "Ontario, California" is in California.

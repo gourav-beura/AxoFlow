@@ -709,6 +709,19 @@ fn other_real_location_strings_match_as_written() {
         ("San Jose, CA", "San Jose, CA, Austin, TX, Toronto, ON", YES),
         ("Austin, TX", "San Jose, CA, Austin, TX, Toronto, ON", YES),
         ("Toronto, CA", "San Jose, CA, Austin, TX, Toronto, ON", NO),
+        ("Ontario, CA", "Ontario, CA 91761-1234", YES),
+        ("Canada", "Montreal, QC, CA", YES),
+        ("United States", "Toronto, ON, CA M5V 2T6", NO),
+        ("Portland, OR", "Portland, OR or Seattle, WA", YES),
+        ("Seattle, WA", "Portland, OR or Seattle, WA", YES),
+        ("Austin, TX", "TX, Austin", YES),
+        ("United States", "Durham, North Carolina or Remote (US)", YES),
+        ("Waterloo, ON", "Kitchener-Waterloo, ON, Canada", YES),
+        ("ON", "Kitchener-Waterloo, ON, Canada", YES),
+        ("Denver, CO", "Los Angeles, CA, or Denver, CO", YES),
+        ("Arlington, VA", "Washington, DC or Arlington, VA", YES),
+        ("United States", "Pune, MH 411045, India", NO),
+        ("Canada", "San Francisco, CA; Remote - Canada", YES),
     ];
     let rows: Vec<(String, String, bool)> = table
         .iter()

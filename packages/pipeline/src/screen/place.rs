@@ -2,6 +2,7 @@
 //! A location can name several places, and each is judged alone. Words are compared without letter case, accents or
 //! punctuation. A two-letter state or province code counts only in capitals.
 
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use spin::Lazy;
@@ -65,8 +66,9 @@ const REGIONS: &[Region] = &[
     ("SK", "saskatchewan", Canada), ("YT", "yukon", Canada),
 ];
 
-/// Codes of states and provinces that are also a country's code. As the first word of a place that does not name the
-/// state's country, such a code is the other country: "IN-Bangalore" is in India.
+/// Codes of states and provinces that are also a country's code. As the first word of a whole place that does not name
+/// the state's country, such a code is the other country: "IN-Bangalore" is in India. Anywhere later, such as after
+/// "or" or "/", it is the state.
 #[rustfmt::skip]
 const COUNTRY_CODES: &[&str] = &[
     "AL", "AR", "AZ", "CA", "CO", "DE", "GA", "ID", "IL", "IN", "KY", "LA", "MA", "MD", "ME", "MN", "MO", "MS",
@@ -421,7 +423,7 @@ fn read_spot(words: &[Word], items: &[Item], canada_ca: &mut [bool]) -> Spot {
                         || province_code
                         || (at == 0 && province_name)
                         || (province_before && town_before));
-                let first = at == 0
+                let first = item.start == 0
                     && COUNTRY_CODES.contains(&region.0)
                     && !(match region.2 {
                         UnitedStates => named_us,
@@ -458,6 +460,11 @@ fn read_spot(words: &[Word], items: &[Item], canada_ca: &mut [bool]) -> Spot {
             Kind::Country(_) | Kind::Or | Kind::Number => {}
         }
     }
+    // "Washington, District of Columbia" is not in the state of Washington. Only the name is dropped: the code of
+    // "DC, NY, WA" stays.
+    if spot.in_region("DC") || names.iter().any(|(.., region)| region.0 == "DC") {
+        names.retain(|(.., region)| region.0 != "WA");
+    }
     if !decided {
         // "Ontario CA": a name right before another state's code is a town's name.
         // The codes were read in the order of their words, so one look finds the code after a name.
@@ -479,10 +486,6 @@ fn read_spot(words: &[Word], items: &[Item], canada_ca: &mut [bool]) -> Spot {
             names.retain(|(_, _, region)| both || region.2 == last.2);
         }
         spot.regions.append(&mut names);
-    }
-    // "Washington, District of Columbia" is not in the state of Washington.
-    if spot.in_region("DC") {
-        spot.regions.retain(|(_, _, region)| region.0 != "WA");
     }
     spot.united_states |= spot.regions.iter().any(|(.., r)| r.2 == UnitedStates);
     spot.canada |= spot.regions.iter().any(|(.., r)| r.2 == Canada);
@@ -717,6 +720,61 @@ fn first_place<'a>(saved: Option<&'a [String]>, text: &str, city_alone: bool) ->
 pub fn states_no_place(text: &str) -> bool {
     let text = js_trim(text);
     text.is_empty() || NO_PLACE.is_match(text)
+}
+
+/// The signs that show a text may hold several places.
+const SEVERAL_PLACES: &[char] = &[',', ';', '|', '·', '/', '&', '+', '\n', '\r'];
+
+/// One place of a posting, completed with the state and the country that its board states for it. Text that may hold
+/// several places, or that already names a state, a province, the United States or Canada, is left as written, and so
+/// is a place in any other country.
+pub fn complete_place(text: &str, state: Option<&str>, country: Option<&str>) -> String {
+    let unchanged = || text.to_string();
+    let Some(country) = country.and_then(stated_country) else {
+        return unchanged();
+    };
+    if text.contains(SEVERAL_PLACES) {
+        return unchanged();
+    }
+    let words = words(text);
+    if words
+        .iter()
+        .any(|word| word.low == "or" || word.low == "and")
+    {
+        return unchanged();
+    }
+    // "New York City" is a city, though it is also read as the state's name.
+    let names_one = items(&words).iter().any(|item| match item.kind {
+        Kind::Country(_) | Kind::Code(_) => true,
+        Kind::Name(_) => phrase_at(&words, item.start, "new york city").is_none(),
+        _ => false,
+    });
+    if names_one {
+        return unchanged();
+    }
+    let region = state
+        .and_then(|state| region_named(&lows(&self::words(state))))
+        .filter(|region| region.2 == country && !says_remote(text));
+    match region {
+        Some(region) => format!("{text}, {}", region.0),
+        None => match country {
+            UnitedStates => format!("{text}, United States"),
+            Canada => format!("{text}, Canada"),
+        },
+    }
+}
+
+/// The country a board states, by name or code. "CA" is Canada's code here, and no state.
+fn stated_country(country: &str) -> Option<Country> {
+    match lows(&words(country)).as_slice() {
+        ["ca"] => Some(Canada),
+        words => country_of(words),
+    }
+}
+
+/// True when the word "remote" stands in a location as a whole word, in any letter case.
+pub fn says_remote(location: &str) -> bool {
+    words(location).iter().any(|word| word.low == "remote")
 }
 
 /// The first `chars` characters of a text.

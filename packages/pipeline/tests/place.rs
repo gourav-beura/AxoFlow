@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used, reason = "a test unwraps its setup")]
 
 use axoflow_pipeline::{
-    Criteria, Job, Locations, Profile, cut_places, hard_filter, states_no_place, wanted_first,
+    Criteria, Job, Locations, Profile, complete_place, cut_places, hard_filter, says_remote,
+    states_no_place, wanted_first,
 };
 
 fn strings(values: &[&str]) -> Option<Vec<String>> {
@@ -730,4 +731,86 @@ fn other_real_location_strings_match_as_written() {
     assert_rows(&rows);
     assert_eq!(stop("Paris, France", &[], &["Paris, TX"]), None);
     assert_eq!(stop("Cambridge, UK", &[], &["Cambridge, MA"]), None);
+}
+
+/// Job ingest part 3, AC1: a code after "or", "/" or a comma is the state, and DC drops only the name Washington.
+#[test]
+fn a_code_after_the_first_word_is_the_state_and_dc_keeps_the_code_wa() {
+    const YES: bool = true;
+    const NO: bool = false;
+    #[rustfmt::skip]
+    let table: &[(&str, &str, bool)] = &[
+        ("CA", "Remote in NY or CA", YES),
+        ("California", "Remote - NY, NJ, or CA", YES),
+        ("CA", "Remote - US (TX, CO, or CA)", YES),
+        ("CA", "Remote - WA/OR/CA", YES),
+        ("Canada", "Remote in NY or CA", NO),
+        ("Canada", "Remote - NY, NJ, or CA", NO),
+        ("Canada", "Remote - US (TX, CO, or CA)", NO),
+        ("Canada", "Remote - WA/OR/CA", NO),
+        ("VA", "Washington, DC/MD/VA", YES),
+        ("MD", "Washington, DC/MD/VA", YES),
+        ("KY", "Cincinnati, OH/KY/IN", YES),
+        ("IN", "Cincinnati, OH/KY/IN", YES),
+        ("VA", "Raleigh, NC or VA", YES),
+        ("WA", "Remote - CA, DC, NY, WA", YES),
+        ("WA", "Remote (CA, CO, DC, NY, WA)", YES),
+        ("WA", "US - CA, DC, NY, WA", YES),
+        ("WA", "Washington, DC", NO),
+        ("WA", "Washington, District of Columbia", NO),
+        ("IN", "IN-Bangalore", NO),
+        ("United States", "IN-Bangalore", NO),
+    ];
+    let rows: Vec<(String, String, bool)> = table
+        .iter()
+        .map(|(saved, location, same)| (saved.to_string(), location.to_string(), *same))
+        .collect();
+    assert_rows(&rows);
+}
+
+/// Job ingest part 3, AC3: a place is completed from the state and country that the board states.
+#[test]
+fn a_place_is_completed_from_what_the_board_states() {
+    #[rustfmt::skip]
+    let table: &[(&str, Option<&str>, &str, &str)] = &[
+        ("San Francisco", Some("California"), "United States", "San Francisco, CA"),
+        ("New York City", Some("New York"), "United States", "New York City, NY"),
+        ("Portland", Some("OR"), "US", "Portland, OR"),
+        ("Vancouver", Some("British Columbia"), "Canada", "Vancouver, BC"),
+        ("Chicago", None, "US", "Chicago, United States"),
+        ("Remote", Some("California"), "United States", "Remote, United States"),
+        ("Springfield", Some("Bay Area"), "United States", "Springfield, United States"),
+        ("Washington, DC", Some("District of Columbia"), "United States", "Washington, DC"),
+        ("US - Remote", None, "United States", "US - Remote"),
+        ("Ontario - Remote", Some(""), "Canada", "Ontario - Remote"),
+        ("San Francisco or New York", Some("California"), "United States", "San Francisco or New York"),
+        ("London, UK", Some("Greater London"), "United Kingdom", "London, UK"),
+        ("Bangalore", Some("India"), "India", "Bangalore"),
+        // A country's code, and a state that is in the other country.
+        ("Toronto", Some("Ontario"), "CA", "Toronto, ON"),
+        ("Toronto", Some("Texas"), "Canada", "Toronto, Canada"),
+    ];
+    for (text, state, country, expected) in table {
+        assert_eq!(
+            complete_place(text, *state, Some(country)),
+            *expected,
+            "{text} / {state:?} / {country}"
+        );
+    }
+    assert_eq!(complete_place("Chicago", Some("Illinois"), None), "Chicago");
+}
+
+#[test]
+fn remote_is_said_by_the_whole_word_only() {
+    for location in [
+        "Austin, TX (Remote)",
+        "US-Remote",
+        "Toronto · Remote - Canada",
+        "REMOTE",
+    ] {
+        assert!(says_remote(location), "{location}");
+    }
+    for location in ["Austin, TX", "Remotely Town", ""] {
+        assert!(!says_remote(location), "{location}");
+    }
 }

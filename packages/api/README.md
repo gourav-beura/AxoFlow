@@ -57,12 +57,12 @@ Not built yet:
 
 The database does not hold these yet, so they come back empty:
 
-- `remote`, `score`, `activity`, `briefVersion`: null.
+- `score`, `activity`, `briefVersion`: null.
 - `flags`, `replies`: `[]`.
 - `brief`, `proof`: null.
 - `history[].verdict`: null.
 
-`outcome` is `"pending"` for a submitted or confirmed job, and null otherwise. `reason` is set for skipped, failed and needs-you jobs, and for a found job that no station works on yet, where it says why the job matched. `source` reads `You sent a link` for a link you sent, and `company board` for a job AxoFlow found. A stored job the rules cannot read is left out of the list; asking for it by ID gives 500.
+`remote` is true when the stored location says remote, as a whole word, and null otherwise. `outcome` is `"pending"` for a submitted or confirmed job, and null otherwise. `reason` is set for skipped, failed and needs-you jobs, and for a found job that no station works on yet, where it says why the job matched. `source` reads `You sent a link` for a link you sent, and `company board` for a job AxoFlow found. A stored job the rules cannot read is left out of the list; asking for it by ID gives 500.
 
 ## Errors
 

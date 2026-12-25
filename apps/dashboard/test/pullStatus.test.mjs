@@ -113,6 +113,36 @@ test("a card in Found adds its location and the day it was found, and other colu
   assert.doesNotMatch(second.html, /class="loc"|class="found"/);
 });
 
+test("a remote card in Found has a gray Remote chip after its location, unless the location starts with the word", async () => {
+  const chip = /<span class="chip gray">Remote<\/span>/;
+  const at = (location, more = {}) => ({ ...found, location, remote: true, ...more });
+  const cards = jobCards(
+    await board({}, [
+      at("Austin, TX (Remote)", { id: "910" }),
+      at("Remote, United States", { id: "911" }),
+      at("remote - Canada", { id: "912" }),
+      { ...found, id: "913", location: "Austin, TX", remote: null },
+      at("Remoteville (Remote)", { id: "914" }),
+      at("Austin, TX (Remote)", { id: "915", stage: "shortlisted" }),
+    ]),
+  );
+  const chipped = cards.filter((card) => chip.test(card.html)).map((card) => card.id);
+  assert.deepEqual(chipped, ["910", "914"]);
+  assert.match(cards[0].html, /class="loc"[^>]*>[^<]*<\/span><span class="chip gray">Remote</);
+});
+
+test("a remote job's page says Remote: Yes, and another has no Remote row", async () => {
+  for (const [remote, rows] of [[true, 1], [null, 0]]) {
+    const application = { ...applicationFound, job: { ...applicationFound.job, remote } };
+    const page = await app.mount(`/jobs/${application.job.id}`);
+    await page.answer(`/api/jobs/${application.job.id}`, 200, application);
+    const terms = [...page.doc.querySelectorAll("dt")].filter((term) => term.textContent === "Remote");
+    assert.equal(terms.length, rows);
+    if (rows === 1) assert.equal(terms[0].nextSibling.textContent, "Yes");
+    await page.unmount();
+  }
+});
+
 test("past 300 found jobs the counts include the rest and the column says how many more", async () => {
   const shown = await text({ notShown: 150 });
   assert.match(shown, /151 jobs/);

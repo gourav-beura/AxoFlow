@@ -2,6 +2,12 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-25
+
+**Places**
+- Ashby's documentation wraps only the main job's address in `postalAddress`; a `secondaryLocations` entry's `address` holds `addressRegion` and `addressCountry` itself. The reader takes both shapes. The real reply's secondary shape was not checked.
+- "New York City" is in the state list for matching, so `complete_place` treats it as a city, or it would never get ", NY".
+
 ## 2026-12-24
 
 **Job ingest**

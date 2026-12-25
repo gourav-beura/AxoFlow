@@ -241,6 +241,45 @@ async fn ac1_the_list_is_the_contract_newest_first_with_the_empty_fields() {
     assert_eq!(body["pull"]["titlesSaved"], false);
 }
 
+/// Job ingest part 3, AC7: a job is remote when its stored location says so.
+#[tokio::test]
+async fn the_list_and_the_job_page_say_which_jobs_are_remote() {
+    let (store, _) = fresh("dashboard remote").await;
+    let places = [
+        (Some("Austin, TX (Remote)"), true),
+        (Some("US-Remote"), true),
+        (Some("Toronto · Remote - Canada"), true),
+        (Some("Austin, TX"), false),
+        (Some("Remotely Town"), false),
+        (None, false),
+    ];
+    let mut stored = Vec::new();
+    for (at, (location, remote)) in places.iter().enumerate() {
+        let mut new = new_job(&format!("https://example.com/remote-{at}"));
+        new.posting.location = location.map(str::to_string);
+        let expected = if *remote {
+            serde_json::json!(true)
+        } else {
+            serde_json::Value::Null
+        };
+        stored.push((store.add(new).await.unwrap().id.to_string(), expected));
+    }
+    let addr = serve_dashboard(store, None, Vec::new()).await;
+
+    let answer = as_owner(addr, "GET", "/api/jobs").await;
+    validates("JobsResponse", &answer.body);
+    let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    let jobs = body["jobs"].as_array().unwrap();
+    for (id, expected) in &stored {
+        let listed = jobs.iter().find(|job| job["id"] == id.as_str()).unwrap();
+        assert_eq!(&listed["remote"], expected, "{listed}");
+        let answer = as_owner(addr, "GET", &format!("/api/jobs/{id}")).await;
+        validates("Application", &answer.body);
+        let page: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+        assert_eq!(&page["job"]["remote"], expected, "{page}");
+    }
+}
+
 #[tokio::test]
 async fn ac2_one_application_validates_with_its_history_and_the_posting() {
     let (store, _) = fresh("ac2 application").await;
@@ -463,9 +502,14 @@ async fn ac1_every_value_in_the_list_follows_the_table() {
         } else {
             assert!(card["submittedAt"].is_null(), "{stage}");
         }
-        for empty in ["remote", "score", "activity", "briefVersion"] {
+        for empty in ["score", "activity", "briefVersion"] {
             assert!(card[empty].is_null(), "{empty}");
         }
+        // Only the link's posting says remote (job ingest part 3, AC7).
+        assert_eq!(
+            card["remote"],
+            serde_json::json!((id == link).then_some(true))
+        );
         assert_eq!(card["flags"], serde_json::json!([]));
     }
 }

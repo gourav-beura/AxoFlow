@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::FeedError;
-use crate::feed::{Collect, Feed, id_text, usable, web_link};
+use crate::feed::{Collect, Feed, id_text, is_remote, location_of, stated_place, usable, web_link};
 use crate::http::Client;
 use crate::platform::{Platform, encode, segment};
 
@@ -23,6 +23,11 @@ struct Posting {
     hosted_url: Option<String>,
     #[serde(default, deserialize_with = "crate::feed::lenient")]
     categories: Option<Categories>,
+    /// The country of the main location only.
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
+    country: Option<String>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
+    workplace_type: Option<String>,
     #[serde(default, deserialize_with = "crate::feed::lenient")]
     created_at: Option<f64>,
     #[serde(default, deserialize_with = "crate::feed::lenient")]
@@ -34,9 +39,30 @@ struct Posting {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Categories {
     #[serde(default, deserialize_with = "crate::feed::lenient")]
     location: Option<String>,
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
+    all_locations: Option<Vec<Value>>,
+}
+
+impl Categories {
+    /// The main location, completed with the country, and then the others as written. The list holds the main one
+    /// again, which is left out there.
+    fn places(&self, country: Option<&str>) -> Vec<String> {
+        let main = self.location.as_deref().map(str::trim);
+        let completed = main.and_then(|main| stated_place(main, None, country));
+        let others = self
+            .all_locations
+            .iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|other| Some(*other) != main)
+            .map(str::to_string);
+        completed.into_iter().chain(others).collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -79,14 +105,15 @@ impl Posting {
             .flatten()
             .filter(|part| !part.trim().is_empty())
             .collect();
+        let places = self.categories.map_or_else(Vec::new, |categories| {
+            categories.places(self.country.as_deref())
+        });
         Some(Job {
             title: usable(self.text)?,
             company: company.to_string(),
             requisition_id: id_text(self.id),
             url: web_link(self.hosted_url)?,
-            location: self
-                .categories
-                .and_then(|categories| usable(categories.location)),
+            location: location_of(places, is_remote(self.workplace_type.as_deref())),
             description: usable(Some(description.join("\n\n"))),
             posted_at: self.created_at,
             ..Job::default()

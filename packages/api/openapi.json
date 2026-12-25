@@ -863,7 +863,7 @@
           "platform": { "type": "string", "description": "Such as Greenhouse." },
           "source": { "type": "string", "description": "Where it was found, or that you sent the link." },
           "location": { "type": ["string", "null"] },
-          "remote": { "type": ["boolean", "null"], "description": "Null when the posting does not say." },
+          "remote": { "type": ["boolean", "null"], "description": "True when the job's location says remote. Null otherwise." },
           "score": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "Null before the Scout has scored it." },
           "stage": { "$ref": "#/components/schemas/Stage" },
           "paused": { "type": "boolean", "description": "A flag, not a stage." },

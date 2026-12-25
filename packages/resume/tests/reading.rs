@@ -639,7 +639,7 @@ async fn the_accounts_own_email_is_still_removed_from_the_recorded_answer() {
     let mut reply = answer();
     reply["email"] = json!("owner@example.com");
     reply["summary"] = json!("Write to owner@example.com for references.");
-    let call = record(message(json!([text(&reply)]), "end_turn")).await;
+    let call = record(message(text(&reply), "end_turn")).await;
     let output = call.output.unwrap();
     assert!(output.contains("[removed]"), "{output}");
     assert!(!output.contains("owner@example.com"), "{output}");

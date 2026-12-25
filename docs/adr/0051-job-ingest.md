@@ -1,0 +1,28 @@
+# ADR-0051: The backend pulls the company boards three times a day and keeps postings apart from jobs
+
+Status: Accepted (2026-12-24)
+
+## Context
+
+The feed readers, the screen rules, the list of company boards and each candidate's application answers existed, and nothing connected them. A `jobs` row held a posting together with one person's progress on it and had no owner, so only the first account could be shown jobs.
+
+## Decision
+
+- **When.** At 6 AM, 12 PM and 6 PM in `settings.time_zone`, `serve` reads every board of `packages/db/seed/job-boards.csv`, which is built into the program. The pull runs beside the lease sweep, when `AXOFLOW_PULL_JOBS` is `on`. The image sets it.
+- **Matching uses the rules only, per candidate.** The answers and the profile become the screen's criteria. Saved job titles are required: with none, no board is contacted. Postings that match nobody are only counted.
+- **Postings apart from jobs.** A new `postings` table holds each opening once. `jobs` holds one account's progress on it. Migration 0007 copies the posting columns, checks every value arrived, and only then drops them, in one transaction.
+- **Pulled jobs are held.** `board` does not count them and `step` refuses them, until a later job releases them.
+- **Found is a live list.** A pulled job leaves the board when a full read of its board no longer holds the posting, when it stops matching, or when its account has no titles. Its row stays. The board shows at most 300.
+- **Politeness.** One request at a time to Greenhouse, Lever and Ashby, with half a second between boards. Four Workday sites at once, one for each company, with a quarter second between pages. A 429 ends that platform's reads for the pull, and for Workday that site's.
+
+## Why
+
+- Rules cost nothing per posting. Scoring with a model is a later job.
+- About a thousand boards would add tens of thousands of rows per pull if every skipped posting were kept.
+- The prepare stations are stand-ins, which would move a real job to approval with an invented brief.
+
+## Consequences
+
+- The previous version cannot run on the migrated database, so going back means restoring the backup the deploy makes first.
+- Places are matched as words only: "United States" does not match "Austin, TX".
+- A posting that no candidate matched has no record, so it cannot be shown with a skip reason.

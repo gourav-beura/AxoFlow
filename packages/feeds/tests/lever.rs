@@ -8,6 +8,7 @@
 mod support;
 
 use axoflow_feeds::Platform;
+use axoflow_pipeline::{Criteria, Job, Locations, Profile, hard_filter};
 use support::{Reply, Server, read_from};
 
 const BODY: &str = r#"[
@@ -78,6 +79,22 @@ fn locations(postings: &[serde_json::Value]) -> Vec<Option<String>> {
     feed.postings.into_iter().map(|job| job.location).collect()
 }
 
+/// Whether the location rule keeps a job at `location` when `wanted` is the only saved place.
+fn matches(wanted: &str, location: &str) -> bool {
+    let criteria = Criteria {
+        locations: Some(Locations {
+            allow: Some(vec![wanted.to_string()]),
+            ..Locations::default()
+        }),
+        ..Criteria::default()
+    };
+    let job = Job {
+        location: Some(location.to_string()),
+        ..Job::default()
+    };
+    hard_filter(&job, &criteria, &Profile::default(), 0.0).is_none()
+}
+
 /// AC5. The country describes only the main location, which `allLocations` holds again.
 #[test]
 fn every_location_is_read_and_the_main_one_is_completed() {
@@ -107,6 +124,25 @@ fn a_job_marked_remote_says_so_on_each_place() {
             Some("New York, NY".to_string()),
             Some("Remote, United States · Boston, MA (Remote)".to_string()),
         ]
+    );
+    assert!(matches("Remote", "New York, NY (Remote)"));
+    assert!(!matches("Remote", "New York, NY"));
+}
+
+/// A placeholder or empty entry is no place, so marking the job remote must not turn it into one.
+#[test]
+fn a_remote_job_gains_no_place_from_a_placeholder_or_empty_entry() {
+    let found = locations(&[
+        serde_json::json!({ "categories": { "allLocations": ["N/A"] }, "workplaceType": "remote" }),
+        serde_json::json!({ "categories": { "location": "N/A", "allLocations": ["N/A", "", "  ", "TBD"] },
+            "country": "US", "workplaceType": "remote" }),
+        serde_json::json!({ "categories": { "location": "", "allLocations": [""] }, "workplaceType": "remote" }),
+        serde_json::json!({ "categories": { "location": "Lisbon", "allLocations": ["Lisbon", "", " N/A "] },
+            "workplaceType": "remote" }),
+    ]);
+    assert_eq!(
+        found,
+        [None, None, None, Some("Lisbon (Remote)".to_string())]
     );
 }
 

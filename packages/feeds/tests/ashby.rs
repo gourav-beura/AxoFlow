@@ -8,6 +8,7 @@
 mod support;
 
 use axoflow_feeds::Platform;
+use axoflow_pipeline::{Criteria, Job, Locations, Profile, hard_filter};
 use support::{Reply, Server, read_from};
 
 const BODY: &str = r#"{"jobs":[
@@ -61,6 +62,22 @@ fn locations(jobs: &[serde_json::Value]) -> Vec<Option<String>> {
     feed.postings.into_iter().map(|job| job.location).collect()
 }
 
+/// Whether the location rule keeps a job at `location` when `wanted` is the only saved place.
+fn matches(wanted: &str, location: &str) -> bool {
+    let criteria = Criteria {
+        locations: Some(Locations {
+            allow: Some(vec![wanted.to_string()]),
+            ..Locations::default()
+        }),
+        ..Criteria::default()
+    };
+    let job = Job {
+        location: Some(location.to_string()),
+        ..Job::default()
+    };
+    hard_filter(&job, &criteria, &Profile::default(), 0.0).is_none()
+}
+
 /// AC4. The documented reply wraps the main address in `postalAddress` and not the others, so both shapes are read.
 #[test]
 fn every_location_is_completed_from_its_own_address() {
@@ -79,6 +96,41 @@ fn every_location_is_completed_from_its_own_address() {
         found[0].as_deref(),
         Some("San Francisco, CA · New York City, NY · London, UK · Portland, OR")
     );
+}
+
+/// AC4. The saved places that the location of a job like the one above must and must not match.
+#[test]
+fn the_locations_of_a_job_match_the_saved_places() {
+    let found = locations(&[serde_json::json!({
+        "location": "San Francisco",
+        "address": { "postalAddress": { "addressRegion": "California", "addressCountry": "United States" } },
+        "secondaryLocations": [
+            { "location": "New York City",
+              "address": { "postalAddress": { "addressRegion": "New York", "addressCountry": "USA" } } },
+            { "location": "London, UK",
+              "address": { "addressRegion": "England", "addressCountry": "United Kingdom" } }
+        ]
+    })]);
+    let location = found[0].as_deref().expect("a location");
+    assert_eq!(
+        location,
+        "San Francisco, CA · New York City, NY · London, UK"
+    );
+    assert!(matches("New York, NY", location));
+    assert!(matches("CA", location));
+    assert!(!matches("Portland, OR", location));
+}
+
+#[test]
+fn a_remote_job_gains_no_place_from_a_placeholder_or_empty_entry() {
+    let found = locations(&[
+        serde_json::json!({ "location": "", "workplaceType": "Remote",
+            "secondaryLocations": [{ "location": "N/A", "address": { "addressCountry": "US" } },
+                { "location": "  " }, { "location": "" }, {}] }),
+        serde_json::json!({ "location": "Lisbon", "workplaceType": "Remote",
+            "secondaryLocations": [{ "location": "" }, { "location": " TBD " }] }),
+    ]);
+    assert_eq!(found, [None, Some("Lisbon (Remote)".to_string())]);
 }
 
 /// AC6. `isRemote` is true for hybrid jobs too, so only `workplaceType` counts.
@@ -100,6 +152,8 @@ fn a_job_marked_remote_says_so_on_each_place_once() {
             None,
         ]
     );
+    assert!(matches("Remote", "Madrid, Spain (Remote)"));
+    assert!(!matches("Remote", "Madrid, Spain"));
 }
 
 #[test]

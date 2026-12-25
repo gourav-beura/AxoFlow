@@ -8,7 +8,7 @@
 | [skills.md](skills.md) | Which skills exist or are needed, and who uses them |
 | [roadmap.md](roadmap.md) | Build order and open questions |
 | [job-sources.md](job-sources.md) | Where job postings come from |
-| [screening.md](screening.md) | How postings are filtered and scored |
+| [screening.md](screening.md) | How postings are filtered and scored, and what the pull keeps |
 | [engineering-rules.md](engineering-rules.md) | Design rules for the Rust backend and the dashboard, and what checks each one |
 | [deploy.md](deploy.md) | Pull request checks, the Tailscale `/jobs/` site, the `/job-dev/` redirect to the dev app, and the dev backend on cephi-server with its backups |
 | [reuse-job-applier.md](reuse-job-applier.md) | What to take from the earlier project |

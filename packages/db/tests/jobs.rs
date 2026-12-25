@@ -164,9 +164,11 @@ async fn ac15_every_stage_can_be_stored_and_read_back() {
         let url = format!("https://example.com/stage/{index}");
         let stored: Stored = stored_for(stage);
         let id = sqlx::query_scalar::<_, i64>(
-            "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, \
+            "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', $1, $2) RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, \
              left_for_needs_you, left_for_saved, left_for_skipped, maybe_submitted, review_rounds, approved, entered_at_ms) \
-             VALUES ('greenhouse', 'test', $1, $2, 'stored', $3, $8, false, $4, $5, $6, $7, 0, false, 1000) RETURNING id",
+             VALUES ((SELECT id FROM p), 'stored', $3, $8, false, $4, $5, $6, $7, 0, false, 1000) RETURNING id",
         )
         .bind(url.clone())
         .bind(support::key_of(&url))
@@ -477,9 +479,11 @@ async fn a_stored_rule_name_the_code_does_not_know_is_a_typed_error() {
         .unwrap();
     let url = "https://example.com/unknown-rule";
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', $1, $2) RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, \
          left_for_skipped, maybe_submitted, review_rounds, stopped_by, approved, entered_at_ms) \
-         VALUES ('greenhouse', 'test', $1, $2, 'raw', 'skipped', false, false, 'found', false, 0, 'horoscope', false, 1000) \
+         VALUES ((SELECT id FROM p), 'raw', 'skipped', false, false, 'found', false, 0, 'horoscope', false, 1000) \
          RETURNING id",
     )
     .bind(url)
@@ -500,9 +504,11 @@ async fn a_stored_rule_name_the_code_does_not_know_is_a_typed_error() {
 
     let url = "https://example.com/unknown-overruled";
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', $1, $2) RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, \
          maybe_submitted, review_rounds, overruled, approved, entered_at_ms) \
-         VALUES ('greenhouse', 'test', $1, $2, 'raw', 'found', false, false, false, 0, ARRAY['horoscope']::TEXT[], false, 1000) \
+         VALUES ((SELECT id FROM p), 'raw', 'found', false, false, false, 0, ARRAY['horoscope']::TEXT[], false, 1000) \
          RETURNING id",
     )
     .bind(url)

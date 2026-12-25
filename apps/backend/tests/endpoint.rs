@@ -323,11 +323,11 @@ async fn returned_text_is_cut_at_its_limits() {
     // The store refuses a company longer than 200 characters, so the row is widened through SQL, with the check
     // dropped for this database only, to show what the board returns for a longer stored value.
     let pool = server_pool(options).await;
-    sqlx::query("ALTER TABLE jobs DROP CONSTRAINT jobs_company_check")
+    sqlx::query("ALTER TABLE postings DROP CONSTRAINT postings_company_check")
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE jobs SET company = repeat('c', 250) WHERE id = $1")
+    sqlx::query("UPDATE postings SET company = repeat('c', 250) WHERE id = (SELECT posting_id FROM jobs WHERE id = $1)")
         .bind(company_job.id)
         .execute(&pool)
         .await

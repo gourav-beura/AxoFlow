@@ -22,6 +22,10 @@ fn args(text: &str) -> Vec<String> {
 fn the_commands_parse_and_bad_input_says_what_to_type() {
     assert_eq!(parse(&args("serve")), Ok(Command::Serve));
     assert_eq!(parse(&args("cap 25")), Ok(Command::Cap(25)));
+    assert_eq!(
+        parse(&args("remove-test-jobs")),
+        Ok(Command::RemoveTestJobs)
+    );
     assert_eq!(parse(&args("pause 7")), Ok(Command::Pause(Target::Job(7))));
     assert_eq!(
         parse(&args("resume --all")),
@@ -331,6 +335,29 @@ fn a_database_url_that_is_not_an_ip_address_names_the_setting_and_its_rule() {
     assert!(text.starts_with("DATABASE_URL must be"), "{text}");
     assert!(text.contains("127.0.0.1"), "{text}");
     assert!(!text.contains("secret-password"), "{text}");
+}
+
+/// Job ingest AC17: the pull is off unless the setting says on, and any other word stops the start and names it.
+#[test]
+fn the_pull_setting_is_on_or_off() {
+    let settings = |value: Option<&'static str>| {
+        let mut values = vec![
+            (
+                "DATABASE_URL",
+                "postgres://axoflow:secret-password@127.0.0.1:5432/axoflow",
+            ),
+            ("AXOFLOW_TOOLS_TOKEN", TOKEN),
+            ("AXOFLOW_STATIONS", "stand-in"),
+            ("AXOFLOW_DASHBOARD_LOGIN", "dev@example.com"),
+        ];
+        values.extend(value.map(|value| ("AXOFLOW_PULL_JOBS", value)));
+        Config::from_lookup(env(&values)).map(|config| config.pull_jobs)
+    };
+    assert_eq!(settings(Some("on")), Ok(true));
+    assert_eq!(settings(Some("off")), Ok(false));
+    assert_eq!(settings(None), Ok(false));
+    let text = settings(Some("yes")).unwrap_err().to_string();
+    assert_eq!(text, "AXOFLOW_PULL_JOBS must be on or off");
 }
 
 /// AC18 at the process boundary: bad input exits non-zero and prints what to fix. The binary is run with no database,

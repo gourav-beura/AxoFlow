@@ -95,9 +95,9 @@ function LiveGate({ children }: { readonly children: ReactNode }) {
   }, []);
 
   if (gate.step === "signed-in") {
-    const { email, hasJobs } = gate.session;
+    const { email } = gate.session;
     return (
-      <SessionContext.Provider key={email} value={{ email, hasJobs, logOut: leave }}>
+      <SessionContext.Provider key={email} value={{ email, logOut: leave }}>
         {children}
       </SessionContext.Provider>
     );

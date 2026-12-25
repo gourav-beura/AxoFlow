@@ -1,9 +1,9 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { getJobs, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { loadDashboard } from "../../api/load.ts";
-import type { Job } from "../../api/types.ts";
+import type { Job, Pull } from "../../api/types.ts";
 import {
   applicationHref,
   filterQuery,
@@ -22,15 +22,16 @@ import {
   usePageStatus,
 } from "../../components/LoadStatus.tsx";
 import { isSubmitting } from "../../components/jobStatus.ts";
-import { NO_JOBS_MESSAGE, SessionContext } from "../../components/SessionContext.tsx";
 import { useMood } from "../../components/MoodContext.tsx";
 import { Counter } from "../../components/react-bits/Counter.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { columnForJob, columnsToShow, onDefaultBoard } from "./columns.ts";
 import { movedJobs } from "./movedJobs.ts";
+import { FOUND_SOURCE, PullStatus } from "./PullStatus.tsx";
 
-type BoardData = { readonly jobs: readonly Job[] };
+// The sample site searches for nothing, so it has no search state.
+type BoardData = { readonly jobs: readonly Job[]; readonly pull?: Pull };
 
 export function BoardPage() {
   return SAMPLE_DATA ? <SampleBoard /> : <LiveBoard />;
@@ -63,7 +64,7 @@ export function BoardStateView({
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
-        <BoardView jobs={state.value.jobs} />
+        <BoardView jobs={state.value.jobs} pull={state.value.pull} />
       ) : (
         <div className="pad stack">
           {state.status === "failed" ? (
@@ -108,11 +109,15 @@ function useMovedCards(jobs: readonly Job[], filter: string): ReadonlySet<string
 
 export function BoardView({
   jobs,
+  pull,
 }: {
   readonly jobs: readonly Job[];
+  readonly pull?: Pull | undefined;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const account = useContext(SessionContext);
+  // Found jobs past the most the list holds. They count, and are not shown.
+  const notShown = pull?.notShown ?? 0;
+  const found = jobs.filter((job) => job.source === FOUND_SOURCE).length;
   const showHidden = includeHidden(searchParams.toString());
   const query = searchText(searchParams.toString());
   const searching = query.trim() !== "";
@@ -146,7 +151,7 @@ export function BoardView({
     <div id="bview">
       <div className="strip">
         <span>
-          <b><Counter value={jobs.length} /></b> {jobs.length === 1 ? "job" : "jobs"}
+          <b><Counter value={jobs.length + notShown} /></b> {jobs.length + notShown === 1 ? "job" : "jobs"}
         </span>
         <span className="sep">·</span>
         <span>
@@ -154,7 +159,11 @@ export function BoardView({
         </span>
         {searching ? <span className="sep">·</span> : null}
         <span className="dim" aria-live="polite" aria-atomic="true">
-          {searching ? `Showing ${String(matching.length)} of ${String(jobs.length)} jobs` : ""}
+          {!searching
+            ? ""
+            : notShown > 0
+              ? `Showing ${String(matching.length)} of ${String(jobs.length)} loaded jobs. The search covers loaded jobs only.`
+              : `Showing ${String(matching.length)} of ${String(jobs.length)} jobs`}
         </span>
         <label className="row sp">
           <button
@@ -170,7 +179,7 @@ export function BoardView({
           <span className="small">Saved, skipped, and failed</span>
         </label>
       </div>
-      {account?.hasJobs === false ? <p className="note board-note">{NO_JOBS_MESSAGE}</p> : null}
+      {pull === undefined ? null : <PullStatus pull={pull} matches={found > 0} />}
       <div
         id="cols"
         ref={colsRef}
@@ -184,7 +193,8 @@ export function BoardView({
       >
         {columns.map((column) => {
           // The total is the column's, whatever the search hides.
-          const total = visible.filter((job) => columnForJob(job) === column).length;
+          const hidden = column === "Found" ? notShown : 0;
+          const total = visible.filter((job) => columnForJob(job) === column).length + hidden;
           const cards = matching.filter((job) => columnForJob(job) === column);
           return (
             <section
@@ -214,8 +224,15 @@ export function BoardView({
                     moved={moved.has(job.id)}
                     paused={job.paused}
                     guided={job.guided}
+                    found={column === "Found" ? { location: job.location, foundAt: job.foundAt } : undefined}
                   />
                 ))}
+                {hidden > 0 ? (
+                  <p className="small colnote">
+                    Showing the {found} newest. {hidden.toLocaleString()} more {hidden === 1 ? "matches" : "match"}.
+                    Narrow your titles or locations to see fewer.
+                  </p>
+                ) : null}
               </div>
             </section>
           );

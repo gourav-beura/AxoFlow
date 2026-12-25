@@ -24,7 +24,8 @@ use axoflow_backend::files::Files;
 use axoflow_backend::server::{DashboardEndpoint, run_all};
 use axoflow_backend::settings::{Config, ConfigError, Dashboard, check_stand_in, valid_login};
 use axoflow_backend::stations::stand_in::StandIns;
-use axoflow_db::Store;
+use axoflow_db::{BoardResult, BoardSave, Posting, SeenPosting, Store};
+use axoflow_pipeline::answers::{Change, Reply};
 use axoflow_pipeline::stage::Step;
 use axoflow_resume::ClaudeReader;
 use support::db::{act_with, raw_insert_with, salary};
@@ -126,7 +127,14 @@ fn access_for(hosts: Vec<String>) -> Access {
 /// Creates the owner's account, serves the dashboard router on a loopback port and returns its address.
 async fn serve_dashboard(store: Store, files: Option<Files>, hosts: Vec<String>) -> SocketAddr {
     sign_in(&store).await;
-    let app = router(store, files, access_for(hosts), None::<ClaudeReader>, None);
+    let app = router(
+        store,
+        files,
+        access_for(hosts),
+        None::<ClaudeReader>,
+        None,
+        false,
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -226,7 +234,11 @@ async fn ac1_the_list_is_the_contract_newest_first_with_the_empty_fields() {
     let empty_store = fresh("ac1 empty").await.0;
     let empty = serve_dashboard(empty_store, None, Vec::new()).await;
     let answer = as_owner(empty, "GET", "/api/jobs").await;
-    assert_eq!(answer.body, "{\"jobs\":[]}");
+    validates("JobsResponse", &answer.body);
+    let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    assert_eq!(body["jobs"], serde_json::json!([]));
+    assert_eq!(body["pull"]["on"], false);
+    assert_eq!(body["pull"]["titlesSaved"], false);
 }
 
 #[tokio::test]
@@ -750,18 +762,16 @@ async fn ac7_a_write_is_405_and_changes_nothing() {
     let (store, options) = fresh("ac7 writes").await;
     store.add(new_job("https://example.com/ac7")).await.unwrap();
     let addr = serve_dashboard(store.clone(), None, Vec::new()).await;
-    let before = store.list_jobs().await.unwrap().jobs.len();
+    let pool = server_pool(options).await;
+    let count = "SELECT count(*) FROM jobs";
+    let before: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
 
     for path in ["/api/jobs", "/api/jobs/1", "/api/approvals"] {
         let answer = as_owner(addr, "POST", path).await;
         assert_eq!(answer.status, 405, "{path}");
     }
-    let pool = server_pool(options).await;
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(rows as usize, before);
+    let rows: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
+    assert_eq!(rows, before);
     assert_eq!(before, 1);
 }
 
@@ -890,6 +900,7 @@ async fn ac6_the_dashboard_and_the_tools_listener_stay_apart() {
         files: None,
         parser: None::<ClaudeReader>,
         storage: None,
+        pull_jobs: false,
     };
     let server = tokio::spawn(run_all(
         store,
@@ -1026,4 +1037,148 @@ fn the_add_test_jobs_command_runs_only_with_the_stand_in_stations() {
     }
     let message = check_stand_in(Some("real")).unwrap_err().to_string();
     assert!(message.starts_with("AXOFLOW_STATIONS "), "{message}");
+}
+
+/// Job ingest AC13 and AC15: the list says where the pull stands, in the contract's shape, and gives a pulled job with
+/// why it matched.
+#[tokio::test]
+async fn the_list_says_where_the_pull_stands() {
+    let (store, _) = fresh("dashboard pull").await;
+    let me = sign_in(&store).await;
+    let now = store.now_ms().await.unwrap();
+    let pull = store
+        .begin_pull(1_000, now, 3, &[me.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    let app = router(
+        store.clone(),
+        None,
+        access_for(Vec::new()),
+        None::<ClaudeReader>,
+        None,
+        true,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let answer = as_owner(addr, "GET", "/api/jobs").await;
+    validates("JobsResponse", &answer.body);
+    let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    assert_eq!(body["pull"]["on"], true);
+    assert_eq!(body["pull"]["searched"], true);
+    assert_eq!(
+        body["pull"]["running"],
+        serde_json::json!({"boardsRead": 0, "boards": 3})
+    );
+    assert!(body["pull"]["lastFinished"].is_null());
+    assert!(body["pull"]["nextAt"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(body["pull"]["notShown"], 0);
+
+    store.finish_pull(pull.id, now).await.unwrap();
+    let answer = as_owner(addr, "GET", "/api/jobs").await;
+    validates("JobsResponse", &answer.body);
+    let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    assert!(body["pull"]["running"].is_null());
+    assert_eq!(body["pull"]["lastFinished"]["boards"], 3);
+}
+
+/// A job the pull found for an account names the pull as its source, also when its posting was first added by hand
+/// and so carries another source. The board counts the found jobs by that name.
+#[tokio::test]
+async fn a_pulled_job_on_a_posting_added_by_hand_names_the_pull_as_its_source() {
+    let (store, options) = fresh("dashboard pulled source").await;
+    let me = sign_in(&store).await;
+    store
+        .save_answers(
+            &me,
+            vec![Change {
+                question: "target_titles".into(),
+                country: None,
+                from: None,
+                to: Some(Reply::Answered {
+                    values: vec!["Engineer".into()],
+                }),
+            }],
+        )
+        .await
+        .unwrap();
+    // A posting that was added by hand, and that this account has no job for.
+    let url = "https://boards.greenhouse.io/acme/jobs/7";
+    let pool = server_pool(options).await;
+    sqlx::query(
+        "INSERT INTO postings (platform, source, company, title, url, url_key) \
+         VALUES ('greenhouse', 'by hand', 'acme', 'Engineer', $1, $2)",
+    )
+    .bind(url.to_string())
+    .bind(support::db::key_of(url))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let now = store.now_ms().await.unwrap();
+    let pull = store
+        .begin_pull(1_000, now, 1, &[me.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    let seen = SeenPosting {
+        posting: Posting {
+            platform: "greenhouse".into(),
+            source: "company board".into(),
+            requisition_id: None,
+            company: Some("acme".into()),
+            title: Some("Engineer".into()),
+            url: url.into(),
+            location: None,
+            description: None,
+            posted_at: None,
+            salary: None,
+        },
+        matches: vec![(me.account_id, "matches target role \"Engineer\"".into())],
+    };
+    let counts = store
+        .save_board(
+            pull.id,
+            now,
+            BoardSave {
+                platform: "greenhouse".into(),
+                board: "acme".into(),
+                tried_at_ms: now,
+                result: BoardResult::Read,
+                postings: vec![seen],
+                candidates: vec![me.account_id],
+                left_out: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((counts.postings_saved, counts.jobs_added), (0, 1));
+    let stored: String = sqlx::query_scalar("SELECT source FROM postings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "by hand");
+    let app = router(
+        store.clone(),
+        None,
+        access_for(Vec::new()),
+        None::<ClaudeReader>,
+        None,
+        true,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let answer = as_owner(addr, "GET", "/api/jobs").await;
+
+    validates("JobsResponse", &answer.body);
+    let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    assert_eq!(body["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(body["jobs"][0]["source"], "company board");
 }

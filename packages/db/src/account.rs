@@ -11,7 +11,10 @@ use crate::error::Error;
 use crate::store::{Store, db_now};
 
 /// The advisory lock that orders the sign-ups, so that only one of them can be the first.
-const ACCOUNTS_LOCK: i64 = 0x4158_4f41_4343_544e;
+pub(crate) const ACCOUNTS_LOCK: i64 = 0x4158_4f41_4343_544e;
+
+/// Gives the jobs stored before any account existed to the first one. It writes the owner and no stage.
+const CLAIM_UNOWNED_JOBS: &str = "UPDATE jobs SET account_id = $1 WHERE account_id IS NULL";
 
 /// How long a session lasts after it starts.
 const SESSION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
@@ -49,7 +52,7 @@ pub struct Credentials {
 
 impl Store {
     /// Creates an account and signs it in, in one transaction. While no account exists only a caller with
-    /// `may_be_first` gets one, and that first account takes every stored profile, résumé and answer. An email that is
+    /// `may_be_first` gets one, and that first account takes every stored profile, résumé, answer and job. An email that is
     /// already used is `EmailTaken`.
     pub async fn create_account(
         &self,
@@ -90,6 +93,7 @@ impl Store {
                 "UPDATE resumes SET account_id = $1 WHERE account_id IS NULL",
                 "UPDATE profile SET account_id = $1 WHERE account_id IS NULL",
                 "UPDATE application_answers SET account_id = $1 WHERE account_id IS NULL",
+                CLAIM_UNOWNED_JOBS,
             ] {
                 sqlx::query(claim)
                     .bind(account_id)

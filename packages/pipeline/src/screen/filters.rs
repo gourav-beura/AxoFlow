@@ -1,8 +1,4 @@
-use alloc::{
-    format,
-    string::{String, ToString},
-    vec::Vec,
-};
+use alloc::{format, string::String, vec::Vec};
 use spin::Lazy;
 
 use regex::Regex;
@@ -52,6 +48,15 @@ pub fn hard_filter(job: &Job, criteria: &Criteria, profile: &Profile, now: f64) 
     stop(job, criteria, profile, now, &[]).map(|stop| stop.reason)
 }
 
+/// A company name as an exclusion compares it: its letters and digits only, so "Palo Alto Networks" is the board
+/// `paloaltonetworks`.
+fn bare_name(name: &str) -> String {
+    fold(name)
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .collect()
+}
+
 /// The first hard filter that rules the posting out. The rules in `overruled` are not applied.
 pub(super) fn stop(
     job: &Job,
@@ -63,13 +68,14 @@ pub(super) fn stop(
     let applies = |rule: Rule| !overruled.contains(&rule);
     let stopped = |rule: Rule, reason: String| Some(Stop { rule, reason });
 
-    let company = js_trim(&fold(&job.company)).to_string();
+    let company = bare_name(&job.company);
     let excluded_company = applies(Rule::Company)
+        && !company.is_empty()
         && criteria
             .exclude_companies
             .iter()
             .flatten()
-            .any(|name| js_trim(&fold(name)) == company);
+            .any(|name| bare_name(name) == company);
     if excluded_company {
         return stopped(Rule::Company, "excluded company".into());
     }

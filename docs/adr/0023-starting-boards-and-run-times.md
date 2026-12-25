@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-21)
 
+Note: [ADR-0051](0051-job-ingest.md) builds these runs. A board written again in another letter case is read once: 1,068 boards.
+
 ## Decision
 
 - Ingest starts with the 1,081 boards in `packages/db/seed/job-boards.csv`.

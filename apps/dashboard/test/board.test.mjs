@@ -31,6 +31,19 @@ import applicationSubmitted from "../../../packages/api/samples/application-subm
 import applicationWithYou from "../../../packages/api/samples/application-with-you.json" with { type: "json" };
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 
+// A search that has not run, in the contract's shape.
+const PULL = {
+  on: true,
+  titlesSaved: true,
+  searched: false,
+  running: null,
+  lastFinished: null,
+  nextAt: "2026-12-25T00:00:00.000Z",
+  leftOutByLocation: 0,
+  leftOutByOther: 0,
+  notShown: 0,
+};
+
 /** ARCHITECTURE.md column for each id in packages/api/samples/jobs.json. */
 const COLUMN_BY_ID = {
   j_001: "Found",
@@ -110,15 +123,15 @@ test("matching GET /api/jobs/{id} samples load as applications", () => {
 });
 
 test("sample JSON is checked against the contract before the board reads it", () => {
-  assert.throws(() => loadFromSamples({ jobs: [], extra: true }, [], openapi));
+  assert.throws(() => loadFromSamples({ jobs: [], pull: PULL, extra: true }, [], openapi));
   assert.throws(() => loadFromSamples({ jobs: "nope" }, [], openapi));
-  const empty = loadFromSamples({ jobs: [] }, [], openapi);
+  const empty = loadFromSamples({ jobs: [], pull: PULL }, [], openapi);
   assert.deepEqual(empty.jobs, []);
   assert.equal(loadDashboard().jobs.length, 18);
 });
 
 test("the sample-loading path the board uses checks each sample against the contract", () => {
-  assert.throws(() => load({ jobs: [], extra: true }, [], openapi));
+  assert.throws(() => load({ jobs: [], pull: PULL, extra: true }, [], openapi));
   assert.throws(() => load({ jobs: "nope" }, [], openapi));
   const data = load();
   assert.equal(data.jobs.length, 18);
@@ -133,7 +146,7 @@ test("load() returns data only after parseAgainstSchema runs", () => {
   assert.throws(() => load(invalid, [], openapi), /enum/);
   assert.ok(schemaParseCalls() > beforeThrow);
   const beforeOk = schemaParseCalls();
-  const data = load({ jobs: [] }, [], openapi);
+  const data = load({ jobs: [], pull: PULL }, [], openapi);
   assert.deepEqual(data.jobs, []);
   assert.ok(schemaParseCalls() > beforeOk);
 });
@@ -803,7 +816,7 @@ test("sample checking refuses a Url longer than the contract maxLength", () => {
     },
   };
   assert.ok(tooLong.posting.url.length > 2048);
-  assert.throws(() => loadFromSamples({ jobs: [] }, [tooLong], openapi), /maxLength/);
+  assert.throws(() => loadFromSamples({ jobs: [], pull: PULL }, [tooLong], openapi), /maxLength/);
   const schema = readFileSync(SCHEMA, "utf8");
   assert.match(schema, /schema\.maxLength/);
 });

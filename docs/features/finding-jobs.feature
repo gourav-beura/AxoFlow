@@ -4,7 +4,7 @@ Feature: Finding jobs
   Scenario: A posting that fails my criteria
     Given a new posting with an excluded word in its title
     When ingest runs
-    Then the job is skipped with that reason
+    Then the posting is not saved and is only counted
     And no model is called for it
 
   @R3
@@ -18,6 +18,13 @@ Feature: Finding jobs
     Given the daily target is 50
     And fewer than 50 jobs can still be applied to today
     Then the dashboard says how many are short and which sources gave few
+
+  @R2 @R3
+  Scenario: A found job follows its board
+    Given a job was found on a company board
+    When a later full read of that board no longer lists it
+    Then it leaves my board
+    And its record is kept
 
   @R5
   Scenario: I send a link

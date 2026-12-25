@@ -14,7 +14,8 @@ use axoflow_db::{Credentials, Error};
 use axoflow_pipeline::answers::{Change, Reply};
 use axoflow_pipeline::profile::Details;
 use sqlx::PgPool;
-use support::{NO_PASSWORD, account, fresh, owner, server_pool};
+use std::time::Duration;
+use support::{NO_PASSWORD, account, fresh, new_job, owner, server_pool};
 
 const OTHER_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA";
 
@@ -301,4 +302,39 @@ async fn a_reset_code_works_once_within_its_hour_and_ends_the_old_sessions() {
             .unwrap(),
         None
     );
+}
+
+/// A job added while the first sign-up is under way waits for it, so it is not left without an owner (job ingest).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_added_during_the_first_sign_up_waits_for_it_and_belongs_to_the_account() {
+    let (store, options) = fresh("accounts add waits").await;
+    let pool = server_pool(options).await;
+    // Another transaction lets the sign-up read the accounts and not write one. The sign-up has taken its lock by
+    // then, and stops there.
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE accounts IN EXCLUSIVE MODE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let signing = store.clone();
+    let sign_up = tokio::spawn(async move {
+        signing
+            .create_account("owner@example.com", NO_PASSWORD, true, [1; 32])
+            .await
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!sign_up.is_finished(), "the sign-up is under way");
+
+    let adding = store.clone();
+    let add = tokio::spawn(async move { adding.add(new_job("https://example.com/during")).await });
+    // Half a second is far longer than an add takes that does not wait, so it must still be waiting now.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!add.is_finished(), "the add waits for the sign-up");
+
+    holder.commit().await.unwrap();
+    let me = sign_up.await.unwrap().unwrap();
+    add.await.unwrap().unwrap();
+    assert!(me.first);
+    assert_eq!(store.list_jobs(me.account_id).await.unwrap().jobs.len(), 1);
+    assert_eq!(count(&pool, "jobs WHERE account_id IS NULL").await, 0);
 }

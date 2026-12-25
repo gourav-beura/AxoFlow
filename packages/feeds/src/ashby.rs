@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::dates;
 use crate::error::FeedError;
-use crate::feed::{Collect, Feed, usable, web_link};
+use crate::feed::{Collect, Feed, id_text, usable, web_link};
 use crate::http::Client;
 use crate::platform::{Platform, encode, segment};
 
@@ -21,6 +21,8 @@ struct Envelope {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Posting {
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
+    id: Option<Value>,
     #[serde(default, deserialize_with = "crate::feed::lenient")]
     title: Option<String>,
     #[serde(default, deserialize_with = "crate::feed::lenient")]
@@ -53,6 +55,7 @@ impl Posting {
         Some(Job {
             title: usable(self.title)?,
             company: company.to_string(),
+            requisition_id: id_text(self.id),
             url: web_link(self.job_url)?,
             location: usable(self.location),
             description: usable(self.description_plain),

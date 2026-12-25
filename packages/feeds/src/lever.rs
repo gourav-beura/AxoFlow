@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::FeedError;
-use crate::feed::{Collect, Feed, usable, web_link};
+use crate::feed::{Collect, Feed, id_text, usable, web_link};
 use crate::http::Client;
 use crate::platform::{Platform, encode, segment};
 
@@ -15,6 +15,8 @@ const DEFAULT_ORIGIN: &str = "https://api.lever.co";
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Posting {
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
+    id: Option<Value>,
     #[serde(default, deserialize_with = "crate::feed::lenient")]
     text: Option<String>,
     #[serde(default, deserialize_with = "crate::feed::lenient")]
@@ -80,6 +82,7 @@ impl Posting {
         Some(Job {
             title: usable(self.text)?,
             company: company.to_string(),
+            requisition_id: id_text(self.id),
             url: web_link(self.hosted_url)?,
             location: self
                 .categories

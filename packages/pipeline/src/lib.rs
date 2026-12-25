@@ -14,6 +14,7 @@ extern crate alloc;
 pub mod account;
 pub mod answers;
 pub mod claim;
+pub mod matching;
 pub mod profile;
 pub mod screen;
 pub mod stage;

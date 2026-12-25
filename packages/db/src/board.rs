@@ -1,5 +1,5 @@
 //! The board: the settings, the counts for one queue, the number of jobs in each stage, and the first jobs waiting in
-//! pickup order. It reads only; it expires the leases that have run out first, as every pickup does.
+//! pickup order. Held jobs (pulled and not yet released) are counted and listed nowhere. It reads only; it expires the leases that have run out first, as every pickup does.
 
 use axoflow_pipeline::claim::Queue;
 use axoflow_pipeline::stage::Stage;
@@ -42,12 +42,14 @@ pub struct Board {
 
 const QUEUE_COUNTS: &str = "SELECT count(*) FILTER (WHERE NOT w.paused AND w.claimed_by IS NULL) AS waiting, \
     count(*) FILTER (WHERE w.paused) AS paused, count(*) FILTER (WHERE w.claimed_by IS NOT NULL) AS being_worked \
-    FROM jobs j JOIN job_work w ON w.job_id = j.id WHERE j.stage = ANY($1)";
+    FROM jobs j JOIN job_work w ON w.job_id = j.id WHERE j.stage = ANY($1) AND NOT w.held";
 
-const STAGE_COUNTS: &str = "SELECT stage, count(*) AS total FROM jobs GROUP BY stage";
+const STAGE_COUNTS: &str = "SELECT j.stage, count(*) AS total FROM jobs j JOIN job_work w ON w.job_id = j.id \
+    WHERE NOT w.held GROUP BY j.stage";
 
-const FIRST_WAITING: &str = "SELECT j.id, j.stage, j.platform, j.company, j.title, j.sent_by_you FROM jobs j \
-    JOIN job_work w ON w.job_id = j.id WHERE j.stage = ANY($1) AND NOT w.paused AND w.claimed_by IS NULL \
+const FIRST_WAITING: &str = "SELECT j.id, j.stage, p.platform, p.company, p.title, j.sent_by_you FROM jobs j \
+    JOIN postings p ON p.id = j.posting_id JOIN job_work w ON w.job_id = j.id \
+    WHERE j.stage = ANY($1) AND NOT w.paused AND NOT w.held AND w.claimed_by IS NULL \
     ORDER BY j.sent_by_you DESC, j.entered_at_ms ASC, j.id ASC LIMIT $2";
 
 impl Store {

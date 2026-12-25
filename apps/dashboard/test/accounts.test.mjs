@@ -9,9 +9,8 @@ import { createFakeWindow, installGlobals } from "./fakeDom.mjs";
 import { fakeClock, flush } from "./fakes.mjs";
 import { createRenderer } from "./render.mjs";
 
-const NOTICE = "AxoFlow finds jobs for the first account only, for now.";
 const SIGNED_OUT = { code: "signed_out", message: "log in" };
-const OTHER = { email: "other@example.org", hasJobs: false };
+const OTHER = { email: "other@example.org" };
 const PASSWORD = "an invented long password";
 
 let renderer;
@@ -275,7 +274,7 @@ test("logging out empties the answers and the loaded pages", async () => {
 });
 
 test("every request for an account's data names the account the page shows", async () => {
-  const first = { email: "zoë@example.org", hasJobs: true };
+  const first = { email: "zoë@example.org" };
   const page = await signedIn("/profile", first);
   await page.answer("/api/profile", 200, profileSample);
   await page.act(() => { draft.byHand(); });
@@ -329,14 +328,11 @@ test("another account in the same browser is noticed when the tab is used again"
   assert.ok(page.byId("account-panel").textContent.includes(OTHER.email));
 });
 
-test("an account that is not the first is told why its board is empty", async () => {
+test("every account gets a board that says where the search stands", async () => {
   const page = await signedIn("/", OTHER);
-  await page.answer("/api/jobs", 200, { jobs: [] });
-  assert.ok(page.text().includes(NOTICE));
-
-  const first = await signedIn("/");
-  await first.answer("/api/jobs", 200, jobsSample);
-  assert.ok(!first.text().includes(NOTICE));
+  await page.answer("/api/jobs", 200, { jobs: [], pull: jobsSample.pull });
+  assert.match(page.text(), /Last search finished/);
+  assert.doesNotMatch(page.text(), /first account only/);
 });
 
 test("the sample build has no login screen and no account button, and sends nothing", async () => {

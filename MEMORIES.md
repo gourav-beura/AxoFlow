@@ -4,6 +4,21 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-24
 
+**Job ingest**
+- A removed application answer leaves no row and no time (`save_answers` deletes it), so `saved_at_ms` cannot tell whether the answers changed after a pull began. The pull keeps a digest of each candidate's answers that decide a match instead (`pull_accounts.answers_mark`).
+- A posting's `board` is NULL again once a full read of that board no longer holds it. Only then can another company's board that lists the same link take the posting.
+- The dashboard names a job the pull found by its source, `company board` (`PULLED_SOURCE` in the backend, `FOUND_SOURCE` in the dashboard).
+- `pull` in `JobsResponse` is required, so dashboard tests of the API build send it.
+- A navigation to `/profile` asks for the profile twice in the dashboard's fake DOM, so a test answers both.
+- A browser mock that routes `**/api/**` also catches the development server's own `/src/api/*.ts` modules, and the page stays blank. Route on the address's path (`/api/` right after the port).
+- The API sends a platform in lower case (`workday`) and the samples in title case, so the dashboard compares it in lower case.
+- Postgres `LEAST` leaves out a NULL, so `LEAST(posted, found)` is the time found for an undated posting. A `COALESCE` inside it changes nothing, and no test can tell it is there.
+- The API names `company board` as the source of every held job, from `job_work.held`. The posting's own source can be another account's, since a posting is shared.
+- A feed read runs on a thread the runtime does not wait for, so it outlives a pull that a fault stops. `OpenReads` in `pull.rs` is what makes the next try wait; one value has to be passed to every `check` of a server.
+- To see a Rust test fail without building on the Mac: clone the checkout into a temp folder, put the bug back there, set `check` in that clone's `package.json` to `npm run check:rust` with `--no-fail-fast`, commit, and run `node scripts/check-remote.mjs` in the clone. Nothing of it reaches the branch.
+- `assert.equal` on two fake-DOM elements that differ takes over a minute to print them, and the test file is cut off. Compare with `===` inside `assert.ok`.
+- A found card's chip and "Found May 20" need 152px on one line, which a 172px column does not have. The board's first column is 196px at least for that.
+
 **Résumé profile**
 - A Playwright route glob such as `**/api/**` also catches Vite's `/src/api/*.ts` modules, and the page stays blank. Match on the URL's path starting with `/api/`.
 - `BetaMessage::parse_output` in the `anthropic` crate reads the model's JSON, so the adapter needs `serde_json` in tests only.

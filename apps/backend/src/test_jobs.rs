@@ -10,6 +10,29 @@ use axoflow_pipeline::stage::{Action, Actor, Step};
 /// The station name the invented history rows carry.
 pub const TEST_STATION: &str = "test-data";
 
+/// The source every test job's posting carries.
+const TEST_SOURCE: &str = "test-data feed";
+
+/// The links of the test jobs.
+const TEST_URLS: [&str; 8] = [
+    "https://example.com/test-found-bare",
+    "https://example.com/test-found-full",
+    "https://example.com/test-shortlisted",
+    "https://example.com/test-awaiting",
+    "https://example.com/test-needs-you",
+    "https://example.com/test-saved",
+    "https://example.com/test-skipped",
+    "https://example.com/test-submitted",
+];
+
+/// Deletes the test jobs with their history, work rows and postings, and returns how many jobs went.
+pub async fn remove_test_jobs(store: &Store) -> Result<u64, String> {
+    store
+        .remove_jobs_of(&TEST_URLS, TEST_SOURCE)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// What the command did: the jobs added, and the jobs whose links were already stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
@@ -57,7 +80,7 @@ fn tester() -> Result<Actor, Error> {
 fn posting(url: &str, company: Option<&str>, title: Option<&str>) -> Posting {
     Posting {
         platform: "greenhouse".to_string(),
-        source: "test-data feed".to_string(),
+        source: TEST_SOURCE.to_string(),
         requisition_id: None,
         company: company.map(str::to_string),
         title: title.map(str::to_string),

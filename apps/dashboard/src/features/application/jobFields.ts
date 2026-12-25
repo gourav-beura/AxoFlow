@@ -24,13 +24,18 @@ function payRange(salary: Posting["salary"]): string | null {
 const sentence = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);
 
 // The rows of the Details card. A row with no value is left out.
-export function jobFields(job: Job, salary: Posting["salary"] = null): readonly Field[] {
+export function jobFields(
+  job: Job,
+  salary: Posting["salary"] = null,
+  postedAt: Posting["postedAt"] = null,
+): readonly Field[] {
   const rows: readonly (readonly [string, string | null])[] = [
     ["Platform", job.platform],
     ["Source", job.source],
     ["Location", job.location],
     ["Remote", job.remote === null ? null : text(job.remote)],
     ["Pay range", payRange(salary)],
+    ["Posted", postedAt === null ? null : when(postedAt)],
     ["Found", when(job.foundAt)],
     ["Updated", when(job.updatedAt)],
     ["Applied", job.submittedAt === null ? null : when(job.submittedAt)],

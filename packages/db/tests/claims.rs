@@ -459,9 +459,11 @@ async fn ac3_the_job_longest_in_its_stage_comes_first_even_with_a_higher_id() {
 /// database edit or an old build could leave behind.
 async fn insert_unreadable(pool: &sqlx::PgPool, url: &str, stage: &str, entered_at_ms: i64) -> i64 {
     sqlx::query_scalar(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', $1, $2) RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, \
          maybe_submitted, review_rounds, overruled, approved, entered_at_ms) \
-         VALUES ('greenhouse', 'test', $1, $2, 'raw', $3, false, false, $4, 0, ARRAY['title','title']::TEXT[], false, $5) \
+         VALUES ((SELECT id FROM p), 'raw', $3, false, false, $4, 0, ARRAY['title','title']::TEXT[], false, $5) \
          RETURNING id",
     )
     .bind(url.to_string())

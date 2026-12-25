@@ -52,9 +52,11 @@ async fn ac14_the_database_refuses_a_put_back_to_a_submit_that_is_not_marked() {
     let pool = server_pool(options).await;
     // Needs you, left submitting, without the mark: the rules cannot produce this row.
     let direct = sqlx::query(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, left_for_needs_you, \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', 'https://example.com/c5', 'k-c5') RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, left_for_needs_you, \
          maybe_submitted, review_rounds, approved, entered_at_ms) \
-         VALUES ('greenhouse', 'test', 'https://example.com/c5', 'k-c5', 'raw', 'needs_you', false, false, \
+         VALUES ((SELECT id FROM p), 'raw', 'needs_you', false, false, \
          'submitting', false, 0, false, 1000)",
     )
     .execute(&pool)
@@ -62,9 +64,11 @@ async fn ac14_the_database_refuses_a_put_back_to_a_submit_that_is_not_marked() {
     assert!(direct.is_err(), "needs you left submitting needs the mark");
     // Skipped from needs you, which had left waiting for a code: the same rule holds in the nested stage.
     let nested = sqlx::query(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, left_for_skipped, \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', 'https://example.com/c6', 'k-c6') RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, left_for_skipped, \
          left_for_needs_you, maybe_submitted, review_rounds, approved, entered_at_ms) \
-         VALUES ('greenhouse', 'test', 'https://example.com/c6', 'k-c6', 'raw', 'skipped', false, false, 'needs_you', \
+         VALUES ((SELECT id FROM p), 'raw', 'skipped', false, false, 'needs_you', \
          'waiting_code', false, 0, false, 1000)",
     )
     .execute(&pool)
@@ -72,9 +76,11 @@ async fn ac14_the_database_refuses_a_put_back_to_a_submit_that_is_not_marked() {
     assert!(nested.is_err(), "the nested stage needs the mark too");
     // With the mark, the same row is accepted.
     let marked = sqlx::query(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, left_for_needs_you, \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', 'https://example.com/c7', 'k-c7') RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, left_for_needs_you, \
          maybe_submitted, review_rounds, approved, entered_at_ms) \
-         VALUES ('greenhouse', 'test', 'https://example.com/c7', 'k-c7', 'raw', 'needs_you', false, false, \
+         VALUES ((SELECT id FROM p), 'raw', 'needs_you', false, false, \
          'submitting', true, 0, false, 1000)",
     )
     .execute(&pool)
@@ -92,9 +98,11 @@ async fn raw_row(
     guided: bool,
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar::<_, i64>(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, left_for_skipped, \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', $1, $2) RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, left_for_skipped, \
          maybe_submitted, review_rounds, approved, entered_at_ms) \
-         VALUES ('greenhouse', 'test', $1, $2, 'raw', $3, $4, false, $5, false, 0, $6, 1000) RETURNING id",
+         VALUES ((SELECT id FROM p), 'raw', $3, $4, false, $5, false, 0, $6, 1000) RETURNING id",
     )
     .bind(url.to_string())
     .bind(support::key_of(url))
@@ -144,8 +152,10 @@ async fn ac14_the_database_refuses_a_guided_job_the_agent_would_submit() {
     let (_store, options) = fresh("ac14 guided").await;
     let pool = server_pool(options).await;
     let direct = sqlx::query(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, maybe_submitted, \
-         review_rounds, approved, entered_at_ms) VALUES ('greenhouse', 'test', 'https://example.com/g1', 'k-g1', \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', 'https://example.com/g1', 'k-g1') RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, maybe_submitted, \
+         review_rounds, approved, entered_at_ms) VALUES ((SELECT id FROM p), \
          'raw', 'submitting', true, false, true, 0, false, 1000)",
     )
     .execute(&pool)
@@ -198,13 +208,27 @@ async fn ac14_the_database_refuses_a_url_that_is_not_http() {
     let (_store, options) = fresh("ac14 url").await;
     let pool = server_pool(options).await;
     let result = sqlx::query(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, maybe_submitted, \
-         review_rounds, approved, entered_at_ms) VALUES ('greenhouse', 'test', 'ftp://x', 'ftp://x', 'r', 'found', \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', 'ftp://x', 'ftp://x') RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, maybe_submitted, \
+         review_rounds, approved, entered_at_ms) VALUES ((SELECT id FROM p), 'r', 'found', \
          false, false, false, 0, false, 1000)",
     )
     .execute(&pool)
     .await;
     assert!(result.is_err());
+}
+
+/// The first sign-up's claim of the unowned jobs, which the test below allows by name: it writes the owner and no
+/// stage.
+#[test]
+fn the_claim_of_unowned_jobs_writes_the_owner_and_no_stage() {
+    let text =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/account.rs"))
+            .unwrap();
+    assert!(text.contains(
+        "const CLAIM_UNOWNED_JOBS: &str = \"UPDATE jobs SET account_id = $1 WHERE account_id IS NULL\";"
+    ));
 }
 
 /// Every SQL statement in the adapter that updates a stage. The task says there is exactly one, and it takes its
@@ -220,7 +244,8 @@ fn ac9_one_statement_in_the_adapter_updates_a_stage() {
     for file in &files {
         let text = std::fs::read_to_string(file).unwrap();
         for line in text.lines() {
-            if line.contains("UPDATE jobs") {
+            // The first account's claim of the unowned jobs is the one other update, and it writes no stage.
+            if line.contains("UPDATE jobs") && !line.contains("CLAIM_UNOWNED_JOBS") {
                 updates.push((file.clone(), line.trim().to_string()));
             }
         }
@@ -267,9 +292,11 @@ async fn raw_left(
         _ => "left_for_saved",
     };
     let sql = format!(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, {column}, \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', $1, $2) RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, {column}, \
          maybe_submitted, review_rounds, approved, entered_at_ms) \
-         VALUES ('greenhouse', 'test', $1, $2, 'raw', $3, $4, false, $5, false, 0, $6, 1000)"
+         VALUES ((SELECT id FROM p), 'raw', $3, $4, false, $5, false, 0, $6, 1000)"
     );
     sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(url.to_string())

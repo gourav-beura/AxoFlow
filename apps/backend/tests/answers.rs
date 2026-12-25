@@ -106,7 +106,7 @@ async fn serve(store: Store) -> SocketAddr {
         hosts: Vec::new(),
         files: None,
     });
-    let app = router(store, None, access, None::<NoParser>, None);
+    let app = router(store, None, access, None::<NoParser>, None, false);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {

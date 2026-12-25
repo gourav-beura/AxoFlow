@@ -35,6 +35,8 @@ pub struct Config {
     pub anthropic_api_key: Option<ApiKey>,
     /// The object store that holds the résumé files. None, when none of its four variables is set, reads no résumés.
     pub storage: Option<StorageSettings>,
+    /// Whether the company boards are read three times a day, from `AXOFLOW_PULL_JOBS`. Off when it is not set.
+    pub pull_jobs: bool,
 }
 
 /// The four settings of the object store. They are set together or not at all. Its `Debug` output holds no key.
@@ -184,7 +186,18 @@ impl Config {
         let dashboard = Dashboard::from_lookup(&get)?;
         let anthropic_api_key = get("ANTHROPIC_API_KEY").and_then(|key| ApiKey::new(&key));
         let storage = StorageSettings::from_lookup(&get)?;
+        let pull_jobs = match get("AXOFLOW_PULL_JOBS").as_deref().map(str::trim) {
+            Some("on") => true,
+            None | Some("" | "off") => false,
+            Some(_) => {
+                return Err(ConfigError::Invalid {
+                    name: "AXOFLOW_PULL_JOBS",
+                    reason: "must be on or off",
+                });
+            }
+        };
         Ok(Config {
+            pull_jobs,
             storage,
             database_url,
             addr,

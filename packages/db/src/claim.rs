@@ -54,7 +54,7 @@ pub enum Pickup {
 /// Pickup order: jobs you sent first, then the longest in their stage, then the lowest ID. Rows locked by another
 /// transaction are skipped, and the IDs in `$2` are left out.
 const PICK_NEXT: &str = "SELECT j.id FROM jobs j JOIN job_work w ON w.job_id = j.id \
-    WHERE j.stage = ANY($1) AND NOT w.paused AND w.claimed_by IS NULL AND NOT (j.id = ANY($2)) \
+    WHERE j.stage = ANY($1) AND NOT w.paused AND NOT w.held AND w.claimed_by IS NULL AND NOT (j.id = ANY($2)) \
     ORDER BY j.sent_by_you DESC, j.entered_at_ms ASC, j.id ASC LIMIT 1 FOR UPDATE OF w, j SKIP LOCKED";
 
 /// One job and its work row, locked without waiting. None when another transaction holds them.
@@ -162,7 +162,12 @@ impl Store {
         }
         let job = read_job(&mut tx, id).await?;
         let stage = job.state.stage();
-        if axoflow_pipeline::claim::queue_of(stage).is_none() {
+        let held: bool = sqlx::query_scalar("SELECT held FROM job_work WHERE job_id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        // A held job is in no queue yet.
+        if held || axoflow_pipeline::claim::queue_of(stage).is_none() {
             return Err(Error::NotInQueue { id, stage });
         }
         let (paused, claimed) = work_flags(&mut tx, id).await?;

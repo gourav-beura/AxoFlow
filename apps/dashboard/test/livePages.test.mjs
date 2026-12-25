@@ -256,7 +256,7 @@ test("a successful refresh shows no Loading line, and the focused card keeps the
   await page.tick(30_000);
   assert.equal(statusText(page.doc), "", "no Loading line during a refresh");
   const moved = jobsSample.jobs.map((job) => (job.id === "j_003" ? { ...job, stage: "found" } : job));
-  await page.answer(1, 200, { jobs: moved });
+  await page.answer(1, 200, { ...jobsSample, jobs: moved });
   const focused = page.doc.activeElement;
   assert.equal(focused.getAttribute("href"), "/jobs/j_003", "the focus is on the card for the same job");
   assert.notEqual(focused.closest("section").getAttribute("data-column"), columnBefore, "the card moved column");
@@ -311,8 +311,8 @@ test("a refresh that fails on the job page keeps the job and shows the refresh l
 });
 
 const card = (doc, id) => cards(doc).find((element) => element.getAttribute("href") === `/jobs/${id}`);
-const movedToFound = { jobs: jobsSample.jobs.map((job) => (job.id === "j_003" ? { ...job, stage: "found" } : job)) };
-const withoutCard = { jobs: jobsSample.jobs.filter((job) => job.id !== "j_003") };
+const movedToFound = { ...jobsSample, jobs: jobsSample.jobs.map((job) => (job.id === "j_003" ? { ...job, stage: "found" } : job)) };
+const withoutCard = { ...jobsSample, jobs: jobsSample.jobs.filter((job) => job.id !== "j_003") };
 
 // The board, loaded, with the focus on the card for j_003.
 async function boardWithFocusedCard() {

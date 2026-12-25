@@ -14,6 +14,7 @@ pub mod http;
 pub mod move_resumes;
 pub mod password;
 pub mod profile;
+pub mod pull;
 pub mod resume;
 pub mod runner;
 pub mod server;

@@ -19,6 +19,36 @@ const PDF: &[u8] = b"%PDF-1.7 invented";
 
 type HistoryRow = (i64, i64, Option<String>, String, String, String, String);
 
+/// A job as versions 0001 to 0006 stored it, with its first history row. Returns its ID.
+async fn old_job(pool: &sqlx::PgPool, url: &str) -> i64 {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, \
+         maybe_submitted, review_rounds, approved, entered_at_ms) \
+         VALUES ('greenhouse', 'test', $1, $2, 'raw', 'found', false, false, false, 0, false, 1000) RETURNING id",
+    )
+    .bind(url.to_string())
+    .bind(support::key_of(url))
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO job_history (job_id, at_ms, from_stage, to_stage, action, who, reason) \
+         VALUES ($1, 1000, NULL, 'found', 'added', 'scout', 'found by the feed')",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+async fn assert_old_job(store: &Store, id: i64, url: &str) {
+    let job = store.job(id).await.unwrap();
+    assert_eq!(job.posting.url, url);
+    assert_eq!(job.reason, "raw");
+    assert_eq!(job.state.stage(), axoflow_pipeline::stage::Stage::Found);
+}
+
 /// Every history row, in order, as its stored columns.
 async fn history_rows(pool: &sqlx::PgPool) -> Vec<HistoryRow> {
     sqlx::query_as(
@@ -51,7 +81,10 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .await
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
-    assert_eq!(after, 6, "each of the six migration files is recorded once");
+    assert_eq!(
+        after, 7,
+        "each of the seven migration files is recorded once"
+    );
 }
 
 #[tokio::test]
@@ -72,7 +105,7 @@ async fn ac13_an_applied_migration_whose_checksum_differs_fails_with_a_typed_err
 #[tokio::test]
 async fn ac17_a_database_at_0001_keeps_its_jobs_and_gains_the_work_rows() {
     use axoflow_db::MIGRATOR;
-    use support::{raw_insert, server_options};
+    use support::server_options;
 
     let server = server_options();
     let nanos = std::time::SystemTime::now()
@@ -118,17 +151,7 @@ async fn ac17_a_database_at_0001_keeps_its_jobs_and_gains_the_work_rows() {
     .execute(&pool)
     .await
     .unwrap();
-    let stored_id = raw_insert(&pool, "https://example.com/existing", "found", None, false)
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO job_history (job_id, at_ms, from_stage, to_stage, action, who, reason) \
-         VALUES ($1, 1000, NULL, 'found', 'added', 'scout', 'found by the feed')",
-    )
-    .bind(stored_id)
-    .execute(&pool)
-    .await
-    .unwrap();
+    let stored_id = old_job(&pool, "https://example.com/existing").await;
     let history_before = history_rows(&pool).await;
     assert_eq!(history_before.len(), 1);
 
@@ -170,10 +193,7 @@ async fn a_database_at_0002_keeps_its_jobs_and_gains_the_profile_tables() {
     let options = at_version(2).await;
     let pool = server_pool(options.clone()).await;
     let store = Store::connect_with(options).await.unwrap();
-    let job = store
-        .add(support::new_job("https://example.com/at-0002"))
-        .await
-        .unwrap();
+    let id = old_job(&pool, "https://example.com/at-0002").await;
     let history_before = history_rows(&pool).await;
 
     store.migrate().await.unwrap();
@@ -186,10 +206,7 @@ async fn a_database_at_0002_keeps_its_jobs_and_gains_the_profile_tables() {
             .unwrap();
     assert_eq!(applied, 1);
     assert_eq!(history_rows(&pool).await, history_before);
-    assert_eq!(
-        format!("{:?}", store.job(job.id).await.unwrap()),
-        format!("{job:?}")
-    );
+    assert_old_job(&store, id, "https://example.com/at-0002").await;
     let me = support::owner(&store).await;
     assert_eq!(store.profile(me.account_id).await.unwrap(), None);
     assert!(matches!(
@@ -241,10 +258,7 @@ async fn a_database_at_0004_keeps_its_rows_and_the_first_account_claims_them() {
     let options = at_version(4).await;
     let pool = server_pool(options.clone()).await;
     let store = Store::connect_with(options).await.unwrap();
-    let job = store
-        .add(support::new_job("https://example.com/at-0004"))
-        .await
-        .unwrap();
+    let id = old_job(&pool, "https://example.com/at-0004").await;
     let resume = rows_at_0004(&pool).await;
     let history_before = history_rows(&pool).await;
 
@@ -281,10 +295,7 @@ async fn a_database_at_0004_keeps_its_rows_and_the_first_account_claims_them() {
         .unwrap();
     assert_eq!(pdf, PDF);
     assert_eq!(history_rows(&pool).await, history_before);
-    assert_eq!(
-        format!("{:?}", store.job(job.id).await.unwrap()),
-        format!("{job:?}")
-    );
+    assert_old_job(&store, id, "https://example.com/at-0004").await;
     assert!(matches!(
         store
             .claim_next(axoflow_pipeline::claim::Queue::Prepare, "loop")
@@ -300,8 +311,16 @@ async fn a_database_at_0005_keeps_every_pdf_and_gains_the_file_columns() {
     let options = at_version(5).await;
     let pool = server_pool(options.clone()).await;
     let store = Store::connect_with(options).await.unwrap();
-    let me = support::owner(&store).await;
-    for (name, account) in [("owned.pdf", Some(me.account_id)), ("unclaimed.pdf", None)] {
+    // Written by hand: a sign-up of this version would also claim jobs, which have no owner column yet.
+    let me: i64 = sqlx::query_scalar(
+        "INSERT INTO accounts (email, password_hash, is_first, created_at_ms) \
+         VALUES ('owner@example.com', $1, TRUE, 1000) RETURNING id",
+    )
+    .bind(support::NO_PASSWORD)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for (name, account) in [("owned.pdf", Some(me)), ("unclaimed.pdf", None)] {
         sqlx::query(
             "INSERT INTO resumes (file_name, pdf, uploaded_at_ms, account_id) VALUES ($1, $2, 1000, $3)",
         )
@@ -357,4 +376,233 @@ async fn a_database_at_0005_keeps_every_pdf_and_gains_the_file_columns() {
             "{statement}"
         );
     }
+}
+
+/// Every value of every job as version 0006 stored it: the posting columns, the job's own, its work row and history.
+async fn everything_at_0006(pool: &sqlx::PgPool, postings_apart: bool) -> Vec<String> {
+    let posting = if postings_apart {
+        "JOIN postings p ON p.id = j.posting_id"
+    } else {
+        "CROSS JOIN LATERAL (SELECT j.*) p"
+    };
+    let jobs = format!(
+        "SELECT ROW(j.id, p.platform, p.source, p.requisition_id, p.company, p.title, p.url, p.url_key, p.location, \
+         p.description, p.posted_at_ms, p.salary_min, p.salary_max, p.salary_currency, p.found_at, j.reason, j.stage, \
+         j.guided, j.sent_by_you, j.left_for_needs_you, j.left_for_saved, j.left_for_skipped, j.maybe_submitted, \
+         j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms, j.found_at, j.updated_at, \
+         w.paused, w.claim_number, w.claimed_by, w.lease_until, w.expiries)::text \
+         FROM jobs j {posting} JOIN job_work w ON w.job_id = j.id ORDER BY j.id"
+    );
+    let mut all: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(jobs))
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    all.extend(
+        history_rows(pool)
+            .await
+            .iter()
+            .map(|row| format!("{row:?}")),
+    );
+    all
+}
+
+/// Jobs in several stages as version 0006 held them, each with the history that led there. The first has every
+/// posting column filled and is claimed. Returns each job's ID with its stage.
+async fn full_jobs_at_0006(pool: &sqlx::PgPool) -> Vec<(i64, &'static str)> {
+    let first = old_job(pool, "https://example.com/full").await;
+    sqlx::query(
+        "UPDATE jobs SET requisition_id = 'R-1', company = 'Acme', title = 'Engineer', location = 'Remote', \
+         description = 'Line one\nline two', posted_at_ms = 1700000000000, salary_min = 100000.5, \
+         salary_max = 120000, salary_currency = 'USD' WHERE id = $1",
+    )
+    .bind(first)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE job_work SET paused = true, claim_number = 3, claimed_by = 'loop', \
+         lease_until = clock_timestamp() + interval '1 hour', expiries = 1 WHERE job_id = $1",
+    )
+    .bind(first)
+    .execute(pool)
+    .await
+    .unwrap();
+    let mut jobs = vec![(first, "found")];
+    // Each later job: the stage it is in, the stage-left values that stage needs, and the moves that led there.
+    let prepared = [
+        ("shortlisted", "found", "shortlist", "scout"),
+        ("drafted", "shortlisted", "draft_written", "writer"),
+    ];
+    for (name, stage, state, moves) in [
+        (
+            "awaiting",
+            "awaiting_approval",
+            "review_rounds = 1",
+            vec![
+                prepared[0],
+                prepared[1],
+                ("shortlisted", "drafted", "review_failed", "reviewer"),
+                prepared[1],
+                ("awaiting_approval", "drafted", "review_passed", "reviewer"),
+            ],
+        ),
+        (
+            "needs-you",
+            "needs_you",
+            "left_for_needs_you = 'drafted'",
+            vec![
+                prepared[0],
+                prepared[1],
+                ("needs_you", "drafted", "needs_you", "reviewer"),
+            ],
+        ),
+        (
+            "saved",
+            "saved",
+            "left_for_saved = 'shortlisted'",
+            vec![prepared[0], ("saved", "shortlisted", "save", "you")],
+        ),
+        (
+            "skipped",
+            "skipped",
+            "left_for_skipped = 'found', stopped_by = 'title'",
+            vec![("skipped", "found", "skip", "scout")],
+        ),
+    ] {
+        let id = old_job(pool, &format!("https://example.com/{name}")).await;
+        let moved = format!(
+            "UPDATE jobs SET stage = $2, entered_at_ms = $3, reason = 'moved', {state} WHERE id = $1"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(moved))
+            .bind(id)
+            .bind(stage.to_string())
+            .bind(1_000 + 1_000 * moves.len() as i64)
+            .execute(pool)
+            .await
+            .unwrap();
+        for (step, (to, from, action, who)) in moves.into_iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO job_history (job_id, at_ms, from_stage, to_stage, action, who, reason) \
+                 VALUES ($1, $2, $3, $4, $5, $6, 'moved')",
+            )
+            .bind(id)
+            .bind(2_000 + 1_000 * step as i64)
+            .bind(from.to_string())
+            .bind(to.to_string())
+            .bind(action.to_string())
+            .bind(who.to_string())
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        jobs.push((id, stage));
+    }
+    jobs
+}
+
+/// Job ingest AC1: 0007 keeps every job's ID, posting values, stage state, history, work row and claim, and gives the
+/// jobs to the first account.
+#[tokio::test]
+async fn a_database_at_0006_moves_its_postings_and_keeps_every_value() {
+    let options = at_version(6).await;
+    let pool = server_pool(options.clone()).await;
+    let store = Store::connect_with(options).await.unwrap();
+    let me: i64 = sqlx::query_scalar(
+        "INSERT INTO accounts (email, password_hash, is_first, created_at_ms) VALUES ('owner@example.com', $1, true, 1) \
+         RETURNING id",
+    )
+    .bind(support::NO_PASSWORD.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let jobs = full_jobs_at_0006(&pool).await;
+    let before = everything_at_0006(&pool, false).await;
+    // Five jobs, in five stages, with 16 history rows between them.
+    assert_eq!(before.len(), 5 + 16);
+
+    store.migrate().await.unwrap();
+    store.migrate().await.unwrap();
+
+    assert_eq!(everything_at_0006(&pool, true).await, before);
+    let owners: Vec<(i64, Option<i64>, bool, bool)> = sqlx::query_as(
+        "SELECT j.id, j.account_id, w.held, w.listed FROM jobs j JOIN job_work w ON w.job_id = j.id ORDER BY j.id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let expected: Vec<(i64, Option<i64>, bool, bool)> = jobs
+        .iter()
+        .map(|(id, _)| (*id, Some(me), false, true))
+        .collect();
+    assert_eq!(owners, expected);
+    // Each job is still one the stage rules accept, in the stage it was in.
+    let listing = store.list_jobs(me).await.unwrap();
+    assert_eq!(listing.unreadable, Vec::<i64>::new());
+    assert_eq!(listing.jobs.len(), jobs.len());
+    for (id, stage) in &jobs {
+        let job = store.job(*id).await.unwrap();
+        assert_eq!(job.state.stage().as_str(), *stage, "job {id}");
+    }
+}
+
+/// Job ingest AC1: with no account the jobs have no owner, and the first sign-up claims them.
+#[tokio::test]
+async fn a_database_at_0006_with_no_account_leaves_the_jobs_for_the_first_sign_up() {
+    let options = at_version(6).await;
+    let pool = server_pool(options.clone()).await;
+    let store = Store::connect_with(options).await.unwrap();
+    full_jobs_at_0006(&pool).await;
+
+    store.migrate().await.unwrap();
+
+    let owned: i64 = sqlx::query_scalar("SELECT count(account_id) FROM jobs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(owned, 0);
+    let me = support::owner(&store).await;
+    assert_eq!(store.list_jobs(me.account_id).await.unwrap().jobs.len(), 5);
+    let other = support::account(&store, "second@example.com", [2; 32]).await;
+    assert!(
+        store
+            .list_jobs(other.account_id)
+            .await
+            .unwrap()
+            .jobs
+            .is_empty()
+    );
+}
+
+/// Job ingest AC1: a copy that does not match raises an error and leaves the database at 0006.
+#[tokio::test]
+async fn a_copy_that_does_not_match_changes_nothing() {
+    let options = at_version(6).await;
+    let pool = server_pool(options.clone()).await;
+    let store = Store::connect_with(options).await.unwrap();
+    full_jobs_at_0006(&pool).await;
+    let before = everything_at_0006(&pool, false).await;
+    // As `postings` is created, a trigger is put on it that alters one value of each row copied into it.
+    sqlx::raw_sql(
+        "CREATE FUNCTION alter_copy() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN NEW.title := 'changed'; RETURN NEW; END $$; \
+         CREATE FUNCTION watch_postings() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN \
+         IF EXISTS (SELECT 1 FROM pg_event_trigger_ddl_commands() WHERE object_identity = 'public.postings') THEN \
+         CREATE TRIGGER alter_copy BEFORE INSERT ON postings FOR EACH ROW EXECUTE FUNCTION alter_copy(); END IF; END $$; \
+         CREATE EVENT TRIGGER watch_postings ON ddl_command_end WHEN TAG IN ('CREATE TABLE') \
+         EXECUTE FUNCTION watch_postings()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let error = store.migrate().await.unwrap_err();
+
+    assert!(format!("{error:?}").contains("does not match"), "{error:?}");
+    assert_eq!(everything_at_0006(&pool, false).await, before);
+    let applied: i64 =
+        sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(applied, 6);
 }

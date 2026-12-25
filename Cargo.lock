@@ -164,6 +164,7 @@ version = "0.0.0"
 dependencies = [
  "argon2",
  "axoflow-db",
+ "axoflow-feeds",
  "axoflow-pipeline",
  "axoflow-resume",
  "axoflow-storage",

@@ -8,6 +8,8 @@ pub struct Job {
     pub title: String,
     pub company: String,
     pub url: String,
+    /// The employer's own ID for the opening, when the feed gives one.
+    pub requisition_id: Option<String>,
     pub location: Option<String>,
     /// Plain text or HTML.
     pub description: Option<String>,

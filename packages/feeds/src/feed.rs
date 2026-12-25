@@ -114,6 +114,15 @@ pub(crate) fn web_link(text: Option<String>) -> Option<String> {
     })
 }
 
+/// An employer's ID as the feed gives it: a text, or a number.
+pub(crate) fn id_text(value: Option<serde_json::Value>) -> Option<String> {
+    match value? {
+        serde_json::Value::String(text) => usable(Some(text)),
+        serde_json::Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
 /// A field that reads as its type, or as none. A value of another type gives none rather than failing the posting.
 pub(crate) fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where

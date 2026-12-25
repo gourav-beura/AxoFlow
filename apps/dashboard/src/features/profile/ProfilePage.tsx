@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useLocation } from "react-router";
 import { getResume, type ReadFailure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { loadSampleAnswers, loadSampleProfile } from "../../api/load.ts";
@@ -104,6 +105,24 @@ function LiveProfile() {
     draft.open();
     // An open answers form keeps the profile it opened under, so that coming back shows the form at once.
     return () => { if (!answersDraft.editing()) draft.leave(); };
+  }, []);
+
+  // Another page sent you to the answers section. A layout effect runs before the section's own effects.
+  const sent = Boolean((useLocation().state as { answers?: boolean } | null)?.answers);
+  useLayoutEffect(() => {
+    if (sent) answersDraft.showNext();
+  }, [sent]);
+
+  // With no saved profile there is no answers section to be sent to, so a request for it is dropped here rather
+  // than taking the page there after the first save.
+  useEffect(() => {
+    if (view.step === "upload") answersDraft.takeReturn();
+  }, [view.step]);
+
+  // A request that was not met, because the profile did not load, ends when you leave the page: a later visit is not
+  // taken to the answers. An open answers form keeps its own way back.
+  useEffect(() => () => {
+    if (!answersDraft.editing()) answersDraft.takeReturn();
   }, []);
 
   // A step that takes away the control that had the focus leaves it on the page's heading, not nowhere.

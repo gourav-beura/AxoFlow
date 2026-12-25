@@ -64,4 +64,4 @@ cargo run -p axoflow-backend -- cap 60
 
 Quote values that have spaces. `board` on the endpoint shows the result.
 
-The tools and these commands act for the first account only ([ADR-0047](../docs/adr/0047-accounts.md)). Hermes needs no account. A forgotten dashboard password is reset with `reset-code <email>` ([deploy](../docs/deploy.md#a-forgotten-password)).
+`add` and `add-test-jobs` act for the first account. `board` and `step` see every account's jobs that are not held: the jobs AxoFlow finds are held, so Hermes does not see or move them yet ([ADR-0051](../docs/adr/0051-job-ingest.md)). Hermes needs no account. A forgotten dashboard password is reset with `reset-code <email>` ([deploy](../docs/deploy.md#a-forgotten-password)).

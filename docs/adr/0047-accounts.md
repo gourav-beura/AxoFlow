@@ -4,6 +4,8 @@ Status: Accepted (2026-12-24)
 
 Note: [ADR-0049](0049-resume-files-in-minio.md) adds `GET /api/profile/resume`, which sends only the résumé of the session's account.
 
+Note: [ADR-0051](0051-job-ingest.md) replaces "Jobs stay with the first account": every account has its own jobs, and `Session` no longer says whether an account has any.
+
 ## Context
 
 AxoFlow had one user. The dashboard let one Tailscale login in ([ADR-0041](0041-dashboard-address-and-login.md)), `profile` held one row, and no résumé or answer had an owner. A second candidate could not use it without seeing and overwriting the first one's data.

@@ -98,7 +98,7 @@ async fn serve_files(store: Store, parser: Option<Fake>, storage: Storage) -> So
         hosts: vec!["dash.example.ts.net:8446".to_string()],
         files: None,
     });
-    let app = router(store, None, access, parser, Some(storage));
+    let app = router(store, None, access, parser, Some(storage), false);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -259,10 +259,11 @@ async fn an_upload_shows_the_reading_and_a_save_stores_what_you_confirmed() {
         .await
         .unwrap();
     let pool = server_pool(options).await;
-    let before = jobs_side(&pool).await;
     let fake = Fake::default();
     let storage = test_storage();
     let addr = serve_files(store, Some(fake.clone()), storage.clone()).await;
+    // Read after the sign-in: the first account takes the job added before it.
+    let before = jobs_side(&pool).await;
     assert_eq!(
         get_profile(addr).await,
         json!({ "profile": null, "resumeReading": "ready" })

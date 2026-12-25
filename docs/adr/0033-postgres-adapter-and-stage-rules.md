@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-22)
 
+Note: [ADR-0051](0051-job-ingest.md) moves the posting to its own table and gives each job an owner. The first sign-up's claim of unowned jobs is a second `UPDATE` of `jobs`; it writes no stage.
+
 ## Decision
 
 - The stage rules are in the core crate, `packages/pipeline/src/stage/`. A function `decide` takes the job's state, an action and the time in epoch milliseconds. It returns a change or a typed refusal. The table of moves is below. [ARCHITECTURE.md](../../ARCHITECTURE.md#stages) describes the stages and points here.

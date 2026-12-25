@@ -194,7 +194,7 @@ docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend reset-code <their
 ### Letting another candidate in
 
 1. In the Tailscale policy, add the candidate's device address to the `src` list of the rule for TCP 8446. If a `tests` entry denies that device 8446, remove it. Give them no other port.
-2. They open the address and choose "Create an account". Their board stays empty: AxoFlow finds jobs for the first account only, for now.
+2. They open the address and choose "Create an account". Their board stays empty until they save job titles under Profile, Application answers: the next search, at 6 AM, 12 PM or 6 PM Chicago time, then finds the jobs that match their answers.
 
 ### Changing the dashboard login
 
@@ -226,7 +226,7 @@ Changing the Postgres image to another major version is not an ordinary deploy: 
 
 ### Secrets, and how to replace one
 
-- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, `AXOFLOW_DASHBOARD_LOGIN`, the listen address, the station setting, the four `AXOFLOW_STORAGE_*` settings and, when résumés are read, `ANTHROPIC_API_KEY`. `minio.env` holds the file store's credentials, which the backend also has in `backend.env`. All three are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
+- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, `AXOFLOW_DASHBOARD_LOGIN`, the listen address, the station setting, `AXOFLOW_PULL_JOBS` when the job pull is turned off, the four `AXOFLOW_STORAGE_*` settings and, when résumés are read, `ANTHROPIC_API_KEY`. `minio.env` holds the file store's credentials, which the backend also has in `backend.env`. All three are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
 - The database container does not receive the token. The token is not in the repo, the image, GitHub, a log or a command's arguments.
 - The existing CI deploy key logs in as `cephi`, so whoever holds it can read these files. Restricting that key is a separate decision.
 - To replace the token: edit `AXOFLOW_TOOLS_TOKEN` in `backend.env` to a new value of at least 32 letters and digits. The backend reads its environment file only when its container is created, so recreate it on the commit it runs:
@@ -323,3 +323,25 @@ docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend add-test-jobs
 ```
 
 It prints how many it added. A second run adds nothing. The Hermes loop may pick up these jobs and move them.
+
+To remove them again, and nothing else:
+
+```bash
+docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend remove-test-jobs
+```
+
+It prints `removed 8 test jobs`, and 0 on a second run.
+
+### The job pull
+
+The image sets `AXOFLOW_PULL_JOBS=on`, so the backend reads the company boards at 6 AM, 12 PM and 6 PM Chicago time, once a candidate has saved job titles ([ADR-0051](adr/0051-job-ingest.md)). The first pull starts within a minute of the first saved title. No server step is needed.
+
+To stop pulling, add `AXOFLOW_PULL_JOBS=off` to `backend.env` and recreate the backend container, on cephi-server:
+
+```bash
+cd /home/cephi/axoflow/dev/backend && echo 'AXOFLOW_PULL_JOBS=off' >>backend.env
+./backend-backup.sh dev pre-change
+. ./backend-env.sh && axoflow_backend_load dev && axoflow_compose "axoflow-backend:$(cat current-commit)" up -d
+```
+
+Migration 0007 moves each job's posting into its own table, so a version from before it cannot run on the new database. Going back means restoring the backup the deploy made first ([Backups and restore](#backups-and-restore)).

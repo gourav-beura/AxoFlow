@@ -37,6 +37,84 @@ pub struct Config {
     pub storage: Option<StorageSettings>,
     /// Whether the company boards are read three times a day, from `AXOFLOW_PULL_JOBS`. Off when it is not set.
     pub pull_jobs: bool,
+    /// The Langfuse that gets a trace of each model call. None, when none of its three variables is set, sends nothing.
+    pub tracing: Option<TracingSettings>,
+}
+
+/// The three settings of tracing. They are set together or not at all. Its `Debug` output holds no key and no address.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TracingSettings {
+    url: String,
+    project_id: String,
+    secret_key: ApiKey,
+}
+
+/// The variables of tracing: Langfuse's address on this machine, the project and its secret key.
+const TRACING_NAMES: [&str; 3] = [
+    "AXOFLOW_LANGFUSE_URL",
+    "AXOFLOW_LANGFUSE_PROJECT_ID",
+    "AXOFLOW_LANGFUSE_SECRET_KEY",
+];
+
+impl core::fmt::Debug for TracingSettings {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("TracingSettings(..)")
+    }
+}
+
+impl TracingSettings {
+    /// None when none of the three is set. When only some are, the first missing one is named, never a value.
+    pub fn from_lookup(
+        get: &impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<TracingSettings>, ConfigError> {
+        let values = TRACING_NAMES.map(|name| {
+            get(name)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        });
+        if values.iter().all(Option::is_none) {
+            return Ok(None);
+        }
+        let [url, project_id, secret_key] = values;
+        let missing = |index: usize| ConfigError::Missing(TRACING_NAMES[index]);
+        let url = url.ok_or_else(|| missing(0))?;
+        let project_id = project_id.ok_or_else(|| missing(1))?;
+        let secret_key = secret_key
+            .as_deref()
+            .and_then(ApiKey::new)
+            .ok_or_else(|| missing(2))?;
+        if !axoflow_langfuse::valid_url(&url) {
+            return Err(ConfigError::Invalid {
+                name: TRACING_NAMES[0],
+                reason: "must be http:// with a loopback IP address, a port and at most a base path, such as http://127.0.0.1:8151/llmops",
+            });
+        }
+        for (index, value) in [(1, project_id.as_str()), (2, secret_key.expose())] {
+            if !value.bytes().all(|byte| byte.is_ascii_graphic()) {
+                return Err(ConfigError::Invalid {
+                    name: TRACING_NAMES[index],
+                    reason: "must be visible ASCII with no spaces",
+                });
+            }
+        }
+        Ok(Some(TracingSettings {
+            url,
+            project_id,
+            secret_key,
+        }))
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn project_id(&self) -> &str {
+        &self.project_id
+    }
+
+    pub fn secret_key(&self) -> &str {
+        self.secret_key.expose()
+    }
 }
 
 /// The four settings of the object store. They are set together or not at all. Its `Debug` output holds no key.
@@ -186,6 +264,7 @@ impl Config {
         let dashboard = Dashboard::from_lookup(&get)?;
         let anthropic_api_key = get("ANTHROPIC_API_KEY").and_then(|key| ApiKey::new(&key));
         let storage = StorageSettings::from_lookup(&get)?;
+        let tracing = TracingSettings::from_lookup(&get)?;
         let pull_jobs = match get("AXOFLOW_PULL_JOBS").as_deref().map(str::trim) {
             Some("on") => true,
             None | Some("" | "off") => false,
@@ -199,6 +278,7 @@ impl Config {
         Ok(Config {
             pull_jobs,
             storage,
+            tracing,
             database_url,
             addr,
             token,
@@ -226,6 +306,16 @@ impl Config {
         StorageSettings::from_lookup(&|name: &str| std::env::var(name).ok())?
             .ok_or(ConfigError::Missing(STORAGE_NAMES[0]))?
             .open()
+    }
+
+    /// Reads only tracing's settings, for `check-tracing`. They must be set.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the command reads the tracing settings here, as serve does"
+    )]
+    pub fn tracing_from_env() -> Result<TracingSettings, ConfigError> {
+        TracingSettings::from_lookup(&|name: &str| std::env::var(name).ok())?
+            .ok_or(ConfigError::Missing(TRACING_NAMES[0]))
     }
 
     /// Reads only the database URL, for the commands.

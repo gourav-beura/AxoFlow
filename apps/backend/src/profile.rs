@@ -10,6 +10,7 @@ use axoflow_db::{Error, Owner, ResumePlace, Store, StoredFile, StoredProfile};
 use axoflow_pipeline::profile::{
     Details, FileProblem, MAX_FILE_BYTES, check_resume_file, read_details,
 };
+use axoflow_resume::started_call;
 use axoflow_storage::{Storage, new_key, sha256_hex};
 use axum::Extension;
 use axum::extract::{Request, State};
@@ -25,6 +26,7 @@ use tokio::sync::Mutex;
 use crate::access::Access;
 use crate::dashboard::{canonical_id, json_response, rfc3339};
 use crate::resume::{ResumeParser, failure_line};
+use crate::tracing::Tracer;
 use crate::writes::{accept, internal, invalid, refusal, signed_out, too_large};
 
 /// The largest upload body: a file of the largest size in base64, and room for its name and the JSON around it. A file
@@ -112,6 +114,7 @@ async fn get_profile<P: ResumeParser>(
 async fn read_resume<P: ResumeParser>(
     State(state): State<Arc<Shared<P>>>,
     Extension(owner): Extension<Owner>,
+    tracer: Option<Extension<Tracer>>,
     request: Request,
 ) -> Response {
     let upload: ReadRequest = match accept(&state.access, request, MAX_UPLOAD_BYTES).await {
@@ -149,7 +152,12 @@ async fn read_resume<P: ResumeParser>(
         return storage_unavailable();
     }
     // The future is dropped when the browser leaves, which drops the call to the API.
-    let details = match parser.read(pdf.clone()).await {
+    // A record that is dropped with it is sent as cancelled.
+    let tracer = tracer.map_or_else(Tracer::off, |Extension(tracer)| tracer);
+    let record = tracer.record(started_call(pdf.len()));
+    let (result, call) = parser.read(pdf.clone()).await;
+    record.finish(call);
+    let details = match result {
         Ok(details) => details,
         Err(error) => {
             eprintln!("{}", failure_line(&error));

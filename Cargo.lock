@@ -165,6 +165,7 @@ dependencies = [
  "argon2",
  "axoflow-db",
  "axoflow-feeds",
+ "axoflow-langfuse",
  "axoflow-pipeline",
  "axoflow-resume",
  "axoflow-storage",
@@ -200,6 +201,17 @@ dependencies = [
  "serde_json",
  "time",
  "ureq",
+]
+
+[[package]]
+name = "axoflow-langfuse"
+version = "0.0.0"
+dependencies = [
+ "axoflow-pipeline",
+ "getrandom 0.4.4",
+ "reqwest",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

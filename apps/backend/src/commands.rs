@@ -1,4 +1,4 @@
-//! The commands: `add`, `pause`, `resume`, `cap`, `add-test-jobs`, `remove-test-jobs`, `reset-code`, `move-resumes` and `check-storage`. The first five are how you try the
+//! The commands: `add`, `pause`, `resume`, `cap`, `add-test-jobs`, `remove-test-jobs`, `reset-code`, `move-resumes`, `check-storage` and `check-tracing`. The first five are how you try the
 //! system until the dashboard's controls exist. Each one changes the database and prints one line; bad input names what
 //! to fix. `reset-code` is how the owner lets a candidate set a new password (docs/adr/0047-accounts.md). The deploy runs
 //! `check-storage` and `move-resumes` (docs/adr/0049-resume-files-in-minio.md).
@@ -35,6 +35,8 @@ pub enum Command {
     MoveResumes,
     /// Puts, reads back and matches a small fixed file in the object store. Run by the caller; needs no database.
     CheckStorage,
+    /// Sends one invented trace to Langfuse (docs/adr/0055-langfuse-traces.md). Run by the caller; needs no database.
+    CheckTracing,
 }
 
 /// What a pause or resume applies to.
@@ -46,7 +48,7 @@ pub enum Target {
 
 /// Reads the arguments after the program name. A usage error says what to type.
 pub fn parse(args: &[String]) -> Result<Command, String> {
-    let usage = "usage: axoflow-backend serve | add --platform P --company C --title T --url U | pause <job-id>|--all | resume <job-id>|--all | cap <number> | add-test-jobs | remove-test-jobs | reset-code <email> | move-resumes | check-storage";
+    let usage = "usage: axoflow-backend serve | add --platform P --company C --title T --url U | pause <job-id>|--all | resume <job-id>|--all | cap <number> | add-test-jobs | remove-test-jobs | reset-code <email> | move-resumes | check-storage | check-tracing";
     let (name, rest) = args.split_first().ok_or_else(|| usage.to_string())?;
     match name.as_str() {
         "serve" if rest.is_empty() => Ok(Command::Serve),
@@ -54,6 +56,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "remove-test-jobs" if rest.is_empty() => Ok(Command::RemoveTestJobs),
         "move-resumes" if rest.is_empty() => Ok(Command::MoveResumes),
         "check-storage" if rest.is_empty() => Ok(Command::CheckStorage),
+        "check-tracing" if rest.is_empty() => Ok(Command::CheckTracing),
         "add" => add(rest),
         "reset-code" => match rest {
             [email] => Ok(Command::ResetCode {
@@ -134,6 +137,7 @@ pub async fn execute(store: &Store, command: Command) -> Result<String, String> 
         Command::MoveResumes | Command::CheckStorage => {
             Err("the caller runs this command, with the file store".to_string())
         }
+        Command::CheckTracing => Err("the caller runs this command, with tracing".to_string()),
         Command::AddTestJobs => {
             let outcome = test_jobs::add_test_jobs(store).await?;
             Ok(format!(

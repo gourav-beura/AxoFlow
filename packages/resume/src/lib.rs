@@ -8,15 +8,18 @@
 mod error;
 mod reply;
 mod request;
+mod trace;
 
 use std::time::Duration;
 
 use anthropic::Client;
 use anthropic::types::beta::messages::BetaStopReason;
+use axoflow_pipeline::model_call::{ModelCall, Outcome};
 use axoflow_pipeline::profile::Details;
 
 pub use error::{Failure, ReadError};
 pub use request::{MAX_TOKENS, MODEL};
+pub use trace::started_call;
 
 /// The time for the whole call, the retry included.
 pub const CALL_LIMIT: Duration = Duration::from_secs(120);
@@ -47,8 +50,21 @@ impl ClaudeReader {
         ClaudeReader { client }
     }
 
-    /// Reads one PDF. Dropping the future drops the request.
-    pub async fn read(&self, pdf: &[u8]) -> Result<Details, ReadError> {
+    /// Reads one PDF, and returns the record of the call with the result. Dropping the future drops the request.
+    pub async fn read(&self, pdf: &[u8]) -> (Result<Details, ReadError>, ModelCall) {
+        let mut record = started_call(pdf.len());
+        let result = self.ask(pdf, &mut record).await;
+        record.outcome = match &result {
+            Ok(_) => Outcome::Ok,
+            Err(error) => Outcome::Error(error.failure.as_str()),
+        };
+        if record.request_id.is_none() {
+            record.request_id = result.as_ref().err().and_then(|e| e.request_id.clone());
+        }
+        (result, record)
+    }
+
+    async fn ask(&self, pdf: &[u8], record: &mut ModelCall) -> Result<Details, ReadError> {
         let call = self
             .client
             .beta()
@@ -59,11 +75,15 @@ impl ClaudeReader {
             .await
             .map_err(|_| ReadError::new(Failure::TimedOut, None))?
             .map_err(ReadError::from_call)?;
-        let request_id = message.request_id().map(str::to_string);
+        trace::note_reply(record, &message);
         // Partial or declined output is never shown: only a finished answer is read.
         let failure = match message.stop_reason {
             Some(BetaStopReason::EndTurn) => match message.parse_output::<reply::Answer>() {
-                Ok(answer) => return Ok(answer.into_details()),
+                Ok(answer) => {
+                    let details = answer.into_details();
+                    record.output = trace::redacted(&details);
+                    return Ok(details);
+                }
                 Err(_) => Failure::BadReply,
             },
             Some(BetaStopReason::Refusal) => Failure::Declined,
@@ -71,6 +91,7 @@ impl ClaudeReader {
             Some(BetaStopReason::SchemaEnforcementFailed) => Failure::SchemaFailed,
             _ => Failure::Stopped,
         };
-        Err(ReadError::new(failure, request_id))
+        record.output = Some(trace::length_only(&message));
+        Err(ReadError::new(failure, record.request_id.clone()))
     }
 }

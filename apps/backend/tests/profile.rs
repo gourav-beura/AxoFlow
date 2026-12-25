@@ -23,8 +23,9 @@ use axoflow_backend::dashboard::router;
 use axoflow_backend::resume::{ResumeParser, failure_line};
 use axoflow_backend::settings::{Config, Dashboard};
 use axoflow_db::Store;
+use axoflow_pipeline::model_call::ModelCall;
 use axoflow_pipeline::profile::{Details, Experience};
-use axoflow_resume::{Failure, ReadError};
+use axoflow_resume::{Failure, ReadError, started_call};
 use axoflow_storage::{Storage, sha256_hex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -68,7 +69,11 @@ fn read_values() -> Details {
 }
 
 impl ResumeParser for Fake {
-    fn read(&self, _pdf: Vec<u8>) -> impl Future<Output = Result<Details, ReadError>> + Send {
+    fn read(
+        &self,
+        pdf: Vec<u8>,
+    ) -> impl Future<Output = (Result<Details, ReadError>, ModelCall)> + Send {
+        let call = started_call(pdf.len());
         self.calls.fetch_add(1, Ordering::SeqCst);
         let failure = *self.failure.lock().unwrap();
         let stall = self.stall.load(Ordering::SeqCst);
@@ -78,10 +83,11 @@ impl ResumeParser for Fake {
                 let _guard = SetOnDrop(dropped);
                 std::future::pending::<()>().await;
             }
-            match failure {
+            let result = match failure {
                 Some(failure) => Err(ReadError::new(failure, Some("req_test".to_string()))),
                 None => Ok(read_values()),
-            }
+            };
+            (result, call)
         }
     }
 }

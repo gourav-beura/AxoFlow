@@ -24,6 +24,7 @@ use axoflow_db::Store;
 use axoflow_pipeline::answers::{
     COUNTRIES, Kind, MAX_CHANGES, MAX_COUNTRIES, MAX_ITEM, MAX_ITEMS, MAX_TEXT, QUESTIONS, Scope,
 };
+use axoflow_pipeline::model_call::ModelCall;
 use axoflow_pipeline::profile::Details;
 use axoflow_resume::ReadError;
 use serde_json::{Value, json};
@@ -93,7 +94,10 @@ fn the_core_has_the_contract_s_questions_countries_and_limits() {
 struct NoParser;
 
 impl ResumeParser for NoParser {
-    fn read(&self, _pdf: Vec<u8>) -> impl Future<Output = Result<Details, ReadError>> + Send {
+    fn read(
+        &self,
+        _pdf: Vec<u8>,
+    ) -> impl Future<Output = (Result<Details, ReadError>, ModelCall)> + Send {
         std::future::pending()
     }
 }

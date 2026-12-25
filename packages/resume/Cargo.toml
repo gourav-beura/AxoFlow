@@ -12,12 +12,13 @@ anthropic = { version = "0.5", features = ["schemars"] }
 axoflow-pipeline = { path = "../pipeline" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
+# The recorded answer is JSON with the contact details replaced.
+serde_json = "1"
 tokio = { version = "1", features = ["time"] }
 
 # The SDK's mock client, so that the tests check the request without the network.
 [dev-dependencies]
 anthropic = { version = "0.5", features = ["test-util"] }
-serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
 
 [lints]

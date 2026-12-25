@@ -21,6 +21,7 @@ use crate::settings::Config;
 use crate::stations::Stations;
 use crate::stations::stand_in::StandIns;
 use crate::tools::Tools;
+use crate::tracing::Tracer;
 
 /// How long running steps may finish after a stop signal.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
@@ -35,6 +36,8 @@ pub struct DashboardEndpoint<P = ClaudeReader> {
     pub storage: Option<Storage>,
     /// Whether this server reads the company boards, which the dashboard is told.
     pub pull_jobs: bool,
+    /// Where the record of each model call goes.
+    pub tracer: Tracer,
 }
 
 /// Runs the server with the stand-ins until a stop signal, with the grace above.
@@ -80,6 +83,7 @@ where
         Some(settings) => Some(settings.open().map_err(|error| error.to_string())?),
         None => None,
     };
+    let tracer = Tracer::start(config.tracing.as_ref())?;
     let store = Store::connect(&config.database_url)
         .await
         .map_err(|error| error.to_string())?;
@@ -97,6 +101,7 @@ where
         parser,
         storage,
         pull_jobs: config.pull_jobs,
+        tracer,
     };
     let pulling = config.pull_jobs.then(|| {
         tokio::spawn(pull::run(
@@ -193,6 +198,7 @@ where
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         let _ = serving.wait_for(|stopping| *stopping).await;
     });
+    let mut tracer = Tracer::off();
     let dashboard_server = match dashboard {
         Some(endpoint) => {
             let dashboard_addr = endpoint
@@ -206,7 +212,9 @@ where
                 endpoint.parser,
                 endpoint.storage,
                 endpoint.pull_jobs,
-            );
+            )
+            .layer(axum::Extension(endpoint.tracer.clone()));
+            tracer = endpoint.tracer;
             println!("dashboard listening on {dashboard_addr}");
             Some(
                 axum::serve(endpoint.listener, app).with_graceful_shutdown(async move {
@@ -258,6 +266,8 @@ where
         () = &mut grace_ends => Ok(()),
     };
     sweep.abort();
+    // After the requests, so that their traces are among those sent.
+    tracer.stop().await;
     outcome
 }
 

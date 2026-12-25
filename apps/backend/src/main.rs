@@ -6,6 +6,7 @@ use axoflow_backend::commands::{self, Command};
 use axoflow_backend::move_resumes::{check_storage, move_resumes};
 use axoflow_backend::server;
 use axoflow_backend::settings::{self, Config};
+use axoflow_backend::tracing::check_tracing;
 use axoflow_db::Store;
 
 #[tokio::main]
@@ -25,6 +26,12 @@ async fn main() -> ExitCode {
         },
         Command::CheckStorage => match Config::storage_from_env() {
             Ok(storage) => check_storage(&storage).await.map(|line| println!("{line}")),
+            Err(error) => Err(error.to_string()),
+        },
+        Command::CheckTracing => match Config::tracing_from_env() {
+            Ok(settings) => check_tracing(&settings)
+                .await
+                .map(|line| println!("{line}")),
             Err(error) => Err(error.to_string()),
         },
         other => run_command(other).await,

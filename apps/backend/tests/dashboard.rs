@@ -24,6 +24,7 @@ use axoflow_backend::files::Files;
 use axoflow_backend::server::{DashboardEndpoint, run_all};
 use axoflow_backend::settings::{Config, ConfigError, Dashboard, check_stand_in, valid_login};
 use axoflow_backend::stations::stand_in::StandIns;
+use axoflow_backend::tracing::Tracer;
 use axoflow_db::{BoardResult, BoardSave, Posting, SeenPosting, Store};
 use axoflow_pipeline::answers::{Change, Reply};
 use axoflow_pipeline::stage::Step;
@@ -945,6 +946,7 @@ async fn ac6_the_dashboard_and_the_tools_listener_stay_apart() {
         parser: None::<ClaudeReader>,
         storage: None,
         pull_jobs: false,
+        tracer: Tracer::off(),
     };
     let server = tokio::spawn(run_all(
         store,

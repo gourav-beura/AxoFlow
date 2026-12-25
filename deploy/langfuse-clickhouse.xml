@@ -1,6 +1,11 @@
-<!-- Mounted into ClickHouse's config.d by deploy/langfuse.compose.yml. The system log tables below have no retention of
-     their own, and Langfuse never reads them (https://langfuse.com/self-hosting/configuration/scaling). -->
+<!-- Mounted into ClickHouse's config.d by deploy/langfuse.compose.yml. The system log tables removed below have no
+     retention of their own, and Langfuse never reads them (https://langfuse.com/self-hosting/configuration/scaling).
+     Langfuse does read query_log, so it is kept, for as long as the traces are: a query can hold a user's email
+     (docs/adr/0056-trace-users-and-sessions.md). -->
 <clickhouse>
+    <query_log>
+        <ttl>event_date + INTERVAL 30 DAY DELETE</ttl>
+    </query_log>
     <trace_log remove="1"/>
     <text_log remove="1"/>
     <opentelemetry_span_log remove="1"/>

@@ -48,6 +48,9 @@ LABEL org.opencontainers.image.revision="${COMMIT}" \
 # The server reads the company boards three times a day (docs/adr/0051-job-ingest.md). A line in backend.env turns it
 # off, because the env file wins over the image.
 ENV AXOFLOW_PULL_JOBS=on
+# The commit of this image, which each trace names (docs/adr/0056-trace-users-and-sessions.md). A rollback therefore
+# reports the older image's own commit.
+ENV AXOFLOW_RELEASE="${COMMIT}"
 USER axoflow
 ENTRYPOINT ["/usr/local/bin/axoflow-backend"]
 CMD ["serve"]

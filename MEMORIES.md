@@ -4,6 +4,9 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-25
 
+**Langfuse users and ClickHouse**
+- ClickHouse's `system.query_log` takes a `<ttl>` from `config.d` only at the first flush after a restart, and renames the table as it was to `query_log_<number>`, which has no TTL. Setup flushes, checks and drops those copies. Compose recreates ClickHouse when the config file changes, through the `axoflow.langfuse.config` label.
+
 **Dashboard Home**
 - Safari and iOS before the April 2026 WebKit fix ignore `position: relative` on a table row (bugs.webkit.org 240961). An overlay stretched from a row link then covers the whole page, and current browsers do not show it. Home's list presses the link from the row's click instead.
 - The app's scroller is `#content`, not the window, so keeping a scroll position means saving and setting its `scrollTop`.

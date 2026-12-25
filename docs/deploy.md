@@ -348,7 +348,7 @@ Migration 0007 moves each job's posting into its own table, so a version from be
 
 ## Langfuse
 
-Langfuse shows a trace of each call to the Claude API: the instruction, the redacted answer, the tokens, the cost, the time and the outcome ([ADR-0055](adr/0055-langfuse-traces.md)). It runs on cephi-server, in containers of its own, at `https://cephilab.tail6bc98a.ts.net/llmops`. CI does none of the steps below: each is the person's to approve and run.
+Langfuse shows a trace of each call to the Claude API: the instruction, the redacted answer, the tokens, the cost, the time and the outcome ([ADR-0055](adr/0055-langfuse-traces.md)). Each trace of a signed-in person's call also names them by their email address, which is the user ID, and their sign-in, which is the session ([ADR-0056](adr/0056-trace-users-and-sessions.md)). Contact details are still removed from the instruction and the answer. It runs on cephi-server, in containers of its own, at `https://cephilab.tail6bc98a.ts.net/llmops`. CI does none of the steps below: each is the person's to approve and run.
 
 Know these three things before setting it up:
 
@@ -362,7 +362,7 @@ In this order. Run the commands on cephi-server, logged in as `cephi`, from a ch
 
 | # | Step | Expected result |
 |---|---|---|
-| 1 | `bash deploy/langfuse-setup.sh` | A plan: the build command, the images and limits, port 8151, the volumes, the secrets file, the retention, the three `backend.env` lines, the nginx lines, and "Nothing was changed". No secret is printed |
+| 1 | `bash deploy/langfuse-setup.sh` | A plan: the build command, the images and limits, port 8151, the volumes, the secrets file, the retention of traces and of ClickHouse's query log, the three `backend.env` lines, the nginx lines, and "Nothing was changed". No secret is printed |
 | 2 | Read the plan, then `bash deploy/langfuse-setup.sh --apply`. It builds the web image first, which takes a long time and needs the network, then starts the services, sets the retention, adds the three lines and, last, the nginx route | It ends with "Langfuse is running at ..." and exit 0 |
 | 3 | At once, open `https://cephilab.tail6bc98a.ts.net/llmops` and sign up | You are in the organization AxoFlow as its owner, with the project `axoflow-dev`. The address bar keeps `/llmops` |
 | 4 | `bash deploy/langfuse-setup.sh --close-sign-up` | "Sign-up is closed. Accounts that exist: 1". A new sign-up in a private window is refused. With no account yet, it refuses and changes nothing |
@@ -371,6 +371,26 @@ In this order. Run the commands on cephi-server, logged in as `cephi`, from a ch
 | 7 | Upload a résumé on the Profile page, then open its trace | One generation `read-resume` with the model asked and the one that served it, start and end, the instruction and the PDF's size as input, the answer as output, token counts, a cost in USD and the request ID. Your name, email, phone, address and links read `[removed]`, as does any text that may hold a passport, ID or Social Security number (one with six or more digits close together, so also a large amount), and the PDF is not there |
 
 Setup, with or without `--apply`, stops and changes nothing when Docker, Compose or Buildx does not work; Tailscale is not running; Funnel is on for HTTPS 443, which would open the sign-up page to the internet; port 8151 is used by another program; `langfuse.env` is missing while a Langfuse volume exists; the dev `backend.env` is missing; the shared nginx or its network is missing; or the nginx file has an `/llmops` location that differs from `deploy/langfuse-nginx.conf`. A failed build changes nothing else. A run that was interrupted is finished by running it again. A second `--apply` keeps the secrets, volumes, lines and a closed sign-up. When nginx could not be reloaded after the route was written, the next `--apply` tests and reloads it.
+
+### Users, sessions and versions
+
+For a server where Langfuse already runs. In this order, on cephi-server, logged in as `cephi`. Each upload is a paid Claude call.
+
+1. Before merging, from a checkout of the pull request's commit, run `bash deploy/langfuse-setup.sh`, read the plan, then run `bash deploy/langfuse-setup.sh --apply`. It recreates ClickHouse, whose settings changed, and ends with "Langfuse is running at ..." and exit 0.
+2. Merge, and wait for the deploy.
+3. Run `docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend check-tracing`. Its trace shows the release and the tag `check`, and no user.
+4. Upload a résumé twice in one sign-in. Sign out, sign in and upload once more. These are three paid Claude calls.
+5. In Langfuse, Users lists the email, and Sessions lists two sessions, with two traces and one.
+6. The newest `read-resume` trace shows version `1`, the tag `profile` and a release equal to the output of `cat /home/cephi/axoflow/dev/backend/current-commit`.
+
+Traces from before the change have no user, session or version, and expire within 30 days.
+
+**The email is not deleted everywhere after 30 days.** Traces, the raw requests in MinIO's `events/` and ClickHouse's `system.query_log` are. These are accepted risks ([ADR-0056](adr/0056-trace-users-and-sessions.md)):
+
+- Redis holds passing queue data and has no 30-day rule.
+- The shared nginx's access log records the address of Langfuse's page for one user, which holds the email. That log belongs to the Forgejo setup.
+- The logs of the Langfuse containers and ClickHouse's own log files can record a failed query. They are limited by size, not by age.
+- What a person saves in Langfuse, such as a view filtered by user, a comment or a dataset, stays in its Postgres until it is deleted there.
 
 ### Server checks
 

@@ -4,7 +4,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axoflow_pipeline::model_call::{ModelCall, Outcome};
+use axoflow_pipeline::model_call::Outcome;
 use serde_json::{Value, json};
 
 use crate::Trace;
@@ -63,7 +63,16 @@ fn text(key: &str, value: impl Into<String>) -> Value {
     json!({ "key": key, "value": { "stringValue": value.into() } })
 }
 
-fn attributes(call: &ModelCall, environment: &str) -> Vec<Value> {
+fn texts(key: &str, values: &[&str]) -> Value {
+    let values: Vec<Value> = values
+        .iter()
+        .map(|value| json!({ "stringValue": value }))
+        .collect();
+    json!({ "key": key, "value": { "arrayValue": { "values": values } } })
+}
+
+fn attributes(trace: &Trace, environment: &str, release: Option<&str>) -> Vec<Value> {
+    let call = &trace.call;
     // A record with no model, such as the check of the connection, is no generation.
     let kind = if call.asked_model.is_empty() {
         "span"
@@ -75,7 +84,18 @@ fn attributes(call: &ModelCall, environment: &str) -> Vec<Value> {
         text("langfuse.trace.name", call.task),
         text("langfuse.environment", environment),
         text("langfuse.observation.input", cut(&call.input)),
+        texts("langfuse.trace.tags", call.tags),
     ];
+    if let Some(account) = &trace.account {
+        list.push(text("langfuse.user.id", &account.user_id));
+        list.push(text("langfuse.session.id", &account.session_id));
+    }
+    if let Some(release) = release {
+        list.push(text("langfuse.release", release));
+    }
+    if let Some(version) = call.instruction_version {
+        list.push(text("langfuse.version", version.to_string()));
+    }
     if !call.asked_model.is_empty() {
         let served = call.served_model.as_ref().unwrap_or(&call.asked_model);
         list.push(text("langfuse.observation.model.name", served));
@@ -118,7 +138,7 @@ fn attributes(call: &ModelCall, environment: &str) -> Vec<Value> {
     list
 }
 
-pub(crate) fn body(trace: &Trace, ids: &Ids, environment: &str) -> String {
+pub(crate) fn body(trace: &Trace, ids: &Ids, environment: &str, release: Option<&str>) -> String {
     let call = &trace.call;
     // The end is the start and a duration from a clock that never goes back.
     let end = trace
@@ -132,7 +152,7 @@ pub(crate) fn body(trace: &Trace, ids: &Ids, environment: &str) -> String {
         "kind": KIND_CLIENT,
         "startTimeUnixNano": nanoseconds(trace.start),
         "endTimeUnixNano": nanoseconds(end),
-        "attributes": attributes(call, environment),
+        "attributes": attributes(trace, environment, release),
     });
     if let (Outcome::Error(status), Some(object)) = (call.outcome, span.as_object_mut()) {
         object.insert(

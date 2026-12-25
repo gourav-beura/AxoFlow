@@ -38,6 +38,21 @@ pub fn hash_secret(secret: &str) -> [u8; 32] {
     Sha256::digest(secret.as_bytes()).into()
 }
 
+/// Put in front of the stored hash, so that the trace session ID is no hash that anything else holds.
+const TRACE_SESSION_LABEL: &[u8] = b"axoflow-trace-session-v1:";
+
+/// The ID that the traces of one sign-in share (docs/adr/0056-trace-users-and-sessions.md): 64 hex characters made from
+/// the stored hash of the session token. It cannot be turned back into either, and it opens nothing.
+pub fn trace_session_id(session: &[u8; 32]) -> String {
+    Sha256::new()
+        .chain_update(TRACE_SESSION_LABEL)
+        .chain_update(session)
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// A new session token of 256 random bits, and its hash.
 pub fn new_token() -> Result<(String, [u8; 32]), NoRandom> {
     let mut bytes = [0u8; TOKEN_BYTES];

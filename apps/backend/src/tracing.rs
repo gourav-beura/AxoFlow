@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use axoflow_langfuse::{Error, Exporter, Langfuse, Trace};
+use axoflow_langfuse::{Account, Error, Exporter, Langfuse, Trace};
 use axoflow_pipeline::model_call::{ModelCall, Outcome};
 
 use crate::settings::TracingSettings;
@@ -36,10 +36,10 @@ impl Tracer {
         Ok(Tracer(Some(Exporter::start(langfuse, log))))
     }
 
-    /// Starts the record of a call. `call` stands for it until it is finished.
-    pub fn record(&self, call: ModelCall) -> Record {
+    /// Starts the record of a call. `call` stands for it until it is finished, and `account` is who makes it.
+    pub fn record(&self, call: ModelCall, account: Option<Account>) -> Record {
         Record {
-            open: self.0.clone().map(|exporter| (exporter, call)),
+            open: self.0.clone().map(|exporter| (exporter, call, account)),
             start: SystemTime::now(),
             clock: Instant::now(),
         }
@@ -56,7 +56,7 @@ impl Tracer {
 /// One call that is being made.
 #[derive(Debug)]
 pub struct Record {
-    open: Option<(Exporter, ModelCall)>,
+    open: Option<(Exporter, ModelCall, Option<Account>)>,
     start: SystemTime,
     clock: Instant,
 }
@@ -64,9 +64,10 @@ pub struct Record {
 impl Record {
     /// Sends the record of the call as it ended.
     pub fn finish(mut self, call: ModelCall) {
-        if let Some((exporter, _)) = self.open.take() {
+        if let Some((exporter, _, account)) = self.open.take() {
             exporter.send(Trace {
                 call,
+                account,
                 start: self.start,
                 duration: self.clock.elapsed(),
             });
@@ -76,9 +77,10 @@ impl Record {
 
 impl Drop for Record {
     fn drop(&mut self) {
-        if let Some((exporter, call)) = self.open.take() {
+        if let Some((exporter, call, account)) = self.open.take() {
             exporter.send(Trace {
                 call,
+                account,
                 start: self.start,
                 duration: self.clock.elapsed(),
             });
@@ -92,6 +94,7 @@ fn open(settings: &TracingSettings) -> Result<Langfuse, Error> {
         settings.project_id(),
         settings.secret_key(),
         ENVIRONMENT,
+        settings.release(),
     )
 }
 
@@ -107,7 +110,10 @@ pub async fn check_tracing(settings: &TracingSettings) -> Result<String, String>
             output: None,
             outcome: Outcome::Ok,
             request_id: None,
+            instruction_version: None,
+            tags: &["check"],
         },
+        account: None,
         start: SystemTime::now(),
         duration: Duration::ZERO,
     };

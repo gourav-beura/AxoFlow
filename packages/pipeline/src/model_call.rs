@@ -75,6 +75,10 @@ pub struct ModelCall {
     pub outcome: Outcome,
     /// The service's ID of the request.
     pub request_id: Option<String>,
+    /// The version of the instruction that was sent, from 1. None when no model is called.
+    pub instruction_version: Option<u32>,
+    /// What the call is for, in words fixed in the code.
+    pub tags: &'static [&'static str],
 }
 
 impl ModelCall {

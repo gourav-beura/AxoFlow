@@ -8,7 +8,7 @@ use axoflow_pipeline::model_call::{Attempt, CANCELLED, ModelCall, Outcome, Token
 use axoflow_pipeline::profile::{Details, read_details};
 use serde_json::Value;
 
-use crate::request::{INSTRUCTION, MODEL};
+use crate::request::{INSTRUCTION, INSTRUCTION_VERSION, MODEL};
 
 const TASK: &str = "read-resume";
 const REMOVED: &str = "[removed]";
@@ -29,6 +29,8 @@ pub fn started_call(pdf_bytes: usize) -> ModelCall {
         output: None,
         outcome: Outcome::Error(CANCELLED),
         request_id: None,
+        instruction_version: Some(INSTRUCTION_VERSION),
+        tags: &["profile"],
     }
 }
 

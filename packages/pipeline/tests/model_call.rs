@@ -32,6 +32,8 @@ fn call(attempts: &[(&str, Option<Tokens>)]) -> ModelCall {
         output: None,
         outcome: Outcome::Ok,
         request_id: None,
+        instruction_version: Some(1),
+        tags: &["a-tag"],
     }
 }
 

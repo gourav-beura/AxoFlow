@@ -140,6 +140,30 @@ async fn no_board_is_read_while_no_candidate_has_a_title() {
     assert!(calls.lock().unwrap().is_empty());
 }
 
+/// Job ingest AC5: a pull that one candidate's titles start gives nothing to a candidate with no saved title.
+#[tokio::test]
+async fn only_a_candidate_with_titles_gets_jobs() {
+    let (store, _) = fresh("pull one of two").await;
+    let ada = candidate(&store).await;
+    let bob = support::db::account(&store, "bob@example.com", [2; 32]).await;
+    let (read, _) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
+    let boards = [board(Platform::Greenhouse, "acme")];
+
+    assert!(check(&store, &boards, &read).await.unwrap());
+
+    assert_eq!(store.list_jobs(ada.account_id).await.unwrap().jobs.len(), 1);
+    assert!(
+        store
+            .list_jobs(bob.account_id)
+            .await
+            .unwrap()
+            .jobs
+            .is_empty()
+    );
+    let status = store.pull_status(bob.account_id).await.unwrap();
+    assert!(!status.titles_saved);
+}
+
 #[tokio::test]
 async fn a_due_pull_saves_the_matches_once_and_a_finished_time_does_not_run_again() {
     let (store, _) = fresh("pull once").await;
@@ -480,4 +504,16 @@ async fn a_stop_signal_ends_serve_while_a_board_has_not_answered() {
     .unwrap();
 
     assert!(began.elapsed() < Duration::from_secs(10));
+    // The board that had not answered is not on record as tried and the pull is not finished, so a restart reads it.
+    let pool = server_pool(options).await;
+    let tried: i64 = sqlx::query_scalar("SELECT count(*) FROM feed_boards")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let unfinished: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM pulls WHERE finished_at_ms IS NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((tried, unfinished), (0, 1));
 }

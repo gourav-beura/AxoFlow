@@ -144,7 +144,7 @@ function applicationTabs({ job, posting, brief, replies, history, proof }: Appli
       <section className="card cardp stack jd">
         <div className="sr"><h2 className="h">Posting</h2></div>
         {posting.description !== null ? <PlainText value={posting.description} /> : null}
-        {posting.description === null && job.platform === "workday" ? (
+        {posting.description === null && job.platform.toLowerCase() === "workday" ? (
           <p className="small">The description is on the company&rsquo;s page.</p>
         ) : null}
         <p className="small plain">

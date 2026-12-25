@@ -10,6 +10,12 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - A navigation to `/profile` asks for the profile twice in the dashboard's fake DOM, so a test answers both.
 - A browser mock that routes `**/api/**` also catches the development server's own `/src/api/*.ts` modules, and the page stays blank. Route on the address's path (`/api/` right after the port).
 - The API sends a platform in lower case (`workday`) and the samples in title case, so the dashboard compares it in lower case.
+- Postgres `LEAST` leaves out a NULL, so `LEAST(posted, found)` is the time found for an undated posting. A `COALESCE` inside it changes nothing, and no test can tell it is there.
+- The API names `company board` as the source of every held job, from `job_work.held`. The posting's own source can be another account's, since a posting is shared.
+- A feed read runs on a thread the runtime does not wait for, so it outlives a pull that a fault stops. `OpenReads` in `pull.rs` is what makes the next try wait; one value has to be passed to every `check` of a server.
+- To see a Rust test fail without building on the Mac: clone the checkout into a temp folder, put the bug back there, set `check` in that clone's `package.json` to `npm run check:rust` with `--no-fail-fast`, commit, and run `node scripts/check-remote.mjs` in the clone. Nothing of it reaches the branch.
+- `assert.equal` on two fake-DOM elements that differ takes over a minute to print them, and the test file is cut off. Compare with `===` inside `assert.ok`.
+- A found card's chip and "Found May 20" need 152px on one line, which a 172px column does not have. The board's first column is 196px at least for that.
 
 **Résumé profile**
 - A Playwright route glob such as `**/api/**` also catches Vite's `/src/api/*.ts` modules, and the page stays blank. Match on the URL's path starting with `/api/`.

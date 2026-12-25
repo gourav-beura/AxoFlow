@@ -45,6 +45,9 @@ COPY --from=build /out/axoflow-backend /usr/local/bin/axoflow-backend
 COPY --from=web /src/apps/dashboard/dist /app/dashboard
 LABEL org.opencontainers.image.revision="${COMMIT}" \
       org.opencontainers.image.title="axoflow-backend"
+# The server reads the company boards three times a day (docs/adr/0051-job-ingest.md). A line in backend.env turns it
+# off, because the env file wins over the image.
+ENV AXOFLOW_PULL_JOBS=on
 USER axoflow
 ENTRYPOINT ["/usr/local/bin/axoflow-backend"]
 CMD ["serve"]

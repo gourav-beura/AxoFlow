@@ -404,6 +404,8 @@ async function main() {
   check(applied.status === 0, `setup --apply succeeds (${applied.stderr.trim()})`);
   check(!applied.stdout.includes("AXOFLOW_TOOLS_TOKEN=") && !applied.stdout.includes("POSTGRES_PASSWORD="), "setup prints no secret");
   const backendEnvPath = path.join(installed, "backend.env");
+  // The image turns the pull of the company boards on. This check must contact no job board.
+  writeFileSync(backendEnvPath, `${readFileSync(backendEnvPath, "utf8")}AXOFLOW_PULL_JOBS=off\n`);
   const token = tokenOf(backendEnvPath);
   const dbPassword = readFileSync(path.join(installed, "db.env"), "utf8").match(/^POSTGRES_PASSWORD=(.*)$/m)?.[1] ?? "";
   check(token.length >= 32 && dbPassword.length >= 16, "setup generates a token and a database password");

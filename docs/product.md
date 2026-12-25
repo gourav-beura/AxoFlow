@@ -21,7 +21,7 @@ All browser work runs in [CloakBrowser](adr/0003-cloakbrowser.md), a browser bui
 
 | Part | Where | Status |
 |---|---|---|
-| Finds openings daily | Ingest loop, [job sources](job-sources.md), [screening](screening.md) | Screening built, rest designed |
+| Finds openings daily | Ingest loop, [job sources](job-sources.md), [screening](screening.md) | Company boards built, web search designed |
 | Send any link or page | [intake-link](../hermes/skills/intake-link/SKILL.md) | Designed |
 | Applies daily at a set time | Apply loop | Designed |
 | Kanban board, live card | Dashboard | Designed |

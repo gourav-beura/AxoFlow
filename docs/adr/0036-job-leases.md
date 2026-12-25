@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-22)
 
+Note: [ADR-0051](0051-job-ingest.md) adds held jobs, which no pickup takes and `board` does not count.
+
 ## Context
 
 Agent loops have nothing to call until the tools server exists ([ADR-0037](0037-tools-server-and-grpc.md)). Nothing recorded who was working on a job, so two loops could take the same job, and a loop that died could leave a job stuck. Pause, pause all and the daily cap existed only in the docs.

@@ -6,6 +6,8 @@ Most postings are plainly wrong for you, so rules drop them before any model rea
 posting ─▶ hard filters ─▶ pre-score ─▶ Scout (model) ─▶ shortlist / ask you / skip
 ```
 
+The backend's pull uses the hard filters only, per candidate, with criteria built from the application answers ([ADR-0051](adr/0051-job-ingest.md)). A posting needs one of the saved job titles as whole words. Company exclusions compare letters and digits only. A posting 30 days old or older is dropped, and one with no date is kept. A refusal to sponsor drops it only when every country with a sponsorship answer needs sponsorship. Skills drop nothing and there is no pre-score or Scout. A posting that matches nobody is counted and not saved.
+
 ## 1. Hard filters
 
 Each returns the reason it dropped a job.

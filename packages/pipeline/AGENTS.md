@@ -26,3 +26,4 @@ This is the core crate (`layer = "core"` in `Cargo.toml`): rules and types, with
 - Logic adapted from career-ops keeps its notice in `THIRD_PARTY_NOTICES.md`.
 - Fixed regular expressions are built through `compile` in `src/screen/pattern.rs`, the one place that holds the `expect` exception and its reason.
 - `src/account.rs` holds the rules for an email and a new password ([ADR-0047](../../docs/adr/0047-accounts.md)). Hashing is not in the core.
+- `src/matching.rs` turns a candidate's application answers and profile into the screen's criteria and judges a posting for them ([ADR-0051](../../docs/adr/0051-job-ingest.md)). Without a saved job title there are no criteria.

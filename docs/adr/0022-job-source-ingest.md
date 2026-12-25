@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-21)
 
+Note: [ADR-0051](0051-job-ingest.md) builds the company-feed pull inside the Rust backend.
+
 ## Decision
 
 - The Rust backend reads the four company feeds (Greenhouse, Lever, Ashby, Workday) and runs web search itself.

@@ -513,7 +513,8 @@ test("the image runs as a non-root user, is pinned by digest, builds locked and 
   assert.match(file, /cargo build --release --locked -p axoflow-backend/);
   assert.match(file, /^USER axoflow$/m);
   assert.match(file, /org\.opencontainers\.image\.revision="\$\{COMMIT\}"/);
-  assert.doesNotMatch(file, /^ENV\s/m, "no ENV holds a value");
+  assert.deepEqual(file.match(/^ENV\s.*$/gm), ["ENV AXOFLOW_PULL_JOBS=on"], "the one ENV turns the pull on");
+  assert.match(read("scripts/check-deploy.mjs"), /AXOFLOW_PULL_JOBS=off/, "the container check contacts no job board");
   assert.doesNotMatch(file, /TOKEN|PASSWORD/);
 });
 

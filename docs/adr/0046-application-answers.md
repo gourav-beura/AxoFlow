@@ -4,6 +4,8 @@ Status: Accepted (2026-12-24)
 
 Note: [ADR-0047](0047-accounts.md) gives each answer an owner: one row for each account, question and country.
 
+Note: [ADR-0051](0051-job-ingest.md) uses the job titles, locations, exclusions and sponsorship answers to match postings.
+
 ## Context
 
 Application forms ask for things a résumé does not state: whether you may work in a country, whether you need sponsorship, how you want to work, and voluntary self-identification questions. The saved profile holds résumé details only ([ADR-0044](0044-resume-reading-and-profile.md)).

@@ -62,7 +62,7 @@ The database does not hold these yet, so they come back empty:
 - `brief`, `proof`: null.
 - `history[].verdict`: null.
 
-`outcome` is `"pending"` for a submitted or confirmed job, and null otherwise. `reason` is set for skipped, failed and needs-you jobs, and for a found job that no station works on yet, where it says why the job matched. `source` reads `You sent a link` for a link you sent. A stored job the rules cannot read is left out of the list; asking for it by ID gives 500.
+`outcome` is `"pending"` for a submitted or confirmed job, and null otherwise. `reason` is set for skipped, failed and needs-you jobs, and for a found job that no station works on yet, where it says why the job matched. `source` reads `You sent a link` for a link you sent, and `company board` for a job AxoFlow found. A stored job the rules cannot read is left out of the list; asking for it by ID gives 500.
 
 ## Errors
 

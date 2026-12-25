@@ -4,6 +4,11 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-24
 
+**Job ingest**
+- The dashboard names a job the pull found by its source, `company board` (`PULLED_SOURCE` in the backend, `FOUND_SOURCE` in the dashboard).
+- `pull` in `JobsResponse` is required, so dashboard tests of the API build send it.
+- A navigation to `/profile` asks for the profile twice in the dashboard's fake DOM, so a test answers both.
+
 **Résumé profile**
 - A Playwright route glob such as `**/api/**` also catches Vite's `/src/api/*.ts` modules, and the page stays blank. Match on the URL's path starting with `/api/`.
 - `BetaMessage::parse_output` in the `anthropic` crate reads the model's JSON, so the adapter needs `serde_json` in tests only.

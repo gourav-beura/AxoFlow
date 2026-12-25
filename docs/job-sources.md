@@ -27,7 +27,7 @@ Apart from the four examples above, these boards have not been re-checked, so so
 
 The old web app runs one Google query per platform through [Serper.dev](https://serper.dev) (needs `SERPER_API_KEY`; the old README lists 2,500 free searches, then paid). This is how new companies get found.
 
-AxoFlow searches only the application-system platforms, the rows from Greenhouse to CareerPuck, once a day ([ADR-0022](adr/0022-job-source-ingest.md)). The other rows are kept for reference.
+The backend reads these boards three times a day ([ADR-0051](adr/0051-job-ingest.md)). A board written again in another letter case is read once, so the list holds 1,068 boards. AxoFlow searches only the application-system platforms, the rows from Greenhouse to CareerPuck, once a day ([ADR-0022](adr/0022-job-source-ingest.md)). The other rows are kept for reference.
 
 | Platform | Query fragment |
 |---|---|

@@ -4,7 +4,7 @@ Status: draft, 2026-12-21. The story is in [product](product.md), the design in 
 
 ## User and setting
 
-- Candidates with their own account, profile, résumé and answers ([ADR-0047](adr/0047-accounts.md)). Jobs are found and applied to for the first account only, for now.
+- Candidates with their own account, profile, résumé and answers ([ADR-0047](adr/0047-accounts.md)). Jobs are found for each candidate with saved job titles ([ADR-0051](adr/0051-job-ingest.md)); they are applied to for the first account only, for now.
 - The AI services run on a ZBook Fury with Ubuntu; the web app and its backend run on a second server ([ADR-0025](adr/0025-two-hosts-grpc-nginx.md)).
 - The dashboard is reachable from the private network only. No phone access for now.
 

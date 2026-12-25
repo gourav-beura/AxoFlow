@@ -2,6 +2,9 @@
 # deploy/langfuse-env.sh and the secrets from langfuse.env, beside the installed copy; none is in this file. Only the web
 # service publishes a port, on loopback. It also joins the shared nginx's network, which serves it at /llmops. The limits
 # are ceilings, 16 GiB in all, with no swap on top.
+#
+# Compose names a service by its service name on every network it joins, and other apps share the nginx network. So each
+# service has a name no other app has, and Langfuse looks its stores up by those names, never by `postgres` or `redis`.
 
 x-service: &service
   restart: unless-stopped
@@ -16,7 +19,7 @@ x-service: &service
 x-app-environment: &app-environment
   # The address people use, with the base path the web image was built for.
   NEXTAUTH_URL: "${LF_PUBLIC_URL}/api/auth"
-  DATABASE_URL: "postgresql://langfuse:${POSTGRES_PASSWORD}@postgres:5432/langfuse"
+  DATABASE_URL: "postgresql://langfuse:${POSTGRES_PASSWORD}@axoflow-langfuse-postgres:5432/langfuse"
   SALT: "${SALT}"
   ENCRYPTION_KEY: "${ENCRYPTION_KEY}"
   TELEMETRY_ENABLED: "false"
@@ -26,41 +29,41 @@ x-app-environment: &app-environment
   HOSTNAME: "0.0.0.0"
   # Below the container's 3 GiB, so Node frees memory before the container is stopped for it.
   NODE_OPTIONS: "--max-old-space-size=2304"
-  CLICKHOUSE_MIGRATION_URL: "clickhouse://clickhouse:9000"
-  CLICKHOUSE_URL: "http://clickhouse:8123"
+  CLICKHOUSE_MIGRATION_URL: "clickhouse://axoflow-langfuse-clickhouse:9000"
+  CLICKHOUSE_URL: "http://axoflow-langfuse-clickhouse:8123"
   CLICKHOUSE_USER: "langfuse"
   CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD}"
   CLICKHOUSE_CLUSTER_ENABLED: "false"
-  REDIS_HOST: "redis"
+  REDIS_HOST: "axoflow-langfuse-redis"
   REDIS_PORT: "6379"
   REDIS_AUTH: "${REDIS_PASSWORD}"
   LANGFUSE_S3_EVENT_UPLOAD_BUCKET: "langfuse"
   LANGFUSE_S3_EVENT_UPLOAD_REGION: "auto"
-  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: "http://minio:9000"
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: "http://axoflow-langfuse-minio:9000"
   LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: "langfuse"
   LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: "${MINIO_ROOT_PASSWORD}"
   LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
   LANGFUSE_S3_EVENT_UPLOAD_PREFIX: "events/"
   LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: "langfuse"
   LANGFUSE_S3_MEDIA_UPLOAD_REGION: "auto"
-  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: "http://minio:9000"
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: "http://axoflow-langfuse-minio:9000"
   LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: "langfuse"
   LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: "${MINIO_ROOT_PASSWORD}"
   LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
   LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: "media/"
 
 x-backing: &backing
-  postgres:
+  axoflow-langfuse-postgres:
     condition: service_healthy
-  clickhouse:
+  axoflow-langfuse-clickhouse:
     condition: service_healthy
-  redis:
+  axoflow-langfuse-redis:
     condition: service_healthy
-  minio:
+  axoflow-langfuse-minio:
     condition: service_healthy
 
 services:
-  web:
+  axoflow-langfuse-web:
     <<: *service
     image: ${LF_WEB_IMAGE}
     # Built on this server by langfuse-setup.sh; there is nothing to pull.
@@ -88,7 +91,7 @@ services:
       LANGFUSE_DEFAULT_ORG_ID: "${LANGFUSE_INIT_ORG_ID}"
       LANGFUSE_DEFAULT_ORG_ROLE: "OWNER"
 
-  worker:
+  axoflow-langfuse-worker:
     <<: *service
     image: ${LF_WORKER_IMAGE}
     container_name: ${LF_WORKER_CONTAINER}
@@ -98,7 +101,7 @@ services:
     cpus: 2
     environment: *app-environment
 
-  clickhouse:
+  axoflow-langfuse-clickhouse:
     <<: *service
     image: ${LF_CLICKHOUSE_IMAGE}
     container_name: ${LF_CLICKHOUSE_CONTAINER}
@@ -124,7 +127,7 @@ services:
       timeout: 5s
       retries: 30
 
-  postgres:
+  axoflow-langfuse-postgres:
     <<: *service
     image: ${LF_POSTGRES_IMAGE}
     container_name: ${LF_POSTGRES_CONTAINER}
@@ -145,7 +148,7 @@ services:
       timeout: 5s
       retries: 30
 
-  redis:
+  axoflow-langfuse-redis:
     <<: *service
     image: ${LF_REDIS_IMAGE}
     container_name: ${LF_REDIS_CONTAINER}
@@ -174,7 +177,7 @@ services:
       timeout: 5s
       retries: 30
 
-  minio:
+  axoflow-langfuse-minio:
     <<: *service
     image: ${LF_MINIO_IMAGE}
     container_name: ${LF_MINIO_CONTAINER}

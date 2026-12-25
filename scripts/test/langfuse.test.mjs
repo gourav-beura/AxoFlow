@@ -54,13 +54,18 @@ case "$*" in
   "volume inspect"*) [[ -f "$STUB/volume-$last" ]] ;;
   "volume create"*) touch "$STUB/volume-$last" ;;
   "image inspect"*) cat "$STUB/image" 2>/dev/null ;;
-  build*) [[ ! -f "$STUB/build-fails" ]] && echo ${COMMIT} >"$STUB/image" ;;
+  build*)
+    # Another person adds a route to the shared file while the image is built.
+    [[ -f "$STUB/nginx-during-build" ]] && cp "$STUB/nginx-during-build" "$AXOFLOW_NGINX_CONF"
+    [[ ! -f "$STUB/build-fails" ]] && echo ${COMMIT} >"$STUB/image" ;;
   "network inspect"*) exit 0 ;;
   *"{{.State.Status}} forgejo-nginx") echo running ;;
   *"{{.State.Status}}"*) [[ -f "$STUB/up" ]] && echo running ;;
   compose*) [[ "$*" == *" up "* ]] && touch "$STUB/up"; exit 0 ;;
   "exec forgejo-nginx nginx -t") [[ ! -f "$STUB/nginx-bad" ]] ;;
+  "exec forgejo-nginx nginx -s reload") [[ ! -f "$STUB/reload-fails" ]] ;;
   "exec forgejo-nginx "*) exit 0 ;;
+  *"wget -q"*) if [[ -f "$STUB/worker-hangs" ]]; then exec sleep 40; fi ;;
   *"ilm rule import"*) cat >"$STUB/rules.json" ;;
   *"ilm rule export"*) if [[ -f "$STUB/rules-lost" ]]; then echo '{"Rules":[]}'; else cat "$STUB/rules.json"; fi ;;
   *psql*) cat "$STUB/accounts" 2>/dev/null || echo 0 ;;
@@ -80,6 +85,16 @@ echo "curl $*" >>"$STUB/calls.log"
 printf 200
 `;
 
+const TAILSCALE = `#!/usr/bin/env bash
+echo "tailscale $*" >>"$STUB/calls.log"
+[[ -f "$STUB/tailscale-down" ]] && exit 1
+case "$*" in
+  "status --json") cat "$STUB/tailscale-status" 2>/dev/null || echo '{"BackendState":"Running"}' ;;
+  "serve status --json") cat "$STUB/serve" 2>/dev/null || echo '{"TCP":{"443":{"HTTPS":true}}}' ;;
+  *) exit 1 ;;
+esac
+`;
+
 // One server in a temporary folder.
 function server(dir, { nginx = NGINX, backendEnv = BACKEND_ENV } = {}) {
   const stub = path.join(dir, "stub");
@@ -96,7 +111,7 @@ function server(dir, { nginx = NGINX, backendEnv = BACKEND_ENV } = {}) {
     writeFileSync(path.join(backend, "backend.env"), backendEnv);
     chmodSync(path.join(backend, "backend.env"), 0o640);
   }
-  for (const [name, body] of [["docker", DOCKER], ["curl", CURL]]) {
+  for (const [name, body] of [["docker", DOCKER], ["curl", CURL], ["tailscale", TAILSCALE]]) {
     writeFileSync(path.join(bin, name), body);
     chmodSync(path.join(bin, name), 0o755);
   }
@@ -106,6 +121,7 @@ function server(dir, { nginx = NGINX, backendEnv = BACKEND_ENV } = {}) {
     STUB: stub,
     AXOFLOW_ROOT: root,
     AXOFLOW_DOCKER: path.join(bin, "docker"),
+    AXOFLOW_TAILSCALE: path.join(bin, "tailscale"),
     AXOFLOW_NGINX_CONF: nginxConf,
     AXOFLOW_LANGFUSE_WAIT_SECONDS: "1",
     LF_PORT: String(PORT),
@@ -238,6 +254,11 @@ test("setup refuses an unsafe start, with or without --apply, and changes nothin
     ["langfuse.env is missing", (host) => host.mark("volume-axoflow-langfuse-clickhouse")],
     ["dev backend is not set up", () => {}, { backendEnv: null }],
     ["by hand", () => {}, { nginx: "server {\n    location /llmops/ {\n        return 404;\n    }\n}\n" }],
+    ["Tailscale is not running", (host) => host.mark("tailscale-down")],
+    ["Tailscale is not running", (host) => host.mark("tailscale-status", '{"BackendState":"Stopped"}')],
+    ["Funnel", (host) => host.mark("serve", '{"AllowFunnel":{"cephilab.tail6bc98a.ts.net:443":true}}')],
+    ["Funnel", (host) => host.mark("serve", '{"Foreground":{"a":{"AllowFunnel":{"cephilab.tail6bc98a.ts.net:443":true}}}}')],
+    ["could not be understood", (host) => host.mark("serve", "not JSON")],
   ];
   for (const [message, arrange, options] of cases) {
     for (const args of [[], ["--apply"]]) {
@@ -279,6 +300,48 @@ test("a failed build changes nothing else", () => {
     assert.equal(existsSync(host.langfuse), false);
     assert.equal(host.conf(), NGINX);
     assert.doesNotMatch(host.calls(), /volume create| up -d/);
+  });
+});
+
+test("a route added to the shared file during the build is kept", () => {
+  withTempDir((dir) => {
+    const host = server(dir);
+    const changed = `${NGINX.trimEnd().slice(0, -1)}\n    location /new/ {\n        return 204;\n    }\n}\n`;
+    host.mark("nginx-during-build", changed);
+    const result = host.run("--apply");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(host.conf(), `${changed.trimEnd().slice(0, -1)}\n${snippet}}\n`);
+    assert.equal(readFileSync(path.join(dir, "forgejo.conf.bak.axoflow-llmops"), "utf8"), changed);
+  });
+});
+
+test("after a failed reload, the next apply tests and reloads nginx", () => {
+  withTempDir((dir) => {
+    const host = server(dir);
+    host.mark("reload-fails");
+    const first = host.run("--apply");
+    assert.notEqual(first.status, 0);
+    assert.match(first.stderr, /could not be reloaded.*--apply again/);
+    rmSync(path.join(host.stub, "reload-fails"));
+    writeFileSync(path.join(host.stub, "calls.log"), "");
+    const second = host.run("--apply");
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(host.calls(), /nginx -t[\s\S]*nginx -s reload/);
+    writeFileSync(path.join(host.stub, "calls.log"), "");
+    assert.equal(host.run("--apply").status, 0);
+    assert.doesNotMatch(host.calls(), /nginx -s reload/);
+  });
+});
+
+test("the wait for the services ends on time when one does not answer", () => {
+  withTempDir((dir) => {
+    const host = server(dir);
+    host.mark("worker-hangs");
+    const started = Date.now();
+    const result = host.run("--apply");
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /was not ready in time/);
+    assert.ok(Date.now() - started < 20_000, `${Date.now() - started} ms`);
   });
 });
 
@@ -325,10 +388,25 @@ test("close sign-up needs an account, sets the one line, recreates web and worke
     assert.equal(closed.status, 0, closed.stderr);
     assert.match(closed.stdout, /WARNING: more than one account/);
     assert.equal(host.secrets(), before.replace("AUTH_DISABLE_SIGNUP=false\n", "") + "AUTH_DISABLE_SIGNUP=true\n");
-    assert.match(host.calls(), / up -d web worker/);
+    assert.match(host.calls(), / up -d axoflow-langfuse-web axoflow-langfuse-worker/);
     assert.equal(host.run("--apply").status, 0);
     assert.match(host.secrets(), /^AUTH_DISABLE_SIGNUP=true$/m);
+    const again = host.run("--apply");
+    assert.match(again.stdout, /Sign-up is closed/);
+    assert.doesNotMatch(again.stdout, /sign up at|can sign up|--close-sign-up/i);
   });
+});
+
+// The web service is on the network that other apps share, where Compose names it by its service name. A lookup of a
+// generic name could also be answered by another app's container.
+test("every service has a name of its own, and Langfuse looks its stores up by those names", () => {
+  const compose = read("deploy/langfuse.compose.yml");
+  const services = compose.slice(compose.indexOf("\nservices:\n"), compose.indexOf("\nnetworks:\n"));
+  const names = [...services.matchAll(/^  ([\w-]+):$/gm)].map((match) => match[1]);
+  assert.deepEqual(names, ["web", "worker", "clickhouse", "postgres", "redis", "minio"].map((name) => `axoflow-langfuse-${name}`));
+  const hosts = [...compose.matchAll(/(?:\/\/(?:[^/@\s"]*@)?|REDIS_HOST: ")([a-z][\w-]*)/g)].map((match) => match[1]);
+  assert.deepEqual([...new Set(hosts)].sort(), ["clickhouse", "minio", "postgres", "redis"].map((name) => `axoflow-langfuse-${name}`));
+  assert.doesNotMatch(compose, /aliases:|hostname:|links:/);
 });
 
 test("the Compose file, rendered with invented secrets, has the six limited services and one loopback port", () => {
@@ -344,10 +422,11 @@ test("the Compose file, rendered with invented secrets, has the six limited serv
     assert.equal(rendered.status, 0, rendered.stderr);
     const config = JSON.parse(rendered.stdout);
     const GiB = 1024 ** 3;
+    const named = (name) => `axoflow-langfuse-${name}`;
     const limits = { web: [3, 2], worker: [3, 2], clickhouse: [6, 4], postgres: [2, 2], redis: [1, 1], minio: [1, 1] };
-    assert.deepEqual(Object.keys(config.services).sort(), Object.keys(limits).sort());
+    assert.deepEqual(Object.keys(config.services).sort(), Object.keys(limits).map(named).sort());
     for (const [name, [memory, cpus]] of Object.entries(limits)) {
-      const service = config.services[name];
+      const service = config.services[named(name)];
       assert.equal(Number(service.mem_limit), memory * GiB, name);
       assert.equal(Number(service.memswap_limit), memory * GiB, `${name}: no swap on top`);
       assert.equal(service.cpus, cpus, name);
@@ -366,17 +445,22 @@ test("the Compose file, rendered with invented secrets, has the six limited serv
       }
     }
     for (const name of ["web", "worker"]) {
-      const environment = config.services[name].environment;
+      const environment = config.services[named(name)].environment;
       assert.equal(environment.TELEMETRY_ENABLED, "false", name);
       assert.equal(environment.NEXTAUTH_URL, "https://cephilab.tail6bc98a.ts.net/llmops/api/auth", name);
       assert.match(environment.NODE_OPTIONS, /--max-old-space-size=2304/, name);
       assert.equal(environment.AUTH_DISABLE_SIGNUP, "false", name);
     }
-    assert.equal(config.services.web.environment.LANGFUSE_DEFAULT_ORG_ROLE, "OWNER");
-    assert.match(config.services.redis.command.join(" "), /maxmemory-policy noeviction/);
+    assert.equal(config.services[named("web")].environment.LANGFUSE_DEFAULT_ORG_ROLE, "OWNER");
+    assert.match(config.services[named("redis")].command.join(" "), /maxmemory-policy noeviction/);
+    const mounted = config.services[named("clickhouse")].volumes.find((volume) => volume.target === "/etc/clickhouse-server/config.d/axoflow.xml");
+    assert.equal(path.basename(mounted?.source ?? ""), "langfuse-clickhouse.xml");
     assert.equal(config.networks.nginx.name, "forgejo_forgejo");
     for (const volume of Object.values(config.volumes)) assert.equal(volume.external, true);
     assert.doesNotMatch(rendered.stdout, /ai-gateway|AI_GATEWAY|axoflow-backend/);
   });
-  assert.match(read("deploy/langfuse-clickhouse.xml"), /<trace_log remove="1"\/>/);
+  const clickhouse = read("deploy/langfuse-clickhouse.xml");
+  for (const table of ["trace_log", "text_log", "opentelemetry_span_log", "asynchronous_metric_log", "metric_log", "latency_log"]) {
+    assert.ok(clickhouse.includes(`<${table} remove="1"/>`), table);
+  }
 });

@@ -349,6 +349,129 @@ async fn contact_values_and_their_repeats_are_removed_and_the_history_stays() {
     );
 }
 
+/// The recorded answer of a reply that has `text` in each free-text place a model could copy a number or a name into.
+async fn recorded_with(name: Option<&str>, phone: Option<&str>, text_in: &str) -> String {
+    let mut reply = answer();
+    reply["name"] = json!(name);
+    reply["phone"] = json!(phone);
+    reply["summary"] = json!(text_in);
+    reply["skills"] = json!([text_in]);
+    reply["experience"][0]["title"] = json!(text_in);
+    reply["experience"][0]["highlights"] = json!([text_in]);
+    reply["certifications"] = json!([{"name": text_in, "issuer": text_in, "date": text_in}]);
+    reply["projects"] = json!([{"name": text_in, "link": null, "highlights": [text_in]}]);
+    record(message(text(&reply), "end_turn"))
+        .await
+        .output
+        .unwrap()
+}
+
+/// The person's rule: passport, ID and Social Security numbers are never collected. Each row is a text a model could
+/// copy into the answer, and the part of it that must not be in the trace.
+const MUST_REDACT_NUMBERS: [(&str, &str); 20] = [
+    ("SSN 123-45-6789", "6789"),
+    ("123-45-6789", "6789"),
+    ("123456789", "123456789"),
+    ("Holder of 123.45.6789 since 2019", "6789"),
+    ("Ref 123/45/6789", "6789"),
+    ("Passport: K1234567", "1234567"),
+    ("K1234567", "1234567"),
+    ("Travel document AB123456, valid", "123456"),
+    ("X12345678", "12345678"),
+    ("533401372", "533401372"),
+    ("K 123 4567", "4567"),
+    ("AB 123 456", "456"),
+    ("12 AB 34567", "34567"),
+    ("NRIC S1234567D", "1234567"),
+    ("Aadhaar 2345 6789 0123", "0123"),
+    ("PAN ABCDE1234F", "abcde1234f"),
+    ("NI QQ 12 34 56 C", "34 56"),
+    ("Number 123\u{200b}45\u{200b}6789", "6789"),
+    ("\u{62a4}\u{7167}E12345678", "12345678"),
+    ("1234567890123", "1234567890123"),
+];
+
+/// Contact values the résumé states, repeated in a shorter or an unspaced form: the reported name, the reported phone,
+/// the text, and the part that must not be in the trace.
+const MUST_REDACT_CONTACTS: [(&str, &str, &str, &str); 9] = [
+    ("Ada Byron", "+65 9123 4567", "Ring 9123 4567 today", "4567"),
+    ("Ada Byron", "+65 9123 4567", "Ring 91234567", "4567"),
+    ("Ada Byron", "+353 1 234 5678", "Ring 01 234 5678", "5678"),
+    ("Wei Li", "", "Mr Li led it", "li led"),
+    ("Wei Li", "", "Li, Wei", "li, "),
+    (
+        "\u{738b}\u{5c0f}\u{660e}",
+        "",
+        "\u{6211}\u{662f}\u{738b}\u{5c0f}\u{660e}\u{3002}",
+        "\u{738b}\u{5c0f}\u{660e}",
+    ),
+    (
+        "\u{674e}\u{5a1c}",
+        "",
+        "\u{5de5}\u{7a0b}\u{5e08}\u{674e}\u{5a1c}\u{8d1f}\u{8d23}",
+        "\u{674e}\u{5a1c}",
+    ),
+    (
+        "\u{738b} \u{5c0f}\u{660e}",
+        "",
+        "\u{6211}\u{662f}\u{738b}\u{5c0f}\u{660e}",
+        "\u{5c0f}\u{660e}",
+    ),
+    (
+        "\u{ae40}\u{bbfc}\u{c218}",
+        "",
+        "\u{ae40}\u{bbfc}\u{c218}\u{b294} \u{ac1c}\u{bc1c}\u{c790}",
+        "\u{ae40}\u{bbfc}\u{c218}",
+    ),
+];
+
+/// Work history with numbers in it that are no ID numbers, and words that hold a short name: each stays as it is.
+const MUST_KEEP: [&str; 9] = [
+    "2019 - 2023",
+    "01/2019 to 03/2023",
+    "Jan 2019 to Present",
+    "Cut latency by 40% across 1200 services",
+    "Led 12 people in 3 teams",
+    "ISO/IEC 27001:2013",
+    "S3, EC2, OAuth2 and HTTP/2",
+    "Oliver Limited, a Weight list",
+    "Grew revenue 3x in 18 months",
+];
+
+#[tokio::test]
+async fn id_numbers_are_never_in_the_recorded_answer() {
+    for (copied, absent) in MUST_REDACT_NUMBERS {
+        let output = recorded_with(Some("Ada Byron"), None, copied).await;
+        assert!(
+            !output.to_lowercase().contains(absent),
+            "{copied:?}: {output}"
+        );
+        assert!(output.contains("Acme"), "{output}");
+    }
+}
+
+#[tokio::test]
+async fn shortened_and_unspaced_repeats_of_contact_values_are_removed() {
+    for (name, phone, copied, absent) in MUST_REDACT_CONTACTS {
+        let phone = Some(phone).filter(|phone| !phone.is_empty());
+        let output = recorded_with(Some(name), phone, copied).await;
+        assert!(
+            !output.to_lowercase().contains(absent),
+            "{copied:?}: {output}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn numbers_of_the_work_history_stay() {
+    for kept in MUST_KEEP {
+        let output = recorded_with(Some("Wei Li"), Some("+65 9123 4567"), kept).await;
+        let output: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(output["summary"], kept);
+        assert_eq!(output["certifications"][0]["date"], kept);
+    }
+}
+
 #[tokio::test]
 async fn a_blank_or_one_character_value_replaces_nothing_else() {
     let mut reply = answer();

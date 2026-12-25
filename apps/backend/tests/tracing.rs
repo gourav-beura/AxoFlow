@@ -23,7 +23,9 @@ use axoflow_backend::access::Access;
 use axoflow_backend::commands::{self, Command as BackendCommand};
 use axoflow_backend::dashboard::router;
 use axoflow_backend::resume::ResumeParser;
+use axoflow_backend::server::{DashboardEndpoint, run_all};
 use axoflow_backend::settings::{Config, ConfigError, Dashboard, TracingSettings};
+use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_backend::tracing::{Tracer, check_tracing};
 use axoflow_pipeline::model_call::{ModelCall, Outcome};
 use axoflow_pipeline::profile::Details;
@@ -34,7 +36,7 @@ use serde_json::{Value, json};
 use support::{SESSION_ACCOUNT, SESSION_COOKIE, fresh, sign_in, test_storage};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 const LOGIN: &str = "dev@example.com";
 const SECRET: &str = "sk-lf-invented-never-real";
@@ -251,6 +253,70 @@ async fn the_answer_is_the_same_and_does_not_wait_whatever_langfuse_does() {
         // Far under the 5 seconds a send to the silent one takes.
         assert!(started.elapsed() < Duration::from_secs(4), "{index}");
     }
+}
+
+/// AC7 and AC12 at the server itself: the résumé route has the tracer, and a stop waits for the trace being sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_traces_a_reading_and_a_stop_waits_for_it_to_be_sent() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow = listener.local_addr().unwrap();
+    let answered = Arc::new(AtomicBool::new(false));
+    let answering = Arc::clone(&answered);
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut bytes = Vec::new();
+        while !is_whole(&String::from_utf8_lossy(&bytes)) {
+            let mut chunk = [0u8; 4096];
+            let read = stream.read(&mut chunk).await.unwrap();
+            assert!(read > 0, "the request ended early");
+            bytes.extend_from_slice(&chunk[..read]);
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        answering.store(true, Ordering::SeqCst);
+        let answer = "HTTP/1.1 200 x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+        stream.write_all(answer.as_bytes()).await.unwrap();
+    });
+
+    let (store, _options) = fresh("tracing server").await;
+    sign_in(&store).await;
+    let tools = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dashboard_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = dashboard_listener.local_addr().unwrap();
+    let endpoint = DashboardEndpoint {
+        listener: dashboard_listener,
+        access: Access::new(&Dashboard {
+            login: LOGIN.to_string(),
+            addr: "127.0.0.1:8131".parse().unwrap(),
+            hosts: Vec::new(),
+            files: None,
+        }),
+        files: None,
+        parser: Some(Fake::default()),
+        storage: Some(test_storage()),
+        pull_jobs: false,
+        tracer: Tracer::start(Some(&settings(slow))).unwrap(),
+    };
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(run_all(
+        store,
+        tools,
+        support::TOKEN.to_string(),
+        Vec::new(),
+        Some(endpoint),
+        StandIns,
+        async move {
+            let _ = stopped.await;
+        },
+        Duration::from_secs(2),
+    ));
+
+    assert_eq!(upload(addr).await.0, 200);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    assert!(
+        answered.load(Ordering::SeqCst),
+        "the server stopped before the trace was sent"
+    );
 }
 
 #[test]

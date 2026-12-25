@@ -69,18 +69,50 @@ image_is_built() {
   [[ "$("$AXOFLOW_DOCKER" image inspect --format '{{index .Config.Labels "axoflow.langfuse.commit"}}' "$LF_WEB_IMAGE" 2>/dev/null || true)" == "$LF_SOURCE_COMMIT" ]]
 }
 
-# Waits until the web service and the worker say they are ready.
+# Runs a command, quietly, for at most $1 seconds.
+run_at_most() {
+  python3 -c '
+import subprocess, sys
+try:
+    done = subprocess.run(sys.argv[2:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=int(sys.argv[1]))
+except subprocess.TimeoutExpired:
+    sys.exit(1)
+sys.exit(done.returncode)
+' "$@"
+}
+
+# Waits until the web service and the worker say they are ready. The limit is on the clock, so a service that accepts a
+# connection and does not answer cannot stretch it.
 wait_until_ready() {
-  local limit=${AXOFLOW_LANGFUSE_WAIT_SECONDS:-300} waited=0
+  local end=$((SECONDS + ${AXOFLOW_LANGFUSE_WAIT_SECONDS:-300})) each
   while true; do
-    if [[ "$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "$ready_url" 2>/dev/null || true)" == 200 ]] &&
-      "$AXOFLOW_DOCKER" exec "$LF_WORKER_CONTAINER" wget -q -O /dev/null -T 5 http://127.0.0.1:3030/api/health >/dev/null 2>&1; then
+    each=$((end - SECONDS))
+    (( each < 5 )) || each=5
+    (( each > 0 )) || each=1
+    if [[ "$(curl -s -o /dev/null --max-time "$each" -w '%{http_code}' "$ready_url" 2>/dev/null || true)" == 200 ]] &&
+      run_at_most "$each" "$AXOFLOW_DOCKER" exec "$LF_WORKER_CONTAINER" wget -q -O /dev/null -T 5 http://127.0.0.1:3030/api/health; then
       return 0
     fi
-    (( waited < limit )) || return 1
+    (( SECONDS < end )) || return 1
     sleep 2
-    waited=$((waited + 2))
   done
+}
+
+# Reads `tailscale status --json` on stdin and succeeds when Tailscale is connected.
+tailscale_is_running() {
+  python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("BackendState") != "Running")' 2>/dev/null
+}
+
+# Reads `tailscale serve status --json` on stdin and prints on or off: whether Funnel, which opens an address to the
+# whole internet, is on for HTTPS 443, where the shared nginx is served.
+funnel_on_443() {
+  python3 -c '
+import json, sys
+config = json.load(sys.stdin) or {}
+entries = [config, *(config.get("Foreground") or {}).values()]
+on = any(on and name.rsplit(":", 1)[-1] == "443" for entry in entries for name, on in (entry.get("AllowFunnel") or {}).items())
+print("on" if on else "off")
+' 2>/dev/null
 }
 
 # Writes the new shared nginx file to $1, or fails when the file has an /llmops location this repo did not put there.
@@ -106,7 +138,7 @@ PY
 
 # ---- checks: every one stops the setup before any change --------------------------------------------------------
 
-for command in "$AXOFLOW_DOCKER" curl python3; do
+for command in "$AXOFLOW_DOCKER" "$AXOFLOW_TAILSCALE" curl python3; do
   command -v "$command" >/dev/null 2>&1 || stop "$command is not installed or not on PATH"
 done
 "$AXOFLOW_DOCKER" info >/dev/null 2>&1 || stop "Docker is not running"
@@ -128,7 +160,7 @@ if [[ "$mode" == close ]]; then
   umask 077
   { sed '/^AUTH_DISABLE_SIGNUP=/d' "$LF_DIR/langfuse.env"; echo "AUTH_DISABLE_SIGNUP=true"; } >"$LF_DIR/langfuse.env.tmp"
   mv "$LF_DIR/langfuse.env.tmp" "$LF_DIR/langfuse.env"
-  axoflow_langfuse_compose up -d web worker || fail "the web service could not be recreated, so sign-up may still be open. Run it again."
+  axoflow_langfuse_compose up -d axoflow-langfuse-web axoflow-langfuse-worker || fail "the web service could not be recreated, so sign-up may still be open. Run it again."
   wait_until_ready || fail "Langfuse did not become ready, so check that sign-up is refused once it is"
   echo "Sign-up is closed. Accounts that exist: $accounts"
   if (( accounts > 1 )); then
@@ -136,6 +168,16 @@ if [[ "$mode" == close ]]; then
   fi
   exit 0
 fi
+
+# Langfuse is served at the :443 address, which only the tailnet may reach: its first sign-up owns it.
+"$AXOFLOW_TAILSCALE" status --json 2>/dev/null | tailscale_is_running ||
+  stop "Tailscale is not running, or this user is not allowed to use it"
+serve_status=$("$AXOFLOW_TAILSCALE" serve status --json 2>/dev/null) ||
+  stop "Tailscale Serve status could not be read: Tailscale is not running, or this user is not allowed to use it"
+funnel=$(funnel_on_443 <<<"$serve_status") ||
+  stop "Tailscale Serve status could not be understood, so Funnel on HTTPS 443 cannot be checked"
+[[ "$funnel" == off ]] ||
+  stop "Funnel is on for HTTPS 443, which would put Langfuse and its sign-up on the public internet. Turn Funnel off first"
 
 [[ -f "$backend_env" ]] || stop "the dev backend is not set up: $backend_env does not exist (run deploy/backend-setup.sh dev --apply)"
 
@@ -339,6 +381,18 @@ axoflow_unlock
 
 # ---- the route, last --------------------------------------------------------------------------------------------
 
+# The new file is worked out again from the file as it is now: the build and the wait take long, and a route that was
+# added in that time must stay.
+plan_nginx "$work/nginx.conf" || fail "the route was not added: edit the shared nginx file by hand, see deploy/langfuse-nginx.conf"
+
+# Says that the file is changed and nginx may not have loaded it, so that a run after a stop or a failed reload does.
+pending="$LF_DIR/nginx-reload-pending"
+reload_nginx() {
+  "$AXOFLOW_DOCKER" exec "$LF_NGINX_CONTAINER" nginx -s reload ||
+    fail "nginx could not be reloaded. $LF_NGINX_CONF holds the new route: fix what stopped the reload, then run --apply again"
+  rm -f "$pending"
+}
+
 # The file is written in place, so the bind mount of it keeps working. No earlier backup is overwritten.
 if ! cmp -s "$work/nginx.conf" "$LF_NGINX_CONF"; then
   backup="$LF_NGINX_CONF.bak.axoflow-llmops"
@@ -346,13 +400,19 @@ if ! cmp -s "$work/nginx.conf" "$LF_NGINX_CONF"; then
     backup="$backup.$(date -u +%Y%m%dT%H%M%SZ)"
   fi
   cp -p "$LF_NGINX_CONF" "$backup"
+  : >"$pending"
   cat "$work/nginx.conf" >"$LF_NGINX_CONF"
   echo "changed $LF_NGINX_CONF; the file before the change is $backup"
   if ! "$AXOFLOW_DOCKER" exec "$LF_NGINX_CONTAINER" nginx -t; then
     cat "$backup" >"$LF_NGINX_CONF"
+    rm -f "$pending"
     fail "nginx -t failed: $LF_NGINX_CONF is put back as it was, and nginx was not reloaded"
   fi
-  "$AXOFLOW_DOCKER" exec "$LF_NGINX_CONTAINER" nginx -s reload || fail "nginx could not be reloaded; the file before is $backup"
+  reload_nginx
+elif [[ -e "$pending" ]]; then
+  "$AXOFLOW_DOCKER" exec "$LF_NGINX_CONTAINER" nginx -t ||
+    fail "nginx -t failed, so nginx was not reloaded. Fix $LF_NGINX_CONF, then run --apply again"
+  reload_nginx
 fi
 
 answer=""
@@ -363,10 +423,15 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 [[ "$answer" == 200 ]] || fail "$LF_PUBLIC_URL/api/public/ready answered HTTP ${answer:-000}, not 200"
 
+echo ""
+echo "Langfuse is running at $LF_PUBLIC_URL."
+if grep -qx 'AUTH_DISABLE_SIGNUP=true' "$LF_DIR/langfuse.env"; then
+  echo "Sign-up is closed."
+  exit 0
+fi
 cat <<EOI
-
-Langfuse is running at $LF_PUBLIC_URL. Next steps, by hand:
-  1. Now, sign up at $LF_PUBLIC_URL. Until sign-up is closed, anyone who reaches that address can sign up.
+Next steps, by hand:
+  1. Now, sign up at $LF_PUBLIC_URL, if you have not. Until sign-up is closed, anyone who reaches that address can sign up.
   2. Run bash deploy/langfuse-setup.sh --close-sign-up.
   3. Follow the rest of "Langfuse" in docs/deploy.md.
 EOI

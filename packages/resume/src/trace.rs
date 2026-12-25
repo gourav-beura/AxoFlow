@@ -1,10 +1,11 @@
 //! What a reading records about itself (docs/adr/0055-langfuse-traces.md). The PDF is never part of it: only its size.
-//! The answer is recorded with the contact details replaced, because only this crate knows the reply's shape. Removing
-//! too much is accepted; leaving a contact value in is not.
+//! The answer is recorded from what the app keeps of it (`read_details`), with the contact details replaced, because
+//! only this crate knows the reply's shape. A text that may still hold a passport, ID or Social Security number is left
+//! out whole. Removing too much is accepted; leaving a contact value or such a number in is not.
 
 use anthropic::types::beta::messages::{BetaContentBlock, BetaIterationsUsageItem, BetaMessage};
 use axoflow_pipeline::model_call::{Attempt, CANCELLED, ModelCall, Outcome, Tokens};
-use axoflow_pipeline::profile::Details;
+use axoflow_pipeline::profile::{Details, read_details};
 use serde_json::Value;
 
 use crate::request::{INSTRUCTION, MODEL};
@@ -90,10 +91,13 @@ pub(crate) fn length_only(message: &BetaMessage) -> String {
     format!("[not recorded: {characters} characters]")
 }
 
-/// The details as JSON with every contact value replaced, its repeats in other texts included.
-pub(crate) fn redacted(details: &Details) -> Option<String> {
-    let mut value = serde_json::to_value(details).ok()?;
-    let secrets = Secrets::of(details);
+/// What the app keeps of the reported details, as JSON with every contact value replaced, its repeats in other texts
+/// included. A number the app removes, such as an ID number, is therefore not in it.
+pub(crate) fn redacted(reported: &Details) -> Option<String> {
+    let kept = read_details(reported.clone()).details;
+    let mut value = serde_json::to_value(&kept).ok()?;
+    // Both, because the app drops or shortens a contact value that the other texts may still repeat in full.
+    let secrets = Secrets::of([reported, &kept]);
     let object = value.as_object_mut()?;
     for (key, field) in object.iter_mut() {
         match key.as_str() {
@@ -127,8 +131,8 @@ fn remove(field: &mut Value) {
     }
 }
 
-/// A reported contact value, in lower case. `whole` ones are only replaced where they stand on their own, so that a
-/// short one does not eat into other words.
+/// A reported contact value, in lower case. A `whole` one is only replaced where it stands on its own, so that a short
+/// one does not eat into other words.
 struct Secret {
     text: Vec<char>,
     whole: bool,
@@ -137,8 +141,23 @@ struct Secret {
 struct Secrets {
     /// The longest first.
     values: Vec<Secret>,
-    /// The digits of the reported phone number, when it has enough to tell it from a date.
-    phone_digits: Option<String>,
+    /// The digits of each reported phone number that has enough to tell it from a date.
+    phones: Vec<String>,
+}
+
+/// A character of a script that writes no space between words, so that a letter beside it says nothing about where a
+/// word ends: Thai, kana, the CJK ideographs and Hangul.
+fn unspaced(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0e00}'..='\u{0e7f}'
+            | '\u{3040}'..='\u{30ff}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{ac00}'..='\u{d7af}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{20000}'..='\u{3ffff}'
+    )
 }
 
 /// One character in lower case, so that a position in the lowered text is the same position in the text.
@@ -147,7 +166,7 @@ fn lower(character: char) -> char {
 }
 
 impl Secrets {
-    fn of(details: &Details) -> Secrets {
+    fn of(all: [&Details; 2]) -> Secrets {
         let mut values = Vec::new();
         let mut add = |value: &str, whole: bool| {
             let text: Vec<char> = value.trim().chars().map(lower).collect();
@@ -157,49 +176,58 @@ impl Secrets {
                 values.push(Secret { text, whole });
             }
         };
-        let address = &details.address;
-        for value in [
-            &details.name,
-            &details.email,
-            &details.phone,
-            &address.street,
-            &address.city,
-            &address.region,
-            &address.postal_code,
-            &address.country,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            add(value, false);
-        }
-        for word in details.name.iter().flat_map(|name| name.split_whitespace()) {
-            if word.chars().count() >= 3 {
-                add(word, true);
-            }
-        }
-        let links = [&details.linkedin, &details.github, &details.website]
+        let mut phones = Vec::new();
+        for details in all {
+            let address = &details.address;
+            for value in [
+                &details.name,
+                &details.email,
+                &details.phone,
+                &address.street,
+                &address.city,
+                &address.region,
+                &address.postal_code,
+                &address.country,
+            ]
             .into_iter()
-            .chain(details.projects.iter().map(|project| &project.link))
-            .flatten();
-        for link in links {
-            add(link, false);
-            // The same link is often written without its scheme or `www.`.
-            let bare = link.trim();
-            let bare = bare.split_once("://").map_or(bare, |(_, rest)| rest);
-            let bare = bare.strip_prefix("www.").unwrap_or(bare);
-            add(bare.trim_end_matches('/'), false);
+            .flatten()
+            {
+                add(value, false);
+            }
+            if let Some(name) = &details.name {
+                for word in name
+                    .split(|c: char| c.is_whitespace() || c == ',' || c == '.')
+                    .filter(|word| !word.is_empty())
+                {
+                    add(word, true);
+                }
+                // A name in an unspaced script is often written without the space it was reported with.
+                if name.chars().any(unspaced) {
+                    add(&name.split_whitespace().collect::<String>(), false);
+                }
+            }
+            let links = [&details.linkedin, &details.github, &details.website]
+                .into_iter()
+                .chain(details.projects.iter().map(|project| &project.link))
+                .flatten();
+            for link in links {
+                add(link, false);
+                // The same link is often written without its scheme or `www.`.
+                let bare = link.trim();
+                let bare = bare.split_once("://").map_or(bare, |(_, rest)| rest);
+                let bare = bare.strip_prefix("www.").unwrap_or(bare);
+                add(bare.trim_end_matches('/'), false);
+            }
+            phones.extend(
+                details
+                    .phone
+                    .as_deref()
+                    .map(digits)
+                    .filter(|digits| digits.len() >= 7),
+            );
         }
         values.sort_by_key(|secret| std::cmp::Reverse(secret.text.len()));
-        let phone_digits = details
-            .phone
-            .as_deref()
-            .map(digits)
-            .filter(|digits| digits.len() >= 7);
-        Secrets {
-            values,
-            phone_digits,
-        }
+        Secrets { values, phones }
     }
 
     fn scrub_all(&self, value: &mut Value) {
@@ -211,9 +239,15 @@ impl Secrets {
         }
     }
 
-    /// Removes the reported values, then anything that looks like a phone number, an address or a link.
+    /// Removes the reported values, then anything that looks like a phone number, an address or a link. What is left
+    /// is kept only when it can hold no ID number.
     fn scrub(&self, text: &str) -> String {
-        links(&self.phones(&self.repeats(text)))
+        let cleaned = links(&self.phones(&self.repeats(text)));
+        if may_hold_id_number(&cleaned) {
+            REMOVED.to_string()
+        } else {
+            cleaned
+        }
     }
 
     fn repeats(&self, text: &str) -> String {
@@ -222,7 +256,7 @@ impl Secrets {
         let part_of_word = |index: usize| {
             lowered
                 .get(index)
-                .is_some_and(|next| next.is_alphanumeric())
+                .is_some_and(|next| next.is_alphanumeric() && !unspaced(*next))
         };
         let mut out = String::new();
         let mut at = 0;
@@ -247,8 +281,8 @@ impl Secrets {
         out
     }
 
-    /// Replaces each run of digits and the marks phone numbers are written with, when it has 10 digits or more, or
-    /// holds the reported number.
+    /// Replaces each run of digits and the marks phone numbers are written with, when it has 10 digits or more, holds
+    /// the reported number, or is that number without its country code.
     fn phones(&self, text: &str) -> String {
         let mut out = String::new();
         let mut run = String::new();
@@ -266,11 +300,13 @@ impl Secrets {
 
     fn end_run(&self, out: &mut String, run: &mut String) {
         let found = digits(run);
+        // A trunk prefix, the zero in front of a local number, is not part of the number with its country code.
+        let local = found.trim_start_matches('0');
         let phone = found.chars().count() >= 10
             || self
-                .phone_digits
-                .as_deref()
-                .is_some_and(|phone| found.contains(phone));
+                .phones
+                .iter()
+                .any(|phone| found.contains(phone) || (local.len() >= 7 && phone.ends_with(local)));
         if phone {
             // The white space around the number stays.
             let start = run.len() - run.trim_start().len();
@@ -298,6 +334,45 @@ fn in_phone(character: char) -> bool {
             character,
             '-' | '.' | '(' | ')' | '+' | '/' | '\u{2010}'..='\u{2015}' | '\u{2212}'
         )
+}
+
+/// How many digits in a row are too many to keep: a passport number has six or more, a Social Security number nine.
+const ID_DIGITS: usize = 6;
+
+/// Whether the text may hold a passport, ID or Social Security number, labelled or not. It does not say which part is
+/// the number, so the whole text is left out. Digits count together until a word stands between them, and two years,
+/// such as `2019 - 2023`, do not count.
+fn may_hold_id_number(text: &str) -> bool {
+    let (mut run, mut years) = (0, 0);
+    for word in text
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        let count = word.chars().filter(|c| c.is_numeric()).count();
+        let length = word.chars().count();
+        // A short word in capitals is a part of some ID numbers, as in `QQ 12 34 56 C`.
+        let part = length <= 2 && word.chars().all(char::is_uppercase);
+        if count == 0 {
+            if !part {
+                (run, years) = (0, 0);
+            }
+            continue;
+        }
+        // Some national ID numbers mix letters with fewer digits.
+        if count < length && count >= 4 && length >= 8 {
+            return true;
+        }
+        let year = count == 4 && length == 4 && (word.starts_with("19") || word.starts_with("20"));
+        if year && years < 2 {
+            years += 1;
+        } else {
+            run += count;
+        }
+        if run >= ID_DIGITS {
+            return true;
+        }
+    }
+    false
 }
 
 /// Replaces each word that holds `@`, `://` or `www.`, or is a domain name with a path.

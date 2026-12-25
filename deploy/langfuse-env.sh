@@ -1,8 +1,8 @@
 # The values of Langfuse on cephi-server, in one place. Sourced by langfuse-setup.sh after backend-env.sh, whose lock and
 # file store helpers it uses. See docs/adr/0055-langfuse-traces.md.
 #
-# Every value below can be overridden by a variable of the same name set before the call. The server uses the defaults;
-# the tests override the folders, names and commands.
+# A value written as `${NAME:-default}` can be overridden by a variable of that name set before the call, which the
+# tests use for folders, names and the port. The others, such as the versions, images, base path and retention, are fixed.
 
 axoflow_langfuse_load() {
   LF_DIR="${LF_DIR:-${AXOFLOW_ROOT:-/home/cephi/axoflow}/langfuse}"

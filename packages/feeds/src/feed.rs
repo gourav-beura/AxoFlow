@@ -125,7 +125,7 @@ pub(crate) fn join_places(places: impl IntoIterator<Item = String>) -> Option<St
     let mut joined = String::new();
     let mut length = 0;
     for place in places {
-        let place: String = place.trim().chars().take(PLACE_CHARS).collect();
+        let place = bounded(&place).to_string();
         if states_no_place(&place) || seen.contains(&place) {
             continue;
         }
@@ -141,6 +141,16 @@ pub(crate) fn join_places(places: impl IntoIterator<Item = String>) -> Option<St
     (!joined.is_empty()).then_some(joined)
 }
 
+/// A board's text for a place, trimmed and cut to the most kept of one place. A reply can be very large, and reading
+/// words from a text costs many times its size, so this comes before any such reading.
+fn bounded(text: &str) -> &str {
+    let text = text.trim();
+    match text.char_indices().nth(PLACE_CHARS) {
+        Some((end, _)) => text.get(..end).unwrap_or(text),
+        None => text,
+    }
+}
+
 /// One place as a board states it: its text, completed with the state and country the board gives for it. A
 /// placeholder or an empty text is no place.
 pub(crate) fn stated_place(
@@ -148,18 +158,19 @@ pub(crate) fn stated_place(
     state: Option<&str>,
     country: Option<&str>,
 ) -> Option<String> {
-    let text = text.trim();
-    (!states_no_place(text)).then(|| complete_place(text, state, country))
+    let text = bounded(text);
+    (!states_no_place(text)).then(|| complete_place(text, state.map(bounded), country.map(bounded)))
 }
 
-/// The places of a posting as its location. When the board marks the job remote, each place that does not say so gets
-/// " (Remote)".
+/// The places of a posting as its location. A placeholder or an empty text is no place. When the board marks the job
+/// remote, each place that does not say so gets " (Remote)".
 pub(crate) fn location_of(places: Vec<String>, remote: bool) -> Option<String> {
-    join_places(places.into_iter().map(|place| {
-        if remote && !says_remote(&place) {
+    let places = places.iter().map(|place| bounded(place));
+    join_places(places.filter(|place| !states_no_place(place)).map(|place| {
+        if remote && !says_remote(place) {
             format!("{place} (Remote)")
         } else {
-            place
+            place.to_string()
         }
     }))
 }

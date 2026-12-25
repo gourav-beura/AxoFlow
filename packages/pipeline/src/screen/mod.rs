@@ -4,6 +4,7 @@ use alloc::string::String;
 mod experience;
 mod filters;
 mod pattern;
+mod place;
 mod prescore;
 mod rule;
 mod score;
@@ -13,6 +14,7 @@ mod url_key;
 
 pub use experience::required_years;
 pub use filters::{hard_filter, refuses_sponsorship};
+pub use place::{cut_places, states_no_place, wanted_first};
 pub use prescore::{Prescore, Signal, Signals, WEIGHTS, prescore};
 pub use rule::Rule;
 pub use score::{

@@ -48,6 +48,12 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - `pdfjs-dist` 6 has no `isEvalSupported` option and no `eval` in its build. Text selection needs `TextLayer` and the CSS variables `--total-scale-factor`, `--scale-round-x` and `--scale-round-y`.
 - The API contract check expects a 409 on job action routes only (`/api/jobs/{id}/<action>`).
 
+## 2026-12-24
+
+**Workday locations**
+- A job's details are at `GET https://{host}/wday/cxs/{tenant}/{site}{externalPath}`: `jobPostingInfo` holds `location`, `additionalLocations` (texts) and `jobDescription`. One probe of one public board on 2026-12-24 showed it; NVIDIA's and Autodesk's lists answered 429 to a single request from the Mac.
+- Boards write places many ways: "USA, UT, Salt Lake City", "CAN, BC, Remote", "IND.DEL.Home Office", "USA.VA.Reston". The link's place (`/job/USA-IL-Chicago/...`) is the main location with punctuation turned into hyphens or dropped.
+
 ## 2026-12-23
 
 **Dashboard API**

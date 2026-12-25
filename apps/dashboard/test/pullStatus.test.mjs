@@ -203,3 +203,30 @@ test("a found job's page shows when it was posted and why it matched, and a Work
   assert.match(shown, /The description is on the company’s page\./);
   await page.unmount();
 });
+
+// Job ingest part 2, AC10: a job in many places, with the description its details gave.
+const PLACES = [
+  "US, TX, Austin", "US, CA, Santa Clara", "US, WA, Redmond", "US, NY, New York", "US, MA, Boston",
+  "US, CO, Denver", "CAN, BC, Remote", "CAN, ON, Toronto", "Belgrade", "Cluj-Napoca", "Bratislava", "Berlin",
+].join(" · ");
+
+test("a card keeps a long list of places on one line with its whole text as the title", async () => {
+  const shown = await board({}, [{ ...found, location: PLACES }]);
+  assert.ok(shown.includes(`class="loc" title="${PLACES}"`), shown);
+});
+
+test("a Workday job page with a description shows it as text, not the company's-page note", async () => {
+  const description = "Build <b>things</b>.\nShip them.";
+  const application = {
+    ...applicationFound,
+    job: { ...applicationFound.job, platform: "workday", location: PLACES },
+    posting: { ...applicationFound.posting, description },
+  };
+  const page = await app.mount(`/jobs/${application.job.id}`);
+  await page.answer(`/api/jobs/${application.job.id}`, 200, application);
+  const shown = page.doc.body.textContent;
+  assert.ok(shown.includes(description), "the markup is shown as written");
+  assert.ok(shown.includes(PLACES));
+  assert.doesNotMatch(shown, /The description is on the company’s page\./);
+  await page.unmount();
+});

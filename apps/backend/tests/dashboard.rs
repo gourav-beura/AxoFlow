@@ -1182,3 +1182,130 @@ async fn a_pulled_job_on_a_posting_added_by_hand_names_the_pull_as_its_source() 
     assert_eq!(body["jobs"].as_array().unwrap().len(), 1);
     assert_eq!(body["jobs"][0]["source"], "company board");
 }
+
+/// Job ingest part 2, AC10: each person sees their own place first, on the board and the job page. Stored answers the
+/// rules refuse leave the stored order.
+#[tokio::test]
+async fn each_person_sees_their_own_place_first() {
+    let (store, options) = fresh("dashboard places").await;
+    let ada = sign_in(&store).await;
+    let token = format!("B{}", "A".repeat(42));
+    let bob = support::db::account(
+        &store,
+        "bob@example.com",
+        axoflow_backend::session::hash_secret(&token),
+    )
+    .await;
+    for (who, place) in [(&ada, "Austin, TX"), (&bob, "Berlin")] {
+        let changes = [("target_titles", "Engineer"), ("target_locations", place)].map(
+            |(question, value)| Change {
+                question: question.into(),
+                country: None,
+                from: None,
+                to: Some(Reply::Answered {
+                    values: vec![value.into()],
+                }),
+            },
+        );
+        store.save_answers(who, changes.into()).await.unwrap();
+    }
+    let ids = vec![ada.account_id, bob.account_id];
+    let now = store.now_ms().await.unwrap();
+    let pull = store
+        .begin_pull(1_000, now, 1, &ids)
+        .await
+        .unwrap()
+        .unwrap();
+    let seen = SeenPosting {
+        posting: Posting {
+            platform: "workday".into(),
+            source: "company board".into(),
+            requisition_id: None,
+            company: Some("acme".into()),
+            title: Some("Engineer".into()),
+            url: "https://acme.wd5.myworkdayjobs.com/Careers/job/Belgrade/E_R1".into(),
+            location: Some("Belgrade · Berlin · Austin, TX".into()),
+            description: Some("Build things.".into()),
+            posted_at: None,
+            salary: None,
+        },
+        matches: ids.iter().map(|id| (*id, "matches".to_string())).collect(),
+    };
+    store
+        .save_board(
+            pull.id,
+            now,
+            BoardSave {
+                platform: "workday".into(),
+                board: "acme.wd5.myworkdayjobs.com/Careers".into(),
+                tried_at_ms: now,
+                result: BoardResult::Read,
+                postings: vec![seen],
+                candidates: ids,
+                left_out: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let app = router(
+        store.clone(),
+        None,
+        access_for(Vec::new()),
+        None::<ClaudeReader>,
+        None,
+        true,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let cookie = format!("__Host-axoflow_session={token}");
+    let as_bob = async |path: &str| {
+        let headers = [
+            ("Tailscale-User-Login", LOGIN),
+            ("Cookie", cookie.as_str()),
+            ("AxoFlow-Account", "Ym9iQGV4YW1wbGUuY29t"),
+        ];
+        raw(addr, "GET", path, &headers).await
+    };
+    let json = |answer: Answer| -> serde_json::Value {
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        serde_json::from_str(&answer.body).unwrap()
+    };
+
+    let adas = json(as_owner(addr, "GET", "/api/jobs").await);
+    assert_eq!(
+        adas["jobs"][0]["location"],
+        "Austin, TX · Belgrade · Berlin"
+    );
+    let id = adas["jobs"][0]["id"].as_str().unwrap();
+    let page = json(as_owner(addr, "GET", &format!("/api/jobs/{id}")).await);
+    assert_eq!(page["job"]["location"], "Austin, TX · Belgrade · Berlin");
+    assert_eq!(page["posting"]["description"], "Build things.");
+
+    let bobs = json(as_bob("/api/jobs").await);
+    assert_eq!(
+        bobs["jobs"][0]["location"],
+        "Berlin · Belgrade · Austin, TX"
+    );
+    let id = bobs["jobs"][0]["id"].as_str().unwrap();
+    let page = json(as_bob(&format!("/api/jobs/{id}")).await);
+    assert_eq!(page["job"]["location"], "Berlin · Belgrade · Austin, TX");
+
+    // A row that no save writes: the rules know no such question.
+    let pool = server_pool(options).await;
+    sqlx::query(
+        "INSERT INTO application_answers (account_id, question, state, answer, saved_at_ms) \
+         VALUES ($1, 'not_a_question', 'answered', ARRAY['x'], 1)",
+    )
+    .bind(ada.account_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let adas = json(as_owner(addr, "GET", "/api/jobs").await);
+    assert_eq!(
+        adas["jobs"][0]["location"],
+        "Belgrade · Berlin · Austin, TX"
+    );
+}

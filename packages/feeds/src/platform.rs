@@ -120,7 +120,7 @@ pub(crate) fn encode(segment: &str) -> String {
 
 /// Decodes the valid `%XX` sequences of a name. A `%` that does not start one is kept. Returns `None` when the
 /// result is not UTF-8.
-fn decode(raw: &str) -> Option<String> {
+pub(crate) fn decode(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

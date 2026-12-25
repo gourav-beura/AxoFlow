@@ -91,18 +91,20 @@ fn recording(
 ) -> (ReadFeed, Calls) {
     let calls = Calls::default();
     let kept = Arc::clone(&calls);
-    let read: ReadFeed = Arc::new(move |platform, board: &str, _now| {
-        let began = Instant::now();
-        std::thread::sleep(takes);
-        let result = answer(platform, board);
-        kept.lock().unwrap().push(Call {
-            platform,
-            board: board.to_string(),
-            began,
-            ended: Instant::now(),
-        });
-        result
-    });
+    let read: ReadFeed = Arc::new(
+        move |platform, board: &str, _now, _wants: &dyn Fn(&Job) -> bool| {
+            let began = Instant::now();
+            std::thread::sleep(takes);
+            let result = answer(platform, board);
+            kept.lock().unwrap().push(Call {
+                platform,
+                board: board.to_string(),
+                began,
+                ended: Instant::now(),
+            });
+            result
+        },
+    );
     (read, calls)
 }
 
@@ -772,14 +774,16 @@ async fn a_stop_signal_ends_serve_while_a_board_has_not_answered() {
     candidate(&store).await;
     let started = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&started);
-    let read: ReadFeed = Arc::new(move |platform, board: &str, _now| {
-        seen.fetch_add(1, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_secs(120));
-        Err(FeedError::Timeout {
-            platform,
-            board: board.to_string(),
-        })
-    });
+    let read: ReadFeed = Arc::new(
+        move |platform, board: &str, _now, _wants: &dyn Fn(&Job) -> bool| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_secs(120));
+            Err(FeedError::Timeout {
+                platform,
+                board: board.to_string(),
+            })
+        },
+    );
     let waiting = Arc::clone(&started);
     let began = Instant::now();
 
@@ -804,4 +808,253 @@ async fn a_stop_signal_ends_serve_while_a_board_has_not_answered() {
             .await
             .unwrap();
     assert_eq!((tried, unfinished), (0, 1));
+}
+
+async fn save_places(store: &Store, who: &Owner, question: &str, places: &[&str]) {
+    store
+        .save_answers(
+            who,
+            vec![Change {
+                question: question.into(),
+                country: None,
+                from: None,
+                to: Some(Reply::Answered {
+                    values: places.iter().map(|place| place.to_string()).collect(),
+                }),
+            }],
+        )
+        .await
+        .unwrap();
+}
+
+/// Runs a pull of its own, as a later daily time would.
+async fn pull_now(store: &Store, boards: &[Board], read: &ReadFeed) {
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let now = store.now_ms().await.unwrap();
+    let times = PullTimes {
+        due_ms: now,
+        next_ms: now + 3_600_000,
+    };
+    assert!(
+        pull_at(store, boards, read, &OpenReads::default(), times)
+            .await
+            .unwrap()
+    );
+}
+
+/// The location and description of each job on the account's board, by link.
+async fn shown(store: &Store, who: &Owner) -> Vec<(String, Option<String>, Option<String>)> {
+    let mut found = Vec::new();
+    for view in store.list_jobs(who.account_id).await.unwrap().jobs {
+        let detail = store
+            .job_detail(who.account_id, view.job.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let posting = detail.view.job.posting;
+        found.push((posting.url, posting.location, posting.description));
+    }
+    found.sort();
+    found
+}
+
+/// A reader that answers with the postings a test sets, and reads the details of those the pull wants: a posting whose
+/// details are `details` takes them.
+fn detailed(
+    listed: Arc<Mutex<Vec<Job>>>,
+    details: Arc<Mutex<Vec<(String, String, String)>>>,
+) -> ReadFeed {
+    Arc::new(
+        move |_platform, _board: &str, _now, wants: &dyn Fn(&Job) -> bool| {
+            let mut postings = listed.lock().unwrap().clone();
+            for job in &mut postings {
+                if !wants(job) {
+                    continue;
+                }
+                if let Some((_, location, description)) = details
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(title, ..)| *title == job.title)
+                {
+                    job.location = Some(location.clone());
+                    job.description = Some(description.clone());
+                }
+            }
+            Ok(Feed {
+                postings,
+                skipped: 0,
+                truncated: false,
+            })
+        },
+    )
+}
+
+fn unplaced(title: &str) -> Job {
+    Job {
+        description: None,
+        ..job("acme", title)
+    }
+}
+
+/// Job ingest part 2, AC7: a job saved with no location leaves at the next pull when it turns out to be somewhere else.
+#[tokio::test]
+async fn jobs_in_unwanted_places_leave_the_board_at_the_next_pull() {
+    let (store, options) = fresh("pull places").await;
+    let me = candidate(&store).await;
+    save_places(&store, &me, "target_locations", &["Austin, TX"]).await;
+    let listed = Arc::new(Mutex::new(vec![
+        unplaced("Engineer One"),
+        unplaced("Engineer Two"),
+    ]));
+    let details = Arc::new(Mutex::new(Vec::new()));
+    let read = detailed(Arc::clone(&listed), Arc::clone(&details));
+    let boards = [board(Platform::Greenhouse, "acme")];
+    pull_now(&store, &boards, &read).await;
+    assert_eq!(shown(&store, &me).await.len(), 2);
+
+    *details.lock().unwrap() = vec![
+        (
+            "Engineer One".into(),
+            "Belgrade".into(),
+            "<p>One</p>".into(),
+        ),
+        (
+            "Engineer Two".into(),
+            "US, TX, Austin".into(),
+            "<p>Two</p>".into(),
+        ),
+    ];
+    pull_now(&store, &boards, &read).await;
+
+    let now = shown(&store, &me).await;
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0].1.as_deref(), Some("US, TX, Austin"));
+    assert_eq!(now[0].2.as_deref(), Some("Two"));
+    let status = store.pull_status(me.account_id).await.unwrap();
+    assert_eq!(status.left_out_by_location, 1);
+    let pool = server_pool(options).await;
+    for table in ["jobs", "postings", "job_history"] {
+        let rows: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, 2, "{table}");
+    }
+
+    // A failed board hides nothing.
+    let (failing, _) = recording(Duration::ZERO, |platform, name| {
+        Err(FeedError::Timeout {
+            platform,
+            board: name.to_string(),
+        })
+    });
+    pull_now(&store, &boards, &failing).await;
+    assert_eq!(shown(&store, &me).await, now);
+}
+
+/// Job ingest part 2: the refusal to sponsor is read from the details.
+#[tokio::test]
+async fn a_refusal_to_sponsor_in_the_details_leaves_the_job_out() {
+    let (store, _) = fresh("pull sponsorship details").await;
+    let me = candidate(&store).await;
+    store
+        .save_answers(
+            &me,
+            vec![Change {
+                question: "sponsorship_now".into(),
+                country: Some("US".into()),
+                from: None,
+                to: Some(Reply::Answered {
+                    values: vec!["yes".into()],
+                }),
+            }],
+        )
+        .await
+        .unwrap();
+    let listed = Arc::new(Mutex::new(vec![unplaced("Engineer")]));
+    let details = Arc::new(Mutex::new(vec![(
+        "Engineer".into(),
+        "Austin, TX".into(),
+        "We will not sponsor visas.".into(),
+    )]));
+    let read = detailed(listed, details);
+
+    pull_now(&store, &[board(Platform::Greenhouse, "acme")], &read).await;
+
+    assert!(shown(&store, &me).await.is_empty());
+}
+
+/// Job ingest part 2, AC9: a posting in 60 places is saved cut at a whole place, the wanted one first.
+#[tokio::test]
+async fn a_very_long_list_of_places_is_cut_with_the_wanted_place_first() {
+    let (store, _) = fresh("pull long places").await;
+    let me = candidate(&store).await;
+    save_places(&store, &me, "target_locations", &["Austin, TX"]).await;
+    let mut places: Vec<String> = (0..59).map(|n| format!("Somewhere Far {n}")).collect();
+    places.push("Austin, TX".to_string());
+    let mut posting = unplaced("Engineer");
+    posting.location = Some(places.join(" · "));
+    let read = detailed(
+        Arc::new(Mutex::new(vec![posting])),
+        Arc::new(Mutex::new(Vec::new())),
+    );
+
+    pull_now(&store, &[board(Platform::Greenhouse, "acme")], &read).await;
+
+    let saved = shown(&store, &me).await[0].1.clone().unwrap();
+    assert!(saved.chars().count() <= 500, "{saved}");
+    assert!(
+        saved.starts_with("Austin, TX · Somewhere Far 0 · "),
+        "{saved}"
+    );
+    let last = saved.rsplit(" · ").next().unwrap();
+    assert!(places.iter().any(|place| place == last), "{last}");
+}
+
+/// Job ingest part 2, AC3: the pull asks for details only of a posting that matches somebody on what the list says.
+#[tokio::test]
+async fn the_pull_wants_details_only_of_postings_that_can_match() {
+    let (store, _) = fresh("pull wants").await;
+    let me = candidate(&store).await;
+    save_places(&store, &me, "target_locations", &["Austin, TX"]).await;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&asked);
+    let read: ReadFeed = Arc::new(
+        move |_platform, board: &str, now, wants: &dyn Fn(&Job) -> bool| {
+            let placed = |title: &str, location: Option<&str>| Job {
+                location: location.map(str::to_string),
+                description: None,
+                ..job(board, title)
+            };
+            let postings = vec![
+                placed("Chef", Some("Austin, TX")),
+                Job {
+                    posted_at: Some(now - 40.0 * 86_400_000.0),
+                    ..placed("Engineer Old", Some("Austin, TX"))
+                },
+                placed("Engineer Elsewhere", Some("Belgrade")),
+                placed("Engineer Here", Some("Austin, TX")),
+                placed("Engineer Counted", None),
+            ];
+            for posting in &postings {
+                if wants(posting) {
+                    kept.lock().unwrap().push(posting.title.clone());
+                }
+            }
+            Ok(Feed {
+                postings,
+                skipped: 0,
+                truncated: false,
+            })
+        },
+    );
+
+    pull_now(&store, &[board(Platform::Workday, "acme")], &read).await;
+
+    assert_eq!(
+        *asked.lock().unwrap(),
+        ["Engineer Here", "Engineer Counted"]
+    );
 }

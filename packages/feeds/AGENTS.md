@@ -17,4 +17,5 @@ The company job feeds (Greenhouse, Lever, Ashby, Workday) read into the core's `
 - A new platform is a module here and a name in `Platform`. The core does not change.
 - Keep each error's message plain: name the platform and the board, and say what the person can do.
 - Do not add a dependency without asking (AGENTS.md, Ask first).
-- Each reader fills the posting's requisition ID: `id` for Greenhouse, Lever and Ashby, and for Workday the part after the last `_` of the path when it has a digit. Workday waits a quarter second between pages, but not against a test server.
+- Each reader fills the posting's requisition ID: `id` for Greenhouse, Lever and Ashby, and for Workday the part after the last `_` of the path when it has a digit. Workday waits a quarter second between requests, but not against a test server.
+- `read_feed` and `read_feed_at` take `wants`, which says whether a posting is worth one more request. Only Workday asks it: it then reads the details for the description and every location ([ADR-0052](../../docs/adr/0052-places-in-locations.md)). A detail address is built only from a checked path on the board's own host.

@@ -900,7 +900,7 @@
         "properties": {
           "on": { "type": "boolean", "description": "False when the server does not search." },
           "titlesSaved": { "type": "boolean", "description": "True when the account has saved job titles." },
-          "searched": { "type": "boolean", "description": "True when the search that runs, or the last one that finished, looked for this account's jobs. False when the account's titles were saved after that search began: no search has used its answers yet." },
+          "searched": { "type": "boolean", "description": "True when the search that runs, or the last one that finished, began with the answers this account has now. False when the account's titles were saved, or any of its answers changed, after that search began: no search has used them on every board. The left-out counts are then 0." },
           "running": { "anyOf": [{ "$ref": "#/components/schemas/PullRunning" }, { "type": "null" }] },
           "lastFinished": { "anyOf": [{ "$ref": "#/components/schemas/PullFinished" }, { "type": "null" }] },
           "nextAt": { "type": "string", "format": "date-time" },

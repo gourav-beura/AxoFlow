@@ -55,7 +55,7 @@ export function PullStatus({ pull, matches }: { readonly pull: Pull; readonly ma
     );
   }
   const { running, lastFinished, leftOutByLocation } = pull;
-  // No search has used this account's answers yet, so nothing is said about what they match.
+  // No search has used the answers this account has now on every board, so nothing is said about what they match.
   const unsearched = !pull.searched && (running !== null || lastFinished !== null);
   const none = !unsearched && running === null && lastFinished !== null && !matches;
   return (
@@ -73,7 +73,9 @@ export function PullStatus({ pull, matches }: { readonly pull: Pull; readonly ma
         <p>The first search starts in about a minute.</p>
       )}
       {unsearched ? (
-        <p>It began before your job titles were saved, so it has not looked for your jobs. The next search will.</p>
+        <p>
+          It began before your answers were last saved, so it has not searched every board with them. The next search will.
+        </p>
       ) : null}
       {none || leftOutByLocation > 0 || linkFocused ? (
         <p

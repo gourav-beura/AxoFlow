@@ -94,10 +94,12 @@ CREATE TABLE pulls (
     postings_refused INTEGER NOT NULL DEFAULT 0 CHECK (postings_refused >= 0)
 );
 
--- For each candidate of a pull, the title matches the rules left out.
+-- For each candidate a pull began with, the title matches the rules left out. `answers_mark` is a digest of the
+-- candidate's application answers as the pull began, so a later read can tell whether the pull used the answers saved now.
 CREATE TABLE pull_accounts (
     pull_id BIGINT NOT NULL REFERENCES pulls (id) ON DELETE CASCADE,
     account_id BIGINT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    answers_mark TEXT NOT NULL,
     left_out_by_location INTEGER NOT NULL DEFAULT 0 CHECK (left_out_by_location >= 0),
     left_out_by_other INTEGER NOT NULL DEFAULT 0 CHECK (left_out_by_other >= 0),
     PRIMARY KEY (pull_id, account_id)

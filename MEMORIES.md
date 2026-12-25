@@ -5,6 +5,8 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 ## 2026-12-24
 
 **Job ingest**
+- A removed application answer leaves no row and no time (`save_answers` deletes it), so `saved_at_ms` cannot tell whether the answers changed after a pull began. The pull keeps a digest of each candidate's answers instead (`pull_accounts.answers_mark`).
+- A posting's `board` is NULL again once a full read of that board no longer holds it. Only then can another company's board that lists the same link take the posting.
 - The dashboard names a job the pull found by its source, `company board` (`PULLED_SOURCE` in the backend, `FOUND_SOURCE` in the dashboard).
 - `pull` in `JobsResponse` is required, so dashboard tests of the API build send it.
 - A navigation to `/profile` asks for the profile twice in the dashboard's fake DOM, so a test answers both.

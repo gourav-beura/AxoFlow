@@ -73,16 +73,16 @@ test("an empty result and a location left out say so, with one link to the answe
   assert.match(await text({ leftOutByLocation: 1 }), /1 job with your titles was left out by location\./);
 });
 
-test("titles saved after the last search began get no verdict on answers that no search has used", async () => {
+test("answers saved after the last search began get no verdict, since no search has used them", async () => {
   const finished = await board({ searched: false }, []);
   const shown = visibleText(finished).replace(/\s+([.,])/g, "$1");
   assert.match(shown, /Last search finished .* Next: /);
-  assert.match(shown, /It began before your job titles were saved, so it has not looked for your jobs\. The next search will\./);
+  assert.match(shown, /It began before your answers were last saved, so it has not searched every board with them\. The next search will\./);
   assert.doesNotMatch(shown, /No open jobs match your answers/);
   assert.doesNotMatch(finished, /Edit answers/);
   const running = await text({ searched: false, lastFinished: null, running: { boardsRead: 3, boards: 9 } }, []);
   assert.match(running, /Looking for jobs: 3 of 9 company boards read\./);
-  assert.match(running, /It began before your job titles were saved/);
+  assert.match(running, /It began before your answers were last saved/);
   // Before any search there is nothing to explain.
   const first = await text({ searched: false, lastFinished: null }, []);
   assert.match(first, /The first search starts in about a minute\./);

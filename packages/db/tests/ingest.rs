@@ -17,6 +17,11 @@ use axoflow_pipeline::stage::{Stage, Step};
 use support::{account, act, fresh, new_job, owner, posting, server_pool, station};
 
 async fn titles(store: &Store, who: &Owner, from: Option<&str>, to: Option<&str>) {
+    answer(store, who, "target_titles", from, to).await;
+}
+
+/// Changes one answer that is a list, from one value to another. None is no answer.
+async fn answer(store: &Store, who: &Owner, question: &str, from: Option<&str>, to: Option<&str>) {
     let reply = |title: &str| Reply::Answered {
         values: vec![title.to_string()],
     };
@@ -24,7 +29,7 @@ async fn titles(store: &Store, who: &Owner, from: Option<&str>, to: Option<&str>
         .save_answers(
             who,
             vec![Change {
-                question: "target_titles".into(),
+                question: question.into(),
                 country: None,
                 from: from.map(reply),
                 to: to.map(reply),
@@ -438,13 +443,108 @@ async fn a_posting_on_two_boards_is_hidden_only_by_the_board_that_listed_it_last
     assert_eq!((counts.postings_saved, counts.jobs_added), (0, 0));
     assert_eq!(count(&options, "postings").await, 1);
 
-    // The first board's full list no longer holds it. The second board listed it last and still shows it.
+    // The first board's full list no longer holds it. The second board listed it last and still shows it, under the
+    // link that board gave.
     read(&store, BoardResult::Read, &[&ada], Vec::new()).await;
-    assert_eq!(listed(&store, &ada).await, vec![A]);
+    assert_eq!(
+        listed(&store, &ada).await,
+        vec!["https://boards.greenhouse.io/acme-eu/jobs/9"]
+    );
 
     // Gone from the board that listed it last, it leaves.
     read_on(&store, "acme-eu", BoardResult::Read, &[&ada], Vec::new()).await;
     assert!(listed(&store, &ada).await.is_empty());
+}
+
+/// A posting found again by its company and requisition ID under another link takes that link, so "Open posting" goes
+/// to the page its board lists now. It stays one posting and one job. A posting added by hand keeps its link.
+#[tokio::test]
+async fn a_posting_found_again_under_another_link_takes_that_link() {
+    const MOVED: &str = "https://careers.acme.example.com/jobs/1";
+    let (store, options) = fresh("ingest moved link").await;
+    let ada = candidate(&store).await;
+    let at = |url: &str, id: &str| {
+        let mut posting = seen(url, &[&ada]);
+        posting.posting.requisition_id = Some(id.into());
+        posting
+    };
+    read(&store, BoardResult::Read, &[&ada], vec![at(A, "R-1")]).await;
+    let id = store.list_jobs(ada.account_id).await.unwrap().jobs[0]
+        .job
+        .id;
+
+    // The company's careers address moved: the first link is gone from the list, and the opening is there.
+    let counts = read(&store, BoardResult::Read, &[&ada], vec![at(MOVED, "R-1")]).await;
+    assert_eq!((counts.postings_saved, counts.jobs_added), (0, 0));
+    let jobs = store.list_jobs(ada.account_id).await.unwrap().jobs;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].job.id, id);
+    assert_eq!(jobs[0].job.posting.url, MOVED);
+    // The same link again is the same posting, found by the link.
+    read(&store, BoardResult::Read, &[&ada], vec![at(MOVED, "R-1")]).await;
+    assert_eq!(listed(&store, &ada).await, vec![MOVED]);
+    assert_eq!(count(&options, "postings").await, 1);
+
+    // A link that another posting of the same read has is not taken: both postings stay as they are.
+    read(
+        &store,
+        BoardResult::Read,
+        &[&ada],
+        vec![at(B, "R-2"), at(B, "R-1")],
+    )
+    .await;
+    assert_eq!(count(&options, "postings").await, 2);
+    assert_eq!(store.job(id).await.unwrap().posting.url, MOVED);
+
+    // A posting you added by hand keeps the link you gave.
+    let mut hand = new_job("https://boards.greenhouse.io/acme/jobs/7");
+    hand.posting.requisition_id = Some("R-7".into());
+    hand.sent_by_you = true;
+    let hand = store.add(hand).await.unwrap();
+    let elsewhere = at("https://careers.acme.example.com/jobs/7", "R-7");
+    read(&store, BoardResult::Read, &[&ada], vec![elsewhere]).await;
+    assert_eq!(
+        store.job(hand.id).await.unwrap().posting.url,
+        "https://boards.greenhouse.io/acme/jobs/7"
+    );
+}
+
+/// When the board that listed a posting no longer holds it, another company's board that lists the same link takes
+/// it, and the job shows again under that company. While a board lists it, no other company's board can take it.
+#[tokio::test]
+async fn a_posting_its_board_dropped_goes_to_another_companys_board_that_lists_its_link() {
+    let (store, options) = fresh("ingest taken over").await;
+    let ada = candidate(&store).await;
+    let theirs = || {
+        let mut posting = seen(A, &[&ada]);
+        posting.posting.company = Some("Other".into());
+        posting.posting.title = Some("Other Engineer".into());
+        posting
+    };
+    read(&store, BoardResult::Read, &[&ada], vec![seen(A, &[&ada])]).await;
+    let refused = read_on(&store, "other", BoardResult::Read, &[&ada], vec![theirs()]).await;
+    assert_eq!(refused.refused, 1, "while the first board lists it");
+
+    // The first board's full read no longer holds it. The second board still lists it.
+    read(&store, BoardResult::Read, &[&ada], Vec::new()).await;
+    assert!(listed(&store, &ada).await.is_empty());
+    let taken = read_on(&store, "other", BoardResult::Read, &[&ada], vec![theirs()]).await;
+    assert_eq!(
+        (taken.refused, taken.postings_saved, taken.jobs_added),
+        (0, 0, 0)
+    );
+    assert_eq!(count(&options, "postings").await, 1);
+    let jobs = store.list_jobs(ada.account_id).await.unwrap().jobs;
+    assert_eq!(jobs.len(), 1, "the job shows again");
+    assert_eq!(jobs[0].job.posting.company.as_deref(), Some("Other"));
+    assert_eq!(jobs[0].job.posting.title.as_deref(), Some("Other Engineer"));
+
+    // It is the second board's now: the first company's board cannot change it or name it.
+    let back = read(&store, BoardResult::Read, &[&ada], vec![seen(A, &[&ada])]).await;
+    assert_eq!(back.refused, 1);
+    let jobs = store.list_jobs(ada.account_id).await.unwrap().jobs;
+    assert_eq!(jobs[0].job.posting.company.as_deref(), Some("Other"));
+    assert_eq!(jobs[0].job.posting.title.as_deref(), Some("Other Engineer"));
 }
 
 #[tokio::test]
@@ -588,6 +688,88 @@ async fn an_account_whose_titles_came_after_a_pull_began_is_not_searched_until_t
         searched(&store, &bob).await,
         "the next pull judges for both"
     );
+}
+
+/// A pull that began with other answers than the account has now has not searched with them, whether an answer was
+/// changed, added or removed, and its left-out counts are not given. With the answers as they were, it has.
+#[tokio::test]
+async fn a_pull_that_began_before_the_answers_changed_has_not_searched_with_them() {
+    let (store, _) = fresh("ingest answers changed").await;
+    let ada = candidate(&store).await;
+    answer(&store, &ada, "target_locations", None, Some("Austin")).await;
+    let pull = store
+        .begin_pull(1_000, 1_000, 1, &[ada.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .save_board(
+            pull.id,
+            1_500,
+            BoardSave {
+                platform: "greenhouse".into(),
+                board: "acme".into(),
+                tried_at_ms: 1_200,
+                result: BoardResult::Read,
+                postings: Vec::new(),
+                candidates: vec![ada.account_id],
+                left_out: vec![LeftOut {
+                    account_id: ada.account_id,
+                    by_location: 214,
+                    by_other: 3,
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    store.finish_pull(pull.id, 2_000).await.unwrap();
+    assert!(searched(&store, &ada).await);
+    assert_eq!(left_out(&store, &ada).await, (214, 3));
+
+    titles(&store, &ada, Some("Engineer"), Some("Designer")).await;
+    assert!(!searched(&store, &ada).await, "a changed title");
+    assert_eq!(left_out(&store, &ada).await, (0, 0));
+    titles(&store, &ada, Some("Designer"), Some("Engineer")).await;
+    assert!(searched(&store, &ada).await, "the answers it began with");
+    assert_eq!(left_out(&store, &ada).await, (214, 3));
+
+    answer(&store, &ada, "target_locations", Some("Austin"), None).await;
+    assert!(!searched(&store, &ada).await, "a removed answer");
+    answer(&store, &ada, "target_locations", None, Some("Austin")).await;
+    assert!(searched(&store, &ada).await);
+    answer(&store, &ada, "excluded_companies", None, Some("Acme")).await;
+    assert!(!searched(&store, &ada).await, "an added answer");
+}
+
+/// A pull that is taken up again reads only the boards that are left, so it is not a search for an account whose
+/// titles were saved after it began.
+#[tokio::test]
+async fn a_pull_taken_up_again_is_no_search_for_an_account_that_came_after_it_began() {
+    let (store, _) = fresh("ingest taken up").await;
+    let ada = candidate(&store).await;
+    let first = store
+        .begin_pull(1_000, 1_000, 2, &[ada.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    let bob = account(&store, "bob@example.com", [2; 32]).await;
+    titles(&store, &bob, None, Some("Engineer")).await;
+    let ids = [ada.account_id, bob.account_id];
+    assert_eq!(
+        store.begin_pull(1_000, 2_000, 2, &ids).await.unwrap(),
+        Some(first)
+    );
+
+    assert!(searched(&store, &ada).await);
+    assert!(!searched(&store, &bob).await, "while the pull goes on");
+    store.finish_pull(first.id, 3_000).await.unwrap();
+    assert!(!searched(&store, &bob).await, "after it finished");
+}
+
+/// The counts of title matches that the account is told the rules left out, by location and by the others.
+async fn left_out(store: &Store, who: &Owner) -> (i32, i32) {
+    let status = store.pull_status(who.account_id).await.unwrap();
+    (status.left_out_by_location, status.left_out_by_other)
 }
 
 /// Whether a pull has judged postings for this account, which has saved titles.

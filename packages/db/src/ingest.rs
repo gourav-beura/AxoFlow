@@ -33,6 +33,10 @@ const PULL_TIMES: &str = "WITH clock AS (\
 const CANDIDATES: &str = "SELECT account_id FROM application_answers \
     WHERE account_id IS NOT NULL AND question = 'target_titles' AND state = 'answered' ORDER BY account_id";
 
+/// A digest of an account's application answers. It changes when an answer is added, changed or removed.
+const ANSWERS_MARK: &str = "SELECT md5(COALESCE(jsonb_agg(jsonb_build_array(question, country, state, answer) \
+    ORDER BY question, country)::text, '')) FROM application_answers WHERE account_id = $1";
+
 /// A posting the pull has seen before takes what its board says now. One that you added by hand keeps what it holds.
 const UPDATE_SEEN: &str = "UPDATE postings SET board = $2, \
     title = CASE WHEN source = $3 THEN $4 ELSE title END, \
@@ -41,6 +45,18 @@ const UPDATE_SEEN: &str = "UPDATE postings SET board = $2, \
     posted_at_ms = CASE WHEN source = $3 THEN COALESCE(posted_at_ms, $7) ELSE posted_at_ms END \
     WHERE id = $1";
 
+/// A posting found again by its company and requisition ID takes the link its board lists now, so "Open posting" goes
+/// to a page that is there. One that you added by hand keeps its link, and a link that another posting has is left.
+const MOVE_LINK: &str = "UPDATE postings SET url = $2, url_key = $3 WHERE id = $1 AND source = $4 AND url_key <> $3 \
+    AND NOT EXISTS (SELECT 1 FROM postings other WHERE other.url_key = $3)";
+
+/// A posting that no board lists any more becomes the posting of another company's board that lists its link: it takes
+/// that board's company, requisition ID and date, so the page names the company whose board shows it. Nothing changes
+/// when that company already has a posting with the requisition ID.
+const TAKE_OVER: &str = "UPDATE postings p SET company = $2, requisition_id = $3, posted_at_ms = $4 \
+    WHERE p.id = $1 AND p.board IS NULL AND NOT EXISTS (SELECT 1 FROM postings other WHERE other.id <> p.id \
+    AND other.platform = p.platform AND lower(other.company) = lower($2) AND other.requisition_id = $3)";
+
 /// Sets whether an account's pulled jobs for these postings show. A job that was not pulled is never changed.
 const SET_LISTED: &str = "UPDATE job_work w SET listed = $3 FROM jobs j WHERE w.job_id = j.id AND w.held \
     AND w.listed <> $3 AND j.account_id = $1 AND j.posting_id = ANY($2)";
@@ -48,6 +64,11 @@ const SET_LISTED: &str = "UPDATE job_work w SET listed = $3 FROM jobs j WHERE w.
 /// Hides the pulled jobs of a board's postings that a full read no longer holds.
 const DELIST_GONE: &str = "UPDATE job_work w SET listed = false FROM jobs j, postings p WHERE w.job_id = j.id \
     AND p.id = j.posting_id AND w.held AND w.listed AND p.board = $1 AND NOT (p.id = ANY($2))";
+
+/// A posting that a full read of its board no longer holds has no board, so another board that lists its link can
+/// take it.
+const RELEASE_GONE: &str =
+    "UPDATE postings SET board = NULL WHERE board = $1 AND NOT (id = ANY($2))";
 
 /// The last daily time that has come, and the next one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,8 +192,9 @@ pub struct SavedCounts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PullStatus {
     pub titles_saved: bool,
-    /// Whether the pull that runs, or the last one that finished, judged postings for this account. False for an
-    /// account whose titles were saved after that pull began: no search has used its answers yet.
+    /// Whether the pull that runs, or the last one that finished, began with this account and with the answers it has
+    /// now. False for an account whose titles were saved after that pull began, also when the pull went on after a
+    /// restart, and for one whose answers changed since: no search has used the answers on every board.
     pub searched: bool,
     /// Boards read and boards in all, of the pull that runs.
     pub running: Option<(i32, i32)>,
@@ -207,7 +229,8 @@ impl Store {
     }
 
     /// Starts the pull of the time `due_ms`, or takes up the one that was left unfinished. None when it has finished.
-    /// A pull of an earlier time that is still open is closed.
+    /// A pull of an earlier time that is still open is closed. The candidates are recorded when the pull starts, each
+    /// with the mark of its answers. One that is taken up again records nobody: only some boards are left to read.
     pub async fn begin_pull(
         &self,
         due_ms: i64,
@@ -233,6 +256,11 @@ impl Store {
             tx.commit().await?;
             return Ok(None);
         }
+        let taken_up: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pulls WHERE scheduled_at_ms = $1)")
+                .bind(due_ms)
+                .fetch_one(&mut *tx)
+                .await?;
         let row = sqlx::query(
             "INSERT INTO pulls (scheduled_at_ms, started_at_ms, boards) VALUES ($1, $2, $3) \
              ON CONFLICT (scheduled_at_ms) DO UPDATE SET boards = excluded.boards \
@@ -245,15 +273,22 @@ impl Store {
         .await?;
         let id: i64 = row.try_get("id")?;
         let finished: Option<i64> = row.try_get("finished_at_ms")?;
-        if finished.is_none() {
-            sqlx::query(
-                "INSERT INTO pull_accounts (pull_id, account_id) SELECT $1, unnest($2::bigint[]) \
-                 ON CONFLICT DO NOTHING",
-            )
-            .bind(id)
-            .bind(candidates.to_vec())
-            .execute(&mut *tx)
-            .await?;
+        if !taken_up {
+            for account in candidates {
+                let mark: String = sqlx::query_scalar(ANSWERS_MARK)
+                    .bind(*account)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                sqlx::query(
+                    "INSERT INTO pull_accounts (pull_id, account_id, answers_mark) VALUES ($1, $2, $3) \
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind(id)
+                .bind(*account)
+                .bind(mark)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
         tx.commit().await?;
         Ok(finished.is_none().then_some(StartedPull {
@@ -346,7 +381,7 @@ impl Store {
     }
 
     /// What the account is told about the pull. The left-out counts are those of the last finished pull, or of the
-    /// first one while it runs.
+    /// first one while it runs, and 0 when that pull did not begin with the answers the account has now.
     pub async fn pull_status(&self, account_id: i64) -> Result<PullStatus, Error> {
         let now = self.now_ms().await?;
         let next_ms = self.pull_times(now).await?.next_ms;
@@ -378,18 +413,26 @@ impl Store {
         };
         let (running_id, finished_id) = (id_of(running.as_ref())?, id_of(finished.as_ref())?);
         let counted = finished_id.or(running_id);
+        let mark: String = sqlx::query_scalar(ANSWERS_MARK)
+            .bind(account_id)
+            .fetch_one(&mut *tx)
+            .await?;
         let searched: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pull_accounts WHERE account_id = $1 AND pull_id = ANY($2))",
+            "SELECT EXISTS (SELECT 1 FROM pull_accounts WHERE account_id = $1 AND pull_id = ANY($2) \
+             AND answers_mark = $3)",
         )
         .bind(account_id)
         .bind(running_id.into_iter().chain(finished_id).collect::<Vec<i64>>())
+        .bind(mark.clone())
         .fetch_one(&mut *tx)
         .await?;
         let left: Option<(i32, i32)> = sqlx::query_as(
-            "SELECT left_out_by_location, left_out_by_other FROM pull_accounts WHERE pull_id = $1 AND account_id = $2",
+            "SELECT left_out_by_location, left_out_by_other FROM pull_accounts WHERE pull_id = $1 AND account_id = $2 \
+             AND answers_mark = $3",
         )
         .bind(counted)
         .bind(account_id)
+        .bind(mark)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -502,8 +545,21 @@ async fn save_postings(
             .map(|(company, id)| (company.to_lowercase(), id.clone()));
         let by_key = stored.by_key.get(&read.key);
         // Another company's posting under this link is not this board's to change, to own or to hide.
-        let foreign =
+        let mut foreign =
             by_key.is_some_and(|linked| !linked.is_listed_by(&board, &save.platform, read));
+        // Unless no board lists that posting any more: then it becomes this board's, with this board's company.
+        let free =
+            by_key.filter(|linked| linked.board.is_none() && linked.platform == save.platform);
+        if let (true, Some(linked), Some(posting)) = (foreign, free, &read.checked) {
+            let taken = sqlx::query(TAKE_OVER)
+                .bind(linked.id)
+                .bind(posting.company.clone())
+                .bind(posting.requisition_id.clone())
+                .bind(date_ms(posting.posted_at))
+                .execute(&mut **tx)
+                .await?;
+            foreign = taken.rows_affected() == 0;
+        }
         if read.checked.is_none() || foreign {
             counts.refused += 1;
         }
@@ -545,6 +601,15 @@ async fn save_postings(
                     .bind(date_ms(posting.posted_at))
                     .execute(&mut **tx)
                     .await?;
+                if by_key.is_none() && found.is_some() {
+                    sqlx::query(MOVE_LINK)
+                        .bind(id)
+                        .bind(posting.url.clone())
+                        .bind(read.key.clone())
+                        .bind(posting.source.clone())
+                        .execute(&mut **tx)
+                        .await?;
+                }
             }
             None => {
                 sqlx::query("UPDATE postings SET board = $2 WHERE id = $1")
@@ -595,11 +660,14 @@ async fn save_postings(
     }
 
     if save.result == BoardResult::Read {
-        sqlx::query(DELIST_GONE)
-            .bind(board)
-            .bind(ids.into_iter().collect::<Vec<i64>>())
-            .execute(&mut **tx)
-            .await?;
+        let held: Vec<i64> = ids.into_iter().collect();
+        for statement in [DELIST_GONE, RELEASE_GONE] {
+            sqlx::query(statement)
+                .bind(board.clone())
+                .bind(held.clone())
+                .execute(&mut **tx)
+                .await?;
+        }
     }
     Ok(())
 }
@@ -624,6 +692,7 @@ impl Linked {
     /// Whether a board's posting with this link is this posting. A link is not enough: a board can list a link that
     /// belongs to another company's posting. It is this posting when you added it by hand (it is reused, and keeps
     /// what it holds), when this board was the last to list it, or when the platform and the company are the same.
+    /// A posting that no board lists any more is not this posting either, but the board can take it (`TAKE_OVER`).
     fn is_listed_by(&self, board: &str, platform: &str, read: &Read) -> bool {
         self.source != read.source
             || self.board.as_deref() == Some(board)

@@ -194,7 +194,7 @@ docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend reset-code <their
 ### Letting another candidate in
 
 1. In the Tailscale policy, add the candidate's device address to the `src` list of the rule for TCP 8446. If a `tests` entry denies that device 8446, remove it. Give them no other port.
-2. They open the address and choose "Create an account". Their board stays empty: AxoFlow finds jobs for the first account only, for now.
+2. They open the address and choose "Create an account". Their board stays empty until they save job titles under Profile, Application answers: the next search, at 6 AM, 12 PM or 6 PM Chicago time, then finds the jobs that match their answers.
 
 ### Changing the dashboard login
 

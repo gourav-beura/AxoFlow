@@ -1554,6 +1554,7 @@ textarea.inp {
 }
 .jc .jc-d {
   align-self: flex-start;
+  min-height: 28px;
   margin-top: auto;
   padding-left: 0;
   color: inherit;
@@ -1578,8 +1579,7 @@ textarea.inp {
 .jc-f > .chip {
   margin-left: auto;
 }
-.jc-f .chip,
-.tbl .chip {
+.jc-f .chip {
   height: auto;
   min-height: 20px;
   padding: 2px 8px;
@@ -1610,6 +1610,10 @@ textarea.inp {
 }
 .tbl .when {
   white-space: nowrap;
+}
+/* The app's chips may break anywhere, so the Status column is given the room a short status needs. */
+.tbl th:nth-child(4) {
+  width: 130px;
 }
 .tbl tbody tr:last-child td {
   border-bottom: 0;

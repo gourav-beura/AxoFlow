@@ -23,3 +23,4 @@ The React dashboard looked and behaved very differently from [the prototype](../
 
 - A change to how a screen looks starts from the prototype. Where the prototype and [ARCHITECTURE.md](../../ARCHITECTURE.md) or another ADR differ on behaviour, those still win.
 - The mascot follows the prototype's code, so its drawing is held to `mascot.js` by a test.
+- Home follows the prototype's Home page, without the parts that have no real data ([ADR-0054](0054-home-opens-first.md)).

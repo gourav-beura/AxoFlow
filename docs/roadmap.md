@@ -22,7 +22,7 @@ Target: a working first version in 2 to 3 days.
 - [x] **Built:** `job-ingest`: the backend pulls the company boards three times a day, saves each matching posting once and shows each candidate their own matches ([ADR-0051](adr/0051-job-ingest.md)).
 - [x] **Built:** `job-ingest-2`: Workday jobs are matched on their real locations and carry their descriptions, and places are compared as places, states and countries included ([ADR-0052](adr/0052-places-in-locations.md)).
 - [x] **Built:** `job-ingest-3`: Ashby and Lever jobs are matched on every location their boards state, and remote jobs are marked on the board and in the API ([ADR-0053](adr/0053-places-the-boards-state.md)).
-- [ ] **Next, Home:** search, filters by source, location and remote, newest first, and cards and list. The location filter searches the text.
+- [x] **Built:** `home-page`: Home opens first, with search, filters by source, location and remote, newest first, and cards and list ([ADR-0054](adr/0054-home-opens-first.md)). The location filter searches the text.
 - [ ] **After Home, in order:** the Sources page with per-board results and "Run now", readable company names, hybrid, on-site, employment type and pay, and a warning when a job you are applying to has closed.
 - [ ] **Next, for more candidates:** `scout-live` scores and ranks matches per candidate, releases the held jobs and names the candidate a Hermes step acts for. Before the dashboard is public, it needs its own host name.
 - [ ] **Day 1, still open:** the rest of the contract (approvals, send-back, skip, save, pause, resume, events) is built.

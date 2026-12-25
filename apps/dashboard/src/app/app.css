@@ -624,6 +624,8 @@ a.btn {
   min-height: 340px;
   display: grid;
   grid-auto-flow: column;
+  /* Found is the first column. Its cards hold the status chip and "Found May 20" on one line, which takes 196px. */
+  grid-template-columns: minmax(196px, 1fr);
   grid-auto-columns: minmax(172px, 1fr);
   gap: 12px;
   padding: 0 20px 20px;
@@ -770,6 +772,7 @@ a.btn {
   min-width: 0;
 }
 .kc .found {
+  white-space: nowrap;
   font-size: 12px;
   line-height: 16px;
   color: var(--sec);

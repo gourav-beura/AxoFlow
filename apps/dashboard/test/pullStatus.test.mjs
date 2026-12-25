@@ -26,6 +26,7 @@ after(async () => {
 const PULL = {
   on: true,
   titlesSaved: true,
+  searched: true,
   running: null,
   lastFinished: { at: "2026-12-24T18:31:00.000Z", boardsRead: 1021, boards: 1068 },
   nextAt: "2026-12-25T00:00:00.000Z",
@@ -72,6 +73,22 @@ test("an empty result and a location left out say so, with one link to the answe
   assert.match(await text({ leftOutByLocation: 1 }), /1 job with your titles was left out by location\./);
 });
 
+test("titles saved after the last search began get no verdict on answers that no search has used", async () => {
+  const finished = await board({ searched: false }, []);
+  const shown = visibleText(finished).replace(/\s+([.,])/g, "$1");
+  assert.match(shown, /Last search finished .* Next: /);
+  assert.match(shown, /It began before your job titles were saved, so it has not looked for your jobs\. The next search will\./);
+  assert.doesNotMatch(shown, /No open jobs match your answers/);
+  assert.doesNotMatch(finished, /Edit answers/);
+  const running = await text({ searched: false, lastFinished: null, running: { boardsRead: 3, boards: 9 } }, []);
+  assert.match(running, /Looking for jobs: 3 of 9 company boards read\./);
+  assert.match(running, /It began before your job titles were saved/);
+  // Before any search there is nothing to explain.
+  const first = await text({ searched: false, lastFinished: null }, []);
+  assert.match(first, /The first search starts in about a minute\./);
+  assert.doesNotMatch(first, /It began before/);
+});
+
 test("with no titles saved there is one note and one button, and with the search off one line", async () => {
   const none = await board({ titlesSaved: false });
   assert.match(visibleText(none), /No job titles saved\. Add the titles you want, and AxoFlow looks for matching jobs/);
@@ -101,6 +118,7 @@ test("past 300 found jobs the counts include the rest and the column says how ma
   assert.match(shown, /151 jobs/);
   assert.match(shown, /Found 151/);
   assert.match(shown, /Showing the 1 newest\. 150 more match\. Narrow your titles or locations to see fewer\./);
+  assert.match(await text({ notShown: 1 }), /Showing the 1 newest\. 1 more matches\. Narrow your titles/);
   const html = await live.component(
     "/src/features/board/BoardPage.tsx",
     "BoardView",
@@ -114,11 +132,26 @@ test("a refresh updates the line and leaves the focus on its link", async () => 
   const page = await app.mount("/");
   await page.answer("/api/jobs", 200, { jobs: [], pull: { ...PULL, running: { boardsRead: 1, boards: 9 }, leftOutByLocation: 2 } });
   const link = page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers");
-  link.focus();
+  await page.act(() => { link.focus(); });
   await page.tick(30_000);
   await page.answer("/api/jobs", 200, { jobs: [], pull: { ...PULL, leftOutByLocation: 2 } });
   assert.match(page.doc.body.textContent, /Last search finished/);
   assert.equal(page.doc.activeElement, link);
+  await page.unmount();
+});
+
+test("a refresh that takes the note away leaves the focus on its link", async () => {
+  const page = await app.mount("/");
+  await page.answer("/api/jobs", 200, { jobs: [], pull: PULL });
+  const link = page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers");
+  await page.act(() => { link.focus(); });
+  await page.tick(30_000);
+  await page.answer("/api/jobs", 200, { jobs: [], pull: { ...PULL, running: { boardsRead: 1, boards: 9 } } });
+  assert.match(page.doc.body.textContent, /Looking for jobs/);
+  assert.doesNotMatch(page.doc.body.textContent, /No open jobs match/);
+  // Compared here, not by the assertion: its message for two elements that differ would print the whole page.
+  assert.ok(page.doc.activeElement === link, "the link keeps the focus");
+  assert.ok(page.doc.body.contains(link));
   await page.unmount();
 });
 
@@ -133,6 +166,25 @@ test("the link opens the profile at the answers, with the focus on Edit answers"
   await page.answer("/api/answers", 200, answersSample);
   assert.equal(page.doc.activeElement.textContent, "Edit answers");
   assert.equal(page.doc.activeElement.tagName.toLowerCase(), "button");
+  await page.unmount();
+});
+
+test("a request for the answers that the profile's failed load never met is gone on a later visit", async () => {
+  const page = await app.mount("/");
+  await page.answer("/api/jobs", 200, { jobs: [], pull: PULL });
+  await page.click(page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers"));
+  await page.answer("/api/profile", 500, {});
+  await page.answer("/api/profile", 500, {});
+  assert.match(page.doc.body.textContent, /Couldn't load your profile\./);
+  await page.go("Jobs");
+  await page.go("Profile and criteria");
+  await page.answer("/api/profile", 200, profileSample);
+  while (page.requests.some((request) => request.url === "/api/profile" && !request.done)) {
+    await page.answer("/api/profile", 200, profileSample);
+  }
+  await page.answer("/api/answers", 200, answersSample);
+  assert.match(page.doc.body.textContent, /Application answers/);
+  assert.notEqual(page.doc.activeElement.textContent, "Edit answers");
   await page.unmount();
 });
 

@@ -40,6 +40,7 @@ export type JobsResponse = {
 export type Pull = {
   on: boolean;
   titlesSaved: boolean;
+  searched: boolean;
   running: PullRunning | null;
   lastFinished: PullFinished | null;
   nextAt: string;

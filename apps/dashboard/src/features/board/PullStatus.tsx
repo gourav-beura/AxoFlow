@@ -1,7 +1,9 @@
 // Where the search of the company boards stands: one quiet line under the board's counts, or one note when something
 // is needed from you. It is not a live region, so the 30-second refresh does not interrupt a screen reader.
+import { useState } from "react";
 import { Link } from "react-router";
 import type { Pull } from "../../api/types.ts";
+import { focusLeft } from "../../components/LoadStatus.tsx";
 import { Counter } from "../../components/react-bits/Counter.tsx";
 
 // The source of a job that the search found.
@@ -37,6 +39,9 @@ function AnswersLink({ label, className }: { readonly label: string; readonly cl
 
 // `matches`: whether the board holds a job the search found.
 export function PullStatus({ pull, matches }: { readonly pull: Pull; readonly matches: boolean }) {
+  // The line with the link stays while the link has the focus, so a refresh that needs it no more does not drop the
+  // focus to the page.
+  const [linkFocused, setLinkFocused] = useState(false);
   if (!pull.on) return <p className="small pull-line">Automatic job search is off on this server.</p>;
   if (!pull.titlesSaved) {
     return (
@@ -49,7 +54,9 @@ export function PullStatus({ pull, matches }: { readonly pull: Pull; readonly ma
     );
   }
   const { running, lastFinished, leftOutByLocation } = pull;
-  const none = running === null && lastFinished !== null && !matches;
+  // No search has used this account's answers yet, so nothing is said about what they match.
+  const unsearched = !pull.searched && (running !== null || lastFinished !== null);
+  const none = !unsearched && running === null && lastFinished !== null && !matches;
   return (
     <div className="small pull-line">
       {running !== null ? (
@@ -64,8 +71,14 @@ export function PullStatus({ pull, matches }: { readonly pull: Pull; readonly ma
       ) : (
         <p>The first search starts in about a minute.</p>
       )}
-      {none || leftOutByLocation > 0 ? (
-        <p>
+      {unsearched ? (
+        <p>It began before your job titles were saved, so it has not looked for your jobs. The next search will.</p>
+      ) : null}
+      {none || leftOutByLocation > 0 || linkFocused ? (
+        <p
+          onFocus={() => { setLinkFocused(true); }}
+          onBlur={(event) => { if (focusLeft(event)) setLinkFocused(false); }}
+        >
           {none ? "No open jobs match your answers. " : null}
           {leftOutByLocation > 0
             ? `${count(leftOutByLocation)} ${leftOutByLocation === 1 ? "job with your titles was" : "jobs with your titles were"} left out by location. `

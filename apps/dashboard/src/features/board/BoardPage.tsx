@@ -229,8 +229,8 @@ export function BoardView({
                 ))}
                 {hidden > 0 ? (
                   <p className="small colnote">
-                    Showing the {found} newest. {hidden.toLocaleString()} more match. Narrow your titles or locations to
-                    see fewer.
+                    Showing the {found} newest. {hidden.toLocaleString()} more {hidden === 1 ? "matches" : "match"}.
+                    Narrow your titles or locations to see fewer.
                   </p>
                 ) : null}
               </div>

@@ -119,6 +119,12 @@ function LiveProfile() {
     if (view.step === "upload") answersDraft.takeReturn();
   }, [view.step]);
 
+  // A request that was not met, because the profile did not load, ends when you leave the page: a later visit is not
+  // taken to the answers. An open answers form keeps its own way back.
+  useEffect(() => () => {
+    if (!answersDraft.editing()) answersDraft.takeReturn();
+  }, []);
+
   // A step that takes away the control that had the focus leaves it on the page's heading, not nowhere.
   useEffect(() => {
     if (document.activeElement === document.body) focusPageHeading();

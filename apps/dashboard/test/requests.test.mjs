@@ -9,6 +9,7 @@ import applicationFound from "../../../packages/api/samples/application-found.js
 const PULL = {
   on: true,
   titlesSaved: true,
+  searched: false,
   running: null,
   lastFinished: null,
   nextAt: "2026-12-25T00:00:00.000Z",

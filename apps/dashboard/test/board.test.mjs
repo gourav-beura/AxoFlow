@@ -35,6 +35,7 @@ import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "j
 const PULL = {
   on: true,
   titlesSaved: true,
+  searched: false,
   running: null,
   lastFinished: null,
   nextAt: "2026-12-25T00:00:00.000Z",

@@ -78,12 +78,30 @@ const BESIDE_A_CITY: &[&str] = &[
     "remote", "hybrid", "office", "hq", "city", "area", "greater", "metro",
 ];
 
-/// Words that can stand beside a state's name, with only a space between, and leave it that state. Any other word
-/// makes it part of a longer name, as in "Kansas City" and "Baja California". Country words, state codes and numbers
-/// can stand there too.
-const BESIDE_A_STATE: &[&str] = &[
-    "remote", "hybrid", "office", "hq", "area", "greater", "metro", "northern", "southern",
-    "central", "us", "usa", "united", "states", "america", "can", "canada",
+/// Words that are no town's name, besides the ones above.
+const NO_TOWN: &[&str] = &[
+    "at",
+    "downtown",
+    "headquarters",
+    "in",
+    "of",
+    "on",
+    "onsite",
+    "site",
+    "the",
+];
+
+/// Names that hold a state's or a country's name, and short names, with the state and the country they are in.
+#[rustfmt::skip]
+const KNOWN_PLACES: &[(&str, Option<&str>, Option<Country>)] = &[
+    ("baja california", None, None),
+    ("iowa city", Some("IA"), Some(UnitedStates)),
+    ("kansas city", None, Some(UnitedStates)),
+    ("la canada", None, None),
+    ("nyc", Some("NY"), Some(UnitedStates)),
+    ("oklahoma city", Some("OK"), Some(UnitedStates)),
+    ("quebec city", Some("QC"), Some(Canada)),
+    ("virginia beach", Some("VA"), Some(UnitedStates)),
 ];
 
 /// The ways a saved place names the city of New York.
@@ -98,12 +116,14 @@ struct Word {
     capitals: bool,
     /// First, or parted from the word before by more than spaces: a comma, a hyphen, a bracket.
     after_break: bool,
+    /// Joined to the word before by "/", "&" or "+".
+    joined: bool,
 }
 
 /// The words of a text. Punctuation and hyphens part words, except the dots of initials: "D.C." is one word.
 fn words(text: &str) -> Vec<Word> {
     let plain = unaccent(text);
-    let mut found: Vec<(String, bool, bool)> = Vec::new();
+    let mut found: Vec<(String, bool, bool, bool)> = Vec::new();
     let mut current = String::new();
     let mut between = String::new();
     for ch in plain.chars().chain([' ']) {
@@ -114,10 +134,11 @@ fn words(text: &str) -> Vec<Word> {
         if !current.is_empty() {
             let initial = current.chars().count() == 1 && current.chars().all(char::is_uppercase);
             match found.last_mut() {
-                Some((last, true, _)) if initial && between == "." => last.push_str(&current),
+                Some((last, true, ..)) if initial && between == "." => last.push_str(&current),
                 _ => {
                     let after_break = found.is_empty() || !between.trim().is_empty();
-                    found.push((current.clone(), initial, after_break));
+                    let joined = between.contains(['/', '&', '+']);
+                    found.push((current.clone(), initial, after_break, joined));
                 }
             }
             current.clear();
@@ -127,10 +148,11 @@ fn words(text: &str) -> Vec<Word> {
     }
     found
         .into_iter()
-        .map(|(word, _, after_break)| Word {
+        .map(|(word, _, after_break, joined)| Word {
             capitals: word.chars().all(char::is_uppercase),
             low: fold(&word),
             after_break,
+            joined,
         })
         .collect()
 }
@@ -151,165 +173,336 @@ fn has_phrase(words: &[Word], phrase: &str) -> bool {
     (0..words.len()).any(|at| phrase_at(words, at, phrase).is_some())
 }
 
-fn has_capitals(words: &[Word], code: &str) -> bool {
-    words.iter().any(|word| word.capitals && word.low == code)
-}
-
-fn names_country(words: &[Word], country: Country) -> bool {
-    match country {
-        UnitedStates => {
-            has_phrase(words, "united states")
-                || has_phrase(words, "usa")
-                || has_capitals(words, "us")
-        }
-        Canada => has_phrase(words, "canada") || has_capitals(words, "can"),
-    }
-}
-
-/// The state and province names in the words, the longest at each word, so "West Virginia" is not "Virginia". Each is
-/// given with where it starts and how many words it takes.
-fn region_names(words: &[Word]) -> Vec<(usize, usize, &'static Region)> {
-    let mut found = Vec::new();
-    let mut at = 0;
-    while at < words.len() {
-        let longest = REGIONS
-            .iter()
-            .filter_map(|region| phrase_at(words, at, region.1).map(|count| (count, region)))
-            .max_by_key(|(count, _)| *count);
-        match longest {
-            Some((count, region)) => {
-                found.push((at, count, region));
-                at += count;
-            }
-            None => at += 1,
-        }
-    }
-    found
-}
-
 fn region_of_code(low: &str) -> Option<&'static Region> {
     REGIONS
         .iter()
         .find(|region| region.0.eq_ignore_ascii_case(low))
 }
 
-/// Whether a CA in the place means Canada: it stands beside a province's code, as in "ON, CA", or after a town and its
-/// province, as in "Toronto, Ontario, CA". "Ontario, CA" alone is the city in California.
-fn ca_is_canada(words: &[Word]) -> bool {
-    let province_code = words.iter().any(|word| {
-        word.capitals && region_of_code(&word.low).is_some_and(|region| region.2 == Canada)
-    });
-    let after_province = region_names(words).iter().any(|(at, count, region)| {
-        *at > 0
-            && region.2 == Canada
-            && words
-                .get(at + count)
-                .is_some_and(|word| word.capitals && word.low == "ca")
-    });
-    !names_country(words, UnitedStates) && (province_code || after_province)
+/// What one word, or a few words read together, are in a location.
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    Country(Country),
+    /// A state's or province's code, in capitals.
+    Code(&'static Region),
+    /// A state's or province's name.
+    Name(&'static Region),
+    /// One of [`KNOWN_PLACES`], or a name before "City".
+    Known(Option<&'static Region>, Option<Country>),
+    /// "or" or "and", between two places.
+    Or,
+    Number,
+    /// A word that names no town.
+    Filler,
+    Other,
 }
 
-/// The words that are read as a state's or province's code, with where they are. The country the place names, or the CA
-/// of Canada, can say that a word is not one.
-fn codes(words: &[Word]) -> Vec<(usize, &'static Region)> {
-    let united_states = names_country(words, UnitedStates);
-    let canada = names_country(words, Canada);
-    let canada_ca = ca_is_canada(words);
-    words
+#[derive(Debug, Clone, Copy)]
+struct Item {
+    kind: Kind,
+    /// Its words: from `start` up to, and not with, `end`.
+    start: usize,
+    end: usize,
+}
+
+fn country_at(words: &[Word], at: usize) -> Option<(usize, Country)> {
+    let word = words.get(at)?;
+    [
+        ("united states of america", UnitedStates),
+        ("united states", UnitedStates),
+        ("usa", UnitedStates),
+        ("canada", Canada),
+    ]
+    .iter()
+    .find_map(|(phrase, country)| phrase_at(words, at, phrase).map(|count| (count, *country)))
+    .or_else(|| match word.low.as_str() {
+        "us" if word.capitals => Some((1, UnitedStates)),
+        "can" if word.capitals => Some((1, Canada)),
+        _ => None,
+    })
+}
+
+/// The longest known place or state's or province's name that starts at `at`.
+fn name_at(words: &[Word], at: usize) -> Option<(usize, Kind)> {
+    let known = KNOWN_PLACES.iter().filter_map(|(phrase, code, country)| {
+        let count = phrase_at(words, at, phrase)?;
+        Some((count, Kind::Known(code.and_then(region_of_code), *country)))
+    });
+    let named = REGIONS
         .iter()
-        .enumerate()
-        .filter_map(|(at, word)| {
-            let region = region_of_code(&word.low).filter(|_| word.capitals)?;
-            let other_country = match region.2 {
-                UnitedStates => canada && !united_states,
-                Canada => united_states && !canada,
-            };
-            (!other_country && !(region.0 == "CA" && canada_ca)).then_some((at, region))
-        })
-        .collect()
+        .filter_map(|region| Some((phrase_at(words, at, region.1)?, Kind::Name(region))));
+    let (count, kind) = known.chain(named).max_by_key(|(count, _)| *count)?;
+    // "Michigan City" is a town and not the state.
+    let city_follows = words.get(at + count).is_some_and(|word| word.low == "city");
+    match kind {
+        Kind::Name(_) if city_follows => Some((count + 1, Kind::Known(None, None))),
+        _ => Some((count, kind)),
+    }
 }
 
-/// Whether the words at `at` are a state's name on their own, and not part of a longer name.
-fn stands_alone(words: &[Word], at: usize, count: usize, country: Country) -> bool {
-    let beside = |word: &Word| {
-        BESIDE_A_STATE.contains(&word.low.as_str())
-            || word.low.chars().all(|ch| ch.is_ascii_digit())
-            || (word.capitals && region_of_code(&word.low).is_some())
-    };
-    let before = words.get(..at).unwrap_or_default();
-    let after = words.get(at + count);
-    // "US Texas Austin", as a link writes it.
-    let follows_country = names_country(before, country)
-        && before.last().is_some_and(beside)
-        && after.is_none_or(|word| word.low != "city");
-    let open_before =
-        words.get(at).is_some_and(|word| word.after_break) || before.last().is_none_or(beside);
-    let open_after = after.is_none_or(|word| word.after_break || beside(word));
-    follows_country || (open_before && open_after)
-}
-
-/// The states and provinces a place is in. A code that is set apart, such as the MO of "Kansas City, MO", decides, and
-/// a state's name beside it is then a town's name. Without one, the names count, and of names in two countries the last
-/// one's: "Ontario, California" is in California.
-fn regions(words: &[Word]) -> Vec<&'static Region> {
-    let names = region_names(words);
-    let in_a_name = |at: usize| {
-        names
-            .iter()
-            .any(|(start, count, _)| (*start..start + count).contains(&at))
-    };
-    let mut decided = false;
+fn items(words: &[Word]) -> Vec<Item> {
     let mut found = Vec::new();
-    for (at, region) in codes(words) {
-        let first_is_country =
-            at == 0 && COUNTRY_CODES.contains(&region.0) && !names_country(words, region.2);
-        if !in_a_name(at) && !first_is_country {
-            decided |= words.get(at).is_some_and(|word| word.after_break);
-            found.push(region);
-        }
-    }
-    if decided {
-        return found;
-    }
-    let united_states = names_country(words, UnitedStates);
-    let canada = names_country(words, Canada);
-    let named: Vec<&'static Region> = names
-        .iter()
-        .filter(|(at, count, region)| {
-            let allowed = match region.2 {
-                UnitedStates => united_states || !canada,
-                Canada => canada || !united_states,
-            };
-            allowed && stands_alone(words, *at, *count, region.2)
-        })
-        .map(|(_, _, region)| *region)
-        .collect();
-    if let Some(last) = named.last() {
-        let both = united_states && canada;
-        found.extend(
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        let low = word.low.as_str();
+        let (count, kind) = if let Some(named) = name_at(words, at) {
             named
-                .iter()
-                .filter(|region| both || region.2 == last.2)
-                .copied(),
-        );
-    }
-    // "Washington, District of Columbia" is not in the state of Washington.
-    if found.iter().any(|region| region.0 == "DC") {
-        found.retain(|region| region.0 != "WA");
+        } else if let Some((count, country)) = country_at(words, at) {
+            (count, Kind::Country(country))
+        } else if let Some(region) = region_of_code(low).filter(|_| word.capitals) {
+            (1, Kind::Code(region))
+        } else if low == "and" || (low == "or" && !word.capitals) {
+            (1, Kind::Or)
+        } else if low.chars().all(|ch| ch.is_ascii_digit()) {
+            (1, Kind::Number)
+        } else if BESIDE_A_CITY.contains(&low) || NO_TOWN.contains(&low) {
+            (1, Kind::Filler)
+        } else {
+            (1, Kind::Other)
+        };
+        found.push(Item {
+            kind,
+            start: at,
+            end: at + count,
+        });
+        at += count;
     }
     found
 }
 
-fn in_country(words: &[Word], country: Country) -> bool {
-    // "CA-Toronto": as a first word with no country named, CA is Canada.
-    let leading_ca = country == Canada
-        && words
-            .first()
-            .is_some_and(|word| word.capitals && word.low == "ca")
-        && !names_country(words, UnitedStates);
-    names_country(words, country)
-        || leading_ca
-        || regions(words).iter().any(|region| region.2 == country)
+fn names_a_place(item: &Item) -> bool {
+    matches!(
+        item.kind,
+        Kind::Country(_) | Kind::Code(_) | Kind::Name(_) | Kind::Known(..)
+    )
+}
+
+/// The parts that "or", "and", "/", "&" and "+" join. A part joined by a sign that names no state or country goes with
+/// the next one: "Dallas/Fort Worth, TX" is one place.
+fn joined_parts<'a>(words: &[Word], items: &'a [Item]) -> Vec<&'a [Item]> {
+    let mut parts = Vec::new();
+    let (mut from, mut named) = (0, false);
+    for (at, item) in items.iter().enumerate() {
+        let or = matches!(item.kind, Kind::Or);
+        let sign = words.get(item.start).is_some_and(|word| word.joined);
+        if or || (sign && named) {
+            parts.extend(items.get(from..at));
+            from = if or { at + 1 } else { at };
+            named = false;
+        }
+        named |= names_a_place(item);
+    }
+    parts.extend(items.get(from..));
+    parts.retain(|part| !part.is_empty());
+    parts
+}
+
+/// The places of a list parted by punctuation only, such as "San Francisco, CA, Vancouver, BC". A list that starts
+/// with a town ends a place where a town follows a state or country. A list that starts with its country or a code ends
+/// one only where the next country is named.
+fn listed_places<'a>(words: &[Word], part: &'a [Item]) -> Vec<&'a [Item]> {
+    let leading = part
+        .iter()
+        .find(|item| !matches!(item.kind, Kind::Filler | Kind::Number))
+        .is_some_and(|item| matches!(item.kind, Kind::Country(_) | Kind::Code(_)));
+    let set_apart = |item: &Item| words.get(item.start).is_some_and(|word| word.after_break);
+    let mut places = Vec::new();
+    let mut from = 0;
+    // Whether the place so far names a town, and whether it then names a state or country.
+    let (mut town, mut closed) = (false, false);
+    for (at, item) in part.iter().enumerate() {
+        let next = part.get(at + 1);
+        // "New York, NY": a state's name before a code is a town's name.
+        let is_town = match item.kind {
+            Kind::Other | Kind::Known(..) => true,
+            Kind::Name(_) => next.is_some_and(|next| matches!(next.kind, Kind::Code(_))),
+            _ => false,
+        };
+        let starts_next = set_apart(item)
+            && if leading {
+                town && matches!(item.kind, Kind::Country(_))
+            } else {
+                let list_with_country_first = matches!(item.kind, Kind::Country(_))
+                    && next
+                        .is_some_and(|next| set_apart(next) && matches!(next.kind, Kind::Code(_)));
+                closed && (is_town || list_with_country_first)
+            };
+        if starts_next {
+            places.extend(part.get(from..at));
+            from = at;
+            (town, closed) = (false, false);
+        }
+        closed |= town && matches!(item.kind, Kind::Country(_) | Kind::Code(_) | Kind::Name(_));
+        town |= is_town;
+    }
+    places.extend(part.get(from..));
+    places
+}
+
+/// One place as it is read: its words, and the countries, states and provinces that its own words say it is in.
+struct Spot {
+    start: usize,
+    end: usize,
+    united_states: bool,
+    canada: bool,
+    /// Each state or province, with the words that say so.
+    regions: Vec<(usize, usize, &'static Region)>,
+    /// A first word that is a state's code and also a country's, such as the CA of "CA-San-Diego". Only a saved city
+    /// and state reads it as the state.
+    first_code: Option<&'static Region>,
+}
+
+impl Spot {
+    fn in_country(&self, country: Country) -> bool {
+        match country {
+            UnitedStates => self.united_states,
+            Canada => self.canada,
+        }
+    }
+
+    fn in_region(&self, code: &str) -> bool {
+        self.regions.iter().any(|(_, _, region)| region.0 == code)
+    }
+}
+
+/// A location's place as it is read.
+struct Reading {
+    words: Vec<Word>,
+    spots: Vec<Spot>,
+    /// For each word, whether it is a CA that means Canada.
+    canada_ca: Vec<bool>,
+    /// For each word of a known place, that place's words and its state.
+    known: Vec<Option<(usize, usize, Option<&'static Region>, Option<Country>)>>,
+}
+
+/// Reads one spot. Nothing outside `items` says anything about it.
+fn read_spot(words: &[Word], items: &[Item], canada_ca: &mut [bool]) -> Spot {
+    let (mut named_us, mut named_canada, mut zip) = (false, false, false);
+    let (mut province_code, mut province_name) = (false, false);
+    for item in items {
+        match item.kind {
+            Kind::Country(UnitedStates) => named_us = true,
+            Kind::Country(Canada) => named_canada = true,
+            Kind::Code(region) => province_code |= region.2 == Canada,
+            Kind::Name(region) => province_name |= region.2 == Canada,
+            Kind::Number => {
+                zip |= words
+                    .get(item.start)
+                    .is_some_and(|word| word.low.len() == 5);
+            }
+            Kind::Known(..) | Kind::Or | Kind::Filler | Kind::Other => {}
+        }
+    }
+    let mut spot = Spot {
+        start: items.first().map_or(0, |item| item.start),
+        end: items.last().map_or(0, |item| item.end),
+        united_states: named_us,
+        canada: named_canada,
+        regions: Vec::new(),
+        first_code: None,
+    };
+    let mut names = Vec::new();
+    // Whether a code set apart by punctuation was read. It decides, and a state's name is then a town's name.
+    let mut decided = false;
+    // Whether a town, or "remote", and whether a province's name, stand before the item.
+    let (mut town_before, mut province_before) = (false, false);
+    for (at, item) in items.iter().enumerate() {
+        let word = words.get(item.start);
+        match item.kind {
+            Kind::Code(region) => {
+                // "Toronto, Ontario, CA" and "CA-Ontario-Toronto" are in Canada. "Ontario, CA" is a city in
+                // California.
+                let canadian = region.0 == "CA"
+                    && !named_us
+                    && !zip
+                    && (named_canada
+                        || province_code
+                        || (at == 0 && province_name)
+                        || (province_before && town_before));
+                let first = at == 0
+                    && COUNTRY_CODES.contains(&region.0)
+                    && !(match region.2 {
+                        UnitedStates => named_us,
+                        Canada => named_canada,
+                    });
+                if canadian {
+                    spot.canada = true;
+                    if let Some(flag) = canada_ca.get_mut(item.start) {
+                        *flag = true;
+                    }
+                } else if first && !(region.0 == "CA" && named_us) {
+                    // "CA-Toronto" is in Canada.
+                    spot.canada |= region.0 == "CA";
+                    spot.first_code = Some(region);
+                } else {
+                    decided |= word.is_some_and(|word| word.after_break);
+                    spot.regions.push((item.start, item.end, region));
+                }
+            }
+            Kind::Name(region) => {
+                province_before |= region.2 == Canada;
+                names.push((item.start, item.end, region));
+            }
+            Kind::Known(region, country) => {
+                town_before = true;
+                spot.united_states |= country == Some(UnitedStates);
+                spot.canada |= country == Some(Canada);
+                if let Some(region) = region {
+                    spot.regions.push((item.start, item.end, region));
+                }
+            }
+            Kind::Other => town_before = true,
+            Kind::Filler => town_before |= word.is_some_and(|word| word.low == "remote"),
+            Kind::Country(_) | Kind::Or | Kind::Number => {}
+        }
+    }
+    if !decided {
+        // A name that is not in the country the place names is a town's name. Of names in two countries with neither
+        // named, the last one counts: "Ontario, California" is in California.
+        names.retain(|(_, _, region)| match region.2 {
+            UnitedStates => named_us || !named_canada,
+            Canada => named_canada || !named_us,
+        });
+        if let Some(&(_, _, last)) = names.last() {
+            let both = named_us && named_canada;
+            names.retain(|(_, _, region)| both || region.2 == last.2);
+        }
+        spot.regions.append(&mut names);
+    }
+    // "Washington, District of Columbia" is not in the state of Washington.
+    if spot.in_region("DC") {
+        spot.regions.retain(|(_, _, region)| region.0 != "WA");
+    }
+    spot.united_states |= spot.regions.iter().any(|(.., r)| r.2 == UnitedStates);
+    spot.canada |= spot.regions.iter().any(|(.., r)| r.2 == Canada);
+    spot
+}
+
+/// Parts a place into its spots and reads each. The work grows in step with the length of the text.
+fn read(text: &str) -> Reading {
+    let words = words(text);
+    let items = items(&words);
+    let mut canada_ca = alloc::vec![false; words.len()];
+    let mut known = alloc::vec![None; words.len()];
+    for item in &items {
+        if let Kind::Known(region, country) = item.kind
+            && let Some(slots) = known.get_mut(item.start..item.end)
+        {
+            slots.fill(Some((item.start, item.end, region, country)));
+        }
+    }
+    let mut spots = Vec::new();
+    for part in joined_parts(&words, &items) {
+        for place in listed_places(&words, part) {
+            spots.push(read_spot(&words, place, &mut canada_ca));
+        }
+    }
+    Reading {
+        words,
+        spots,
+        canada_ca,
+        known,
+    }
 }
 
 fn lows(words: &[Word]) -> Vec<&str> {
@@ -337,60 +530,86 @@ fn region_named(words: &[&str]) -> Option<&'static Region> {
     }
 }
 
-/// Whether the words beside a city leave it that city: only its country and words such as "remote" or "office".
-fn only_beside(words: &[Word], country: Country) -> bool {
-    let phrases: &[&str] = match country {
-        UnitedStates => &["united states of america", "united states", "usa", "us"],
-        Canada => &["canada", "can", "ca"],
-    };
-    let mut at = 0;
-    while at < words.len() {
-        let taken = phrases
-            .iter()
-            .chain(BESIDE_A_CITY)
-            .find_map(|phrase| phrase_at(words, at, phrase));
-        match taken {
-            Some(count) => at += count,
-            None => return false,
+/// Whether the saved words stand in the place as whole words and mean the same there. A saved "Ontario, CA" is not in
+/// "Toronto, Ontario, CA", where that CA is Canada, and a saved "California" is not in "Baja California".
+fn said(saved: &str, term: &[&str], place: &Reading, text: &str) -> bool {
+    let phrase = term.join(" ");
+    let ends_in_ca = term.len() > 1 && term.last() == Some(&"ca");
+    let saved_as_canada = ends_in_ca && read(saved).canada_ca.last() == Some(&true);
+    let mut stands = false;
+    for start in 0..place.words.len() {
+        let Some(count) = phrase_at(&place.words, start, &phrase) else {
+            continue;
+        };
+        stands = true;
+        let end = start + count;
+        let other_ca =
+            ends_in_ca && !saved_as_canada && place.canada_ca.get(end - 1) == Some(&true);
+        // Part of a place in another country only, such as the "Canada" of "La Canada".
+        let part_of_another = place.known.get(start..end).is_some_and(|known| {
+            known
+                .iter()
+                .flatten()
+                .any(|&(from, to, _, country)| country.is_none() && (from < start || to > end))
+        });
+        if !other_ca && !part_of_another {
+            return true;
         }
     }
-    true
+    // Forms the words do not cover, such as a saved "Eng*".
+    !stands && keyword(saved)(text)
 }
 
-/// A saved city and state against one place. The state confirms the city. Without it the city counts only when
-/// `city_alone` and nothing else stands beside it but its country and words such as "remote".
-fn city_and_state(place: &[Word], city: &str, state: &Region, city_alone: bool) -> bool {
-    if city == "remote" {
-        return has_phrase(place, "remote")
-            && regions(place).iter().any(|region| region.0 == state.0);
-    }
-    let as_saved = [city];
-    let spellings: &[&str] = if NEW_YORK.contains(&city) {
-        NEW_YORK
-    } else {
-        &as_saved
+/// A saved city and state against one spot. The state, said outside the city's words, confirms the city. Without it the
+/// city counts only when `city_alone` and nothing else stands beside it but its country and words such as "remote".
+fn city_in_spot(
+    place: &Reading,
+    spot: &Spot,
+    spellings: &[&str],
+    state: &Region,
+    city_alone: bool,
+) -> bool {
+    // Where the state is said first ends and where it is said last starts, so one look answers for each city.
+    let of_state = || spot.regions.iter().filter(|(.., r)| r.0 == state.0);
+    let first_end = of_state().map(|(_, end, _)| *end).min();
+    let last_start = of_state().map(|(start, _, _)| *start).max();
+    let beside = |at: usize, word: &Word| {
+        // A word of the country's name, which has at most four words.
+        let of_country = (0..=at.min(3)).any(|back| {
+            country_at(&place.words, at - back)
+                .is_some_and(|(count, country)| country == state.2 && count > back)
+        });
+        BESIDE_A_CITY.contains(&word.low.as_str())
+            || of_country
+            || (state.2 == Canada && word.low == "ca")
     };
-    let names = region_names(place);
-    let codes = codes(place);
-    (0..place.len()).any(|start| {
+    let others = || {
+        (spot.start..spot.end)
+            .filter(|&at| place.words.get(at).is_some_and(|word| !beside(at, word)))
+    };
+    let (first_other, last_other) = (others().next(), others().next_back());
+    (spot.start..spot.end).any(|start| {
         spellings
             .iter()
-            .filter_map(|spelling| phrase_at(place, start, spelling))
+            .filter_map(|spelling| phrase_at(&place.words, start, spelling))
             .any(|count| {
                 let end = start + count;
-                let outside = |at: usize| at < start || at >= end;
-                let by_code = codes
-                    .iter()
-                    .any(|(at, region)| outside(*at) && region.0 == state.0);
-                let by_name = names.iter().any(|(from, length, region)| {
-                    region.0 == state.0 && (from + length <= start || *from >= end)
-                });
-                let alone = || {
-                    let before = place.get(..start).unwrap_or_default();
-                    let after = place.get(end..).unwrap_or_default();
-                    only_beside(before, state.2) && only_beside(after, state.2)
-                };
-                by_code || by_name || (city_alone && alone())
+                if end > spot.end {
+                    return false;
+                }
+                let outside = first_end.is_some_and(|first| first <= start)
+                    || last_start.is_some_and(|last| last >= end);
+                // "NYC" and "Oklahoma City" say their state themselves.
+                let by_itself = matches!(
+                    place.known.get(start),
+                    Some(Some((from, to, Some(region), _)))
+                        if *from >= start && *to <= end && region.0 == state.0
+                );
+                let by_first_code = spot.first_code.is_some_and(|code| code.0 == state.0);
+                let alone = city_alone
+                    && first_other.is_none_or(|at| at >= start)
+                    && last_other.is_none_or(|at| at < end);
+                outside || by_itself || by_first_code || alone
             })
     })
 }
@@ -403,22 +622,20 @@ fn matches(saved: &str, text: &str, city_alone: bool) -> bool {
     if term.is_empty() {
         return false;
     }
-    let place = words(text);
+    let place = read(text);
+    let in_region = |code: &str| place.spots.iter().any(|spot| spot.in_region(code));
+    let in_country = |country| place.spots.iter().any(|spot| spot.in_country(country));
     // A saved two-letter state code is read only as that state: "OR" is not the word "or".
     if let [code] = term.as_slice()
         && let Some(state) = region_of_code(code)
     {
-        return regions(&place).iter().any(|region| region.0 == state.0);
+        return in_region(state.0);
     }
-    // The words "Ontario, CA" are in "Toronto, Ontario, CA", where that CA is Canada.
-    let saved_words = words(saved);
-    let another_ca =
-        term.last() == Some(&"ca") && ca_is_canada(&place) && !ca_is_canada(&saved_words);
-    if !another_ca && (keyword(saved)(text) || has_phrase(&place, &term.join(" "))) {
+    if said(saved, &term, &place, text) {
         return true;
     }
     if let Some(country) = country_of(&term) {
-        return in_country(&place, country);
+        return in_country(country);
     }
     if term.contains(&"remote") {
         let rest: Vec<&str> = term
@@ -427,7 +644,7 @@ fn matches(saved: &str, text: &str, city_alone: bool) -> bool {
             .filter(|word| *word != "remote")
             .collect();
         if let Some(country) = country_of(&rest) {
-            return has_phrase(&place, "remote") && in_country(&place, country);
+            return has_phrase(&place.words, "remote") && in_country(country);
         }
     }
     let mut parts: Vec<String> = saved
@@ -435,10 +652,12 @@ fn matches(saved: &str, text: &str, city_alone: bool) -> bool {
         .map(|part| lows(&words(part)).join(" "))
         .filter(|part| !part.is_empty())
         .collect();
-    while parts.len() > 1
-        && parts
-            .last()
-            .is_some_and(|part| country_of(&part.split(' ').collect::<Vec<_>>()).is_some())
+    // The country after a city and state adds nothing: "Austin, TX, US", "Toronto, ON, CA".
+    while let [.., before, last] = parts.as_slice()
+        && (country_of(&last.split(' ').collect::<Vec<_>>()).is_some()
+            || (last == "ca"
+                && region_named(&before.split(' ').collect::<Vec<_>>())
+                    .is_some_and(|region| region.2 == Canada)))
     {
         parts.pop();
     }
@@ -446,7 +665,7 @@ fn matches(saved: &str, text: &str, city_alone: bool) -> bool {
     if let [city] = parts.as_slice()
         && NEW_YORK.contains(&city.as_str())
     {
-        return NEW_YORK.iter().any(|name| has_phrase(&place, name));
+        return NEW_YORK.iter().any(|name| has_phrase(&place.words, name));
     }
     let Some(last) = parts.pop() else {
         return false;
@@ -455,9 +674,22 @@ fn matches(saved: &str, text: &str, city_alone: bool) -> bool {
         return false;
     };
     if parts.is_empty() {
-        return regions(&place).iter().any(|region| region.0 == state.0);
+        return in_region(state.0);
     }
-    city_and_state(&place, &parts.join(" "), state, city_alone)
+    let city = parts.join(" ");
+    if city == "remote" {
+        return has_phrase(&place.words, "remote") && in_region(state.0);
+    }
+    let as_saved = [city.as_str()];
+    let spellings: &[&str] = if NEW_YORK.contains(&city.as_str()) {
+        NEW_YORK
+    } else {
+        &as_saved
+    };
+    place
+        .spots
+        .iter()
+        .any(|spot| city_in_spot(&place, spot, spellings, state, city_alone))
 }
 
 /// The first of the saved places that matches, as written.

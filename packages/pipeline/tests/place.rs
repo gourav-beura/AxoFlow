@@ -657,3 +657,64 @@ fn an_excluded_city_in_california_keeps_its_namesake_in_canada() {
         );
     }
 }
+
+/// Location strings as boards write them, written after the reader to look for what it gets wrong.
+#[test]
+fn other_real_location_strings_match_as_written() {
+    const YES: bool = true;
+    const NO: bool = false;
+    #[rustfmt::skip]
+    let table: &[(&str, &str, bool)] = &[
+        ("Santa Clara, CA", "2100 Logic Drive, Santa Clara, CA 95054", YES),
+        ("Remote, United States", "Remote (US)", YES),
+        ("Remote, United States", "US-Remote", YES),
+        ("Remote, United States", "United States - Remote", YES),
+        ("Remote, United States", "Remote - Anywhere in the US", YES),
+        ("United States", "Bengaluru, Karnataka, India", NO),
+        ("United States", "London, England, United Kingdom", NO),
+        ("Seattle, WA", "Seattle, Washington, USA", YES),
+        ("WA", "Redmond, WA, US", YES),
+        ("DC", "Washington, DC-Baltimore Area", YES),
+        ("Washington, DC", "Washington D.C. Metro Area", YES),
+        ("Boston, MA", "Greater Boston Area", YES),
+        ("New York, NY", "New York, NY (HQ)", YES),
+        ("GA", "Home based - Georgia", YES),
+        ("United States", "Paris, France", NO),
+        ("United States", "Dublin, IE", NO),
+        ("Canada", "Vancouver, WA", NO),
+        ("Canada", "Vancouver, British Columbia", YES),
+        ("United States", "Vancouver, British Columbia", NO),
+        ("London, ON", "London, Ontario", YES),
+        ("CA", "California - Remote", YES),
+        ("CO", "Remote - California, Colorado, New York", YES),
+        ("Phoenix, AZ", "AZ - Phoenix", YES),
+        ("Austin, TX", "Austin, TX / Remote", YES),
+        ("Canada", "Toronto, Canada (Hybrid) or New York, NY", YES),
+        ("New York, NY", "Toronto, Canada (Hybrid) or New York, NY", YES),
+        ("United States", "Mexico City, Mexico", NO),
+        ("United States", "Panama City, Panama", NO),
+        ("Salt Lake City, UT", "Salt Lake City, Utah", YES),
+        ("Jersey City, NJ", "Jersey City, New Jersey", YES),
+        ("MA", "Cambridge, UK", NO),
+        ("NC", "Research Triangle Park, NC", YES),
+        ("Winston-Salem, NC", "Winston-Salem, North Carolina", YES),
+        ("St. Louis, MO", "St. Louis, MO", YES),
+        ("United States", "Wilmington, DE", YES),
+        ("KS", "Kansas City Metro Area", NO),
+        ("NC", "Virtual, North Carolina, USA", YES),
+        ("Miami, FL", "Miami, Florida - Remote", YES),
+        ("Canada", "US & Canada", YES),
+        ("United States", "US & Canada", YES),
+        ("Toronto, ON", "Chicago, IL; Toronto, ON, CAN", YES),
+        ("San Jose, CA", "San Jose, CA, Austin, TX, Toronto, ON", YES),
+        ("Austin, TX", "San Jose, CA, Austin, TX, Toronto, ON", YES),
+        ("Toronto, CA", "San Jose, CA, Austin, TX, Toronto, ON", NO),
+    ];
+    let rows: Vec<(String, String, bool)> = table
+        .iter()
+        .map(|(saved, location, same)| (saved.to_string(), location.to_string(), *same))
+        .collect();
+    assert_rows(&rows);
+    assert_eq!(stop("Paris, France", &[], &["Paris, TX"]), None);
+    assert_eq!(stop("Cambridge, UK", &[], &["Cambridge, MA"]), None);
+}

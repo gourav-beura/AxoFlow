@@ -172,11 +172,25 @@ test("a card says one place and how many more, what it knows, and nothing invent
   assert.equal(first.querySelectorAll(".chip.gray").length, 2, "the Remote chip and the Found status");
   assert.match(second.textContent, /Location not stated/);
   assert.match(second.textContent, /Workday posting/);
-  assert.match(second.textContent, /Workday.*Workday/);
+  assert.equal(second.querySelector(".jc-co").textContent, "Workday", "no company: the platform's name");
   assert.match(third.textContent, /Remote - US/);
-  assert.doesNotMatch(third.textContent, /USRemote/);
+  assert.equal(third.querySelectorAll(".chip.gray").length, 1, "only the Found status: the place says Remote");
   await type(page, "Location", "pune");
   assert.match(links(page)[0].textContent, /Pune, India \+2 more/);
+  await page.unmount();
+});
+
+test("Found today follows the person's calendar day around midnight, in cards and list", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 25, 0, 30) });
+  const page = await open([
+    job("late", { foundAt: new Date(2026, 11, 24, 23, 50).toISOString() }),
+    job("new", { foundAt: new Date(2026, 11, 25, 0, 10).toISOString() }),
+  ]);
+  const [today, yesterday] = links(page);
+  assert.match(today.textContent, /Found today · /);
+  assert.match(yesterday.textContent, /Found Dec 24 · /);
+  await page.click(page.button("List"));
+  assert.deepEqual(page.doc.body.querySelectorAll("td.when").map((td) => td.textContent), ["Today", "Dec 24"]);
   await page.unmount();
 });
 
@@ -215,6 +229,23 @@ test("Show more adds 12, moves the focus to the first added job, and a filter st
   await last.unmount();
 });
 
+test("only the jobs Show more added fade in, also after a refresh puts a new job first", async () => {
+  for (const [url, marked] of [["/", (link) => link], ["/?view=list", (link) => link.closest("tr")]]) {
+    const jobs = many(30);
+    const page = await open(jobs, url);
+    await page.click(page.button("Show more (18 left)"));
+    const faded = () => links(page).filter((link) => marked(link).className.includes("added")).map((link) => link.getAttribute("data-job"));
+    const added = jobs.slice(12, 24).map(({ id }) => id);
+    assert.deepEqual(faded(), added, url);
+    await page.tick(30_000);
+    await page.answer("/api/jobs", 200, list([job("new", { foundAt: new Date(2026, 11, 21, 12).toISOString() }), ...jobs]));
+    assert.equal(ids(page)[0], "new");
+    assert.equal(ids(page)[12], "j11", "a card already on screen moved down one");
+    assert.deepEqual(faded(), added.slice(0, -1), url);
+    await page.unmount();
+  }
+});
+
 test("cards and list show the same jobs, mark the pressed view and give one link each", async () => {
   const page = await open(many(3), "/?q=co");
   const cards = ids(page);
@@ -250,6 +281,47 @@ test("the job page's Home link brings back the filters, view, number and scroll 
   assert.equal(field(page, "Search by title or company").value, "co");
   assert.equal(content.scrollTop, 640);
   await page.unmount();
+});
+
+test("the browser's Back brings back the filters, view, number and scroll position", async () => {
+  const page = await open(many(30));
+  await type(page, "Search by title or company", "co");
+  await page.click(page.button("List"));
+  await page.click(page.button("Show more (18 left)"));
+  const content = page.doc.getElementById("content");
+  content.scrollTop = 480;
+  await page.click(links(page)[20]);
+  assert.equal(content.scrollTop, 0, "the job page starts at its top");
+  await page.back();
+  assert.equal(links(page).length, 24);
+  assert.equal(pressed(page, "List"), "true");
+  assert.equal(field(page, "Search by title or company").value, "co");
+  assert.equal(content.scrollTop, 480);
+  await page.unmount();
+});
+
+test("every choice reaches the address, so a reload keeps the filters, view and number shown", async () => {
+  const jobs = many(30).map((entry) => ({ ...entry, location: "Pune, India", remote: true }));
+  const page = await open(jobs);
+  await type(page, "Search by title or company", "co");
+  assert.equal(page.address(), "/?q=co");
+  await page.act(() => { page.props(field(page, "Source")).onChange({ target: { value: "greenhouse" } }); });
+  await type(page, "Location", "pune");
+  await page.click(page.button("Remote only"));
+  await page.click(page.button("List"));
+  await page.click(page.button("Show more (18 left)"));
+  const address = "/?q=co&src=greenhouse&loc=pune&remote=1&view=list&n=24";
+  assert.equal(page.address(), address);
+  await page.unmount();
+
+  const reloaded = await open(jobs, address);
+  assert.equal(links(reloaded).length, 24);
+  assert.equal(field(reloaded, "Search by title or company").value, "co");
+  assert.equal(reloaded.props(field(reloaded, "Source")).value, "greenhouse");
+  assert.equal(field(reloaded, "Location").value, "pune");
+  assert.equal(pressed(reloaded, "Remote only"), "true");
+  assert.equal(pressed(reloaded, "List"), "true");
+  await reloaded.unmount();
 });
 
 test("Jobs from the navigation has none of Home's search, and a board job page keeps its Jobs link", async () => {
@@ -305,6 +377,18 @@ test("saved, skipped and failed jobs never show, and a job gone on refresh leave
   assert.ok(page.doc.activeElement === page.doc.getElementById("view-heading"));
   assert.equal(spoken(page), "1 of 1 job, newest first");
   await page.unmount();
+});
+
+test("when the focused job was the last one listed, the focus goes to the page heading", async () => {
+  for (const left of [[], [job("s", { stage: "saved" })]]) {
+    const page = await open([job("1")]);
+    links(page)[0].focus();
+    await page.tick(30_000);
+    await page.answer("/api/jobs", 200, list(left));
+    assert.match(text(page), /No jobs here yet/);
+    assert.ok(page.doc.activeElement === page.doc.getElementById("view-heading"), JSON.stringify(left.map(({ id }) => id)));
+    await page.unmount();
+  }
 });
 
 test("a refresh keeps the typed text and focus, and a chosen source that disappears matches nothing", async () => {
@@ -374,4 +458,14 @@ test("on a phone the controls are 44px, the fields 16px, and reduced motion hold
   assert.match(css, /\.jc:active,\s*\.fsel:active,\s*\.sw:active/);
   assert.match(css, /\[data-reduced-motion="reduce"\] \.jc:active,/);
   assert.match(css, /prefers-reduced-motion: no-preference\) \{[\s\S]*?\.added \{\s*animation: fade 180ms ease;/);
+});
+
+// The sizes themselves were measured in a browser at 390 wide; these hold the rules that give them.
+test("on a phone \"Edit answers\", \"List\" and the toolbar's two buttons have a 44px place to press", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  const phone = [...css.matchAll(/@media \(max-width: 899px\) \{\n([\s\S]*?)\n\}/g)].map((match) => match[1]).join("\n");
+  assert.match(phone, /\.home \.pull-line a \{\s*display: inline-flex;\s*align-items: center;\s*min-height: 44px;/);
+  assert.match(phone, /\.home \.seg button \{\s*min-width: 44px;/);
+  // Each button's place reaches 8px past its 28px face, so the faces stand 16px apart.
+  assert.match(phone, /#toolbar \.grow \{\s*gap: 16px;/);
 });

@@ -40,7 +40,7 @@ export function Filters({
   readonly onChange: (next: Partial<HomeFilters>) => void;
 }) {
   return (
-    <div className="row wrap hfilters">
+    <div className="row wrap">
       <select
         className="fsel"
         aria-label="Source"

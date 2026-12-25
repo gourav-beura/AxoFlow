@@ -174,7 +174,20 @@ export async function createApp({ samples = false } = {}) {
       const container = doc.createElement("div");
       doc.body.appendChild(container);
       const root = createRoot(container);
-      const tree = React.createElement(router.MemoryRouter, { initialEntries: [url] }, React.createElement(app.AppRoutes));
+      // Stands beside the routes, to read the address and to go back as the browser's Back does.
+      let navigate;
+      let location;
+      const Probe = () => {
+        navigate = router.useNavigate();
+        location = router.useLocation();
+        return null;
+      };
+      const tree = React.createElement(
+        router.MemoryRouter,
+        { initialEntries: [url] },
+        React.createElement(app.AppRoutes),
+        React.createElement(Probe),
+      );
       await React.act(async () => {
         root.render(strict ? React.createElement(React.StrictMode, null, tree) : tree);
       });
@@ -187,6 +200,8 @@ export async function createApp({ samples = false } = {}) {
         requests,
         act,
         props,
+        address: () => `${location.pathname}${location.search}`,
+        back: () => act(() => { navigate(-1); }),
         // Answers the oldest unanswered request for the address.
         async answer(address, status, body) {
           const request = requests.find((item) => item.url === address && !item.done);

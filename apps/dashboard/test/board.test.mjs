@@ -291,7 +291,7 @@ function hasDecl(blocks, property, value) {
   return blocks.some((block) => pattern.test(block));
 }
 
-test("the Jobs board is the first page and the shell lists every nav item", () => {
+test("the Jobs board is at /jobs and the shell lists every nav item", () => {
   const html = screen("/jobs");
   const text = visibleText(html);
   assert.match(html, /id="bview"/);
@@ -674,7 +674,7 @@ test("App supplies BrowserRouter basename from Vite BASE_URL", () => {
   assert.match(src, /basename=\{/);
 });
 
-test("a /job-dev basename keeps board and job routes as / and /jobs/:id", () => {
+test("a /job-dev basename keeps board and job routes as /jobs and /jobs/:id", () => {
   const board = screen("/job-dev/jobs", "/job-dev");
   assert.match(board, /id="bview"/);
   const cards = jobCards(board);
@@ -721,7 +721,7 @@ test("App BrowserRouter basename for /job-dev/ keeps board and job routes", asyn
   }
 });
 
-test("App BrowserRouter basename for local Vite BASE_URL / keeps board and job routes at /", async () => {
+test("App BrowserRouter basename for local Vite BASE_URL / keeps board and job routes at /jobs", async () => {
   const local = await createRenderer({ samples: true, base: "/" });
   try {
     const board = local.htmlFromApp("/jobs");
@@ -760,7 +760,7 @@ test("App BrowserRouter basename for local Vite BASE_URL / keeps board and job r
   }
 });
 
-test("a /jobs basename keeps board and job routes as / and /jobs/:id", () => {
+test("a /jobs basename keeps board and job routes as /jobs and /jobs/:id", () => {
   const board = screen("/jobs/jobs", "/jobs");
   assert.match(board, /id="bview"/);
   const cards = jobCards(board);

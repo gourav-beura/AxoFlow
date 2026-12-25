@@ -53,9 +53,10 @@ function useKeptFocus() {
   // Runs after each render. Only a focus lost to the page body is put back.
   useEffect(() => {
     const id = focused.current;
-    if (list.current === null || id === undefined) return;
+    if (id === undefined) return;
     if (document.activeElement !== null && document.activeElement !== document.body) return;
-    const link = list.current.querySelector<HTMLElement>(`a[data-job="${id}"]`);
+    // With no job left to list, the list itself is gone too.
+    const link = list.current?.querySelector<HTMLElement>(`a[data-job="${id}"]`) ?? null;
     if (link === null) {
       focused.current = undefined;
       focusPageHeading();
@@ -98,14 +99,14 @@ export function HomeView({ jobs, pull }: { readonly jobs: readonly Job[]; readon
   const [state, setState] = useState(() => ({ search, filters: homeFilters(search) }));
   if (state.search !== search) setState({ search, filters: homeFilters(search) });
   const filters = state.filters;
-  // Where the jobs that "Show more" has just added begin.
-  const [added, setAdded] = useState<number | undefined>(undefined);
+  // The jobs that "Show more" has just added. Held by ID, so a refresh that moves the others does not fade them in.
+  const [added, setAdded] = useState<readonly string[]>([]);
 
-  const change = (next: Partial<HomeFilters>): void => {
+  const change = (next: Partial<HomeFilters>, addedIds: readonly string[] = []): void => {
     // A new search or filter starts again at the first jobs; a change of view keeps the number shown.
     const filtersChanged = !("view" in next) && !("shown" in next);
     const merged = { ...filters, ...next, ...(filtersChanged ? { shown: STEP } : {}) };
-    setAdded("shown" in next ? filters.shown : undefined);
+    setAdded(addedIds);
     setState({ search: state.search, filters: merged });
     setParams(homeQuery(merged), { replace: true });
   };
@@ -121,11 +122,13 @@ export function HomeView({ jobs, pull }: { readonly jobs: readonly Job[]; readon
   const keepPlace = useKeptPlace(homeQuery(filters));
   const { list, onFocus, onBlur } = useKeptFocus();
   const searchField = useRef<HTMLInputElement>(null);
-  const showMore = useRef(false);
+  // The first added job takes the focus, once.
+  const toFocus = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!showMore.current || added === undefined) return;
-    showMore.current = false;
-    list.current?.querySelectorAll<HTMLElement>("a[data-job]")[added]?.focus({ preventScroll: true });
+    const id = toFocus.current;
+    if (id === undefined) return;
+    toFocus.current = undefined;
+    list.current?.querySelector<HTMLElement>(`a[data-job="${id}"]`)?.focus({ preventScroll: true });
   });
 
   const status = pull === undefined ? null : <PullStatus pull={pull} matches={jobs.some((job) => job.source === FOUND_SOURCE)} />;
@@ -174,8 +177,9 @@ export function HomeView({ jobs, pull }: { readonly jobs: readonly Job[]; readon
                 type="button"
                 className="btn sec"
                 onClick={() => {
-                  showMore.current = true;
-                  change({ shown: filters.shown + STEP });
+                  const next = matching.slice(filters.shown, filters.shown + STEP).map((job) => job.id);
+                  toFocus.current = next[0];
+                  change({ shown: filters.shown + STEP }, next);
                 }}
               >
                 Show more ({rest} left)

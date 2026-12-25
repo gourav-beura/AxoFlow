@@ -109,7 +109,7 @@ test("with no profile the portal opens on the upload step, once", async () => {
   page.unmount();
 });
 
-test("the board stays with a saved profile or a failed request, and other addresses open as asked", async () => {
+test("Home stays with a saved profile or a failed request, and other addresses open as asked", async () => {
   for (const [status, body] of [[200, profileSample], [500, undefined]]) {
     const page = await mount("/");
     await page.answer(1, status, body);

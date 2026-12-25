@@ -16,7 +16,7 @@ export function JobTable({
 }: {
   readonly jobs: readonly Job[];
   readonly filters: HomeFilters;
-  readonly added: number | undefined;
+  readonly added: readonly string[];
 }) {
   return (
     <div className="card tw">
@@ -27,11 +27,11 @@ export function JobTable({
           </tr>
         </thead>
         <tbody>
-          {jobs.map((job, index) => {
+          {jobs.map((job) => {
             const text = jobText(job, filters.location);
             const found = text.found === "today" ? "Today" : text.found;
             return (
-              <tr key={job.id} className={added !== undefined && index >= added ? "trow added" : "trow"}>
+              <tr key={job.id} className={added.includes(job.id) ? "trow added" : "trow"}>
                 <td>
                   <Link to={homeJobHref(job.id, filters)} data-job={job.id} className="lnk">
                     <CompanyMark name={text.name} />

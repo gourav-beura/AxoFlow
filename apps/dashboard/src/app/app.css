@@ -1663,6 +1663,18 @@ textarea.inp {
     padding: 0 14px;
     font-size: 16px;
   }
+  .home .seg button {
+    min-width: 44px;
+  }
+  .home .pull-line a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  /* The theme and account buttons each reach 8px past their faces, so their places do not overlap. */
+  #toolbar .grow {
+    gap: 16px;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -307,3 +307,44 @@ fn three_other_failures_in_a_row_end_the_detail_reads_and_a_success_starts_the_c
     // 0 and 1 fail, 2 works, then 3, 4 and 5 fail.
     assert_eq!(detail_requests(&server).len(), 6);
 }
+
+#[test]
+fn the_text_of_a_detail_reply_is_bounded() {
+    let others: Vec<String> = (0..5_000).map(|n| format!("Somewhere Far {n}")).collect();
+    let body = serde_json::json!({
+        "location": "A".repeat(2_000),
+        "additionalLocations": others,
+        "jobDescription": "d".repeat(300_000),
+    })
+    .to_string();
+    let server = board(
+        list(&[("A", "/job/Belgrade/A_R1", Some("2 Locations"))]),
+        move |_| details(&body),
+    );
+    let feed = wanting_all(&server);
+    let location = feed.postings[0].location.clone().unwrap();
+    assert!(location.chars().count() <= 20_000);
+    let first = location.split(" · ").next().unwrap();
+    assert_eq!(first.chars().count(), 500);
+    assert!(location.contains("Somewhere Far 0 · Somewhere Far 1 · "));
+    assert_eq!(
+        feed.postings[0].description.as_ref().map(String::len),
+        Some(200_000)
+    );
+}
+
+#[test]
+fn a_detail_reply_over_one_mebibyte_is_a_failed_read() {
+    let body = serde_json::json!({
+        "location": "Austin, TX",
+        "jobDescription": "d".repeat(1_100_000),
+    })
+    .to_string();
+    let server = board(
+        list(&[("A", "/job/Belgrade/A_R1", Some("2 Locations"))]),
+        move |_| details(&body),
+    );
+    let feed = wanting_all(&server);
+    assert_eq!(locations(&feed), vec![Some("Belgrade")]);
+    assert_eq!(feed.postings[0].description, None);
+}

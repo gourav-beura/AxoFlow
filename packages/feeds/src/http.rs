@@ -52,13 +52,25 @@ impl Client {
         default_origin: &str,
         path: &str,
     ) -> Result<String, FeedError> {
+        self.get_within(MAX_BODY, platform, board, default_origin, path)
+    }
+
+    /// A GET request whose reply may hold at most `limit` bytes.
+    pub(crate) fn get_within(
+        &self,
+        limit: u64,
+        platform: Platform,
+        board: &str,
+        default_origin: &str,
+        path: &str,
+    ) -> Result<String, FeedError> {
         let url = self.url(default_origin, path);
         let result = self
             .agent
             .get(&url)
             .header("Accept", "application/json")
             .call();
-        read(platform, board, result)
+        read(platform, board, limit, result)
     }
 
     /// A POST request with a JSON body. Returns the reply body.
@@ -77,7 +89,7 @@ impl Client {
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
             .send(body);
-        read(platform, board, result)
+        read(platform, board, MAX_BODY, result)
     }
 }
 
@@ -101,6 +113,7 @@ pub(crate) fn is_loopback_http(origin: &str) -> bool {
 fn read(
     platform: Platform,
     board: &str,
+    limit: u64,
     result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
 ) -> Result<String, FeedError> {
     let mut response = result.map_err(|error| transport(platform, board, &error))?;
@@ -122,7 +135,7 @@ fn read(
     response
         .body_mut()
         .with_config()
-        .limit(MAX_BODY)
+        .limit(limit)
         .read_to_string()
         .map_err(|error| transport(platform, board, &error))
 }

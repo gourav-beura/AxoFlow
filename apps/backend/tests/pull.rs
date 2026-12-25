@@ -1012,3 +1012,49 @@ async fn a_very_long_list_of_places_is_cut_with_the_wanted_place_first() {
     let last = saved.rsplit(" · ").next().unwrap();
     assert!(places.iter().any(|place| place == last), "{last}");
 }
+
+/// Job ingest part 2, AC3: the pull asks for details only of a posting that matches somebody on what the list says.
+#[tokio::test]
+async fn the_pull_wants_details_only_of_postings_that_can_match() {
+    let (store, _) = fresh("pull wants").await;
+    let me = candidate(&store).await;
+    save_places(&store, &me, "target_locations", &["Austin, TX"]).await;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&asked);
+    let read: ReadFeed = Arc::new(
+        move |_platform, board: &str, now, wants: &dyn Fn(&Job) -> bool| {
+            let placed = |title: &str, location: Option<&str>| Job {
+                location: location.map(str::to_string),
+                description: None,
+                ..job(board, title)
+            };
+            let postings = vec![
+                placed("Chef", Some("Austin, TX")),
+                Job {
+                    posted_at: Some(now - 40.0 * 86_400_000.0),
+                    ..placed("Engineer Old", Some("Austin, TX"))
+                },
+                placed("Engineer Elsewhere", Some("Belgrade")),
+                placed("Engineer Here", Some("Austin, TX")),
+                placed("Engineer Counted", None),
+            ];
+            for posting in &postings {
+                if wants(posting) {
+                    kept.lock().unwrap().push(posting.title.clone());
+                }
+            }
+            Ok(Feed {
+                postings,
+                skipped: 0,
+                truncated: false,
+            })
+        },
+    );
+
+    pull_now(&store, &[board(Platform::Workday, "acme")], &read).await;
+
+    assert_eq!(
+        *asked.lock().unwrap(),
+        ["Engineer Here", "Engineer Counted"]
+    );
+}

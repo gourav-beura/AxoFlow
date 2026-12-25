@@ -305,3 +305,121 @@ fn a_long_location_is_cut_at_a_whole_place() {
     assert_eq!(cut_places("Austin · Berlin", 500), "Austin · Berlin");
     assert_eq!(cut_places(&"a".repeat(600), 500), "a".repeat(500));
 }
+
+/// Each row is a saved place, a place of a posting, and whether they are the same place. Every row that is wrong is
+/// reported, so one run shows them all.
+#[test]
+fn real_place_shapes_match_as_the_table_says() {
+    const YES: bool = true;
+    const NO: bool = false;
+    #[rustfmt::skip]
+    let table: &[(&str, &str, bool)] = &[
+        // A city that both countries have. CA beside a province is Canada.
+        ("Richmond, CA", "Richmond, CA", YES),
+        ("Richmond, CA", "Richmond, California, United States", YES),
+        ("Richmond, CA", "US-CA-Richmond", YES),
+        ("Richmond, CA", "CA-Richmond", YES),
+        ("Richmond, CA", "Richmond, BC, CA", NO),
+        ("Richmond, CA", "Richmond, British Columbia, CA", NO),
+        ("Richmond, CA", "Richmond, BC, Canada", NO),
+        ("Richmond, BC", "Richmond, BC, CA", YES),
+        ("Ontario, CA", "Ontario, CA", YES),
+        ("Ontario, CA", "US-CA-Ontario", YES),
+        ("Ontario, CA", "US.CA.Ontario", YES),
+        ("Ontario, CA", "Ontario, California, United States", YES),
+        ("Ontario, CA", "Toronto, Ontario, CA", NO),
+        ("Ontario, CA", "Toronto, ON, CA", NO),
+        ("Ontario, CA", "Ontario, Canada", NO),
+        // A province's name is a city's name too: the state or country written decides.
+        ("Canada", "US-CA-Ontario", NO),
+        ("Canada", "Ontario, California, United States", NO),
+        ("Canada", "Ontario, California", NO),
+        ("Canada", "Ontario, CA", NO),
+        ("ON", "US-CA-Ontario", NO),
+        ("ON", "Ontario, California, United States", NO),
+        ("Canada", "Toronto, Ontario, CA", YES),
+        ("Canada", "Toronto, Ontario", YES),
+        ("Canada", "Ontario", YES),
+        ("ON", "Toronto, Ontario, CA", YES),
+        ("CA", "Toronto, Ontario, CA", NO),
+        ("United States", "Toronto, Ontario, CA", NO),
+        ("United States", "US-CA-Ontario", YES),
+        // A state's name inside a longer name is not the state.
+        ("KS", "Kansas City, MO", NO),
+        ("KS", "Kansas City, Missouri", NO),
+        ("KS", "US-MO-Kansas-City", NO),
+        ("KS", "Kansas City", NO),
+        ("KS", "Kansas City, KS", YES),
+        ("KS", "Wichita, Kansas", YES),
+        ("MO", "Kansas City, Missouri", YES),
+        ("United States", "Kansas City, MO", YES),
+        ("United States", "Tijuana, Baja California, Mexico", NO),
+        ("CA", "Tijuana, Baja California, Mexico", NO),
+        ("United States", "West Virginia", YES),
+        ("VA", "Charleston, West Virginia", NO),
+        ("WA", "Washington, District of Columbia", NO),
+        // A state's name as boards write it.
+        ("TX", "Austin, Texas", YES),
+        ("TX", "Austin, Texas 78701", YES),
+        ("TX", "USA - Texas - Austin", YES),
+        ("TX", "US Texas Austin", YES),
+        ("TX", "Texas Remote", YES),
+        ("TX", "Remote - Texas, United States", YES),
+        ("CA", "Northern California", YES),
+        ("NY", "New York City", YES),
+        ("Austin, TX", "Austin Texas", YES),
+        ("Santa Clara, CA", "Santa Clara California United States", YES),
+        ("United States", "IND.DEL.Home Office", NO),
+        ("United States", "USA.VA.Reston", YES),
+        ("Canada", "CAN, BC, Remote", YES),
+        ("Canada", "Canada Remote AB", YES),
+        ("Remote, United States", "Remote, Ontario, CA", NO),
+        ("Remote, Canada", "Remote, Ontario, CA", YES),
+        // "New York" is the city, with or without its country.
+        ("New York, United States", "New York, NY", YES),
+        ("New York, United States", "NYC", YES),
+        ("New York, United States", "US-NY-New-York", YES),
+        ("New York, United States", "Buffalo, NY", NO),
+        ("New York, United States", "US-NY-Buffalo", NO),
+        ("New York, USA", "New York", YES),
+        ("New York, USA", "Buffalo, NY", NO),
+        ("New York, USA", "US-NY-Buffalo", NO),
+        ("New York City", "Buffalo, NY", NO),
+    ];
+    let wrong: Vec<String> = table
+        .iter()
+        .filter(|(saved, location, same)| stop(location, &[saved], &[]).is_none() != *same)
+        .map(|(saved, location, same)| format!("{saved} / {location}: want {same}"))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn an_excluded_place_drops_only_that_place() {
+    for (excluded, location) in [
+        ("Canada", "US-CA-Ontario"),
+        ("Canada", "Ontario, California, United States"),
+        ("ON", "US-CA-Ontario"),
+        ("New York, United States", "Buffalo, NY"),
+        ("New York, USA", "US-NY-Buffalo"),
+        ("Richmond, CA", "Richmond, BC, CA"),
+    ] {
+        assert_eq!(
+            stop(location, &[], &[excluded]),
+            None,
+            "{excluded} must not drop {location}"
+        );
+    }
+}
+
+/// A feed's text is untrusted, and comparing a city takes longer the longer the place is, so only the start of a
+/// place, and of a location, is read.
+#[test]
+fn only_the_start_of_a_very_long_location_is_read() {
+    let one_place = format!("{}, Austin, TX", "Somewhere ".repeat(60));
+    assert!(stop(&one_place, &["Austin, TX"], &[]).is_some());
+    let many = format!("{}Austin, TX", "Belgrade · ".repeat(3_000));
+    assert!(stop(&many, &["Austin, TX"], &[]).is_some());
+    let repeated = "austin ".repeat(1_000);
+    assert!(stop(&repeated, &["Austin, TX"], &[]).is_some());
+}

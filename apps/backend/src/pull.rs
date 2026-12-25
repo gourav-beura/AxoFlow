@@ -171,15 +171,19 @@ async fn read_boards(
             limited.insert(&last.platform);
         }
     }
-    let last_try = |board: &Board| tried.get(&(board.platform.name(), board.board.as_str()));
+    let last_try = |board: &Board| {
+        tried
+            .get(&(board.platform.name(), board.board.as_str()))
+            .copied()
+    };
     let mut due: Vec<&Board> = boards
         .iter()
-        .filter(|board| last_try(board).is_none_or(|at| *at < pull.scheduled_at_ms))
+        .filter(|board| last_try(board).is_none_or(|at| at < pull.scheduled_at_ms))
         .filter(|board| {
             board.platform == Platform::Workday || !limited.contains(board.platform.name())
         })
         .collect();
-    due.sort_by_key(|board| last_try(board).copied());
+    due.sort_by_key(|board| last_try(board));
 
     let shared = Arc::new(Pull {
         store: store.clone(),

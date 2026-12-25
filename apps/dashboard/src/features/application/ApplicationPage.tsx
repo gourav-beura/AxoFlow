@@ -1,4 +1,3 @@
-import { useContext } from "react";
 import { useParams } from "react-router";
 import { getApplication, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
@@ -12,7 +11,6 @@ import { useReportJobHeading, type JobReport } from "../../components/JobHeading
 import { isSubmitting } from "../../components/jobStatus.ts";
 import { useMood } from "../../components/MoodContext.tsx";
 import { PlainText } from "../../components/PlainText.tsx";
-import { NO_JOBS_MESSAGE, SessionContext } from "../../components/SessionContext.tsx";
 import { KeepFocus } from "../../components/KeepFocus.tsx";
 import {
   FailureMessage,
@@ -146,6 +144,9 @@ function applicationTabs({ job, posting, brief, replies, history, proof }: Appli
       <section className="card cardp stack jd">
         <div className="sr"><h2 className="h">Posting</h2></div>
         {posting.description !== null ? <PlainText value={posting.description} /> : null}
+        {posting.description === null && job.platform === "workday" ? (
+          <p className="small">The description is on the company&rsquo;s page.</p>
+        ) : null}
         <p className="small plain">
           <a href={posting.url} target="_blank" rel="noopener noreferrer">{posting.url}</a>
         </p>
@@ -244,7 +245,7 @@ export function ApplicationBody({
     <JobTabs
       key={job.id}
       tabs={applicationTabs(application, sample)}
-      side={<Details fields={jobFields(job, posting.salary)} />}
+      side={<Details fields={jobFields(job, posting.salary, posting.postedAt)} />}
     />
   );
 }
@@ -330,7 +331,6 @@ export function ApplicationStateView({
 }) {
   usePageStatus(loadStatusText(state));
   useMood(state.status === "loading" ? "recall" : undefined);
-  const hasJobs = useContext(SessionContext)?.hasJobs ?? true;
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
@@ -338,7 +338,7 @@ export function ApplicationStateView({
       ) : (
         <div className="pad stack">
           {state.status === "failed" ? (
-            <FailureMessage message={failureMessage(state.failure, hasJobs)} onRetry={retry} />
+            <FailureMessage message={failureMessage(state.failure)} onRetry={retry} />
           ) : null}
         </div>
       )}
@@ -346,9 +346,9 @@ export function ApplicationStateView({
   );
 }
 
-function failureMessage(failure: Failure, hasJobs: boolean): string {
+function failureMessage(failure: Failure): string {
   if (failure === "forbidden") return FORBIDDEN_MESSAGE;
-  if (failure === "not-found") return hasJobs ? "No job has this id." : NO_JOBS_MESSAGE;
+  if (failure === "not-found") return "No job has this id.";
   return "Couldn't load this job.";
 }
 

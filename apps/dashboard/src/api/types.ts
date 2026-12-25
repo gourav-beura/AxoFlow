@@ -34,6 +34,29 @@ export type Job = {
 
 export type JobsResponse = {
   jobs: readonly Job[];
+  pull: Pull;
+};
+
+export type Pull = {
+  on: boolean;
+  titlesSaved: boolean;
+  running: PullRunning | null;
+  lastFinished: PullFinished | null;
+  nextAt: string;
+  leftOutByLocation: number;
+  leftOutByOther: number;
+  notShown: number;
+};
+
+export type PullRunning = {
+  boardsRead: number;
+  boards: number;
+};
+
+export type PullFinished = {
+  at: string;
+  boardsRead: number;
+  boards: number;
 };
 
 export type Salary = {
@@ -241,7 +264,6 @@ export type SaveAnswersRequest = {
 
 export type Session = {
   email: string;
-  hasJobs: boolean;
 };
 
 export type LoginRequest = {

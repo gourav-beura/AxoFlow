@@ -753,9 +753,26 @@ a.btn {
 .kc .pl {
   min-width: 0;
 }
-.kc .stline {
-  display: block;
+/* A long location is cut, and its whole text is the element's title. */
+.kc .loc {
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kc .stline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.kc .found {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sec);
+  font-weight: 400;
 }
 @keyframes flash {
   from {
@@ -1384,10 +1401,33 @@ textarea.inp {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 .board-note {
-  margin: 12px 20px;
+  margin: 0 20px 12px;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.board-note > div {
+  flex: 1 1 240px;
+}
+/* The search's one quiet line, under the counts. */
+.pull-line {
+  flex: none;
+  margin: -6px 20px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pull-line p {
+  margin: 0;
+}
+.colnote {
+  margin: 0;
+  padding: 8px;
+  text-align: center;
 }
 @media (max-width: 899px) {
-  .board-note {
+  .board-note,
+  .pull-line {
     margin-left: 16px;
     margin-right: 16px;
   }

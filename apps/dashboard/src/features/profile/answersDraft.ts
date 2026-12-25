@@ -233,6 +233,8 @@ export const answersDraft = {
       returning = false;
     });
   },
+  // Another page sends you to this section: when it shows, the page brings it into view and focuses its button.
+  showNext(): void { returning = true; },
   // Retry, or Load the saved answers.
   reload(): void {
     returning = true;

@@ -5,6 +5,10 @@ import { CompanyMark } from "./CompanyMark.tsx";
 import { isSubmitting, jobStatus } from "./jobStatus.ts";
 import { StarBorder } from "./react-bits/StarBorder.tsx";
 
+// "Dec 24", in the reader's local time.
+const shortDate = (value: string): string =>
+  new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
 export function JobCard({
   to,
   company,
@@ -16,6 +20,7 @@ export function JobCard({
   paused,
   guided,
   moved = false,
+  found,
 }: {
   readonly to: string;
   readonly company: string | null;
@@ -28,9 +33,12 @@ export function JobCard({
   readonly guided: boolean;
   // The card has just changed column, so it flashes once.
   readonly moved?: boolean;
+  // Where the job is and when it was found, on a card in Found.
+  readonly found?: { readonly location: string | null; readonly foundAt: string } | undefined;
 }) {
   const status = jobStatus({ stage, outcome, activity });
   const live = isSubmitting({ stage, paused });
+  const location = found?.location ?? null;
   // With no company the platform is the card's name, and is not repeated below.
   const name = company ?? platform;
   const card = (
@@ -46,15 +54,17 @@ export function JobCard({
           {title !== null ? <span className="r">{title}</span> : null}
         </span>
       </span>
-      {company !== null || paused || guided ? (
+      {company !== null || paused || guided || location !== null ? (
         <span className="m">
           {company !== null ? <span className="pl">{platform}</span> : null}
+          {location !== null ? <span className="loc" title={location}>{location}</span> : null}
           {paused ? <Chip label="Paused" tone="orange" /> : null}
           {guided ? <Chip label="Guided" tone="gray" /> : null}
         </span>
       ) : null}
       <span className="stline">
         <StatusChip status={status} />
+        {found !== undefined ? <span className="found">Found {shortDate(found.foundAt)}</span> : null}
       </span>
     </Link>
   );

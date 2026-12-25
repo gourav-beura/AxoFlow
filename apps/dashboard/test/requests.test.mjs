@@ -5,6 +5,18 @@ import { getApplication, getJobs, getResume } from "../src/api/client.ts";
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
 
+// A search that has not run, in the contract's shape.
+const PULL = {
+  on: true,
+  titlesSaved: true,
+  running: null,
+  lastFinished: null,
+  nextAt: "2026-12-25T00:00:00.000Z",
+  leftOutByLocation: 0,
+  leftOutByOther: 0,
+  notShown: 0,
+};
+
 function fakeFetch(answer) {
   const requests = [];
   const fetch = async (url, init) => {
@@ -45,15 +57,15 @@ test("a valid 200 answer is returned checked, and the board shows an empty list 
   const board = await getJobs({ signal, fetch: fakeFetch(() => json(200, jobsSample)).fetch });
   assert.equal(board.ok, true);
   assert.equal(board.value.jobs.length, jobsSample.jobs.length);
-  const empty = await getJobs({ signal, fetch: fakeFetch(() => json(200, { jobs: [] })).fetch });
-  assert.deepEqual(empty, { ok: true, value: { jobs: [] } });
+  const empty = await getJobs({ signal, fetch: fakeFetch(() => json(200, { jobs: [], pull: PULL })).fetch });
+  assert.deepEqual(empty, { ok: true, value: { jobs: [], pull: PULL } });
   const job = await getApplication("12", { signal, fetch: fakeFetch(() => json(200, applicationFound)).fetch });
   assert.equal(job.ok, true);
   assert.equal(job.value.job.id, applicationFound.job.id);
 });
 
 test("a 200 answer that breaks the contract counts as a failed load, and nothing from it is returned", async () => {
-  const extra = await getJobs({ signal, fetch: fakeFetch(() => json(200, { jobs: [], extra: true })).fetch });
+  const extra = await getJobs({ signal, fetch: fakeFetch(() => json(200, { jobs: [], pull: PULL, extra: true })).fetch });
   assert.deepEqual(extra, { ok: false, failure: "failed" });
   const badStage = await getJobs({
     signal,

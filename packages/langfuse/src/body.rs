@@ -4,7 +4,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axoflow_pipeline::model_call::{ModelCall, Outcome};
+use axoflow_pipeline::model_call::Outcome;
 use serde_json::{Value, json};
 
 use crate::Trace;

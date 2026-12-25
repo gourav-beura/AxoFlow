@@ -17,6 +17,10 @@ pub const MAX_TOKENS: i64 = 16_000;
 /// Lets the API run the request on another Claude model when a safety classifier declines it.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
+/// Raised by hand each time the text of `INSTRUCTION` changes, so that a trace says which wording made it. A test
+/// holds the two together.
+pub(crate) const INSTRUCTION_VERSION: u32 = 1;
+
 pub(crate) const INSTRUCTION: &str = "The attached document is a résumé. Report the details it states, in the given structure.\n\
 - Copy only what the document states, in its own words and its own date formats.\n\
 - Use null for a value the document does not state, and an empty list when it has no such entries.\n\

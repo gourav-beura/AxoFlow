@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-25)
 
+Note: [ADR-0056](0056-trace-users-and-sessions.md) adds the account's email as the user ID, a session per sign-in, the release, tags and the instruction's version, and a 30-day TTL on ClickHouse's query log. The other decisions here are unchanged.
+
 ## Context
 
 AxoFlow calls Claude to read a résumé, and will call it to rank jobs. Nothing showed what a call was asked, what it answered, how long it took or what it cost. A résumé holds contact details, and the server is shared with other apps.

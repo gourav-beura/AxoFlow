@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use axoflow_langfuse::{Error, Exporter, Langfuse, Log, QUEUE_LIMIT, Trace, valid_url};
+use axoflow_langfuse::{Account, Error, Exporter, Langfuse, Log, QUEUE_LIMIT, Trace, valid_url};
 use axoflow_pipeline::model_call::{Attempt, ModelCall, Outcome, Tokens};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -39,12 +39,28 @@ fn call() -> ModelCall {
         output: Some("the invented answer".to_string()),
         outcome: Outcome::Ok,
         request_id: Some("req_test".to_string()),
+        instruction_version: Some(1),
+        tags: &["profile"],
     }
+}
+
+const EMAIL: &str = "zoë@example.com";
+const SESSION_ID: &str = "an-invented-session-id";
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn signed_in() -> Trace {
+    let mut trace = trace(call());
+    trace.account = Some(Account {
+        user_id: EMAIL.to_string(),
+        session_id: SESSION_ID.to_string(),
+    });
+    trace
 }
 
 fn trace(call: ModelCall) -> Trace {
     Trace {
         call,
+        account: None,
         start: UNIX_EPOCH + Duration::from_secs(1_000),
         duration: Duration::from_millis(1_500),
     }
@@ -115,7 +131,14 @@ async fn listen(replies: Vec<Reply>) -> (SocketAddr, Arc<Mutex<Vec<Received>>>) 
 }
 
 fn langfuse(addr: SocketAddr) -> Langfuse {
-    Langfuse::new(&format!("http://{addr}/llmops"), PROJECT, SECRET, "dev").unwrap()
+    Langfuse::new(
+        &format!("http://{addr}/llmops"),
+        PROJECT,
+        SECRET,
+        "dev",
+        None,
+    )
+    .unwrap()
 }
 
 fn log() -> (Log, Arc<Mutex<Vec<String>>>) {
@@ -136,13 +159,17 @@ async fn wait_until(done: impl Fn() -> bool) {
     }
 }
 
-fn attribute<'a>(span: &'a Value, key: &str) -> Option<&'a str> {
+fn value<'a>(span: &'a Value, key: &str) -> Option<&'a Value> {
     span["attributes"]
         .as_array()
         .unwrap()
         .iter()
         .find(|attribute| attribute["key"] == key)
-        .map(|attribute| attribute["value"]["stringValue"].as_str().unwrap())
+        .map(|attribute| &attribute["value"])
+}
+
+fn attribute<'a>(span: &'a Value, key: &str) -> Option<&'a str> {
+    value(span, key).map(|value| value["stringValue"].as_str().unwrap())
 }
 
 fn span(body: &str) -> Value {
@@ -388,10 +415,96 @@ fn only_a_loopback_address_with_a_port_names_a_langfuse() {
     }
     let shown = format!(
         "{:?}",
-        Langfuse::new("http://127.0.0.1:8151", PROJECT, SECRET, "dev")
+        Langfuse::new("http://127.0.0.1:8151", PROJECT, SECRET, "dev", None)
     );
     assert!(
         !shown.contains(SECRET) && !shown.contains("8151"),
         "{shown}"
     );
+}
+
+#[tokio::test]
+async fn the_user_the_session_the_release_the_version_and_the_tags_are_attributes_of_the_span() {
+    let (addr, received) = listen(vec![Reply::Answer(200, "{}")]).await;
+    let released = Langfuse::new(
+        &format!("http://{addr}/llmops"),
+        PROJECT,
+        SECRET,
+        "dev",
+        Some(COMMIT),
+    )
+    .unwrap();
+    released.deliver(&signed_in()).await.unwrap();
+    let mut bare = trace(call());
+    bare.call.instruction_version = None;
+    bare.call.tags = &["check"];
+    langfuse(addr).deliver(&bare).await.unwrap();
+
+    let received = received.lock().unwrap();
+    let full = span(&received[0].body);
+    assert_eq!(attribute(&full, "langfuse.user.id"), Some(EMAIL));
+    assert_eq!(attribute(&full, "langfuse.session.id"), Some(SESSION_ID));
+    assert_eq!(attribute(&full, "langfuse.release"), Some(COMMIT));
+    assert_eq!(attribute(&full, "langfuse.version"), Some("1"));
+    assert_eq!(
+        value(&full, "langfuse.trace.tags"),
+        Some(&json!({"arrayValue": {"values": [{"stringValue": "profile"}]}}))
+    );
+    assert_eq!(received[0].body.matches(EMAIL).count(), 1);
+
+    let bare = span(&received[1].body);
+    for absent in [
+        "langfuse.user.id",
+        "langfuse.session.id",
+        "langfuse.release",
+        "langfuse.version",
+    ] {
+        assert_eq!(value(&bare, absent), None, "{absent}");
+    }
+    assert_eq!(
+        value(&bare, "langfuse.trace.tags"),
+        Some(&json!({"arrayValue": {"values": [{"stringValue": "check"}]}}))
+    );
+}
+
+/// AC9: whatever goes wrong with the sending, nothing that is written or shown names the user or the session.
+#[tokio::test]
+async fn no_line_error_or_debug_output_holds_the_email_or_the_session_id() {
+    let clean = |text: &str| {
+        assert!(!text.contains(EMAIL), "{text}");
+        assert!(!text.contains(SESSION_ID), "{text}");
+    };
+    clean(&format!("{:?}", signed_in()));
+    clean(&format!("{:?}", signed_in().account));
+
+    let unused = {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listener.local_addr().unwrap()
+    };
+    let rejected = r#"{"partialSuccess":{"rejectedSpans":"1"}}"#;
+    let mut addresses = vec![unused];
+    for reply in [
+        Reply::Answer(401, ""),
+        Reply::Answer(503, ""),
+        Reply::Answer(200, rejected),
+        Reply::Never,
+    ] {
+        addresses.push(listen(vec![reply]).await.0);
+    }
+    for addr in addresses {
+        let error = langfuse(addr).deliver(&signed_in()).await.unwrap_err();
+        clean(&format!("{error} {error:?}"));
+    }
+
+    let (addr, _received) = listen(vec![Reply::Never]).await;
+    let (log, lines) = log();
+    let exporter = Exporter::start(langfuse(addr), log);
+    for _ in 0..QUEUE_LIMIT + 2 {
+        exporter.send(signed_in());
+    }
+    clean(&format!("{exporter:?}"));
+    exporter.stop(Duration::from_millis(100)).await;
+    let lines = lines.lock().unwrap().join("\n");
+    assert!(lines.contains("the queue of traces is full"), "{lines}");
+    clean(&lines);
 }

@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use axoflow_db::{Error, Owner, ResumePlace, Store, StoredFile, StoredProfile};
+use axoflow_langfuse::Account;
 use axoflow_pipeline::profile::{
     Details, FileProblem, MAX_FILE_BYTES, check_resume_file, read_details,
 };
@@ -26,6 +27,7 @@ use tokio::sync::Mutex;
 use crate::access::Access;
 use crate::dashboard::{canonical_id, json_response, rfc3339};
 use crate::resume::{ResumeParser, failure_line};
+use crate::session::trace_session_id;
 use crate::tracing::Tracer;
 use crate::writes::{accept, internal, invalid, refusal, signed_out, too_large};
 
@@ -154,7 +156,11 @@ async fn read_resume<P: ResumeParser>(
     // The future is dropped when the browser leaves, which drops the call to the API.
     // A record that is dropped with it is sent as cancelled.
     let tracer = tracer.map_or_else(Tracer::off, |Extension(tracer)| tracer);
-    let record = tracer.record(started_call(pdf.len()));
+    let account = Account {
+        user_id: owner.email.clone(),
+        session_id: trace_session_id(&owner.session),
+    };
+    let record = tracer.record(started_call(pdf.len()), Some(account));
     let (result, call) = parser.read(pdf.clone()).await;
     record.finish(call);
     let details = match result {

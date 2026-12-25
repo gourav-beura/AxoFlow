@@ -26,6 +26,6 @@ This is the core crate (`layer = "core"` in `Cargo.toml`): rules and types, with
 - In a `.ts` script, take a path from a file URL with `fileURLToPath`. `URL.pathname` keeps percent-encoding, so a checkout path with a space breaks.
 - Logic adapted from career-ops keeps its notice in `THIRD_PARTY_NOTICES.md`.
 - Fixed regular expressions are built through `compile` in `src/screen/pattern.rs`, the one place that holds the `expect` exception and its reason.
-- `src/model_call.rs` holds the record of one call to a model and its cost in billionths of a dollar ([ADR-0055](../../docs/adr/0055-langfuse-traces.md)). The price table is there, and a price change is a code change. Nothing in it is about one task.
+- `src/model_call.rs` holds the record of one call to a model and its cost in billionths of a dollar ([ADR-0055](../../docs/adr/0055-langfuse-traces.md)). The price table is there, and a price change is a code change. Nothing in it is about one task. The caller sets the call's tags and, when a model is called, the version of its instruction ([ADR-0056](../../docs/adr/0056-trace-users-and-sessions.md)); who made the call is not in the record.
 - `src/account.rs` holds the rules for an email and a new password ([ADR-0047](../../docs/adr/0047-accounts.md)). Hashing is not in the core.
 - `src/matching.rs` turns a candidate's application answers and profile into the screen's criteria and judges a posting for them ([ADR-0051](../../docs/adr/0051-job-ingest.md)). Without a saved job title there are no criteria.

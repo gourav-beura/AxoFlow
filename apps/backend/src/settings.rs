@@ -41,12 +41,25 @@ pub struct Config {
     pub tracing: Option<TracingSettings>,
 }
 
-/// The three settings of tracing. They are set together or not at all. Its `Debug` output holds no key and no address.
+/// The three settings of tracing, and the deployed commit that each trace names. The three are set together or not at
+/// all. Its `Debug` output holds no key and no address.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TracingSettings {
     url: String,
     project_id: String,
     secret_key: ApiKey,
+    release: Option<String>,
+}
+
+/// The deployed commit, which the image sets. Alone it turns nothing on.
+const RELEASE_NAME: &str = "AXOFLOW_RELEASE";
+
+/// A full commit: 40 lower-case hex characters.
+fn is_commit(text: &str) -> bool {
+    text.len() == 40
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The variables of tracing: Langfuse's address on this machine, the project and its secret key.
@@ -63,7 +76,8 @@ impl core::fmt::Debug for TracingSettings {
 }
 
 impl TracingSettings {
-    /// None when none of the three is set. When only some are, the first missing one is named, never a value.
+    /// None when none of the three is set. When only some are, the first missing one is named, never a value. A
+    /// release that is not a commit is left out and stops nothing.
     pub fn from_lookup(
         get: &impl Fn(&str) -> Option<String>,
     ) -> Result<Option<TracingSettings>, ConfigError> {
@@ -101,6 +115,7 @@ impl TracingSettings {
             url,
             project_id,
             secret_key,
+            release: get(RELEASE_NAME).filter(|value| is_commit(value)),
         }))
     }
 
@@ -114,6 +129,10 @@ impl TracingSettings {
 
     pub fn secret_key(&self) -> &str {
         self.secret_key.expose()
+    }
+
+    pub fn release(&self) -> Option<&str> {
+        self.release.as_deref()
     }
 }
 

@@ -2,7 +2,7 @@
 //! span (docs/adr/0055-langfuse-traces.md). Traces wait in memory, at most 100, each is tried twice at most, and what
 //! cannot be sent is lost. Sending never slows or fails the caller.
 //!
-//! No error, log line or `Debug` output holds the key, the address, an input or an output.
+//! No error, log line or `Debug` output holds the key, the address, an input, an output, a user's email or a session ID.
 
 mod body;
 
@@ -25,10 +25,27 @@ const TRACES_PATH: &str = "/api/public/otel/v1/traces";
 /// The most of an answer that is read.
 const ANSWER_LIMIT: usize = 64 * 1024;
 
+/// Who made a call: the signed-in account and its sign-in. Its `Debug` output holds neither.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Account {
+    /// The account's email, which Langfuse shows as the user.
+    pub user_id: String,
+    /// The same for every call of one sign-in.
+    pub session_id: String,
+}
+
+impl core::fmt::Debug for Account {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Account(..)")
+    }
+}
+
 /// One call and when it was made.
 #[derive(Debug, Clone)]
 pub struct Trace {
     pub call: ModelCall,
+    /// None when no account made the call.
+    pub account: Option<Account>,
     pub start: SystemTime,
     /// From a clock that never goes back.
     pub duration: Duration,
@@ -92,6 +109,7 @@ pub struct Langfuse {
     url: Url,
     headers: HeaderMap,
     environment: &'static str,
+    release: Option<String>,
 }
 
 impl core::fmt::Debug for Langfuse {
@@ -135,12 +153,14 @@ pub fn valid_url(base: &str) -> bool {
 }
 
 impl Langfuse {
-    /// The Langfuse at `base`, with the project's ID and secret key. `environment` marks each trace. Nothing is sent.
+    /// The Langfuse at `base`, with the project's ID and secret key. `environment` marks each trace, and so does
+    /// `release`, the deployed commit, when it is known. Nothing is sent.
     pub fn new(
         base: &str,
         project_id: &str,
         secret_key: &str,
         environment: &'static str,
+        release: Option<&str>,
     ) -> Result<Langfuse, Error> {
         let url = endpoint(base).ok_or(Error::Settings)?;
         let mut authorization =
@@ -168,13 +188,14 @@ impl Langfuse {
             url,
             headers,
             environment,
+            release: release.map(str::to_string),
         })
     }
 
     /// Sends one trace now and waits for the answer: tried a second time only when that could help.
     pub async fn deliver(&self, trace: &Trace) -> Result<(), Error> {
         let ids = body::Ids::random().ok_or(Error::NoRandom)?;
-        let body = body::body(trace, &ids, self.environment);
+        let body = body::body(trace, &ids, self.environment, self.release.as_deref());
         match self.post(body.clone()).await {
             Err(error) if error.worth_another_try() => self.post(body).await,
             outcome => outcome,

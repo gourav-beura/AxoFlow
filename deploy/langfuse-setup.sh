@@ -6,7 +6,7 @@
 #   bash deploy/langfuse-setup.sh --close-sign-up  after the first account, refuses every new sign-up
 #
 # It checks first and stops, changing nothing, when something is in the way. --apply builds the web image for /llmops,
-# makes the secrets and volumes, starts the services, sets the retention, adds the three tracing lines to the dev
+# makes the secrets and volumes, starts the services, sets and checks the retention, adds the three tracing lines to the dev
 # backend.env, and adds /llmops to the shared nginx last. It prints no secret and passes none as an argument. A second
 # --apply keeps the secrets, volumes and lines and changes only what differs from the repo. See docs/deploy.md and
 # docs/adr/0055-langfuse-traces.md.
@@ -228,6 +228,7 @@ else
   echo "  secrets   keep $LF_DIR/langfuse.env"
 fi
 echo "  kept      traces for $LF_RETENTION_DAYS days (a ClickHouse TTL and an expiry rule in MinIO); no backup"
+echo "            ClickHouse's query log for $LF_RETENTION_DAYS days; its older copies, system.query_log_<number>, are dropped"
 echo "  backend   add or update these lines in $backend_env; the backend reads them when it is next recreated:"
 echo "              AXOFLOW_LANGFUSE_URL=http://127.0.0.1:$LF_PORT$LF_BASE_PATH"
 echo "              AXOFLOW_LANGFUSE_PROJECT_ID=<the project's ID>"
@@ -310,9 +311,10 @@ clickhouse_query() {
   "$AXOFLOW_DOCKER" exec "$LF_CLICKHOUSE_CONTAINER" clickhouse-client --query "$1"
 }
 
+# Whether the table $1 of the database $2, default when not given, deletes its rows after the retention.
 has_ttl() {
   local engine
-  engine=$(clickhouse_query "SELECT engine_full FROM system.tables WHERE database = 'default' AND name = '$1'") || return 1
+  engine=$(clickhouse_query "SELECT engine_full FROM system.tables WHERE database = '${2:-default}' AND name = '$1'") || return 1
   [[ "$engine" == *" TTL "*"toIntervalDay($LF_RETENTION_DAYS)"* ]]
 }
 
@@ -324,6 +326,18 @@ for entry in "${ttl_tables[@]}"; do
 done
 for entry in "${ttl_tables[@]}"; do
   has_ttl "${entry%%:*}" || fail "the ClickHouse table ${entry%%:*} has no $LF_RETENTION_DAYS-day TTL"
+done
+
+# ClickHouse's own query log can hold a user's email. Its TTL is in langfuse-clickhouse.xml, and the table takes it at the
+# first flush after ClickHouse starts with that file, when the table as it was is renamed to query_log_<number>. Those
+# copies have no TTL, so they are dropped.
+clickhouse_query "SYSTEM FLUSH LOGS" >/dev/null || fail "ClickHouse's logs could not be flushed"
+has_ttl query_log system || fail "the ClickHouse table system.query_log has no $LF_RETENTION_DAYS-day TTL"
+old_logs=$(clickhouse_query "SELECT name FROM system.tables WHERE database = 'system' AND match(name, '^query_log_[0-9]+\$')") ||
+  fail "the older copies of the ClickHouse table system.query_log could not be listed"
+for table in $old_logs; do
+  [[ "$table" =~ ^query_log_[0-9]+$ ]] || fail "ClickHouse listed a table that is no older copy of system.query_log"
+  clickhouse_query "DROP TABLE IF EXISTS system.$table SYNC" >/dev/null || fail "the ClickHouse table system.$table could not be dropped"
 done
 
 # An import replaces every rule of the bucket, so a second run adds no second rule.

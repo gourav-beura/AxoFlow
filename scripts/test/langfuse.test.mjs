@@ -69,6 +69,19 @@ case "$*" in
   *"ilm rule import"*) cat >"$STUB/rules.json" ;;
   *"ilm rule export"*) if [[ -f "$STUB/rules-lost" ]]; then echo '{"Rules":[]}'; else cat "$STUB/rules.json"; fi ;;
   *psql*) cat "$STUB/accounts" 2>/dev/null || echo 0 ;;
+  *"SYSTEM FLUSH LOGS"*) exit 0 ;;
+  *"SELECT name FROM system.tables"*) cat "$STUB/old-logs" 2>/dev/null; exit 0 ;;
+  *"DROP TABLE IF EXISTS system."*)
+    table=\${last#DROP TABLE IF EXISTS system.}; grep -vx "\${table% SYNC}" "$STUB/old-logs" >"$STUB/old-logs.new"
+    mv "$STUB/old-logs.new" "$STUB/old-logs" ;;
+  *"SELECT engine_full"*"name = 'query_log'"*)
+    # The TTL of this one comes from the config file, not from a statement of the setup.
+    [[ "$*" == *"database = 'system'"* ]] || exit 1
+    if [[ -f "$STUB/no-ttl-query_log" ]]; then
+      echo "MergeTree PARTITION BY toYYYYMM(event_date) ORDER BY event_time SETTINGS index_granularity = 8192"
+    else
+      echo "MergeTree PARTITION BY toYYYYMM(event_date) ORDER BY event_time TTL event_date + toIntervalDay(30)"
+    fi ;;
   *"ALTER TABLE "*) table=\${last#ALTER TABLE }; touch "$STUB/ttl-\${table%% *}" ;;
   *"SELECT engine_full"*)
     table=\${last%\\'}; table=\${table##*\\'}
@@ -146,7 +159,7 @@ function server(dir, { nginx = NGINX, backendEnv = BACKEND_ENV } = {}) {
 
 // The calls that change something.
 const changes = (calls) =>
-  calls.split("\n").filter((call) => /docker (build |volume create|compose .* up |exec forgejo-nginx|exec -i |exec .*ALTER)/.test(call));
+  calls.split("\n").filter((call) => /docker (build |volume create|compose .* up |exec forgejo-nginx|exec -i |exec .*(ALTER|DROP))/.test(call));
 
 const secretValues = (text) =>
   [...text.matchAll(/^(?:\w*PASSWORD|SALT|ENCRYPTION_KEY|NEXTAUTH_SECRET|\w*_KEY)=(.+)$/gm)].map((match) => match[1]);
@@ -346,7 +359,7 @@ test("the wait for the services ends on time when one does not answer", () => {
 });
 
 test("a table or a rule missing on the read-back fails the setup by name, before the lines and the route", () => {
-  for (const [marker, message] of [["no-ttl-scores", "table scores has no 30-day TTL"], ["rules-lost", "expiry rule for events/ is missing"]]) {
+  for (const [marker, message] of [["no-ttl-scores", "table scores has no 30-day TTL"], ["no-ttl-query_log", "table system.query_log has no 30-day TTL"], ["rules-lost", "expiry rule for events/ is missing"]]) {
     withTempDir((dir) => {
       const host = server(dir);
       host.mark(marker);
@@ -357,6 +370,28 @@ test("a table or a rule missing on the read-back fails the setup by name, before
       assert.equal(host.conf(), NGINX);
     });
   }
+});
+
+test("apply flushes the query log, reads its TTL back and drops the older copies, and a second apply succeeds", () => {
+  withTempDir((dir) => {
+    const host = server(dir);
+    host.mark("old-logs", "query_log_0\nquery_log_1\n");
+    const first = host.run("--apply");
+    assert.equal(first.status, 0, first.stderr + first.stdout);
+    const calls = host.calls();
+    const order = [" up -d", "SYSTEM FLUSH LOGS", "name = 'query_log'", "DROP TABLE IF EXISTS system.query_log_0 SYNC", "nginx -s reload"].map((text) =>
+      calls.indexOf(text),
+    );
+    assert.ok(order.every((at, index) => at >= 0 && at > (order[index - 1] ?? -1)), `${order}\n${calls}`);
+    assert.ok(calls.includes("DROP TABLE IF EXISTS system.query_log_1 SYNC"));
+    assert.doesNotMatch(calls, /DROP TABLE IF EXISTS system\.query_log SYNC/);
+
+    writeFileSync(path.join(host.stub, "calls.log"), "");
+    const second = host.run("--apply");
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(host.calls(), /SYSTEM FLUSH LOGS/);
+    assert.doesNotMatch(host.calls(), /DROP TABLE/);
+  });
 });
 
 test("a failed nginx -t puts the shared file back and does not reload", () => {
@@ -460,6 +495,7 @@ test("the Compose file, rendered with invented secrets, has the six limited serv
     assert.doesNotMatch(rendered.stdout, /ai-gateway|AI_GATEWAY|axoflow-backend/);
   });
   const clickhouse = read("deploy/langfuse-clickhouse.xml");
+  assert.match(clickhouse, /<query_log>\s*<ttl>event_date \+ INTERVAL 30 DAY DELETE<\/ttl>\s*<\/query_log>/);
   for (const table of ["trace_log", "text_log", "opentelemetry_span_log", "asynchronous_metric_log", "metric_log", "latency_log"]) {
     assert.ok(clickhouse.includes(`<${table} remove="1"/>`), table);
   }

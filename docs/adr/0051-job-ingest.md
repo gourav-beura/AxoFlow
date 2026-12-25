@@ -13,7 +13,11 @@ The feed readers, the screen rules, the list of company boards and each candidat
 - **Postings apart from jobs.** A new `postings` table holds each opening once. `jobs` holds one account's progress on it. Migration 0007 copies the posting columns, checks every value arrived, and only then drops them, in one transaction.
 - **Pulled jobs are held.** `board` does not count them and `step` refuses them, until a later job releases them.
 - **Found is a live list.** A pulled job leaves the board when a full read of its board no longer holds the posting, when it stops matching, or when its account has no titles. Its row stays. The board shows at most 300.
-- **Politeness.** One request at a time to Greenhouse, Lever and Ashby, with half a second between boards. Four Workday sites at once, one for each company, with a quarter second between pages. A 429 ends that platform's reads for the pull, and for Workday that site's.
+- **Politeness.** One request at a time to Greenhouse, Lever and Ashby, with half a second between boards. Four Workday sites at once, one for each company, with a quarter second between pages. A 429 ends that platform's reads for the pull, and for Workday that site's. A pull that a database fault stopped is tried again only when the reads it left open have ended.
+- **A try belongs to the pull its read began in.** `feed_boards.tried_at_ms` is when the read began. A result saved after the next scheduled time is therefore not a try of the next pull, which reads that board again.
+- **A link alone does not name a posting.** A board's posting is one on record when the link matches and it was added by hand, or this board listed it last, or the platform and company are the same; or when platform, company and requisition ID match. Another company's board that lists the link changes nothing.
+- **The board says whose answers were searched.** `pull.searched` is false for an account whose titles were saved after the latest pull began. The dashboard then says that the next search will use them, and gives no verdict on the answers.
+- **A found job's source is the pull.** The API names `company board` as the source of every held job, also when its shared posting was first added by hand.
 
 ## Why
 

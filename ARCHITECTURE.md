@@ -121,7 +121,7 @@ stateDiagram-v2
 - **Pause** is a flag on the job, not a stage. It works until the Submit click; resuming fills the form again from the start.
 - **Outcome** (pending, callback, interview, offer, rejected) is a separate field on a submitted job. Tracker sets it from email and you can change it.
 
-One record per job, keyed on platform, company and requisition ID.
+One posting per opening, keyed on its link and on platform, company and requisition ID. One job per posting and account ([ADR-0051](docs/adr/0051-job-ingest.md)).
 
 ## Stations
 

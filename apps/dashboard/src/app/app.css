@@ -1474,9 +1474,6 @@ textarea.inp {
 .hloc::placeholder {
   color: var(--sec);
 }
-.hloc:active {
-  transform: none;
-}
 .fsel[aria-pressed="true"] {
   background: var(--ink);
   color: var(--surface);
@@ -1618,8 +1615,9 @@ textarea.inp {
 .tbl tbody tr:last-child td {
   border-bottom: 0;
 }
+/* A press on a row opens its job (JobTable.tsx). iOS sends the click from a row only with a pointer cursor. */
 .trow {
-  position: relative;
+  cursor: pointer;
 }
 .trow:hover td {
   background: var(--col);
@@ -1635,12 +1633,6 @@ textarea.inp {
   max-width: 320px;
   color: var(--ink);
   text-decoration: none;
-}
-/* The one link of a row covers the row. */
-.lnk::after {
-  content: "";
-  position: absolute;
-  inset: 0;
 }
 .lnk .r {
   font-size: 12px;
@@ -1762,6 +1754,11 @@ textarea.inp {
 }
 [data-reduced-motion="reduce"] .star-border:active {
   transform: none;
+}
+/* A text field is not a button: a press neither shrinks nor dims it. Three classes, to beat the rules above. */
+.fsel.hloc:active {
+  transform: none;
+  opacity: 1;
 }
 
 @media (prefers-reduced-transparency: reduce) {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavigationType, useLocation, useNavigationType, useSearchParams } from "react-router";
 import type { Job, Pull } from "../../api/types.ts";
 import { Axolotl } from "../../components/Axolotl.tsx";
@@ -21,58 +21,59 @@ import { Filters, SearchField } from "./Filters.tsx";
 import { JobGrid } from "./JobGrid.tsx";
 import { JobTable } from "./JobTable.tsx";
 
-// Where Home was scrolled when a job was last opened from it. In memory only.
+// Where Home was last left. In memory only.
 let left: { readonly query: string; readonly top: number } | undefined;
 
 const content = (): HTMLElement | null => document.getElementById("content");
 
-// Puts the scroll back after the browser's Back or the job page's "Home" link, and starts the next page at its top.
-function useKeptPlace(query: string): (event: MouseEvent) => void {
+// Keeps the place Home is left at, however it is left. The browser's Back or the job page's "Home" link puts the
+// scroll back there, and the next page starts at its top.
+function useKeptPlace(query: string): void {
   const type = useNavigationType();
   const sent = useLocation().state as { restore?: boolean } | null;
   const [back] = useState(() => type === NavigationType.Pop || sent?.restore === true);
   const [opened] = useState(query);
+  const current = useRef(query);
+  useLayoutEffect(() => { current.current = query; }, [query]);
+  // A layout effect is undone while the page is still in the document, so its scroll position can still be read.
   useLayoutEffect(() => {
     const scroller = content();
     if (scroller !== null) scroller.scrollTop = back && left?.query === opened ? left.top : 0;
     return () => {
-      if (scroller !== null) scroller.scrollTop = 0;
+      if (scroller === null) return;
+      left = { query: current.current, top: scroller.scrollTop };
+      scroller.scrollTop = 0;
     };
   }, [back, opened]);
-  return (event) => {
-    if (event.target instanceof Element && event.target.closest("a[data-job]") !== null) {
-      left = { query, top: content()?.scrollTop ?? 0 };
-    }
-  };
 }
 
-// Keeps the focus on a job's link through a refresh. A job that left the list gives it to the page heading.
+// One rule for a focus on Home that a render removes, whatever had it: a job's link that is listed again takes it
+// back, and otherwise the page heading does. It does not leave the focus on the page body.
 function useKeptFocus() {
-  const list = useRef<HTMLDivElement>(null);
-  const focused = useRef<string | undefined>(undefined);
-  // Runs after each render. Only a focus lost to the page body is put back.
+  const home = useRef<HTMLDivElement>(null);
+  const inside = useRef(false);
+  const job = useRef<string | undefined>(undefined);
+  // Runs after each render. A removed element leaves the focus on the body with no event.
   useEffect(() => {
-    const id = focused.current;
-    if (id === undefined) return;
+    if (!inside.current) return;
     if (document.activeElement !== null && document.activeElement !== document.body) return;
-    // With no job left to list, the list itself is gone too.
-    const link = list.current?.querySelector<HTMLElement>(`a[data-job="${id}"]`) ?? null;
-    if (link === null) {
-      focused.current = undefined;
+    const link = job.current === undefined ? null : home.current?.querySelector<HTMLElement>(`a[data-job="${job.current}"]`);
+    if (link === null || link === undefined) {
+      inside.current = false;
       focusPageHeading();
       return;
     }
     link.focus({ preventScroll: true });
   });
   return {
-    list,
+    home,
     onFocus: (event: { readonly target: EventTarget }) => {
       if (!(event.target instanceof Element)) return;
-      const id = event.target.closest("a[data-job]")?.getAttribute("data-job");
-      if (id !== null && id !== undefined) focused.current = id;
+      inside.current = true;
+      job.current = event.target.closest("a[data-job]")?.getAttribute("data-job") ?? undefined;
     },
     onBlur: (event: { readonly target: EventTarget; readonly relatedTarget: EventTarget | null }) => {
-      if (focusLeft(event)) focused.current = undefined;
+      if (focusLeft(event)) inside.current = false;
     },
   };
 }
@@ -119,80 +120,74 @@ export function HomeView({ jobs, pull }: { readonly jobs: readonly Job[]; readon
   const sources = [...new Set([...listed.map((job) => job.platform), ...(filters.source === "" ? [] : [filters.source])])]
     .sort((a, b) => a.localeCompare(b));
 
-  const keepPlace = useKeptPlace(homeQuery(filters));
-  const { list, onFocus, onBlur } = useKeptFocus();
+  useKeptPlace(homeQuery(filters));
   const searchField = useRef<HTMLInputElement>(null);
-  // The first added job takes the focus, once.
+  // The first added job takes the focus, once. This runs before the rule below, which then finds the focus in place.
   const toFocus = useRef<string | undefined>(undefined);
   useEffect(() => {
     const id = toFocus.current;
     if (id === undefined) return;
     toFocus.current = undefined;
-    list.current?.querySelector<HTMLElement>(`a[data-job="${id}"]`)?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>(`a[data-job="${id}"]`)?.focus({ preventScroll: true });
   });
+  const { home, onFocus, onBlur } = useKeptFocus();
 
   const status = pull === undefined ? null : <PullStatus pull={pull} matches={jobs.some((job) => job.source === FOUND_SOURCE)} />;
 
+  const some = listed.length > 0;
+  // Each part keeps its place among the others when the last job goes or the first arrives, so the search status is
+  // not remounted and its link keeps the focus.
   return (
-    <div className="pad stack home" onClickCapture={keepPlace}>
-      {listed.length === 0 ? (
-        <>
-          {status}
-          <SpotlightCard className="card cardp home-empty">
-            <Axolotl size={72} />
-            <b>No jobs here yet</b>
-          </SpotlightCard>
-        </>
+    <div ref={home} className="pad stack home" onFocus={onFocus} onBlur={onBlur}>
+      {some ? <SearchField ref={searchField} value={filters.text} onChange={(text) => { change({ text }); }} /> : null}
+      {some ? <Filters filters={filters} sources={sources} onChange={change} /> : null}
+      {some ? <Count matching={matching.length} total={listed.length} filtered={isFiltered(filters)} /> : null}
+      {status}
+      {!some ? (
+        <SpotlightCard className="card cardp home-empty">
+          <Axolotl size={72} />
+          <b>No jobs here yet</b>
+        </SpotlightCard>
+      ) : matching.length === 0 ? (
+        <SpotlightCard className="card cardp home-empty">
+          <Axolotl size={72} />
+          <b>No jobs match these filters</b>
+          <button
+            type="button"
+            className="btn sec"
+            onClick={() => {
+              searchField.current?.focus();
+              change({ text: "", source: "", location: "", remoteOnly: false });
+            }}
+          >
+            Clear filters
+          </button>
+        </SpotlightCard>
+      ) : filters.view === "list" ? (
+        <JobTable jobs={shown} filters={filters} added={added} />
       ) : (
-        <>
-          <SearchField ref={searchField} value={filters.text} onChange={(text) => { change({ text }); }} />
-          <Filters filters={filters} sources={sources} onChange={change} />
-          <Count matching={matching.length} total={listed.length} filtered={isFiltered(filters)} />
-          {status}
-          <div ref={list} onFocus={onFocus} onBlur={onBlur}>
-            {matching.length === 0 ? (
-              <SpotlightCard className="card cardp home-empty">
-                <Axolotl size={72} />
-                <b>No jobs match these filters</b>
-                <button
-                  type="button"
-                  className="btn sec"
-                  onClick={() => {
-                    searchField.current?.focus();
-                    change({ text: "", source: "", location: "", remoteOnly: false });
-                  }}
-                >
-                  Clear filters
-                </button>
-              </SpotlightCard>
-            ) : filters.view === "list" ? (
-              <JobTable jobs={shown} filters={filters} added={added} />
-            ) : (
-              <JobGrid jobs={shown} filters={filters} added={added} />
-            )}
-          </div>
-          {rest > 0 ? (
-            <div>
-              <button
-                type="button"
-                className="btn sec"
-                onClick={() => {
-                  const next = matching.slice(filters.shown, filters.shown + STEP).map((job) => job.id);
-                  toFocus.current = next[0];
-                  change({ shown: filters.shown + STEP }, next);
-                }}
-              >
-                Show more ({rest} left)
-              </button>
-            </div>
-          ) : notShown > 0 ? (
-            <p className="small">
-              {notShown.toLocaleString()} more {notShown === 1 ? "job matches" : "jobs match"}. Search and filters cover
-              the {listed.length} loaded jobs only.
-            </p>
-          ) : null}
-        </>
+        <JobGrid jobs={shown} filters={filters} added={added} />
       )}
+      {some && rest > 0 ? (
+        <div>
+          <button
+            type="button"
+            className="btn sec"
+            onClick={() => {
+              const next = matching.slice(filters.shown, filters.shown + STEP).map((job) => job.id);
+              toFocus.current = next[0];
+              change({ shown: filters.shown + STEP }, next);
+            }}
+          >
+            Show more ({rest} left)
+          </button>
+        </div>
+      ) : some && notShown > 0 ? (
+        <p className="small">
+          {notShown.toLocaleString()} more {notShown === 1 ? "job that matches your answers is" : "jobs that match your answers are"}{" "}
+          not loaded. Search and filters cover the {listed.length} loaded jobs only.
+        </p>
+      ) : null}
     </div>
   );
 }

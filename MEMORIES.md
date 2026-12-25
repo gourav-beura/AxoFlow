@@ -5,6 +5,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 ## 2026-12-25
 
 **Dashboard Home**
+- Safari and iOS before the April 2026 WebKit fix ignore `position: relative` on a table row (bugs.webkit.org 240961). An overlay stretched from a row link then covers the whole page, and current browsers do not show it. Home's list presses the link from the row's click instead.
 - The app's scroller is `#content`, not the window, so keeping a scroll position means saving and setting its `scrollTop`.
 - The app's `.chip` may break anywhere, so a short status in a table column breaks mid-word unless the column is given a width. A test forbids `white-space: nowrap` on chips.
 

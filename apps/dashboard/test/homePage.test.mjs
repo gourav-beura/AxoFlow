@@ -438,9 +438,9 @@ test("one job reads as one, and past the list's limit a note follows the last jo
   assert.equal(spoken(one), "1 job, newest first");
   await one.unmount();
   const page = await open(many(13), "/", { notShown: 40 });
-  assert.doesNotMatch(text(page), /more jobs match/);
+  assert.doesNotMatch(text(page), /more jobs that match/);
   await page.click(page.button("Show more (1 left)"));
-  assert.match(text(page), /40 more jobs match\. Search and filters cover the 13 loaded jobs only\./);
+  assert.match(text(page), /40 more jobs that match your answers are not loaded\. Search and filters cover the 13 loaded jobs only\./);
   await page.unmount();
 });
 
@@ -469,3 +469,165 @@ test("on a phone \"Edit answers\", \"List\" and the toolbar's two buttons have a
   // Each button's place reaches 8px past its 28px face, so the faces stand 16px apart.
   assert.match(phone, /#toolbar \.grow \{\s*gap: 16px;/);
 });
+
+// Safari before 2026 ignores "position" on a table row (bugs.webkit.org 240961), so an overlay stretched from a row's
+// link would cover the page. No rule of the table may lay anything over anything.
+test("a list row lays nothing over the page: no overlay, so nothing outside a row can be covered", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({ selector: match[1].trim(), body: match[2] }));
+  const table = rules.filter(({ selector }) => /\.(tw|tbl|trow|lnk)(?![\w-])/.test(selector));
+  assert.ok(table.length > 5);
+  for (const { selector, body } of table) {
+    assert.doesNotMatch(selector, /::(before|after)/, selector);
+    assert.doesNotMatch(body, /(^|;)\s*(position|inset|z-index)\s*:/, selector);
+  }
+  assert.match(table.find(({ selector }) => selector === ".trow").body, /cursor: pointer;/, "iOS sends clicks from it");
+});
+
+test("a press anywhere in a row opens that row's job, and a modified press opens it in a new tab", async () => {
+  const page = await open(many(3), "/?view=list");
+  const cell = (row, column) => page.doc.body.querySelectorAll("tbody")[0].querySelectorAll("tr")[row].querySelectorAll("td")[column];
+  const opened = [];
+  page.doc.defaultView.open = (...args) => { opened.push(args); };
+  for (const key of ["metaKey", "ctrlKey", "shiftKey"]) {
+    await page.act(() => {
+      const row = cell(1, 1).closest("tr");
+      page.props(row).onClick({ target: cell(1, 1), currentTarget: row, [key]: true });
+    });
+  }
+  assert.deepEqual(opened, Array(3).fill(["/jobs/j1?from=home&view=list", "_blank", "noopener"]));
+  assert.equal(page.address(), "/?view=list", "this tab stays");
+  for (const column of [1, 2, 3, 4]) {
+    await page.click(cell(1, column));
+    assert.equal(page.address(), "/jobs/j1?from=home&view=list", `column ${String(column)}`);
+    await page.back();
+  }
+  await page.unmount();
+});
+
+test("the list's Source and Location cells read as the card does", async () => {
+  const page = await open(
+    [
+      job("1", { platform: "workday", location: "Austin, TX · Pune, India · Berlin, Germany", remote: true }),
+      job("2", { location: "Remote - US", remote: true }),
+      job("3"),
+    ],
+    "/?view=list",
+  );
+  const cells = () =>
+    page.doc.body.querySelectorAll("tbody")[0].querySelectorAll("tr").map((row) => {
+      const [, source, location] = row.querySelectorAll("td");
+      return [source.textContent, location.textContent.trim(), location.querySelectorAll(".chip.gray").length];
+    });
+  assert.deepEqual(cells(), [
+    ["Workday", "Austin, TX +2 more Remote", 1],
+    ["Greenhouse", "Remote - US", 0],
+    ["Greenhouse", "Location not stated", 0],
+  ]);
+  await type(page, "Location", "pune");
+  assert.deepEqual(cells(), [["Workday", "Pune, India +2 more Remote", 1]]);
+  await page.unmount();
+});
+
+test("a finished search that matched nothing says so on Home, as the board does", async () => {
+  const line = (page) => page.doc.body.querySelector(".pull-line").textContent;
+  for (const jobs of [[], [job("1", { source: "manual" })]]) {
+    const home = await open(jobs);
+    const board = await open(jobs, "/jobs");
+    assert.match(line(home), /No open jobs match your answers\. Edit answers/);
+    assert.equal(line(home), line(board));
+    await board.unmount();
+    await home.unmount();
+  }
+  const found = await open([job("1")]);
+  assert.doesNotMatch(line(found), /No open jobs match/);
+  await found.unmount();
+});
+
+// One rule for every control: when a refresh removes the focused one, the focus goes to the page heading.
+test("whatever control a refresh removes, the focus goes to the page heading", async () => {
+  const workday = () => job("w", { platform: "workday" });
+  const cases = [
+    ["search field", "/", [job("1")], (page) => field(page, "Search by title or company"), []],
+    ["source menu", "/", [job("1")], (page) => field(page, "Source"), []],
+    ["location box", "/", [job("1")], (page) => field(page, "Location"), []],
+    ["Remote only", "/", [job("1")], (page) => page.button("Remote only"), []],
+    ["List", "/", [job("1")], (page) => page.button("List"), []],
+    ["Show more, nothing left", "/", many(13), (page) => page.button("Show more (1 left)"), many(12)],
+    ["Show more, no jobs", "/", many(13), (page) => page.button("Show more (1 left)"), []],
+    ["Clear filters, a match", "/?src=workday", [job("1")], (page) => page.button("Clear filters"), [job("1"), workday()]],
+    ["Clear filters, no jobs", "/?src=workday", [job("1")], (page) => page.button("Clear filters"), []],
+    ["a card, no jobs", "/", [job("1")], (page) => links(page)[0], []],
+    ["a row, no jobs", "/?view=list", [job("1")], (page) => links(page)[0], []],
+  ];
+  for (const [name, url, jobs, control, next] of cases) {
+    const page = await open(jobs, url);
+    const focused = control(page);
+    await page.act(() => { focused.focus(); });
+    await page.tick(30_000);
+    await page.answer("/api/jobs", 200, list(next));
+    assert.equal(focused.isConnected, false, `${name}: removed`);
+    assert.ok(page.doc.activeElement === page.doc.getElementById("view-heading"), name);
+    await page.unmount();
+  }
+});
+
+test("\"Edit answers\" keeps the focus when a refresh takes the last job or brings the first", async () => {
+  for (const [before, next] of [[[job("1")], []], [[], [job("1")]]]) {
+    const page = await open(before, "/", { leftOutByLocation: 2 });
+    const link = page.doc.body.querySelector(".pull-line").querySelector("a");
+    await page.act(() => { link.focus(); });
+    await page.tick(30_000);
+    await page.answer("/api/jobs", 200, list(next, { leftOutByLocation: 2 }));
+    assert.ok(link.isConnected, "not remounted");
+    assert.ok(page.doc.activeElement === link);
+    await page.unmount();
+  }
+});
+
+test("a focus that was moved off the page stays off it through a refresh", async () => {
+  const page = await open([job("1")]);
+  const box = field(page, "Search by title or company");
+  await page.act(() => { box.focus(); box.blur(); });
+  await page.tick(30_000);
+  await page.answer("/api/jobs", 200, list([]));
+  assert.ok(page.doc.activeElement === page.doc.body);
+  await page.unmount();
+});
+
+test("Back returns to the place Home was left at, not to an older one where a job was opened", async () => {
+  const page = await open(many(30));
+  const content = page.doc.getElementById("content");
+  content.scrollTop = 640;
+  await page.click(links(page)[5]);
+  await page.back();
+  assert.equal(content.scrollTop, 640);
+  content.scrollTop = 0;
+  await page.click(linkIn(page, "side", "Jobs"));
+  await page.back();
+  assert.equal(content.scrollTop, 0);
+  content.scrollTop = 200;
+  await page.click(linkIn(page, "side", "Jobs"));
+  await page.back();
+  assert.equal(content.scrollTop, 200);
+  await page.unmount();
+});
+
+test("past the limit with no match, the note does not use \"match\" against the filters", async () => {
+  const page = await open(many(13), "/?q=zzz", { notShown: 40 });
+  assert.match(text(page), /No jobs match these filters/);
+  assert.match(text(page), /40 more jobs that match your answers are not loaded\. Search and filters cover the 13 loaded jobs only\./);
+  assert.doesNotMatch(text(page), /more jobs match\./);
+  await page.unmount();
+  const one = await open(many(1), "/", { notShown: 1 });
+  assert.match(text(one), /1 more job that matches your answers is not loaded\./);
+  await one.unmount();
+});
+
+test("the location box does not dim while pressed under reduced motion", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  // Three classes, after every ".fsel:active" rule: it wins over both reduced-motion paths.
+  const at = css.indexOf(".fsel.hloc:active {\n  transform: none;\n  opacity: 1;\n}");
+  assert.ok(at > css.lastIndexOf(".fsel:active"), "after the press styles");
+});
+

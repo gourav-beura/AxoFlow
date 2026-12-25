@@ -721,6 +721,35 @@
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
+    },
+    "/api/reports": {
+      "post": {
+        "operationId": "sendReport",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
+        "summary": "Report a page view or an error of the dashboard.",
+        "description": "The backend passes a page view to Umami and an error to GlitchTip, when they are set up (ADR-0057). It holds no message, address, search text, job number or account. Needs `Origin` to be the dashboard's own, or it is 403. A valid body is 204 whether or not anything is sent. The body may be up to 8 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ReportRequest" },
+              "examples": {
+                "page": { "externalValue": "samples/request-report-page.json" },
+                "error": { "externalValue": "samples/request-report-error.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Taken." },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
     }
   },
   "components": {
@@ -1609,6 +1638,55 @@
         "properties": {
           "jobId": { "type": "string", "minLength": 1 }
         }
+      },
+      "PageName": {
+        "type": "string",
+        "enum": ["home", "jobs", "job", "profile", "other"]
+      },
+      "ErrorName": {
+        "type": "string",
+        "enum": ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError", "DOMException", "Other"]
+      },
+      "ReportFrame": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "position"],
+        "properties": {
+          "file": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,80}\\.m?js$" },
+          "line": { "type": "integer", "minimum": 1, "maximum": 10000000 },
+          "position": { "type": "integer", "minimum": 1, "maximum": 10000000 }
+        }
+      },
+      "PageReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "page"],
+        "properties": {
+          "kind": { "const": "page" },
+          "page": { "$ref": "#/components/schemas/PageName" }
+        }
+      },
+      "ErrorReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "page", "name", "frames"],
+        "properties": {
+          "kind": { "const": "error" },
+          "page": { "$ref": "#/components/schemas/PageName" },
+          "name": { "$ref": "#/components/schemas/ErrorName" },
+          "frames": {
+            "type": "array",
+            "maxItems": 10,
+            "items": { "$ref": "#/components/schemas/ReportFrame" },
+            "description": "The throwing frame first."
+          }
+        }
+      },
+      "ReportRequest": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/PageReport" },
+          { "$ref": "#/components/schemas/ErrorReport" }
+        ]
       }
     },
     "responses": {

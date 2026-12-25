@@ -167,6 +167,7 @@ dependencies = [
  "axoflow-feeds",
  "axoflow-langfuse",
  "axoflow-pipeline",
+ "axoflow-reporting",
  "axoflow-resume",
  "axoflow-storage",
  "axum",
@@ -224,6 +225,16 @@ dependencies = [
  "spin 0.10.1",
  "unicode-normalization",
  "url",
+]
+
+[[package]]
+name = "axoflow-reporting"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

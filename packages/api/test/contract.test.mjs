@@ -289,3 +289,21 @@ test("a storage_unavailable sample with another code fails", () =>
     writeJson(path.join(dir, "samples", "error-storage-unavailable.json"), { code: "internal", message: "Something." });
     assertFails(await checkPackage(dir), "storage_unavailable");
   }));
+
+test("a missing POST /api/reports operation fails", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    delete spec.paths["/api/reports"];
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));
+
+test("an error report with a message or a frame with a folder fails", () =>
+  withCopy(async (dir) => {
+    const file = path.join(dir, "samples", "request-report-error.json");
+    const report = readJson(file);
+    writeJson(file, { ...report, message: "ada@example.com" });
+    assertFails(await checkPackage(dir), "request-report-error.json");
+    writeJson(file, { ...report, frames: [{ file: "a/b.js", line: 1, position: 1 }] });
+    assertFails(await checkPackage(dir), "request-report-error.json");
+  }));

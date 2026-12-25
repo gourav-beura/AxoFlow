@@ -1,0 +1,430 @@
+//! The reporter against local listeners: what each service gets (AC2, AC5), a service that is down (AC7), the same
+//! error again (AC8), which settings are taken (AC9) and the check (AC10). No test reaches a GlitchTip or an Umami.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test unwraps its setup and fails with the message if the setup is wrong"
+)]
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axoflow_reporting::{
+    Check, Dsn, ErrorName, Failure, Fault, Frame, Log, Method, Outcome, Page, Reporter, Umami,
+};
+use serde_json::{Value, json};
+
+const WEBSITE: &str = "00000000-1111-2222-3333-444444444444";
+const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+/// How a stand-in answers.
+#[derive(Clone, Copy)]
+enum Answer {
+    Status(u16, &'static str),
+    Never,
+}
+
+/// Listens on a free loopback port, hands each request's text to the test and answers it.
+fn stand_in(answer: Answer) -> (SocketAddr, Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (sent, received) = channel();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = sent.send(read_request(&mut stream));
+            match answer {
+                Answer::Never => held.push(stream),
+                Answer::Status(status, body) => {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status} x\r\nLocation: /elsewhere\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            }
+        }
+    });
+    (addr, received)
+}
+
+/// The request with its whole body.
+fn read_request(stream: &mut TcpStream) -> String {
+    let mut bytes = Vec::new();
+    loop {
+        let mut chunk = [0u8; 4096];
+        let read = stream.read(&mut chunk).unwrap();
+        bytes.extend_from_slice(&chunk[..read]);
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+            head.lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .is_some_and(|(_, length)| body.len() >= length.trim().parse().unwrap())
+        });
+        if whole || read == 0 {
+            return text;
+        }
+    }
+}
+
+fn next(received: &Receiver<String>) -> String {
+    received
+        .recv_timeout(Duration::from_secs(10))
+        .expect("a report arrives")
+}
+
+fn nothing_more(received: &Receiver<String>) {
+    assert!(received.recv_timeout(Duration::from_millis(300)).is_err());
+}
+
+fn dsn(addr: SocketAddr) -> Dsn {
+    Dsn::parse(&format!("http://{KEY}@{addr}/errors/2")).unwrap()
+}
+
+fn umami(addr: SocketAddr) -> Umami {
+    Umami::new(&format!("http://{addr}/analytics/"), WEBSITE).unwrap()
+}
+
+/// The lines the reporter logs.
+fn log() -> (Log, Arc<Mutex<Vec<String>>>) {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&lines);
+    let log: Log = Arc::new(move |line: &str| kept.lock().unwrap().push(line.to_string()));
+    (log, lines)
+}
+
+fn answer_fault(status: u16, route: &str) -> Fault {
+    Fault::Answer {
+        method: Method::Get,
+        status,
+        route: Some(route.to_string()),
+    }
+}
+
+/// The event inside a request: the envelope's third line, whose length the second line gives.
+fn event(request: &str) -> Value {
+    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(lines.len(), 3, "{body}");
+    let header: Value = serde_json::from_str(lines[0]).unwrap();
+    let item: Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(item, json!({ "type": "event", "length": lines[2].len() }));
+    let event: Value = serde_json::from_str(lines[2]).unwrap();
+    assert_eq!(header, json!({ "event_id": event["event_id"] }));
+    event
+}
+
+#[test]
+fn an_event_has_only_the_listed_fields_and_the_key_is_in_a_header() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (lines, _) = log();
+    let reporter = Reporter::start(Some(dsn(addr)), None, Some("axoflow-backend:abc"), lines);
+    reporter.error(answer_fault(500, "/api/jobs/{id}"));
+
+    let request = next(&received);
+    let head = request
+        .split_once("\r\n\r\n")
+        .unwrap()
+        .0
+        .to_ascii_lowercase();
+    assert!(
+        head.starts_with("post /errors/api/2/envelope/ http/1.1"),
+        "{head}"
+    );
+    assert!(head.contains(&format!(
+        "x-sentry-auth: sentry sentry_version=7, sentry_client=axoflow/1.0, sentry_key={KEY}"
+    )));
+    assert!(!head.lines().next().unwrap().contains(KEY));
+    let event = event(&request);
+    let mut fields: Vec<&str> = event
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        [
+            "event_id",
+            "exception",
+            "fingerprint",
+            "level",
+            "platform",
+            "release",
+            "tags",
+            "timestamp",
+            "transaction"
+        ]
+    );
+    assert_eq!(event["level"], "error");
+    assert_eq!(event["release"], "axoflow-backend:abc");
+    assert_eq!(event["transaction"], "GET /api/jobs/{id} 500");
+    assert_eq!(event["tags"], json!({ "source": "backend" }));
+    assert_eq!(event["exception"]["values"][0]["type"], "ServerError");
+    assert!(event["exception"]["values"][0].get("stacktrace").is_none());
+}
+
+#[test]
+fn a_browser_error_is_sent_with_the_throwing_frame_last() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (lines, _) = log();
+    let reporter = Reporter::start(Some(dsn(addr)), None, Some("not a release!"), lines);
+    reporter.error(Fault::Browser {
+        page: Page::Job,
+        name: ErrorName::TypeError,
+        frames: vec![
+            Frame::new("index-abc.js", 3, 7).unwrap(),
+            Frame::new("vendor.mjs", 1, 2).unwrap(),
+        ],
+    });
+
+    let event = event(&next(&received));
+    assert!(event.get("release").is_none());
+    assert_eq!(event["transaction"], "job");
+    assert_eq!(event["platform"], "javascript");
+    assert_eq!(event["tags"], json!({ "source": "dashboard" }));
+    assert_eq!(event["exception"]["values"][0]["type"], "TypeError");
+    assert_eq!(
+        event["exception"]["values"][0]["stacktrace"]["frames"],
+        json!([
+            { "filename": "vendor.mjs", "lineno": 1, "colno": 2 },
+            { "filename": "index-abc.js", "lineno": 3, "colno": 7 },
+        ])
+    );
+    assert_eq!(
+        event["fingerprint"],
+        json!(["dashboard", "TypeError", "index-abc.js:3:7"])
+    );
+}
+
+#[test]
+fn an_unsafe_route_or_panic_file_is_not_sent() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (lines, _) = log();
+    let reporter = Reporter::start(Some(dsn(addr)), None, None, lines);
+    reporter.error(answer_fault(500, "/api?q=ada@example.com"));
+    assert_eq!(event(&next(&received))["transaction"], "GET other 500");
+    reporter.error(Fault::Panic {
+        file: "ada@example.com".to_string(),
+        line: 4,
+    });
+    let panic = event(&next(&received));
+    assert_eq!(
+        panic["exception"]["values"][0]["stacktrace"]["frames"],
+        json!([{ "filename": "unknown", "lineno": 4 }])
+    );
+}
+
+#[test]
+fn a_view_has_exactly_four_fields_and_no_browser_header() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (lines, _) = log();
+    let reporter = Reporter::start(None, Some(umami(addr)), None, lines);
+    reporter.page(Page::Home);
+
+    let request = next(&received);
+    let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    let head = head.to_ascii_lowercase();
+    assert!(
+        head.starts_with("post /analytics/api/send http/1.1"),
+        "{head}"
+    );
+    assert!(head.contains("user-agent: mozilla/5.0 (x11; linux x86_64) axoflow/1.0"));
+    for absent in ["referer:", "accept-language:", "cookie:"] {
+        assert!(!head.contains(absent), "{absent}");
+    }
+    assert_eq!(
+        serde_json::from_str::<Value>(body).unwrap(),
+        json!({
+            "type": "event",
+            "payload": { "website": WEBSITE, "hostname": "axoflow", "url": "/", "title": "Home" },
+        })
+    );
+    assert!(!reporter.takes_errors());
+    reporter.error(Fault::JobPull);
+    nothing_more(&received);
+}
+
+#[test]
+fn a_reporter_that_is_off_sends_nothing() {
+    let reporter = Reporter::off();
+    reporter.page(Page::Jobs);
+    reporter.error(Fault::LeaseSweep);
+    assert!(!reporter.takes_errors());
+    assert_eq!(
+        reporter.check(),
+        Check {
+            glitchtip: Outcome::Off,
+            umami: Outcome::Off
+        }
+    );
+}
+
+#[test]
+fn a_service_that_is_down_holds_nothing_up_and_logs_one_line() {
+    // A port with no listener: the listener is dropped at once.
+    let refused = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let downs: [(Option<Answer>, &str); 5] = [
+        (None, "unreachable"),
+        (Some(Answer::Never), "unreachable"),
+        (Some(Answer::Status(500, "")), "HTTP 500"),
+        (Some(Answer::Status(429, "")), "HTTP 429"),
+        (Some(Answer::Status(302, "")), "HTTP 302"),
+    ];
+    for (down, kind) in downs {
+        let broken = down.map_or(refused, |answer| stand_in(answer).0);
+        let (other, views) = stand_in(Answer::Status(200, "{}"));
+        let (lines, logged) = log();
+        let reporter = Reporter::start(Some(dsn(broken)), Some(umami(other)), None, lines);
+
+        let began = Instant::now();
+        for line in 1..=500 {
+            reporter.error(Fault::Panic {
+                file: "src/x.rs".to_string(),
+                line,
+            });
+        }
+        reporter.page(Page::Jobs);
+        assert!(began.elapsed() < Duration::from_secs(1), "{kind}");
+        next(&views);
+
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while logged.lock().unwrap().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Long enough for more sends to fail, where they fail at once.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            *logged.lock().unwrap(),
+            vec![format!("reporting: GlitchTip is failing: {kind}")]
+        );
+    }
+}
+
+#[test]
+fn the_same_error_is_sent_once_in_ten_minutes() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (lines, _) = log();
+    let start = Instant::now();
+    let passed = Arc::new(AtomicU64::new(0));
+    let read = Arc::clone(&passed);
+    let reporter = Reporter::start_with_clock(
+        Some(dsn(addr)),
+        None,
+        None,
+        lines,
+        Arc::new(move || start + Duration::from_secs(read.load(Ordering::SeqCst))),
+    );
+    for _ in 0..50 {
+        reporter.error(Fault::LeaseSweep);
+    }
+    reporter.error(Fault::JobPull);
+    assert_eq!(event(&next(&received))["transaction"], "lease_sweep");
+    assert_eq!(event(&next(&received))["transaction"], "job_pull");
+    passed.store(599, Ordering::SeqCst);
+    reporter.error(Fault::LeaseSweep);
+    nothing_more(&received);
+    passed.store(600, Ordering::SeqCst);
+    reporter.error(Fault::LeaseSweep);
+    assert_eq!(event(&next(&received))["transaction"], "lease_sweep");
+}
+
+#[test]
+fn only_https_or_a_loopback_address_with_a_key_and_a_project_is_a_dsn() {
+    for good in [
+        "https://abc123@host.example/1",
+        "https://abc123@host.example:8443/errors/2",
+        "http://abc123@localhost:9/2",
+        "http://abc123@[::1]:9/2",
+    ] {
+        assert!(Dsn::parse(good).is_some(), "{good}");
+    }
+    for bad in [
+        "https://host.example/1",
+        "https://@host.example/1",
+        "https://abc:secret@host.example/1",
+        "https://abc@host.example/0",
+        "https://abc@host.example/",
+        "https://abc@host.example/0123456789abcdef0123456789abcdef",
+        "https://abc@host.example/12345678901234567890123456789012",
+        "http://abc@host.example/1",
+        "http://abc@10.0.0.1/1",
+        "https://abc@host.example/1?x=1",
+        "https://abc@ho st/1",
+        "ftp://abc@host.example/1",
+    ] {
+        assert!(Dsn::parse(bad).is_none(), "{bad}");
+    }
+    assert_eq!(
+        format!("{:?}", Dsn::parse("https://abc123@host.example/1")),
+        "Some(Dsn(..))"
+    );
+}
+
+#[test]
+fn an_umami_needs_a_plain_address_and_a_uuid() {
+    for url in [
+        "https://host.example/analytics",
+        "https://host.example/analytics/",
+    ] {
+        assert!(Umami::new(url, WEBSITE).is_some(), "{url}");
+    }
+    for url in [
+        "http://host.example",
+        "https://user@host.example",
+        "https://host.example/a?b=1",
+        "https://host.example/a#b",
+        "host.example",
+    ] {
+        assert!(!Umami::valid_url(url), "{url}");
+    }
+    assert!(Umami::new("https://host.example", "not-a-uuid").is_none());
+    assert_eq!(
+        format!("{:?}", Umami::new("https://host.example", WEBSITE)),
+        "Some(Umami(..))"
+    );
+}
+
+#[test]
+fn a_frame_names_a_script_and_nothing_else() {
+    assert!(Frame::new("index-a_B.9.js", 1, 10_000_000).is_some());
+    for file in [
+        "a/b.js", "a?.js", "a@b.js", "a b.js", ".js", "a.ts", "a.js?v=1",
+    ] {
+        assert!(Frame::new(file, 1, 1).is_none(), "{file}");
+    }
+    assert!(Frame::new("a.js", 0, 1).is_none());
+    assert!(Frame::new("a.js", 1, 10_000_001).is_none());
+}
+
+#[test]
+fn the_check_says_what_each_service_answered() {
+    let (errors, got_error) = stand_in(Answer::Status(200, "{}"));
+    let (views, got_view) = stand_in(Answer::Status(200, r#"{"beep":"boop"}"#));
+    let (lines, _) = log();
+    let reporter = Reporter::start(Some(dsn(errors)), Some(umami(views)), None, lines);
+    assert_eq!(
+        reporter.check(),
+        Check {
+            glitchtip: Outcome::Sent,
+            umami: Outcome::Failed(Failure::Ignored)
+        }
+    );
+    assert_eq!(
+        event(&next(&got_error))["tags"],
+        json!({ "source": "check" })
+    );
+    assert!(next(&got_view).contains(r#""url":"/check""#));
+}

@@ -43,6 +43,12 @@ const DASHBOARD_SCHEMAS = [
   "Session",
   "LoginRequest",
   "ResetPasswordRequest",
+  "PageName",
+  "ErrorName",
+  "ReportFrame",
+  "PageReport",
+  "ErrorReport",
+  "ReportRequest",
 ];
 
 function emit(schema) {

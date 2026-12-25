@@ -1,5 +1,6 @@
 //! The dashboard's listener: `GET /api/jobs` and `GET /api/jobs/{id}` in the shape of `packages/api/openapi.json`, the
-//! account routes in `accounts.rs`, the profile and résumé routes in `profile.rs`, the application answers in `answers.rs`, and
+//! account routes in `accounts.rs`, the profile and résumé routes in `profile.rs`, the application answers in `answers.rs`, the
+//! reports in `reports.rs`, and
 //! the built dashboard files for every other path. Every request passes the check in `access.rs` first, whatever its
 //! method and path, and every API request then needs a session (`session.rs`), except sign up, log in, the session read
 //! and the password reset. The job reads change nothing: no lease ends, no stage moves and no row is written. Each account
@@ -30,6 +31,7 @@ use crate::answers;
 use crate::files::{self, Files};
 use crate::profile;
 use crate::pull::PULLED_SOURCE;
+use crate::reports;
 use crate::resume::ResumeParser;
 use crate::session::require_session;
 
@@ -47,7 +49,7 @@ struct Shared {
     pull_jobs: bool,
 }
 
-/// The dashboard's router: the job, account, profile and answers endpoints, the files for every other GET or HEAD, and
+/// The dashboard's router: the job, account, profile, answers and report endpoints, the files for every other GET or HEAD, and
 /// the access check and then the session check in front of all of it. Without a files folder, only the API is served. Without a parser or a file store, résumés are not
 /// read.
 pub fn router<P: ResumeParser>(
@@ -62,6 +64,7 @@ pub fn router<P: ResumeParser>(
     let profile_routes = profile::routes(store.clone(), Arc::clone(&access), parser, storage);
     let answer_routes = answers::routes(store.clone(), Arc::clone(&access));
     let account_routes = accounts::routes(store.clone(), Arc::clone(&access));
+    let report_routes = reports::routes(Arc::clone(&access));
     let sessions = store.clone();
     let state = Arc::new(Shared {
         store,
@@ -76,6 +79,7 @@ pub fn router<P: ResumeParser>(
         .merge(profile_routes)
         .merge(answer_routes)
         .merge(account_routes)
+        .merge(report_routes)
         // The last layer runs first: the Tailscale and `Host` check, and then the session.
         .layer(middleware::from_fn_with_state(sessions, require_session))
         .layer(middleware::from_fn_with_state(access, require_access))

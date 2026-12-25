@@ -277,3 +277,27 @@ export type ResetPasswordRequest = {
   code: string;
   password: string;
 };
+
+export type PageName = "home" | "jobs" | "job" | "profile" | "other";
+
+export type ErrorName = "Error" | "TypeError" | "RangeError" | "ReferenceError" | "SyntaxError" | "URIError" | "EvalError" | "AggregateError" | "DOMException" | "Other";
+
+export type ReportFrame = {
+  file: string;
+  line: number;
+  position: number;
+};
+
+export type PageReport = {
+  kind: "page";
+  page: PageName;
+};
+
+export type ErrorReport = {
+  kind: "error";
+  page: PageName;
+  name: ErrorName;
+  frames: readonly ReportFrame[];
+};
+
+export type ReportRequest = PageReport | ErrorReport;

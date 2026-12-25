@@ -2,6 +2,8 @@
 
 **Status:** Accepted, 2026-12-21
 
+Note: [ADR-0057](0057-reporting-through-the-backend.md) built this: the backend sends the reports, without the SDKs, and usage means page views only.
+
 ## Decision
 
 AxoFlow reports errors to GlitchTip and dashboard usage events to Umami, both self-hosted. The factory's intake reads them and drafts fixes for the user to accept.

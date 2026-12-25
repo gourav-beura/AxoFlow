@@ -4,6 +4,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use axoflow_reporting::{Dsn, Umami};
 use axoflow_storage::Storage;
 
 /// The address when `AXOFLOW_TOOLS_ADDR` is not set. Loopback only.
@@ -39,6 +40,98 @@ pub struct Config {
     pub pull_jobs: bool,
     /// The Langfuse that gets a trace of each model call. None, when none of its three variables is set, sends nothing.
     pub tracing: Option<TracingSettings>,
+    /// Where errors and page views are reported. A wrong setting turns its service off and never stops the start.
+    pub reporting: ReportingSettings,
+}
+
+/// The settings of reporting (docs/adr/0057-reporting-through-the-backend.md), and the deployed commit that an error
+/// names. Its `Debug` output holds no key, ID or address.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ReportingSettings {
+    glitchtip: Option<Dsn>,
+    umami: Option<Umami>,
+    release: Option<String>,
+    problems: Vec<ConfigError>,
+}
+
+impl core::fmt::Debug for ReportingSettings {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("ReportingSettings(..)")
+    }
+}
+
+impl ReportingSettings {
+    /// Reads `GLITCHTIP_DSN`, `UMAMI_URL` and `UMAMI_WEBSITE_ID`. Blank is not set. It does not fail: each wrong or
+    /// missing setting is a problem that names it, and never its value.
+    pub fn from_lookup(get: &impl Fn(&str) -> Option<String>) -> ReportingSettings {
+        let set = |name: &str| {
+            get(name)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        let mut problems = Vec::new();
+        let glitchtip = set("GLITCHTIP_DSN").and_then(|text| {
+            let dsn = Dsn::parse(&text);
+            if dsn.is_none() {
+                problems.push(ConfigError::Invalid {
+                    name: "GLITCHTIP_DSN",
+                    reason: "must be https://key@host/project, with a project that is a whole number above 0",
+                });
+            }
+            dsn
+        });
+        let umami = match (set("UMAMI_URL"), set("UMAMI_WEBSITE_ID")) {
+            (None, None) => None,
+            (None, Some(_)) => {
+                problems.push(ConfigError::Missing("UMAMI_URL"));
+                None
+            }
+            (Some(_), None) => {
+                problems.push(ConfigError::Missing("UMAMI_WEBSITE_ID"));
+                None
+            }
+            (Some(url), Some(website)) => {
+                let umami = Umami::new(&url, &website);
+                if umami.is_none() {
+                    problems.push(if Umami::valid_url(&url) {
+                        ConfigError::Invalid {
+                            name: "UMAMI_WEBSITE_ID",
+                            reason: "must be the website's ID, a UUID",
+                        }
+                    } else {
+                        ConfigError::Invalid {
+                            name: "UMAMI_URL",
+                            reason: "must be an https address with no user name, query or fragment",
+                        }
+                    });
+                }
+                umami
+            }
+        };
+        ReportingSettings {
+            glitchtip,
+            umami,
+            release: set(RELEASE_NAME),
+            problems,
+        }
+    }
+
+    pub fn glitchtip(&self) -> Option<&Dsn> {
+        self.glitchtip.as_ref()
+    }
+
+    pub fn umami(&self) -> Option<&Umami> {
+        self.umami.as_ref()
+    }
+
+    pub fn release(&self) -> Option<&str> {
+        self.release.as_deref()
+    }
+
+    /// The settings that are wrong, each of which leaves its service off.
+    pub fn problems(&self) -> &[ConfigError] {
+        &self.problems
+    }
 }
 
 /// The three settings of tracing, and the deployed commit that each trace names. The three are set together or not at
@@ -284,6 +377,7 @@ impl Config {
         let anthropic_api_key = get("ANTHROPIC_API_KEY").and_then(|key| ApiKey::new(&key));
         let storage = StorageSettings::from_lookup(&get)?;
         let tracing = TracingSettings::from_lookup(&get)?;
+        let reporting = ReportingSettings::from_lookup(&get);
         let pull_jobs = match get("AXOFLOW_PULL_JOBS").as_deref().map(str::trim) {
             Some("on") => true,
             None | Some("" | "off") => false,
@@ -298,6 +392,7 @@ impl Config {
             pull_jobs,
             storage,
             tracing,
+            reporting,
             database_url,
             addr,
             token,
@@ -335,6 +430,15 @@ impl Config {
     pub fn tracing_from_env() -> Result<TracingSettings, ConfigError> {
         TracingSettings::from_lookup(&|name: &str| std::env::var(name).ok())?
             .ok_or(ConfigError::Missing(TRACING_NAMES[0]))
+    }
+
+    /// Reads only reporting's settings, for `check-reporting`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the command reads the reporting settings here, as serve does"
+    )]
+    pub fn reporting_from_env() -> ReportingSettings {
+        ReportingSettings::from_lookup(&|name: &str| std::env::var(name).ok())
     }
 
     /// Reads only the database URL, for the commands.

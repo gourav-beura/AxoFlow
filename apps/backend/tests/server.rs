@@ -20,6 +20,7 @@ use axoflow_backend::settings::{Config, Dashboard};
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_backend::tracing::Tracer;
 use axoflow_pipeline::stage::{Stage, Step};
+use axoflow_reporting::Reporter;
 use axoflow_resume::ClaudeReader;
 use serde_json::json;
 use support::{
@@ -314,6 +315,7 @@ fn config(options: &sqlx::postgres::PgConnectOptions) -> Config {
         anthropic_api_key: None,
         storage: None,
         tracing: None,
+        reporting: Default::default(),
         pull_jobs: false,
     }
 }
@@ -376,6 +378,7 @@ async fn the_stop_signal_stops_both_listeners() {
             storage: None,
             pull_jobs: false,
             tracer: Tracer::off(),
+            reporter: Reporter::off(),
         }),
         StandIns,
         async move {

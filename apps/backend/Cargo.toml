@@ -6,7 +6,7 @@ publish = false
 description = "The tools server: the MCP endpoint that agent loops call, the station runner, and the commands for the lease and the limits."
 
 # An app: it connects the core (axoflow-pipeline) and the adapters (axoflow-db, axoflow-resume,
-# axoflow-storage, axoflow-feeds, axoflow-langfuse) and serves them.
+# axoflow-storage, axoflow-feeds, axoflow-langfuse, axoflow-reporting) and serves them.
 # Nothing else.
 # rmcp and axum have no default features; each one lists only what the endpoint uses.
 [dependencies]
@@ -14,11 +14,12 @@ axoflow-db = { path = "../../packages/db" }
 axoflow-feeds = { path = "../../packages/feeds" }
 axoflow-langfuse = { path = "../../packages/langfuse" }
 axoflow-pipeline = { path = "../../packages/pipeline" }
+axoflow-reporting = { path = "../../packages/reporting" }
 axoflow-resume = { path = "../../packages/resume" }
 axoflow-storage = { path = "../../packages/storage" }
 # Password hashing: Argon2id, stored as a PHC string (docs/adr/0047-accounts.md).
 argon2 = "0.6"
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "matched-path", "tokio"] }
 base64 = "0.23"
 # The operating system's random bytes, for salts, session tokens and reset codes.
 getrandom = "0.4"

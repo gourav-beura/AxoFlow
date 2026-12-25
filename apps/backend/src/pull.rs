@@ -13,6 +13,7 @@ use axoflow_db::{
 use axoflow_feeds::{Feed, FeedError, Platform};
 use axoflow_pipeline::matching::{Judgement, Wanted, wanted};
 use axoflow_pipeline::{Job, Locations, cut_places, html_to_text, wanted_first};
+use axoflow_reporting::{Fault, Reporter};
 use tokio::sync::{Mutex, OwnedRwLockReadGuard, RwLock, oneshot};
 use tokio::task::JoinSet;
 
@@ -107,11 +108,18 @@ pub fn boards_of(csv: &str) -> Vec<Board> {
 
 /// Looks for a due pull once per `every`, until the task is stopped. A pull that cannot go on is tried again at the
 /// next look.
-pub async fn run(store: Store, boards: Vec<Board>, read: ReadFeed, every: Duration) {
+pub async fn run(
+    store: Store,
+    boards: Vec<Board>,
+    read: ReadFeed,
+    every: Duration,
+    reporter: Reporter,
+) {
     let open = OpenReads::default();
     loop {
         if let Err(error) = check(&store, &boards, &read, &open).await {
             eprintln!("pull: stopped, and will be tried again: {error}");
+            reporter.error(Fault::JobPull);
         }
         tokio::time::sleep(every).await;
     }

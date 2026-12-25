@@ -22,6 +22,7 @@ fn args(text: &str) -> Vec<String> {
 fn the_commands_parse_and_bad_input_says_what_to_type() {
     assert_eq!(parse(&args("serve")), Ok(Command::Serve));
     assert_eq!(parse(&args("cap 25")), Ok(Command::Cap(25)));
+    assert_eq!(parse(&args("check-reporting")), Ok(Command::CheckReporting));
     assert_eq!(
         parse(&args("remove-test-jobs")),
         Ok(Command::RemoveTestJobs)
@@ -380,6 +381,23 @@ fn bad_input_exits_non_zero_with_a_message_that_says_what_to_fix() {
     let unknown = run("bogus");
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stderr).starts_with("usage:"));
+}
+
+/// Reporting AC10: the check needs no database setting, and with nothing set each service is off.
+#[test]
+fn check_reporting_with_nothing_set_says_off_and_needs_no_database() {
+    let binary = env!("CARGO_BIN_EXE_axoflow-backend");
+    let output = std::process::Command::new(binary)
+        .arg("check-reporting")
+        .env_clear()
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "GlitchTip: off\nUmami: off\n"
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
 
 #[test]

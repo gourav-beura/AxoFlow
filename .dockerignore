@@ -16,6 +16,8 @@
 !packages/storage/**
 !packages/langfuse
 !packages/langfuse/**
+!packages/reporting
+!packages/reporting/**
 !packages/resume
 !packages/resume/**
 !apps

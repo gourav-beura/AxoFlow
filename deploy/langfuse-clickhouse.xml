@@ -1,0 +1,15 @@
+<!-- Mounted into ClickHouse's config.d by deploy/langfuse.compose.yml. The system log tables below have no retention of
+     their own, and Langfuse never reads them (https://langfuse.com/self-hosting/configuration/scaling). -->
+<clickhouse>
+    <trace_log remove="1"/>
+    <text_log remove="1"/>
+    <opentelemetry_span_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <metric_log remove="1"/>
+    <latency_log remove="1"/>
+    <logger>
+        <level>warning</level>
+        <size>100M</size>
+        <count>3</count>
+    </logger>
+</clickhouse>

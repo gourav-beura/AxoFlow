@@ -954,6 +954,40 @@ async fn jobs_in_unwanted_places_leave_the_board_at_the_next_pull() {
     assert_eq!(shown(&store, &me).await, now);
 }
 
+/// Job ingest part 3, AC9: a stored job takes its completed location at the next pull, with nothing added.
+#[tokio::test]
+async fn a_saved_job_takes_its_completed_location_at_the_next_pull() {
+    let (store, options) = fresh("pull completed location").await;
+    let me = candidate(&store).await;
+    let listed = Arc::new(Mutex::new(vec![Job {
+        location: Some("San Francisco".to_string()),
+        ..unplaced("Engineer")
+    }]));
+    let read = detailed(Arc::clone(&listed), Arc::default());
+    let boards = [board(Platform::Ashby, "acme")];
+    pull_now(&store, &boards, &read).await;
+    assert_eq!(
+        shown(&store, &me).await[0].1.as_deref(),
+        Some("San Francisco")
+    );
+
+    listed.lock().unwrap()[0].location = Some("San Francisco, CA".to_string());
+    pull_now(&store, &boards, &read).await;
+
+    let now = shown(&store, &me).await;
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0].1.as_deref(), Some("San Francisco, CA"));
+    let pool = server_pool(options).await;
+    for table in ["jobs", "postings", "job_history"] {
+        let rows: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, 1, "{table}");
+    }
+}
+
 /// Job ingest part 2: the refusal to sponsor is read from the details.
 #[tokio::test]
 async fn a_refusal_to_sponsor_in_the_details_leaves_the_job_out() {

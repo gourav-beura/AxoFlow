@@ -60,3 +60,65 @@ fn an_empty_array_is_a_valid_result() {
     let feed = read_from(&server.origin, Platform::Lever, "spotify").expect("feed reads");
     assert!(feed.postings.is_empty());
 }
+
+/// The location of each posting of a board that sends these, each with a title and a link added.
+fn locations(postings: &[serde_json::Value]) -> Vec<Option<String>> {
+    let postings: Vec<serde_json::Value> = postings
+        .iter()
+        .map(|posting| {
+            let mut posting = posting.clone();
+            posting["text"] = serde_json::json!("Engineer");
+            posting["hostedUrl"] = serde_json::json!("https://jobs.example/1");
+            posting
+        })
+        .collect();
+    let body = serde_json::Value::Array(postings).to_string();
+    let server = Server::start(move |_| Reply::json(200, &body));
+    let feed = read_from(&server.origin, Platform::Lever, "acme").expect("feed reads");
+    feed.postings.into_iter().map(|job| job.location).collect()
+}
+
+/// AC5. The country describes only the main location, which `allLocations` holds again.
+#[test]
+fn every_location_is_read_and_the_main_one_is_completed() {
+    let found = locations(&[serde_json::json!({
+        "categories": { "location": "Chicago", "allLocations": ["Chicago", "Toronto, ON"] },
+        "country": "US"
+    })]);
+    assert_eq!(
+        found[0].as_deref(),
+        Some("Chicago, United States · Toronto, ON")
+    );
+}
+
+/// AC6.
+#[test]
+fn a_job_marked_remote_says_so_on_each_place() {
+    let found = locations(&[
+        serde_json::json!({ "categories": { "location": "New York, NY" }, "workplaceType": "remote" }),
+        serde_json::json!({ "categories": { "location": "New York, NY" }, "workplaceType": "hybrid" }),
+        serde_json::json!({ "categories": { "location": "Remote", "allLocations": ["Remote", "Boston, MA"] },
+            "country": "US", "workplaceType": "Remote" }),
+    ]);
+    assert_eq!(
+        found,
+        [
+            Some("New York, NY (Remote)".to_string()),
+            Some("New York, NY".to_string()),
+            Some("Remote, United States · Boston, MA (Remote)".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn an_unusable_field_or_entry_is_left_out_alone() {
+    let found = locations(&[
+        serde_json::json!({ "categories": { "location": "N/A", "allLocations": [3, "N/A", "Lisbon", null] },
+            "country": 7, "workplaceType": ["remote"] }),
+        serde_json::json!({ "categories": { "location": "Paris", "allLocations": "Lyon" }, "country": null }),
+    ]);
+    assert_eq!(
+        found,
+        [Some("Lisbon".to_string()), Some("Paris".to_string())]
+    );
+}

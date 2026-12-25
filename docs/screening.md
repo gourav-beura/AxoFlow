@@ -32,13 +32,13 @@ A location can name several places, parted by ` · `, `;`, `|` or line breaks. E
 | "Remote, United States" | A place that says remote and is in that country |
 | Anything else: "Berlin", "Remote" | Its words |
 
-A state code counts only in capitals. As the first word with no country named, a code that is also a country's code is that country ("IN-Bangalore"), unless the saved city confirms the state ("CA-San-Diego"). "CA" beside a province is Canada ("Richmond, BC, CA", "Toronto, Ontario, CA"), unless the place names the United States.
+A state or province and a country are read from a place's own words only. For that, one place is read as several where "or", "and", "/", "&" or "+" join them ("San Francisco, CA or Vancouver, BC"), and where a list by punctuation starts the next one ("San Francisco, CA, Vancouver, BC", "US-CA-Santa-Clara, US-TX-Austin"). A part joined by a sign that names no state or country goes with the next one ("Dallas/Fort Worth, TX").
 
-A state's or province's name is often a town's name too:
-
-- A code set apart by punctuation decides: "Kansas City, MO" is in Missouri, and "US-CA-Ontario" is in California.
-- A name counts when it stands on its own, not inside a longer name such as "Baja California". The saved city beside it, or its country before it, also confirms it.
-- Of names in two countries, the last one counts: "Ontario, California" is in California.
+- A state code counts only in capitals. As the first word with no country named, a code that is also a country's code is that country ("IN-Bangalore"), unless the saved city confirms the state ("CA-San-Diego").
+- "CA" is Canada beside a province's code ("Richmond, BC, CA"), after Canada's name, before a province's name ("CA-Ontario-Toronto"), or after a town and its province ("Toronto, Ontario, CA"). The United States or a five-digit postal code in the place makes it California, so "Greater Ontario, CA" and "Ontario, CA 91761" are California.
+- A state's code set apart by punctuation decides over a state's name, which is then a town ("Kansas City, MO"). A name before "City" is a town, except the few the rules know, such as "Oklahoma City" and "NYC". "Baja California" and "La Canada" are not in California or Canada.
+- Saved words that stand in a place as written match it, unless they would mean another country there: "Ontario, CA" is not in "Toronto, Ontario, CA".
+- Of state names in two countries with neither country named, the last counts: "Ontario, California" is in California.
 
 Only the first 20,000 characters of a location, and the first 500 of each place, are read.
 

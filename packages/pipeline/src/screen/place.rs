@@ -459,6 +459,13 @@ fn read_spot(words: &[Word], items: &[Item], canada_ca: &mut [bool]) -> Spot {
         }
     }
     if !decided {
+        // "Ontario CA": a name right before another state's code is a town's name.
+        names.retain(|&(_, end, name)| {
+            !spot
+                .regions
+                .iter()
+                .any(|&(start, _, code)| start == end && code.0 != name.0)
+        });
         // A name that is not in the country the place names is a town's name. Of names in two countries with neither
         // named, the last one counts: "Ontario, California" is in California.
         names.retain(|(_, _, region)| match region.2 {
@@ -654,10 +661,12 @@ fn matches(saved: &str, text: &str, city_alone: bool) -> bool {
         .map(|part| lows(&words(part)).join(" "))
         .filter(|part| !part.is_empty())
         .collect();
-    // The country after a city and state adds nothing: "Austin, TX, US", "Toronto, ON, CA".
+    // The country after a city and state adds nothing: "Austin, TX, US", "Toronto, ON, CA". The CA of "Ontario, CA"
+    // is a state, so CA is a country only after a city and a province.
     while let [.., before, last] = parts.as_slice()
         && (country_of(&last.split(' ').collect::<Vec<_>>()).is_some()
-            || (last == "ca"
+            || (parts.len() > 2
+                && last == "ca"
                 && region_named(&before.split(' ').collect::<Vec<_>>())
                     .is_some_and(|region| region.2 == Canada)))
     {

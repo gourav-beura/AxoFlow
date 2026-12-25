@@ -16,4 +16,4 @@ Postgres schema, migrations and seed data.
 - The tests run on the throwaway container from `node scripts/with-test-db.mjs -- cargo test -p axoflow-db --locked`. Run them through the script, or `npm run check` does it. Plain `cargo test` fails and names the script.
 - Postgres 18 is the only tested version ([ADR-0033](../../docs/adr/0033-postgres-adapter-and-stage-rules.md)).
 - `seed/job-boards.csv` is the starting company list (see [job sources](../../docs/job-sources.md)).
-- A posting is in `postings`, once; a job in `jobs` is one account's progress on it, and every job read takes the account ID. `ingest.rs` holds what a pull keeps. A pulled job is `held`: the queues and `board` leave it out. Migration 0007 moves data, so test a change to the schema from the previous version with rows in it.
+- A posting is in `postings`, once; a job in `jobs` is one account's progress on it, and every job read takes the account ID. `ingest.rs` holds what a pull keeps. A read with no description keeps the saved one. A pulled job is `held`: the queues and `board` leave it out. Migration 0007 moves data, so test a change to the schema from the previous version with rows in it.

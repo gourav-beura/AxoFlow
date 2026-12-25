@@ -21,6 +21,7 @@ Greenhouse and Ashby were read by TypeScript, which typed the feed as `any`. The
 
 ## Consequences
 
+- Since [ADR-0052](0052-places-in-locations.md) a Workday read also asks for the details of the postings its caller wants, so both entry points take that choice as an argument.
 - Building `axoflow-feeds` needs a C compiler and CMake, because of `aws-lc-sys` through rustls. A new checkout without them fails at the first build of the crate.
 - The criteria file's setting shapes are listed in `packages/feeds/src/criteria.rs` (`SHAPES`). A new setting in the core's `Criteria` or `Profile` needs a line there, or its wrong type is reported as a plain message that names the file and the example, instead of a setting and its line.
 - Workday's job list is not a documented public API. Its request is the one its own career sites make, so it may change. A read that stops at its page limit says so, and is never presented as the full list.

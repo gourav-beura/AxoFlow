@@ -26,6 +26,18 @@ Feature: Finding jobs
     Then it leaves my board
     And its record is kept
 
+  @R2
+  Scenario: A job in several places
+    Given I want jobs in Austin, TX
+    When a posting is in Austin and in Belgrade
+    Then it is found, and it shows Austin first
+
+  @R2
+  Scenario: A job somewhere I did not ask for
+    Given I want jobs in Austin, TX
+    When a company board lists a job only in Belgrade
+    Then it is not on my board
+
   @R5
   Scenario: I send a link
     When I paste a job link on a supported platform

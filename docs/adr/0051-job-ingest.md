@@ -29,5 +29,5 @@ The feed readers, the screen rules, the list of company boards and each candidat
 ## Consequences
 
 - The previous version cannot run on the migrated database, so going back means restoring the backup the deploy makes first.
-- Places are matched as words only: "United States" does not match "Austin, TX".
+- Places were matched as words only when this was decided. [ADR-0052](0052-places-in-locations.md) changed that, and added a read of Workday's details.
 - A posting that no candidate matched has no record, so it cannot be shown with a skip reason.

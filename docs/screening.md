@@ -21,6 +21,19 @@ Each returns the reason it dropped a job.
 | Sponsorship | You need it and the posting refuses it |
 | Experience | It requires more years than your limit |
 
+A location can name several places, parted by ` · `, `;`, `|` or line breaks. Each is judged alone, and the job passes when one is allowed and not blocked. Places are compared without letter case, accents or punctuation ([ADR-0052](adr/0052-places-in-locations.md)):
+
+| Saved place | Matches |
+|---|---|
+| City and state: "Santa Clara, CA" | The city with the state as code or name, in any order. Also the city alone, beside only its country or: remote, hybrid, office, hq, city, area, greater, metro. An excluded place needs the state |
+| "New York" | Its words, and "NYC" |
+| A state: "Texas", "TX" | Any place in that state |
+| A country: "United States", "USA", "US", or "Canada" | Any of its names, and any place in one of its states or provinces |
+| "Remote, United States" | A place that says remote and is in that country |
+| Anything else: "Berlin", "Remote" | Its words |
+
+A state code counts only in capitals. As the first word with no country named, a code that is also a country's code is that country ("IN-Bangalore"), unless the saved city confirms the state ("CA-San-Diego").
+
 Words match whole words only, so "AI" does not match "maintain", and `engineer*` also matches "engineering". A missing or placeholder location, date, salary or description never drops a job.
 
 Each stop names its rule (company, title, location, age, sponsorship, experience, pre-score or Scout), and the job keeps that rule until it is restored. A restored job is screened with the rules it was restored past left out, so the same rule does not stop it again; the other rules still apply ([ADR-0033](adr/0033-postgres-adapter-and-stage-rules.md)).
@@ -57,7 +70,7 @@ The first form uses the example criteria. Copy `packages/pipeline/criteria.examp
 
 Adapted from [career-ops](reference-career-ops.md): the filter set, the pre-score weights and its unknown-counts-in-favor rules, the Scout's dimensions and score bands. It is simpler than the original:
 
-- Location matching is keywords, with no country or state knowledge, so list the places you want or block the ones you do not.
+- Location matching knows the states of the United States, the provinces of Canada and those two countries. It has no list of cities and measures no distance.
 - The skills signal counts how many of your skills the posting names. career-ops extracts the posting's must-haves and checks your CV against them.
 - There is no check yet for reposts or closed postings.
 

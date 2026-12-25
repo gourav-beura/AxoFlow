@@ -40,7 +40,18 @@ const COLUMNS = [
 ] as const;
 
 // The saved profile, read-only, in the form's own sections.
-export function SavedProfile({ profile, actions }: { readonly profile: Profile; readonly actions?: ReactNode }) {
+export function SavedProfile({
+  profile,
+  actions,
+  onEditLinks,
+  answers,
+}: {
+  readonly profile: Profile;
+  readonly actions?: ReactNode;
+  // Left out where the profile cannot be edited.
+  readonly onEditLinks?: () => void;
+  readonly answers: ReactNode;
+}) {
   const { fields, lists } = toForm(profile.details);
   return (
     <>
@@ -50,33 +61,41 @@ export function SavedProfile({ profile, actions }: { readonly profile: Profile; 
         </p>
         {actions}
       </div>
-      <div className="two">
-        {COLUMNS.map((titles) => (
-          <div key={titles[0]} className="stack">
-            {titles.map((title) => {
-              const section = SECTIONS.find((item) => item.title === title);
-              if (section === undefined) return null;
-              return (
-                <section key={section.title} className="stack" aria-label={section.title}>
-                  <h2 className="h">{section.title}</h2>
-                  {section.kind === "fields" ? (
-                    <div className="card list">
-                      <Values specs={section.fields} fields={fields} />
-                    </div>
-                  ) : lists[section.list].length === 0 ? (
-                    <p className="card cardp small">Not given</p>
-                  ) : (
-                    lists[section.list].map((entry) => (
-                      <div key={entry.key} className="card list">
-                        <Values specs={section.fields} fields={entry.fields} />
+      <div className="profile-cols">
+        <div className="two">
+          {COLUMNS.map((titles) => (
+            <div key={titles[0]} className="stack">
+              {titles.map((title) => {
+                const section = SECTIONS.find((item) => item.title === title);
+                if (section === undefined) return null;
+                return (
+                  <section key={section.title} className="stack" aria-label={section.title}>
+                    <div className="row wrap">
+                    <h2 className="h">{section.title}</h2>
+                    {section.title === "Links" && onEditLinks ? (
+                      <button type="button" className="btn sec" onClick={onEditLinks}>Edit links</button>
+                    ) : null}
+                  </div>
+                    {section.kind === "fields" ? (
+                      <div className="card list">
+                        <Values specs={section.fields} fields={fields} />
                       </div>
-                    ))
-                  )}
-                </section>
-              );
-            })}
-          </div>
-        ))}
+                    ) : lists[section.list].length === 0 ? (
+                      <p className="card cardp small">Not given</p>
+                    ) : (
+                      lists[section.list].map((entry) => (
+                        <div key={entry.key} className="card list">
+                          <Values specs={section.fields} fields={entry.fields} />
+                        </div>
+                      ))
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          ))}
+          <div className="profile-answers">{answers}</div>
+        </div>
       </div>
     </>
   );

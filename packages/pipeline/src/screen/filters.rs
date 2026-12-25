@@ -6,8 +6,9 @@ use regex::Regex;
 use super::pattern::compile;
 
 use super::experience::required_years;
+use super::place::{self, Verdict};
 use super::rule::Rule;
-use super::text::{first_match, fold, html_to_text, js_trim};
+use super::text::{first_match, fold, html_to_text};
 use super::types::{Criteria, Job, Profile};
 
 static SPONSORSHIP_REFUSALS: Lazy<Vec<Regex>> = Lazy::new(|| {
@@ -29,11 +30,6 @@ pub fn refuses_sponsorship(description: &str) -> bool {
         .iter()
         .any(|pattern| pattern.is_match(&text))
 }
-
-/// Feeds put these where a location should be. They say nothing, so they count as no location.
-static NO_LOCATION: Lazy<Regex> = Lazy::new(|| {
-    compile(r"(?i)^(n/?a|none|tbd|tba|unknown|various|multiple( locations)?|anywhere|-+|\.+)$")
-});
 
 /// A rule that stops a posting, with the reason a person can read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,16 +87,15 @@ pub(super) fn stop(
         }
     }
 
-    let locations = criteria.locations.clone().unwrap_or_default();
-    let location = js_trim(job.location.as_deref().unwrap_or(""));
-    if applies(Rule::Location) && !location.is_empty() && !NO_LOCATION.is_match(location) {
-        let always_allowed = first_match(locations.always_allow.as_deref(), location).is_some();
-        if !always_allowed {
-            if let Some(blocked) = first_match(locations.block.as_deref(), location) {
-                return stopped(Rule::Location, format!("location blocked: {blocked}"));
+    if applies(Rule::Location)
+        && let Some(locations) = &criteria.locations
+    {
+        match place::judge(job.location.as_deref().unwrap_or(""), locations) {
+            Verdict::Passes => {}
+            Verdict::Excluded(word) => {
+                return stopped(Rule::Location, format!("location blocked: {word}"));
             }
-            let allow = locations.allow.unwrap_or_default();
-            if !allow.is_empty() && first_match(Some(allow.as_slice()), location).is_none() {
+            Verdict::NotWanted => {
                 return stopped(Rule::Location, "location not in the allowed list".into());
             }
         }

@@ -11,8 +11,9 @@
 use std::sync::Arc;
 
 use axoflow_db::{HistoryRow, JobDetail, JobView, Owner, Posting, PullStatus, Store};
-use axoflow_pipeline::Salary;
+use axoflow_pipeline::matching::wanted_places;
 use axoflow_pipeline::stage::Stage;
+use axoflow_pipeline::{Locations, Salary, wanted_first};
 use axoflow_storage::Storage;
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
@@ -85,7 +86,11 @@ async fn list_jobs(
     Extension(owner): Extension<Owner>,
 ) -> Response {
     let read = async {
-        let listing = state.store.list_jobs(owner.account_id).await?;
+        let mut listing = state.store.list_jobs(owner.account_id).await?;
+        let places = places_of(&state.store, owner.account_id).await?;
+        for view in &mut listing.jobs {
+            put_wanted_first(view, &places);
+        }
         let status = state.store.pull_status(owner.account_id).await?;
         Ok::<_, axoflow_db::Error>((listing, status))
     };
@@ -146,7 +151,15 @@ async fn get_job(
     let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
         return not_found();
     };
-    match state.store.job_detail(owner.account_id, id).await {
+    let read = async {
+        let Some(mut detail) = state.store.job_detail(owner.account_id, id).await? else {
+            return Ok::<_, axoflow_db::Error>(None);
+        };
+        let places = places_of(&state.store, owner.account_id).await?;
+        put_wanted_first(&mut detail.view, &places);
+        Ok(Some(detail))
+    };
+    match read.await {
         Ok(Some(detail)) => match application_json(&detail) {
             Ok(value) => json_response(StatusCode::OK, &value),
             Err(()) => internal("the job"),
@@ -157,6 +170,27 @@ async fn get_job(
             internal("the job")
         }
     }
+}
+
+/// The places the signed-in person wants and excludes. Stored answers that the rules refuse give none, so the job
+/// reads still work, with the places in their stored order.
+async fn places_of(store: &Store, account_id: i64) -> Result<Locations, axoflow_db::Error> {
+    match store.answers(account_id).await {
+        Ok(answers) => Ok(wanted_places(
+            answers.iter().map(|answer| (&answer.key, &answer.reply)),
+        )),
+        Err(axoflow_db::Error::StoredAnswers) => Ok(Locations::default()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Orders the places of a job's location for the person who reads it.
+fn put_wanted_first(view: &mut JobView, places: &Locations) {
+    let posting = &mut view.job.posting;
+    posting.location = posting
+        .location
+        .take()
+        .map(|location| wanted_first(&location, &[places]));
 }
 
 /// Every path that no route names: an unknown API path gets the contract's 404, and anything else the built files.

@@ -930,3 +930,42 @@ async fn the_pull_times_are_6_12_and_18_in_the_set_time_zone_across_daylight_sav
         assert_eq!(times.next_ms, utc(&pool, next).await, "next at {now}");
     }
 }
+
+/// Job ingest part 2, AC8: a read that brings no description keeps the saved one.
+#[tokio::test]
+async fn a_read_without_a_description_keeps_the_saved_one() {
+    let (store, options) = fresh("ingest keeps description").await;
+    let ada = candidate(&store).await;
+    let with = |description: Option<&str>| {
+        let mut seen = seen(A, &[&ada]);
+        seen.posting.description = description.map(Into::into);
+        vec![seen]
+    };
+    let pool = server_pool(options).await;
+    let stored = async || -> Option<String> {
+        sqlx::query_scalar("SELECT description FROM postings")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+
+    read(
+        &store,
+        BoardResult::Read,
+        &[&ada],
+        with(Some("Build things.")),
+    )
+    .await;
+    for nothing in [None, Some("  ")] {
+        read(&store, BoardResult::Read, &[&ada], with(nothing)).await;
+        assert_eq!(stored().await.as_deref(), Some("Build things."));
+    }
+    read(
+        &store,
+        BoardResult::Read,
+        &[&ada],
+        with(Some("Build more.")),
+    )
+    .await;
+    assert_eq!(stored().await.as_deref(), Some("Build more."));
+}

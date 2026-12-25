@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, reason = "a test unwraps its setup")]
 
 use axoflow_pipeline::answers::{Key, Reply, check_key};
-use axoflow_pipeline::matching::{Judgement, Wanted, wanted};
+use axoflow_pipeline::matching::{Judgement, Wanted, wanted, wanted_places};
 use axoflow_pipeline::profile::Details;
 use axoflow_pipeline::{Job, screen};
 
@@ -117,9 +117,13 @@ fn locations_keep_only_the_wanted_words_and_drop_the_excluded() {
     answers.push(said("excluded_locations", None, &["Europe"]));
     let found = looking(&answers, None);
     assert!(matches(&answers, &job("Software Engineer", Some("Remote"))));
-    // Places are words only.
+    // A saved country covers its states.
+    assert!(matches(
+        &answers,
+        &job("Software Engineer", Some("Austin, TX"))
+    ));
     assert_eq!(
-        found.judge(&job("Software Engineer", Some("Austin, TX")), NOW),
+        found.judge(&job("Software Engineer", Some("Belgrade")), NOW),
         Judgement::LeftOutByLocation
     );
     assert_eq!(
@@ -130,7 +134,7 @@ fn locations_keep_only_the_wanted_words_and_drop_the_excluded() {
     assert!(matches(&answers, &job("Software Engineer", None)));
     assert!(matches(&answers, &job("Software Engineer", Some("N/A"))));
     // Stopped for more than the location: it is not the location rule that left it out.
-    let mut old = job("Software Engineer", Some("Austin, TX"));
+    let mut old = job("Software Engineer", Some("Belgrade"));
     old.posted_at = Some(NOW - 40.0 * DAY);
     assert_eq!(found.judge(&old, NOW), Judgement::LeftOutByOther);
 }
@@ -218,4 +222,29 @@ fn the_reason_names_the_title_and_the_skills_and_skills_drop_nothing() {
     );
     // The screen itself is unchanged by this module.
     assert!(screen(&posting, &Default::default(), &Default::default(), NOW).pass);
+}
+
+#[test]
+fn saved_places_are_known_with_or_without_a_title() {
+    let answers: Answers = vec![
+        said("target_locations", None, &["Austin, TX"]),
+        said("excluded_locations", None, &["Belgrade"]),
+    ];
+    let places = wanted_places(answers.iter().map(|(key, reply)| (key, reply)));
+    assert_eq!(places.allow, Some(vec!["Austin, TX".to_string()]));
+    assert_eq!(places.block, Some(vec!["Belgrade".to_string()]));
+}
+
+#[test]
+fn a_posting_in_several_places_is_judged_place_by_place() {
+    let mut answers = engineer();
+    answers.push(said("target_locations", None, &["United States"]));
+    assert!(matches(
+        &answers,
+        &job("Software Engineer", Some("Belgrade · US, CA, Santa Clara"))
+    ));
+    assert_eq!(
+        looking(&answers, None).judge(&job("Software Engineer", Some("Belgrade · IN-Pune")), NOW),
+        Judgement::LeftOutByLocation
+    );
 }

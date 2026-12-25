@@ -72,6 +72,7 @@ fn a_board_that_does_not_answer_in_time_is_a_timeout() {
         Platform::Lever,
         "acme",
         NOW,
+        &|_| true,
     )
     .expect_err("a slow board is an error");
     assert!(matches!(error, FeedError::Timeout { .. }), "{error:?}");
@@ -177,6 +178,7 @@ fn an_http_address_that_is_not_loopback_is_refused_before_any_request() {
         Platform::Lever,
         "acme",
         NOW,
+        &|_| true,
     )
     .expect_err("a plain HTTP address that is not loopback is refused");
     assert!(
@@ -191,6 +193,7 @@ fn an_http_address_that_is_not_loopback_is_refused_before_any_request() {
         Platform::Lever,
         "acme",
         NOW,
+        &|_| true,
     )
     .expect_err("plain HTTP to a named host is refused");
     assert!(

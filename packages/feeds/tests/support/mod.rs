@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use axoflow_feeds::{Feed, FeedError, Platform, read_feed_at};
+use axoflow_pipeline::Job;
 
 /// A fixed "now", 2027-01-15T08:00:00Z, as epoch milliseconds.
 pub const NOW: f64 = 1_800_000_000_000.0;
@@ -164,5 +165,22 @@ fn read_request(stream: &mut TcpStream) -> Option<Seen> {
 
 /// Reads a feed from the local server, with the test's fixed "now".
 pub fn read_from(origin: &str, platform: Platform, board: &str) -> Result<Feed, FeedError> {
-    read_feed_at(Some(origin), Duration::from_secs(10), platform, board, NOW)
+    read_wanting(origin, platform, board, &|_| false)
+}
+
+/// The same read, with the postings whose details are asked for.
+pub fn read_wanting(
+    origin: &str,
+    platform: Platform,
+    board: &str,
+    wants: &dyn Fn(&Job) -> bool,
+) -> Result<Feed, FeedError> {
+    read_feed_at(
+        Some(origin),
+        Duration::from_secs(10),
+        platform,
+        board,
+        NOW,
+        wants,
+    )
 }

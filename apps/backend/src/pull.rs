@@ -12,7 +12,7 @@ use axoflow_db::{
 };
 use axoflow_feeds::{Feed, FeedError, Platform};
 use axoflow_pipeline::matching::{Judgement, Wanted, wanted};
-use axoflow_pipeline::{Job, html_to_text};
+use axoflow_pipeline::{Job, Locations, cut_places, html_to_text, wanted_first};
 use tokio::sync::{Mutex, OwnedRwLockReadGuard, RwLock, oneshot};
 use tokio::task::JoinSet;
 
@@ -31,8 +31,14 @@ pub const PULLED_SOURCE: &str = "company board";
 /// The company boards, from the seed file, built into the program.
 const SEED: &str = include_str!("../../../packages/db/seed/job-boards.csv");
 
-/// Reads one board: the platform, the board's name in the list, and the time of the read in epoch milliseconds.
-pub type ReadFeed = Arc<dyn Fn(Platform, &str, f64) -> Result<Feed, FeedError> + Send + Sync>;
+/// The longest location the database takes, in characters.
+const MAX_LOCATION_CHARS: usize = 500;
+
+/// Reads one board: the platform, the board's name in the list, the time of the read in epoch milliseconds, and which
+/// postings are worth reading the details of.
+pub type ReadFeed = Arc<
+    dyn Fn(Platform, &str, f64, &dyn Fn(&Job) -> bool) -> Result<Feed, FeedError> + Send + Sync,
+>;
 
 /// The reader of the real job boards.
 pub fn live_reader() -> ReadFeed {
@@ -342,7 +348,13 @@ async fn read_board(pull: &Pull, board: &Board, now_ms: i64) -> BoardSave {
     let started = std::thread::Builder::new()
         .name("pull".to_string())
         .spawn(move || {
-            let result = read(one.platform, &one.board, now_ms as f64);
+            // Details are asked for only when the posting, with what the list says, matches somebody.
+            let wants = |job: &Job| {
+                candidates.iter().any(|(_, wanted)| {
+                    matches!(wanted.judge(job, now_ms as f64), Judgement::Match { .. })
+                })
+            };
+            let result = read(one.platform, &one.board, now_ms as f64, &wants);
             // The pull was stopped when nobody receives.
             let _ = send.send(judge(&one, result, &candidates, now_ms));
             drop(open);
@@ -404,6 +416,10 @@ fn judge(
             by_other: 0,
         })
         .collect();
+    let places: Vec<&Locations> = candidates
+        .iter()
+        .filter_map(|(_, wanted)| wanted.places())
+        .collect();
     for mut job in feed.postings {
         job.description = job.description.map(|text| html_to_text(&text));
         let mut matches = Vec::new();
@@ -415,6 +431,10 @@ fn judge(
                 Judgement::OtherTitle => {}
             }
         }
+        // Judged on every place above. What is saved starts with the places somebody wants, so a cut keeps them.
+        job.location = job
+            .location
+            .map(|location| cut_places(&wanted_first(&location, &places), MAX_LOCATION_CHARS));
         save.postings.push(SeenPosting {
             posting: posting(board.platform, job),
             matches,

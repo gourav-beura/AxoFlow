@@ -41,11 +41,12 @@ const ANSWERS_MARK: &str = "SELECT md5(COALESCE(jsonb_agg(jsonb_build_array(ques
     AND question IN ('target_titles', 'target_locations', 'excluded_title_words', 'excluded_locations', \
     'excluded_companies', 'sponsorship_now', 'sponsorship_future')";
 
-/// A posting the pull has seen before takes what its board says now. One that you added by hand keeps what it holds.
+/// A posting the pull has seen before takes what its board says now. A read with no description keeps the saved one,
+/// because a read of its details can fail. One that you added by hand keeps what it holds.
 const UPDATE_SEEN: &str = "UPDATE postings SET board = $2, \
     title = CASE WHEN source = $3 THEN $4 ELSE title END, \
     location = CASE WHEN source = $3 THEN $5 ELSE location END, \
-    description = CASE WHEN source = $3 THEN $6 ELSE description END, \
+    description = CASE WHEN source = $3 THEN COALESCE($6, description) ELSE description END, \
     posted_at_ms = CASE WHEN source = $3 THEN COALESCE(posted_at_ms, $7) ELSE posted_at_ms END \
     WHERE id = $1";
 

@@ -82,14 +82,16 @@ fn reads_every_page_until_a_short_one() {
 }
 
 #[test]
-fn a_location_that_is_only_a_count_gives_none() {
+fn a_location_that_is_only_a_count_gives_the_links_place_without_details() {
     let server = Server::start(|_| Reply::json(200, &page(0, 2, Some(2))));
     let feed = read_from(&server.origin, Platform::Workday, BOARD).expect("feed reads");
     assert_eq!(feed.postings[0].location.as_deref(), Some("Remote"));
     assert_eq!(
-        feed.postings[1].location, None,
+        feed.postings[1].location.as_deref(),
+        Some("Remote"),
         "\"3 Locations\" says how many, not where"
     );
+    assert_eq!(server.requests().len(), 1, "no details were wanted");
 }
 
 #[test]

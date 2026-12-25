@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axoflow_feeds::{Feed, Platform, load_criteria, read_feed, skipped_note};
-use axoflow_pipeline::{screen, url_key};
+use axoflow_pipeline::{hard_filter, screen, url_key};
 use serde::Serialize;
 
 const USAGE: &str = "usage: try-feed <greenhouse|lever|ashby|workday> <board> <criteria.json>";
@@ -48,7 +48,11 @@ fn run() -> Result<(), String> {
     let input = load_criteria(Path::new(criteria_path)).map_err(|error| error.to_string())?;
 
     let now = now_ms()?;
-    let feed = read_feed(platform, board, now).map_err(|error| error.to_string())?;
+    // Workday's details are asked for only for the postings the hard filters let through.
+    let feed = read_feed(platform, board, now, &|job| {
+        hard_filter(job, &input.criteria, &input.profile, now).is_none()
+    })
+    .map_err(|error| error.to_string())?;
     write_notes(platform, &feed, &mut io::stderr().lock())
         .map_err(|error| format!("could not write the notes: {error}"))?;
 

@@ -26,9 +26,16 @@ pub struct Feed {
 }
 
 /// Reads the feed of `board` on `platform`. `now_ms` is the time as epoch milliseconds; it turns Workday's
-/// "Posted 7 Days Ago" into a date.
-pub fn read_feed(platform: Platform, board: &str, now_ms: f64) -> Result<Feed, FeedError> {
-    read_feed_at(None, TIMEOUT, platform, board, now_ms)
+/// "Posted 7 Days Ago" into a date. `wants` says whether a posting is worth one more request for its details; only
+/// Workday's list leaves something out, so only that reader asks it. It is given a location only when the list states
+/// one.
+pub fn read_feed(
+    platform: Platform,
+    board: &str,
+    now_ms: f64,
+    wants: &dyn Fn(&Job) -> bool,
+) -> Result<Feed, FeedError> {
+    read_feed_at(None, TIMEOUT, platform, board, now_ms, wants)
 }
 
 /// Reads a feed from `origin` instead of the platform's address, with its own time limit. The tests use this with
@@ -40,6 +47,7 @@ pub fn read_feed_at(
     platform: Platform,
     board: &str,
     now_ms: f64,
+    wants: &dyn Fn(&Job) -> bool,
 ) -> Result<Feed, FeedError> {
     if origin.is_some_and(|origin| !is_secure_origin(origin)) {
         return Err(FeedError::InsecureAddress {
@@ -52,7 +60,7 @@ pub fn read_feed_at(
         Platform::Greenhouse => greenhouse::read(&client, board),
         Platform::Lever => lever::read(&client, board),
         Platform::Ashby => ashby::read(&client, board),
-        Platform::Workday => workday::read(&client, board, now_ms),
+        Platform::Workday => workday::read(&client, board, now_ms, wants),
     }
 }
 

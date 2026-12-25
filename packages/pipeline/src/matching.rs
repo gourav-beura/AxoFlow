@@ -34,23 +34,39 @@ pub enum Judgement {
     LeftOutByOther,
 }
 
+/// The values saved for one list question.
+fn saved_list<'a>(
+    answers: impl IntoIterator<Item = (&'a Key, &'a Reply)>,
+    question: &str,
+) -> Vec<String> {
+    answers
+        .into_iter()
+        .filter(|(key, _)| key.question.id == question)
+        .filter_map(|(_, reply)| match reply {
+            Reply::Answered { values } => Some(values.clone()),
+            Reply::Declined {} => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// The places these saved answers want and exclude, with or without a saved job title.
+pub fn wanted_places<'a>(
+    answers: impl IntoIterator<Item = (&'a Key, &'a Reply)> + Clone,
+) -> Locations {
+    Locations {
+        always_allow: None,
+        block: Some(saved_list(answers.clone(), "excluded_locations")),
+        allow: Some(saved_list(answers, "target_locations")),
+    }
+}
+
 /// What the candidate with these saved answers and profile is looking for, or None when no job title is saved.
 pub fn wanted<'a>(
     answers: impl IntoIterator<Item = (&'a Key, &'a Reply)> + Clone,
     details: Option<&Details>,
 ) -> Option<Wanted> {
-    let list = |question: &str| -> Vec<String> {
-        answers
-            .clone()
-            .into_iter()
-            .filter(|(key, _)| key.question.id == question)
-            .filter_map(|(_, reply)| match reply {
-                Reply::Answered { values } => Some(values.clone()),
-                Reply::Declined {} => None,
-            })
-            .flatten()
-            .collect()
-    };
+    let list = |question: &str| saved_list(answers.clone(), question);
     let titles = list("target_titles");
     if titles.is_empty() {
         return None;
@@ -82,11 +98,7 @@ pub fn wanted<'a>(
                 targets: Some(titles),
                 adjacent: None,
             }),
-            locations: Some(Locations {
-                always_allow: None,
-                block: Some(list("excluded_locations")),
-                allow: Some(list("target_locations")),
-            }),
+            locations: Some(wanted_places(answers.clone())),
             exclude_companies: Some(list("excluded_companies")),
             ..Criteria::default()
         },
@@ -99,6 +111,11 @@ pub fn wanted<'a>(
 }
 
 impl Wanted {
+    /// The places this candidate wants and excludes.
+    pub fn places(&self) -> Option<&Locations> {
+        self.criteria.locations.as_ref()
+    }
+
     /// Judges one posting. `now` is epoch milliseconds. A posting with no date is never too old.
     pub fn judge(&self, job: &Job, now: f64) -> Judgement {
         let titles = self.criteria.titles.clone().unwrap_or_default();

@@ -72,11 +72,15 @@ pub fn js_trim(text: &str) -> &str {
 
 /// Lowercases and strips accents, so `cafe` matches "Café".
 pub fn fold(text: &str) -> String {
-    let decomposed: String = text.nfkd().collect();
-    MARKS
-        .replace_all(&decomposed, "")
+    unaccent(text)
         .replace(['\u{2018}', '\u{2019}'], "'")
         .to_lowercase()
+}
+
+/// The text without accents, in the letter case it has.
+pub(super) fn unaccent(text: &str) -> String {
+    let decomposed: String = text.nfkd().collect();
+    MARKS.replace_all(&decomposed, "").into_owned()
 }
 
 fn is_word_char(ch: char) -> bool {

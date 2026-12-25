@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use axoflow_db::{HistoryRow, Job, JobDetail, JobView, Owner, Posting, PullStatus, Store};
+use axoflow_db::{HistoryRow, JobDetail, JobView, Owner, Posting, PullStatus, Store};
 use axoflow_pipeline::Salary;
 use axoflow_pipeline::stage::Stage;
 use axoflow_storage::Storage;
@@ -28,6 +28,7 @@ use crate::accounts;
 use crate::answers;
 use crate::files::{self, Files};
 use crate::profile;
+use crate::pull::PULLED_SOURCE;
 use crate::resume::ResumeParser;
 use crate::session::require_session;
 
@@ -126,6 +127,7 @@ fn pull_json(on: bool, status: &PullStatus, not_shown: i64) -> Result<Value, ()>
     Ok(json!({
         "on": on,
         "titlesSaved": status.titles_saved,
+        "searched": status.searched,
         "running": running,
         "lastFinished": last_finished,
         "nextAt": time(status.next_ms)?,
@@ -208,7 +210,7 @@ fn job_json(view: &JobView) -> Result<Value, ()> {
         "company": job.posting.company,
         "title": job.posting.title,
         "platform": job.posting.platform,
-        "source": source_shown(job),
+        "source": source_shown(view),
         "location": job.posting.location,
         "remote": null,
         "score": null,
@@ -267,12 +269,16 @@ fn history_json(row: &HistoryRow) -> Result<Value, ()> {
     }))
 }
 
-/// `You sent a link` for a link you sent, and the stored source otherwise.
-fn source_shown(job: &Job) -> String {
-    if job.state.sent_by_you() {
+/// Where this account's job came from: `You sent a link` for a link you sent, the pull's source for a job the pull
+/// found, and the posting's stored source otherwise. A posting is shared, so its source can be another account's: one
+/// added by hand and later found for this account by the pull is a pulled job here.
+fn source_shown(view: &JobView) -> String {
+    if view.job.state.sent_by_you() {
         "You sent a link".to_string()
+    } else if view.held {
+        PULLED_SOURCE.to_string()
     } else {
-        job.posting.source.clone()
+        view.job.posting.source.clone()
     }
 }
 

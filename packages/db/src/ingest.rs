@@ -146,6 +146,9 @@ pub struct LeftOut {
 pub struct BoardSave {
     pub platform: String,
     pub board: String,
+    /// When the read began. It is the time of the try, so a read that began before a scheduled time and is saved after
+    /// it is a try of the earlier pull, and the later pull reads the board again.
+    pub tried_at_ms: i64,
     pub result: BoardResult,
     pub postings: Vec<SeenPosting>,
     /// The candidates the postings were judged for.
@@ -168,6 +171,9 @@ pub struct SavedCounts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PullStatus {
     pub titles_saved: bool,
+    /// Whether the pull that runs, or the last one that finished, judged postings for this account. False for an
+    /// account whose titles were saved after that pull began: no search has used its answers yet.
+    pub searched: bool,
     /// Boards read and boards in all, of the pull that runs.
     pub running: Option<(i32, i32)>,
     /// When the last pull finished, its boards read and its boards in all.
@@ -296,7 +302,7 @@ impl Store {
         )
         .bind(save.platform.clone())
         .bind(save.board.clone())
-        .bind(now_ms)
+        .bind(save.tried_at_ms)
         .bind(save.result.as_str())
         .execute(&mut *tx)
         .await?;
@@ -367,10 +373,18 @@ impl Store {
         )
         .fetch_optional(&mut *tx)
         .await?;
-        let counted: Option<i64> = match finished.as_ref().or(running.as_ref()) {
-            Some(row) => Some(row.try_get("id")?),
-            None => None,
+        let id_of = |row: Option<&sqlx::postgres::PgRow>| {
+            row.map(|row| row.try_get::<i64, _>("id")).transpose()
         };
+        let (running_id, finished_id) = (id_of(running.as_ref())?, id_of(finished.as_ref())?);
+        let counted = finished_id.or(running_id);
+        let searched: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pull_accounts WHERE account_id = $1 AND pull_id = ANY($2))",
+        )
+        .bind(account_id)
+        .bind(running_id.into_iter().chain(finished_id).collect::<Vec<i64>>())
+        .fetch_one(&mut *tx)
+        .await?;
         let left: Option<(i32, i32)> = sqlx::query_as(
             "SELECT left_out_by_location, left_out_by_other FROM pull_accounts WHERE pull_id = $1 AND account_id = $2",
         )
@@ -382,6 +396,7 @@ impl Store {
         let (left_out_by_location, left_out_by_other) = left.unwrap_or_default();
         Ok(PullStatus {
             titles_saved,
+            searched,
             running: running
                 .map(|row| {
                     Ok::<_, sqlx::Error>((row.try_get("boards_read")?, row.try_get("boards")?))
@@ -441,6 +456,7 @@ impl Store {
 /// One posting of a read with its key. `checked` is None when it cannot be saved as it is.
 struct Read {
     key: String,
+    source: String,
     company: Option<String>,
     requisition_id: Option<String>,
     checked: Option<Posting>,
@@ -464,6 +480,7 @@ async fn save_postings(
             let posting = checked.as_ref().unwrap_or(&seen.posting);
             let key = posting_key(&posting.url).ok();
             Read {
+                source: posting.source.clone(),
                 company: posting.company.clone(),
                 requisition_id: posting.requisition_id.clone(),
                 checked: checked.clone().filter(|_| key.is_some()),
@@ -483,14 +500,21 @@ async fn save_postings(
             .as_ref()
             .zip(read.requisition_id.as_ref())
             .map(|(company, id)| (company.to_lowercase(), id.clone()));
-        let found = stored.by_key.get(&read.key).copied().or_else(|| {
+        let by_key = stored.by_key.get(&read.key);
+        // Another company's posting under this link is not this board's to change, to own or to hide.
+        let foreign =
+            by_key.is_some_and(|linked| !linked.is_listed_by(&board, &save.platform, read));
+        if read.checked.is_none() || foreign {
+            counts.refused += 1;
+        }
+        if foreign {
+            continue;
+        }
+        let found = by_key.map(|linked| linked.id).or_else(|| {
             requisition
                 .as_ref()
                 .and_then(|pair| stored.by_requisition.get(pair).copied())
         });
-        if read.checked.is_none() {
-            counts.refused += 1;
-        }
         let id = match (found, &read.checked) {
             (Some(id), _) => id,
             (None, Some(posting)) if !read.matches.is_empty() => {
@@ -582,8 +606,30 @@ async fn save_postings(
 
 /// The postings on record that a read names, by key and by company and requisition ID.
 struct Stored {
-    by_key: HashMap<String, i64>,
+    by_key: HashMap<String, Linked>,
     by_requisition: HashMap<(String, String), i64>,
+}
+
+/// A posting on record that has the link of one in a read.
+struct Linked {
+    id: i64,
+    platform: String,
+    source: String,
+    /// In lower case.
+    company: Option<String>,
+    board: Option<String>,
+}
+
+impl Linked {
+    /// Whether a board's posting with this link is this posting. A link is not enough: a board can list a link that
+    /// belongs to another company's posting. It is this posting when you added it by hand (it is reused, and keeps
+    /// what it holds), when this board was the last to list it, or when the platform and the company are the same.
+    fn is_listed_by(&self, board: &str, platform: &str, read: &Read) -> bool {
+        self.source != read.source
+            || self.board.as_deref() == Some(board)
+            || (self.platform == platform
+                && self.company == read.company.as_ref().map(|name| name.to_lowercase()))
+    }
 }
 
 async fn stored_postings(
@@ -609,7 +655,8 @@ async fn stored_postings(
         .filter(|id| !id.contains('\0'))
         .collect();
     let rows = sqlx::query(
-        "SELECT id, url_key, lower(company) AS company, requisition_id FROM postings WHERE url_key = ANY($1) \
+        "SELECT id, url_key, platform, source, board, lower(company) AS company, requisition_id FROM postings \
+         WHERE url_key = ANY($1) \
          OR (platform = $2 AND lower(company) IN (SELECT lower(name) FROM unnest($3::text[]) AS named(name)) \
          AND requisition_id = ANY($4))",
     )
@@ -625,12 +672,27 @@ async fn stored_postings(
     };
     for row in rows {
         let id: i64 = row.try_get("id")?;
-        stored.by_key.insert(row.try_get("url_key")?, id);
+        let stored_platform: String = row.try_get("platform")?;
         let company: Option<String> = row.try_get("company")?;
         let requisition: Option<String> = row.try_get("requisition_id")?;
-        if let Some(pair) = company.zip(requisition) {
+        // A row that was read for its link alone can be of another platform, where the ID means another opening.
+        let same_opening = company
+            .clone()
+            .zip(requisition)
+            .filter(|_| stored_platform == platform);
+        if let Some(pair) = same_opening {
             stored.by_requisition.insert(pair, id);
         }
+        stored.by_key.insert(
+            row.try_get("url_key")?,
+            Linked {
+                id,
+                platform: stored_platform,
+                source: row.try_get("source")?,
+                company,
+                board: row.try_get("board")?,
+            },
+        );
     }
     Ok(stored)
 }

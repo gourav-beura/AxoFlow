@@ -406,8 +406,9 @@ async fn everything_at_0006(pool: &sqlx::PgPool, postings_apart: bool) -> Vec<St
     all
 }
 
-/// Two jobs with every posting column filled, one of them claimed, as version 0006 held them.
-async fn full_jobs_at_0006(pool: &sqlx::PgPool) -> (i64, i64) {
+/// Jobs in several stages as version 0006 held them, each with the history that led there. The first has every
+/// posting column filled and is claimed. Returns each job's ID with its stage.
+async fn full_jobs_at_0006(pool: &sqlx::PgPool) -> Vec<(i64, &'static str)> {
     let first = old_job(pool, "https://example.com/full").await;
     sqlx::query(
         "UPDATE jobs SET requisition_id = 'R-1', company = 'Acme', title = 'Engineer', location = 'Remote', \
@@ -426,8 +427,77 @@ async fn full_jobs_at_0006(pool: &sqlx::PgPool) -> (i64, i64) {
     .execute(pool)
     .await
     .unwrap();
-    let second = old_job(pool, "https://example.com/bare").await;
-    (first, second)
+    let mut jobs = vec![(first, "found")];
+    // Each later job: the stage it is in, the stage-left values that stage needs, and the moves that led there.
+    let prepared = [
+        ("shortlisted", "found", "shortlist", "scout"),
+        ("drafted", "shortlisted", "draft_written", "writer"),
+    ];
+    for (name, stage, state, moves) in [
+        (
+            "awaiting",
+            "awaiting_approval",
+            "review_rounds = 1",
+            vec![
+                prepared[0],
+                prepared[1],
+                ("shortlisted", "drafted", "review_failed", "reviewer"),
+                prepared[1],
+                ("awaiting_approval", "drafted", "review_passed", "reviewer"),
+            ],
+        ),
+        (
+            "needs-you",
+            "needs_you",
+            "left_for_needs_you = 'drafted'",
+            vec![
+                prepared[0],
+                prepared[1],
+                ("needs_you", "drafted", "needs_you", "reviewer"),
+            ],
+        ),
+        (
+            "saved",
+            "saved",
+            "left_for_saved = 'shortlisted'",
+            vec![prepared[0], ("saved", "shortlisted", "save", "you")],
+        ),
+        (
+            "skipped",
+            "skipped",
+            "left_for_skipped = 'found', stopped_by = 'title'",
+            vec![("skipped", "found", "skip", "scout")],
+        ),
+    ] {
+        let id = old_job(pool, &format!("https://example.com/{name}")).await;
+        let moved = format!(
+            "UPDATE jobs SET stage = $2, entered_at_ms = $3, reason = 'moved', {state} WHERE id = $1"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(moved))
+            .bind(id)
+            .bind(stage.to_string())
+            .bind(1_000 + 1_000 * moves.len() as i64)
+            .execute(pool)
+            .await
+            .unwrap();
+        for (step, (to, from, action, who)) in moves.into_iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO job_history (job_id, at_ms, from_stage, to_stage, action, who, reason) \
+                 VALUES ($1, $2, $3, $4, $5, $6, 'moved')",
+            )
+            .bind(id)
+            .bind(2_000 + 1_000 * step as i64)
+            .bind(from.to_string())
+            .bind(to.to_string())
+            .bind(action.to_string())
+            .bind(who.to_string())
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        jobs.push((id, stage));
+    }
+    jobs
 }
 
 /// Job ingest AC1: 0007 keeps every job's ID, posting values, stage state, history, work row and claim, and gives the
@@ -445,8 +515,10 @@ async fn a_database_at_0006_moves_its_postings_and_keeps_every_value() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let (first, second) = full_jobs_at_0006(&pool).await;
+    let jobs = full_jobs_at_0006(&pool).await;
     let before = everything_at_0006(&pool, false).await;
+    // Five jobs, in five stages, with 16 history rows between them.
+    assert_eq!(before.len(), 5 + 16);
 
     store.migrate().await.unwrap();
     store.migrate().await.unwrap();
@@ -458,14 +530,19 @@ async fn a_database_at_0006_moves_its_postings_and_keeps_every_value() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(
-        owners,
-        vec![
-            (first, Some(me), false, true),
-            (second, Some(me), false, true)
-        ]
-    );
-    assert_eq!(store.list_jobs(me).await.unwrap().jobs.len(), 2);
+    let expected: Vec<(i64, Option<i64>, bool, bool)> = jobs
+        .iter()
+        .map(|(id, _)| (*id, Some(me), false, true))
+        .collect();
+    assert_eq!(owners, expected);
+    // Each job is still one the stage rules accept, in the stage it was in.
+    let listing = store.list_jobs(me).await.unwrap();
+    assert_eq!(listing.unreadable, Vec::<i64>::new());
+    assert_eq!(listing.jobs.len(), jobs.len());
+    for (id, stage) in &jobs {
+        let job = store.job(*id).await.unwrap();
+        assert_eq!(job.state.stage().as_str(), *stage, "job {id}");
+    }
 }
 
 /// Job ingest AC1: with no account the jobs have no owner, and the first sign-up claims them.
@@ -484,7 +561,7 @@ async fn a_database_at_0006_with_no_account_leaves_the_jobs_for_the_first_sign_u
         .unwrap();
     assert_eq!(owned, 0);
     let me = support::owner(&store).await;
-    assert_eq!(store.list_jobs(me.account_id).await.unwrap().jobs.len(), 2);
+    assert_eq!(store.list_jobs(me.account_id).await.unwrap().jobs.len(), 5);
     let other = support::account(&store, "second@example.com", [2; 32]).await;
     assert!(
         store

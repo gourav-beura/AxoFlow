@@ -70,7 +70,7 @@ CREATE INDEX postings_by_board ON postings (board);
 ALTER TABLE job_work ADD COLUMN held BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE job_work ADD COLUMN listed BOOLEAN NOT NULL DEFAULT true;
 
--- The last try of each board of the company list.
+-- The last try of each board of the company list. `tried_at_ms` is when its read began.
 CREATE TABLE feed_boards (
     platform TEXT NOT NULL CHECK (char_length(platform) BETWEEN 1 AND 200),
     board TEXT NOT NULL CHECK (char_length(board) BETWEEN 1 AND 500),

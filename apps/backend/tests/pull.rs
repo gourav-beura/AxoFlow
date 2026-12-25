@@ -10,15 +10,15 @@
 
 mod support;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axoflow_backend::pull::{Board, ReadFeed, boards_of, check, seed_boards};
+use axoflow_backend::pull::{Board, OpenReads, ReadFeed, boards_of, check, pull_at, seed_boards};
 use axoflow_backend::server::serve_reading;
 use axoflow_backend::settings::{Config, Dashboard};
 use axoflow_backend::stations::stand_in::StandIns;
-use axoflow_db::{Owner, Store};
+use axoflow_db::{BoardResult, BoardSave, Owner, PullTimes, Store};
 use axoflow_feeds::{Feed, FeedError, Platform};
 use axoflow_pipeline::Job;
 use axoflow_pipeline::answers::{Change, Reply};
@@ -27,9 +27,14 @@ use support::{TOKEN, call, fresh, serve_with, server_pool, sign_in};
 /// Signs in the first account and saves one job title for it.
 async fn candidate(store: &Store) -> Owner {
     let me = sign_in(store).await;
+    save_title(store, &me).await;
+    me
+}
+
+async fn save_title(store: &Store, who: &Owner) {
     store
         .save_answers(
-            &me,
+            who,
             vec![Change {
                 question: "target_titles".into(),
                 country: None,
@@ -41,7 +46,6 @@ async fn candidate(store: &Store) -> Owner {
         )
         .await
         .unwrap();
-    me
 }
 
 fn board(platform: Platform, name: &str) -> Board {
@@ -136,7 +140,11 @@ async fn no_board_is_read_while_no_candidate_has_a_title() {
     let (read, calls) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
     let boards = [board(Platform::Greenhouse, "acme")];
 
-    assert!(!check(&store, &boards, &read).await.unwrap());
+    assert!(
+        !check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
     assert!(calls.lock().unwrap().is_empty());
 }
 
@@ -149,7 +157,11 @@ async fn only_a_candidate_with_titles_gets_jobs() {
     let (read, _) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
     let boards = [board(Platform::Greenhouse, "acme")];
 
-    assert!(check(&store, &boards, &read).await.unwrap());
+    assert!(
+        check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
 
     assert_eq!(store.list_jobs(ada.account_id).await.unwrap().jobs.len(), 1);
     assert!(
@@ -175,8 +187,16 @@ async fn a_due_pull_saves_the_matches_once_and_a_finished_time_does_not_run_agai
     });
     let boards = [board(Platform::Greenhouse, "acme")];
 
-    assert!(check(&store, &boards, &read).await.unwrap());
-    assert!(!check(&store, &boards, &read).await.unwrap());
+    assert!(
+        check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
+    assert!(
+        !check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
 
     assert_eq!(called(&calls), ["acme"]);
     let jobs = store.list_jobs(me.account_id).await.unwrap().jobs;
@@ -264,7 +284,11 @@ async fn a_board_that_fails_stops_no_other_and_each_result_is_recorded() {
         .map(|name| board(Platform::Lever, name))
         .collect();
 
-    assert!(check(&store, &boards, &read).await.unwrap());
+    assert!(
+        check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
 
     let pool = server_pool(options).await;
     let results: Vec<(String, String)> =
@@ -321,7 +345,11 @@ async fn a_429_stops_the_platform_and_the_next_pull_starts_with_the_boards_left(
         board(Platform::Workday, "a.wd1.myworkdayjobs.com/Two"),
     ];
 
-    assert!(check(&store, &boards, &read).await.unwrap());
+    assert!(
+        check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
     assert_eq!(
         called(&calls),
         [
@@ -342,7 +370,11 @@ async fn a_429_stops_the_platform_and_the_next_pull_starts_with_the_boards_left(
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
     let (read, calls) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
-    assert!(check(&store, &boards, &read).await.unwrap());
+    assert!(
+        check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
     let order: Vec<String> = calls
         .lock()
         .unwrap()
@@ -385,7 +417,11 @@ async fn the_platforms_are_asked_politely() {
         ));
     }
 
-    assert!(check(&store, &boards, &read).await.unwrap());
+    assert!(
+        check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
 
     let calls = calls.lock().unwrap().clone();
     assert_eq!(calls.len(), boards.len());
@@ -416,10 +452,11 @@ async fn an_unfinished_pull_goes_on_with_the_boards_not_yet_tried() {
         .save_board(
             pull.id,
             now,
-            axoflow_db::BoardSave {
+            BoardSave {
                 platform: "greenhouse".into(),
                 board: "done".into(),
-                result: axoflow_db::BoardResult::Read,
+                tried_at_ms: now,
+                result: BoardResult::Read,
                 postings: Vec::new(),
                 candidates: Vec::new(),
                 left_out: Vec::new(),
@@ -433,7 +470,11 @@ async fn an_unfinished_pull_goes_on_with_the_boards_not_yet_tried() {
         board(Platform::Greenhouse, "left"),
     ];
 
-    assert!(check(&store, &boards, &read).await.unwrap());
+    assert!(
+        check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
 
     assert_eq!(called(&calls), ["left"]);
     let status = store.pull_status(me.account_id).await.unwrap();
@@ -441,6 +482,253 @@ async fn an_unfinished_pull_goes_on_with_the_boards_not_yet_tried() {
         status.last_finished.map(|(_, read, all)| (read, all)),
         Some((2, 2))
     );
+}
+
+/// The scheduled time that is due now, and the database clock.
+async fn due_now(store: &Store) -> (i64, i64) {
+    let now = store.now_ms().await.unwrap();
+    (store.pull_times(now).await.unwrap().due_ms, now)
+}
+
+/// Job ingest AC9: when the same pull goes on after a restart, a platform that answered 429 in it gets nothing more,
+/// and of Workday only the site that answered so.
+#[tokio::test]
+async fn a_platform_that_was_limited_stays_stopped_when_the_same_pull_goes_on() {
+    let (store, _) = fresh("pull limited restart").await;
+    let me = candidate(&store).await;
+    let (due, now) = due_now(&store).await;
+    let pull = store
+        .begin_pull(due, now, 5, &[me.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    for (platform, name) in [
+        ("greenhouse", "g1"),
+        ("workday", "a.wd1.myworkdayjobs.com/One"),
+    ] {
+        let limited = BoardSave {
+            platform: platform.into(),
+            board: name.into(),
+            tried_at_ms: now,
+            result: BoardResult::RateLimited,
+            postings: Vec::new(),
+            candidates: Vec::new(),
+            left_out: Vec::new(),
+        };
+        store.save_board(pull.id, now, limited).await.unwrap();
+    }
+    let (read, calls) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
+    let boards = [
+        board(Platform::Greenhouse, "g1"),
+        board(Platform::Greenhouse, "g2"),
+        board(Platform::Lever, "l1"),
+        board(Platform::Workday, "a.wd1.myworkdayjobs.com/One"),
+        board(Platform::Workday, "a.wd1.myworkdayjobs.com/Two"),
+    ];
+
+    assert!(
+        check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
+
+    assert_eq!(called(&calls), ["a.wd1.myworkdayjobs.com/Two", "l1"]);
+}
+
+/// A read that begins before the next scheduled time and is saved after it is a try of the pull it began in. The next
+/// pull reads that board again, and a 429 that came so late does not stop the platform for the next pull.
+#[tokio::test]
+async fn a_result_saved_after_the_next_time_is_not_a_try_of_the_next_pull() {
+    let (store, _) = fresh("pull late result").await;
+    let me = candidate(&store).await;
+    let (read, calls) = recording(Duration::from_millis(1_500), |platform, name| {
+        Err(FeedError::Status {
+            platform,
+            board: name.to_string(),
+            status: 429,
+        })
+    });
+    let boards = [
+        board(Platform::Greenhouse, "late"),
+        board(Platform::Greenhouse, "other"),
+    ];
+    let open = OpenReads::default();
+    let (due, now) = due_now(&store).await;
+    // The next time comes one second from now, while the first board is being read.
+    let first = PullTimes {
+        due_ms: due,
+        next_ms: now + 1_000,
+    };
+    let second = PullTimes {
+        due_ms: first.next_ms,
+        next_ms: first.next_ms + 3_600_000,
+    };
+
+    assert!(pull_at(&store, &boards, &read, &open, first).await.unwrap());
+    assert_eq!(called(&calls), ["late"]);
+
+    let (read, calls) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
+    assert!(
+        pull_at(&store, &boards, &read, &open, second)
+            .await
+            .unwrap()
+    );
+
+    assert_eq!(called(&calls), ["late", "other"]);
+    let status = store.pull_status(me.account_id).await.unwrap();
+    assert_eq!(
+        status.last_finished.map(|(_, read, all)| (read, all)),
+        Some((2, 2))
+    );
+}
+
+/// A pull that is still running at the next scheduled time takes no more boards and is closed, and the pull of that
+/// time then starts.
+#[tokio::test]
+async fn a_pull_still_running_at_the_next_time_takes_no_more_boards() {
+    let (store, _) = fresh("pull overrun").await;
+    let me = candidate(&store).await;
+    let (read, calls) = recording(Duration::from_millis(1_500), |_, name| {
+        Ok(one_engineer(name))
+    });
+    let boards = ["g1", "g2", "g3"].map(|name| board(Platform::Greenhouse, name));
+    let open = OpenReads::default();
+    let (due, now) = due_now(&store).await;
+    let first = PullTimes {
+        due_ms: due,
+        next_ms: now + 1_000,
+    };
+    let second = PullTimes {
+        due_ms: first.next_ms,
+        next_ms: first.next_ms + 3_600_000,
+    };
+
+    assert!(pull_at(&store, &boards, &read, &open, first).await.unwrap());
+
+    assert_eq!(called(&calls), ["g1"]);
+    let status = store.pull_status(me.account_id).await.unwrap();
+    assert_eq!(status.running, None, "the pull is closed");
+    assert_eq!(
+        status.last_finished.map(|(_, read, all)| (read, all)),
+        Some((1, 3))
+    );
+
+    let (read, calls) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
+    assert!(
+        pull_at(&store, &boards, &read, &open, second)
+            .await
+            .unwrap()
+    );
+    assert_eq!(called(&calls), ["g1", "g2", "g3"]);
+}
+
+/// Job ingest AC10: a database fault stops a pull while a read is still open. The pull that is tried next reads that
+/// board again only when the open read has ended, so a platform never has two reads at once.
+#[tokio::test]
+async fn a_pull_tried_again_after_a_fault_waits_for_the_read_still_open() {
+    let (store, options) = fresh("pull open read").await;
+    candidate(&store).await;
+    let pool = server_pool(options).await;
+    let begun = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(AtomicBool::new(false));
+    let (count, held) = (Arc::clone(&begun), Arc::clone(&release));
+    // `slow` takes a second and a half. `fast` answers when the test lets it.
+    let (read, calls) = recording(Duration::ZERO, move |_, name| {
+        count.fetch_add(1, Ordering::SeqCst);
+        if name == "slow" {
+            std::thread::sleep(Duration::from_millis(1_500));
+        } else {
+            while !held.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        Ok(one_engineer(name))
+    });
+    let boards = vec![
+        board(Platform::Greenhouse, "fast"),
+        board(Platform::Lever, "slow"),
+    ];
+    let open = OpenReads::default();
+
+    let first = {
+        let (store, boards) = (store.clone(), boards.clone());
+        let (read, open) = (Arc::clone(&read), open.clone());
+        tokio::spawn(async move { check(&store, &boards, &read, &open).await })
+    };
+    while begun.load(Ordering::SeqCst) < 2 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // The fault: with its table away, the save of the board that answers first fails, and that ends the pull.
+    sqlx::query("ALTER TABLE pulls RENAME TO pulls_away")
+        .execute(&pool)
+        .await
+        .unwrap();
+    release.store(true, Ordering::SeqCst);
+    assert!(first.await.unwrap().is_err());
+    sqlx::query("ALTER TABLE pulls_away RENAME TO pulls")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Tried again at once, while the first read of `slow` has about a second left.
+    assert!(check(&store, &boards, &read, &open).await.unwrap());
+
+    let calls = calls.lock().unwrap().clone();
+    let mut slow: Vec<&Call> = calls.iter().filter(|call| call.board == "slow").collect();
+    slow.sort_by_key(|call| call.began);
+    assert_eq!(
+        slow.len(),
+        2,
+        "the board whose result was lost is read again"
+    );
+    assert!(
+        slow[1].began >= slow[0].ended,
+        "the second read began {:?} before the first had ended",
+        slow[0].ended.saturating_duration_since(slow[1].began)
+    );
+}
+
+/// A candidate whose stored answers the rules refuse is left out of the pull, and the others still get their jobs.
+#[tokio::test]
+async fn a_candidate_whose_stored_answers_are_refused_is_left_out_and_the_others_get_jobs() {
+    let (store, options) = fresh("pull refused answers").await;
+    let ada = candidate(&store).await;
+    let bob = support::db::account(&store, "bob@example.com", [2; 32]).await;
+    save_title(&store, &bob).await;
+    // A row that no save writes: the rules know no such question.
+    let pool = server_pool(options).await;
+    sqlx::query(
+        "INSERT INTO application_answers (account_id, question, state, answer, saved_at_ms) \
+         VALUES ($1, 'not_a_question', 'answered', ARRAY['x'], 1)",
+    )
+    .bind(bob.account_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        store.answers(bob.account_id).await,
+        Err(axoflow_db::Error::StoredAnswers)
+    ));
+    let (read, _) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
+    let boards = [board(Platform::Greenhouse, "acme")];
+
+    assert!(
+        check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
+
+    assert_eq!(store.list_jobs(ada.account_id).await.unwrap().jobs.len(), 1);
+    assert!(
+        store
+            .list_jobs(bob.account_id)
+            .await
+            .unwrap()
+            .jobs
+            .is_empty()
+    );
+    let status = store.pull_status(bob.account_id).await.unwrap();
+    assert!(!status.searched, "no search has used the refused answers");
 }
 
 fn config(options: &sqlx::postgres::PgConnectOptions, pull_jobs: bool) -> Config {

@@ -36,9 +36,10 @@ const OWN_JOBS: &str =
 const PULLED_SHOWN: &str = "j.account_id = $1 AND w.held AND w.listed AND EXISTS (SELECT 1 FROM application_answers a \
     WHERE a.account_id = $1 AND a.question = 'target_titles' AND a.state = 'answered')";
 
-/// The newest posting first. A posting with no date, or one dated in the future, sorts by when it was found.
-const PULLED_ORDER: &str = "ORDER BY LEAST(COALESCE(p.posted_at_ms, floor(extract(epoch from j.found_at) * 1000)::bigint), \
-    floor(extract(epoch from j.found_at) * 1000)::bigint) DESC, j.id DESC";
+/// The newest posting first. A posting with no date, or one dated in the future, sorts by when it was found: `LEAST`
+/// leaves out a NULL, so with no date it gives the time found.
+const PULLED_ORDER: &str = "ORDER BY LEAST(p.posted_at_ms, floor(extract(epoch from j.found_at) * 1000)::bigint) DESC, \
+    j.id DESC";
 
 const ONE_JOB: &str = "WHERE j.id = $1 AND j.account_id = $2";
 

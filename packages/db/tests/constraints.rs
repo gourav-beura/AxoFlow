@@ -219,8 +219,8 @@ async fn ac14_the_database_refuses_a_url_that_is_not_http() {
     assert!(result.is_err());
 }
 
-/// Every SQL statement in the adapter that updates a stage. The task says there is exactly one, and it takes its
-/// values from the core's change.
+/// The first sign-up's claim of the unowned jobs, which the test below allows by name: it writes the owner and no
+/// stage.
 #[test]
 fn the_claim_of_unowned_jobs_writes_the_owner_and_no_stage() {
     let text =
@@ -231,6 +231,8 @@ fn the_claim_of_unowned_jobs_writes_the_owner_and_no_stage() {
     ));
 }
 
+/// Every SQL statement in the adapter that updates a stage. The task says there is exactly one, and it takes its
+/// values from the core's change.
 #[test]
 fn ac9_one_statement_in_the_adapter_updates_a_stage() {
     let mut files = Vec::new();

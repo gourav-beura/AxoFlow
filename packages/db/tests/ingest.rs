@@ -65,6 +65,17 @@ async fn read(
     candidates: &[&Owner],
     postings: Vec<SeenPosting>,
 ) -> SavedCounts {
+    read_on(store, "acme", result, candidates, postings).await
+}
+
+/// As `read`, for the Greenhouse board named.
+async fn read_on(
+    store: &Store,
+    board: &str,
+    result: BoardResult,
+    candidates: &[&Owner],
+    postings: Vec<SeenPosting>,
+) -> SavedCounts {
     let ids: Vec<i64> = candidates.iter().map(|who| who.account_id).collect();
     let now = store.now_ms().await.unwrap();
     let pull = store.begin_pull(now, now, 1, &ids).await.unwrap().unwrap();
@@ -74,7 +85,8 @@ async fn read(
             now,
             BoardSave {
                 platform: "greenhouse".into(),
-                board: "acme".into(),
+                board: board.into(),
+                tried_at_ms: now,
                 result,
                 postings,
                 candidates: ids,
@@ -319,6 +331,122 @@ async fn the_board_holds_300_pulled_jobs_newest_posting_first_and_says_how_many_
     assert!(listing.jobs[299].job.posting.url.ends_with("/jobs/299"));
 }
 
+/// Job ingest AC15: an undated posting sorts by when it was found, and so does one dated in the future.
+#[tokio::test]
+async fn an_undated_posting_and_one_dated_in_the_future_sort_by_when_they_were_found() {
+    let (store, options) = fresh("ingest order").await;
+    let ada = candidate(&store).await;
+    let now = store.now_ms().await.unwrap();
+    let day = 86_400_000;
+    let link = |name: &str| format!("https://boards.greenhouse.io/acme/jobs/{name}");
+    let dated = |name: &str, posted_at: Option<i64>| {
+        let mut one = seen(&link(name), &[&ada]);
+        one.posting.posted_at = posted_at.map(|at| at as f64);
+        one
+    };
+    read(
+        &store,
+        BoardResult::Read,
+        &[&ada],
+        vec![
+            dated("old", Some(now - 5 * day)),
+            dated("undated", None),
+            dated("future", Some(now + 10 * day)),
+            dated("recent", Some(now - day)),
+        ],
+    )
+    .await;
+    // Found three and two days ago: between the dates of the two postings that have a past date.
+    let pool = server_pool(options).await;
+    for (name, found_days_ago) in [("undated", 3), ("future", 2)] {
+        let moved = sqlx::query(
+            "UPDATE jobs j SET found_at = to_timestamp($2::double precision / 1000.0) FROM postings p \
+             WHERE p.id = j.posting_id AND p.url = $1",
+        )
+        .bind(link(name))
+        .bind(now - found_days_ago * day)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(moved.rows_affected(), 1, "{name}");
+    }
+
+    let order: Vec<String> = store
+        .list_jobs(ada.account_id)
+        .await
+        .unwrap()
+        .jobs
+        .into_iter()
+        .map(|view| view.job.posting.url)
+        .collect();
+    assert_eq!(
+        order,
+        ["recent", "future", "undated", "old"].map(link),
+        "newest first, and by the time found with no date or a date still to come"
+    );
+}
+
+/// A board that lists the link of another company's posting does not change that posting, take it over or hide it.
+#[tokio::test]
+async fn a_board_that_lists_another_companys_link_changes_owns_and_hides_nothing() {
+    let (store, options) = fresh("ingest foreign").await;
+    let ada = candidate(&store).await;
+    read(&store, BoardResult::Read, &[&ada], vec![seen(A, &[&ada])]).await;
+
+    let mut theirs = seen(A, &[]);
+    theirs.posting.company = Some("Other".into());
+    theirs.posting.title = Some("Changed".into());
+    let counts = read_on(&store, "other", BoardResult::Read, &[&ada], vec![theirs]).await;
+    read_on(&store, "other", BoardResult::Read, &[&ada], Vec::new()).await;
+
+    assert_eq!(
+        (counts.refused, counts.postings_saved, counts.jobs_added),
+        (1, 0, 0)
+    );
+    let jobs = store.list_jobs(ada.account_id).await.unwrap().jobs;
+    assert_eq!(jobs.len(), 1, "the job still shows");
+    assert_eq!(jobs[0].job.posting.title.as_deref(), Some("Engineer"));
+    assert_eq!(jobs[0].job.posting.company.as_deref(), Some("Acme"));
+    let pool = server_pool(options).await;
+    let board: Option<String> = sqlx::query_scalar("SELECT board FROM postings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(board.as_deref(), Some("greenhouse/acme"));
+
+    // The company's own board still updates it, also under a new company name.
+    let mut renamed = seen(A, &[&ada]);
+    renamed.posting.company = Some("Acme Corp".into());
+    renamed.posting.title = Some("Staff Engineer".into());
+    read(&store, BoardResult::Read, &[&ada], vec![renamed]).await;
+    let jobs = store.list_jobs(ada.account_id).await.unwrap().jobs;
+    assert_eq!(jobs[0].job.posting.title.as_deref(), Some("Staff Engineer"));
+}
+
+/// A posting on two boards of one company belongs to the board that listed it last, so the other board's list cannot
+/// hide what that one still shows.
+#[tokio::test]
+async fn a_posting_on_two_boards_is_hidden_only_by_the_board_that_listed_it_last() {
+    let (store, options) = fresh("ingest two boards").await;
+    let ada = candidate(&store).await;
+    let mut first = seen(A, &[&ada]);
+    first.posting.requisition_id = Some("R-1".into());
+    let mut second = seen("https://boards.greenhouse.io/acme-eu/jobs/9", &[&ada]);
+    second.posting.requisition_id = Some("R-1".into());
+    read(&store, BoardResult::Read, &[&ada], vec![first]).await;
+    let counts = read_on(&store, "acme-eu", BoardResult::Read, &[&ada], vec![second]).await;
+    assert_eq!((counts.postings_saved, counts.jobs_added), (0, 0));
+    assert_eq!(count(&options, "postings").await, 1);
+
+    // The first board's full list no longer holds it. The second board listed it last and still shows it.
+    read(&store, BoardResult::Read, &[&ada], Vec::new()).await;
+    assert_eq!(listed(&store, &ada).await, vec![A]);
+
+    // Gone from the board that listed it last, it leaves.
+    read_on(&store, "acme-eu", BoardResult::Read, &[&ada], Vec::new()).await;
+    assert!(listed(&store, &ada).await.is_empty());
+}
+
 #[tokio::test]
 async fn removing_by_link_and_source_takes_the_jobs_their_rows_and_postings_and_nothing_else() {
     let (store, options) = fresh("ingest remove").await;
@@ -370,14 +498,17 @@ async fn a_pull_time_is_started_once_and_an_unfinished_one_is_taken_up_again() {
     assert_eq!(status.running, Some((0, 2)));
     assert_eq!(status.last_finished, None);
     assert!(status.titles_saved);
+    assert!(status.searched);
 
+    // The time of the try is when the read began, not when it was saved.
     store
         .save_board(
             first.id,
-            3_000,
+            3_500,
             BoardSave {
                 platform: "greenhouse".into(),
                 board: "acme".into(),
+                tried_at_ms: 3_000,
                 result: BoardResult::Read,
                 postings: Vec::new(),
                 candidates: vec![ada.account_id],
@@ -423,6 +554,47 @@ async fn a_pull_time_is_started_once_and_an_unfinished_one_is_taken_up_again() {
         store.pull_status(ada.account_id).await.unwrap().running,
         Some((0, 2))
     );
+}
+
+/// An account whose titles were saved after a pull began was not searched by it, and is by the next one.
+#[tokio::test]
+async fn an_account_whose_titles_came_after_a_pull_began_is_not_searched_until_the_next_one() {
+    let (store, _) = fresh("ingest searched").await;
+    let ada = candidate(&store).await;
+    let first = store
+        .begin_pull(1_000, 1_000, 1, &[ada.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    let bob = account(&store, "bob@example.com", [2; 32]).await;
+    titles(&store, &bob, None, Some("Engineer")).await;
+
+    assert!(searched(&store, &ada).await);
+    assert!(!searched(&store, &bob).await, "while the pull runs");
+    store.finish_pull(first.id, 2_000).await.unwrap();
+    assert!(searched(&store, &ada).await);
+    assert!(!searched(&store, &bob).await, "after it finished");
+    // Asking for the finished time again adds nobody to it.
+    let ids = [ada.account_id, bob.account_id];
+    assert_eq!(store.begin_pull(1_000, 3_000, 1, &ids).await.unwrap(), None);
+    assert!(!searched(&store, &bob).await);
+
+    store
+        .begin_pull(4_000, 4_000, 1, &ids)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        searched(&store, &bob).await,
+        "the next pull judges for both"
+    );
+}
+
+/// Whether a pull has judged postings for this account, which has saved titles.
+async fn searched(store: &Store, who: &Owner) -> bool {
+    let status = store.pull_status(who.account_id).await.unwrap();
+    assert!(status.titles_saved);
+    status.searched
 }
 
 /// Epoch milliseconds of a UTC time, worked out by Postgres.

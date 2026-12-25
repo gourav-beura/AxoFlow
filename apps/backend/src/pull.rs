@@ -7,11 +7,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axoflow_db::{BoardResult, BoardSave, Error, LeftOut, SeenPosting, StartedPull, Store};
+use axoflow_db::{
+    BoardResult, BoardSave, Error, LeftOut, PullTimes, SeenPosting, StartedPull, Store,
+};
 use axoflow_feeds::{Feed, FeedError, Platform};
 use axoflow_pipeline::matching::{Judgement, Wanted, wanted};
 use axoflow_pipeline::{Job, html_to_text};
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{Mutex, OwnedRwLockReadGuard, RwLock, oneshot};
 use tokio::task::JoinSet;
 
 /// How often the backend looks for a due pull. A first saved title waits this long at most.
@@ -35,6 +37,24 @@ pub type ReadFeed = Arc<dyn Fn(Platform, &str, f64) -> Result<Feed, FeedError> +
 /// The reader of the real job boards.
 pub fn live_reader() -> ReadFeed {
     Arc::new(axoflow_feeds::read_feed)
+}
+
+/// The feed reads that have begun and not ended, over every pull of one server. A read runs on its own thread, which
+/// goes on when its pull is stopped by a fault. The pull that is tried next waits here for those reads to end, so a
+/// platform never gets more requests at once than was decided.
+#[derive(Debug, Clone, Default)]
+pub struct OpenReads(Arc<RwLock<()>>);
+
+impl OpenReads {
+    /// Counts one read as open until the value returned is dropped.
+    async fn begin(&self) -> OwnedRwLockReadGuard<()> {
+        Arc::clone(&self.0).read_owned().await
+    }
+
+    /// Waits until no read is open.
+    async fn ended(&self) {
+        drop(self.0.write().await);
+    }
 }
 
 /// One board of the list.
@@ -82,28 +102,56 @@ pub fn boards_of(csv: &str) -> Vec<Board> {
 /// Looks for a due pull once per `every`, until the task is stopped. A pull that cannot go on is tried again at the
 /// next look.
 pub async fn run(store: Store, boards: Vec<Board>, read: ReadFeed, every: Duration) {
+    let open = OpenReads::default();
     loop {
-        if let Err(error) = check(&store, &boards, &read).await {
+        if let Err(error) = check(&store, &boards, &read, &open).await {
             eprintln!("pull: stopped, and will be tried again: {error}");
         }
         tokio::time::sleep(every).await;
     }
 }
 
-/// Runs the pull that is due, if there is one and a candidate has saved job titles. Returns whether one ran.
-pub async fn check(store: &Store, boards: &[Board], read: &ReadFeed) -> Result<bool, Error> {
+/// Runs the pull that is due, if there is one and a candidate has saved job titles. Returns whether one ran. `open`
+/// is the same value at every call of one server.
+pub async fn check(
+    store: &Store,
+    boards: &[Board],
+    read: &ReadFeed,
+    open: &OpenReads,
+) -> Result<bool, Error> {
+    let times = store.pull_times(store.now_ms().await?).await?;
+    pull_at(store, boards, read, open, times).await
+}
+
+/// Runs the pull of the time `times.due_ms`, unless it has finished or no candidate has saved job titles. It takes no
+/// new board once the database clock reaches `times.next_ms`, and is then closed. Returns whether it ran.
+pub async fn pull_at(
+    store: &Store,
+    boards: &[Board],
+    read: &ReadFeed,
+    open: &OpenReads,
+    times: PullTimes,
+) -> Result<bool, Error> {
     let candidates = wanted_by_account(store).await?;
     if candidates.is_empty() {
         return Ok(false);
     }
     let now = store.now_ms().await?;
-    let times = store.pull_times(now).await?;
     let ids: Vec<i64> = candidates.iter().map(|(id, _)| *id).collect();
     let total = i32::try_from(boards.len()).unwrap_or(i32::MAX);
     let Some(pull) = store.begin_pull(times.due_ms, now, total, &ids).await? else {
         return Ok(false);
     };
-    read_boards(store, pull, times.next_ms, boards, candidates, read).await?;
+    let shared = Arc::new(Pull {
+        store: store.clone(),
+        id: pull.id,
+        until_ms: times.next_ms,
+        candidates: Arc::new(candidates),
+        read: Arc::clone(read),
+        open: open.clone(),
+        saving: Mutex::new(()),
+    });
+    read_boards(shared, pull, boards).await?;
     store.finish_pull(pull.id, store.now_ms().await?).await?;
     Ok(true)
 }
@@ -149,20 +197,17 @@ struct Pull {
     until_ms: i64,
     candidates: Arc<Vec<(i64, Wanted)>>,
     read: ReadFeed,
+    open: OpenReads,
     /// Saves run one at a time.
     saving: Mutex<()>,
 }
 
 /// Reads the boards this pull has not tried yet, those tried longest ago first.
-async fn read_boards(
-    store: &Store,
-    pull: StartedPull,
-    until_ms: i64,
-    boards: &[Board],
-    candidates: Vec<(i64, Wanted)>,
-    read: &ReadFeed,
-) -> Result<(), Error> {
-    let tries = store.board_tries().await?;
+async fn read_boards(shared: Arc<Pull>, pull: StartedPull, boards: &[Board]) -> Result<(), Error> {
+    // A pull that a fault stopped can have left reads open. Their results are not saved, so those boards are read
+    // again here, and not before the earlier read of each has ended.
+    shared.open.ended().await;
+    let tries = shared.store.board_tries().await?;
     let mut tried: HashMap<(&str, &str), i64> = HashMap::new();
     let mut limited: HashSet<&str> = HashSet::new();
     for last in &tries {
@@ -185,14 +230,6 @@ async fn read_boards(
         .collect();
     due.sort_by_key(|board| last_try(board));
 
-    let shared = Arc::new(Pull {
-        store: store.clone(),
-        id: pull.id,
-        until_ms,
-        candidates: Arc::new(candidates),
-        read: Arc::clone(read),
-        saving: Mutex::new(()),
-    });
     let mut running = JoinSet::new();
     for platform in [Platform::Greenhouse, Platform::Lever, Platform::Ashby] {
         let lane = Lane {
@@ -261,7 +298,7 @@ async fn read_lane(pull: Arc<Pull>, lane: Lane) -> Result<(), Error> {
         if now >= pull.until_ms {
             break;
         }
-        let save = read_board(&pull, board, now as f64).await;
+        let save = read_board(&pull, board, now).await;
         let limited = save.result == BoardResult::RateLimited;
         save_one(&pull, save).await?;
         if limited && lane.stops_when_limited {
@@ -276,6 +313,7 @@ async fn save_one(pull: &Pull, save: BoardSave) -> Result<(), Error> {
     let failed = BoardSave {
         platform: save.platform.clone(),
         board: save.board.clone(),
+        tried_at_ms: save.tried_at_ms,
         result: BoardResult::Failed,
         postings: Vec::new(),
         candidates: Vec::new(),
@@ -294,18 +332,20 @@ async fn save_one(pull: &Pull, save: BoardSave) -> Result<(), Error> {
 }
 
 /// Reads and judges one board on its own thread. The thread is not one the runtime waits for, so a stop signal does
-/// not wait for a slow board.
-async fn read_board(pull: &Pull, board: &Board, now_ms: f64) -> BoardSave {
+/// not wait for a slow board. The read counts as open until the thread ends.
+async fn read_board(pull: &Pull, board: &Board, now_ms: i64) -> BoardSave {
     let (send, receive) = oneshot::channel();
     let read = Arc::clone(&pull.read);
     let candidates = Arc::clone(&pull.candidates);
     let one = board.clone();
+    let open = pull.open.begin().await;
     let started = std::thread::Builder::new()
         .name("pull".to_string())
         .spawn(move || {
-            let result = read(one.platform, &one.board, now_ms);
+            let result = read(one.platform, &one.board, now_ms as f64);
             // The pull was stopped when nobody receives.
             let _ = send.send(judge(&one, result, &candidates, now_ms));
+            drop(open);
         });
     let saved = match started {
         Ok(_) => receive.await.ok(),
@@ -317,14 +357,15 @@ async fn read_board(pull: &Pull, board: &Board, now_ms: f64) -> BoardSave {
             board.platform.name(),
             board.board
         );
-        empty_save(board, BoardResult::Failed)
+        empty_save(board, now_ms, BoardResult::Failed)
     })
 }
 
-fn empty_save(board: &Board, result: BoardResult) -> BoardSave {
+fn empty_save(board: &Board, tried_at_ms: i64, result: BoardResult) -> BoardSave {
     BoardSave {
         platform: board.platform.name().to_string(),
         board: board.board.clone(),
+        tried_at_ms,
         result,
         postings: Vec::new(),
         candidates: Vec::new(),
@@ -332,18 +373,18 @@ fn empty_save(board: &Board, result: BoardResult) -> BoardSave {
     }
 }
 
-/// Judges what a board sent for each candidate.
+/// Judges what a board sent for each candidate. `now_ms` is when the read began.
 fn judge(
     board: &Board,
     result: Result<Feed, FeedError>,
     candidates: &[(i64, Wanted)],
-    now_ms: f64,
+    now_ms: i64,
 ) -> BoardSave {
     let feed = match result {
         Ok(feed) => feed,
         Err(error) => {
             eprintln!("pull: {} {}: {error}", board.platform.name(), board.board);
-            return empty_save(board, failure(&error));
+            return empty_save(board, now_ms, failure(&error));
         }
     };
     let result = if feed.truncated {
@@ -353,7 +394,7 @@ fn judge(
     } else {
         BoardResult::Read
     };
-    let mut save = empty_save(board, result);
+    let mut save = empty_save(board, now_ms, result);
     save.candidates = candidates.iter().map(|(id, _)| *id).collect();
     save.left_out = candidates
         .iter()
@@ -367,7 +408,7 @@ fn judge(
         job.description = job.description.map(|text| html_to_text(&text));
         let mut matches = Vec::new();
         for ((id, wanted), left) in candidates.iter().zip(&mut save.left_out) {
-            match wanted.judge(&job, now_ms) {
+            match wanted.judge(&job, now_ms as f64) {
                 Judgement::Match { reason } => matches.push((*id, reason)),
                 Judgement::LeftOutByLocation => left.by_location += 1,
                 Judgement::LeftOutByOther => left.by_other += 1,

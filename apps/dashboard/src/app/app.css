@@ -1005,6 +1005,27 @@ a.btn {
   flex: 1 1 440px;
   min-width: 0;
 }
+/* The saved profile. Where two columns fit, the answers sit under the left one, straight after Skills. The second
+   row takes the height the right column needs, so the first row stays as short as the left column. */
+.profile-cols {
+  container-type: inline-size;
+}
+.profile-cols > .two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (min-width: 892px) {
+  .profile-cols > .two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+  }
+  .profile-cols > .two > :nth-child(2) {
+    grid-area: 1 / 2 / span 2;
+  }
+  .profile-cols > .two > .profile-answers {
+    grid-area: 2 / 1;
+  }
+}
 .pbar {
   flex: none;
   display: flex;

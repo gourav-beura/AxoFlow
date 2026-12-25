@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { useLocation } from "react-router";
 import { getResume, type ReadFailure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
@@ -17,6 +18,7 @@ import { AnswersSection, SavedAnswers } from "./AnswersSection.tsx";
 import { answersDraft, type AnswersView } from "./answersDraft.ts";
 import { DownloadResume } from "./DownloadResume.tsx";
 import { draft, type State, type View } from "./draft.ts";
+import { fieldId } from "./formValues.ts";
 import { ProfileForm } from "./ProfileForm.tsx";
 import { ResumePreview } from "./ResumePreview.tsx";
 import { SavedProfile } from "./SavedProfile.tsx";
@@ -200,6 +202,8 @@ function LiveProfile() {
           </div>
           <SavedProfile
             profile={server.profile}
+            onEditLinks={editLinks}
+            answers={<AnswersSection />}
             actions={
               server.profile.resume ? (
                 <>
@@ -209,10 +213,15 @@ function LiveProfile() {
               ) : null
             }
           />
-          <AnswersSection />
         </div>
       );
   }
+}
+
+// Opens the form at the links. The form is on the page by the time the field is asked for.
+function editLinks(): void {
+  flushSync(() => { draft.edit(); });
+  document.getElementById(fieldId("linkedin"))?.focus();
 }
 
 const savedResume = async (signal: AbortSignal): Promise<Blob | undefined> => {
@@ -227,11 +236,15 @@ function SampleProfile() {
   return (
     <div className="pad stack profile-read">
       <p className="note">Uploading and editing work only on the live dashboard</p>
-      <SavedProfile profile={profile} />
-      <section className="stack" aria-labelledby="answers-title">
-        <h2 className="answers-title" id="answers-title">Application answers</h2>
-        <SavedAnswers entries={answers} />
-      </section>
+      <SavedProfile
+        profile={profile}
+        answers={
+          <section className="stack" aria-labelledby="answers-title">
+            <h2 className="answers-title" id="answers-title">Application answers</h2>
+            <SavedAnswers entries={answers} />
+          </section>
+        }
+      />
     </div>
   );
 }

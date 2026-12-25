@@ -26,13 +26,21 @@ A location can name several places, parted by ` · `, `;`, `|` or line breaks. E
 | Saved place | Matches |
 |---|---|
 | City and state: "Santa Clara, CA" | The city with the state as code or name, in any order. Also the city alone, beside only its country or: remote, hybrid, office, hq, city, area, greater, metro. An excluded place needs the state |
-| "New York" | Its words, and "NYC" |
+| "New York", with or without the country | Its words, and "NYC". The city is meant, so not "Buffalo, NY" |
 | A state: "Texas", "TX" | Any place in that state |
 | A country: "United States", "USA", "US", or "Canada" | Any of its names, and any place in one of its states or provinces |
 | "Remote, United States" | A place that says remote and is in that country |
 | Anything else: "Berlin", "Remote" | Its words |
 
-A state code counts only in capitals. As the first word with no country named, a code that is also a country's code is that country ("IN-Bangalore"), unless the saved city confirms the state ("CA-San-Diego").
+A state code counts only in capitals. As the first word with no country named, a code that is also a country's code is that country ("IN-Bangalore"), unless the saved city confirms the state ("CA-San-Diego"). "CA" beside a province is Canada ("Richmond, BC, CA", "Toronto, Ontario, CA"), unless the place names the United States.
+
+A state's or province's name is often a town's name too:
+
+- A code set apart by punctuation decides: "Kansas City, MO" is in Missouri, and "US-CA-Ontario" is in California.
+- A name counts when it stands on its own, not inside a longer name such as "Baja California". The saved city beside it, or its country before it, also confirms it.
+- Of names in two countries, the last one counts: "Ontario, California" is in California.
+
+Only the first 20,000 characters of a location, and the first 500 of each place, are read.
 
 Words match whole words only, so "AI" does not match "maintain", and `engineer*` also matches "engineering". A missing or placeholder location, date, salary or description never drops a job.
 

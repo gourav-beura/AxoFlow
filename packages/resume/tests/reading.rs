@@ -427,6 +427,9 @@ const MUST_REDACT_CONTACTS: [(&str, &str, &str, &str); 14] = [
         "\u{6211}\u{662f}\u{738b}\u{5c0f}\u{660e}",
         "\u{5c0f}\u{660e}",
     ),
+    ("Ada Byron", "+65 9123 4567", "Ring 9123 4567 today", "4567"),
+    ("Ada Byron", "+65 9123 4567", "Ring 91234567", "4567"),
+    ("Ada Byron", "+353 1 234 5678", "Ring 01 234 5678", "5678"),
     ("Wei Li", "", "Mr Li led it", "li led"),
     ("Wei Li", "", "Li, Wei", "li, "),
     (

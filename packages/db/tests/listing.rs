@@ -12,12 +12,13 @@ mod support;
 
 use axoflow_db::{Error, StoredProblem};
 use axoflow_pipeline::stage::{Stage, StateError, Step};
-use support::{act, fresh, new_job, server_pool, station, to_awaiting, you};
+use support::{act, fresh, new_job, owner, server_pool, station, to_awaiting, you};
 
 #[tokio::test]
 async fn an_empty_database_lists_no_jobs() {
     let (store, _) = fresh("listing empty").await;
-    let listing = store.list_jobs().await.unwrap();
+    let me = owner(&store).await.account_id;
+    let listing = store.list_jobs(me).await.unwrap();
     assert!(listing.jobs.is_empty());
     assert!(listing.unreadable.is_empty());
 }
@@ -25,6 +26,7 @@ async fn an_empty_database_lists_no_jobs() {
 #[tokio::test]
 async fn the_list_is_newest_update_first_and_carries_the_pause_flag() {
     let (store, options) = fresh("listing order").await;
+    let me = owner(&store).await.account_id;
     let first = store
         .add(new_job("https://example.com/list-first"))
         .await
@@ -42,7 +44,7 @@ async fn the_list_is_newest_update_first_and_carries_the_pause_flag() {
         .await
         .unwrap();
 
-    let listing = store.list_jobs().await.unwrap();
+    let listing = store.list_jobs(me).await.unwrap();
     let ids: Vec<i64> = listing.jobs.iter().map(|view| view.job.id).collect();
     assert_eq!(ids, vec![first.id, second.id]);
     assert!(listing.jobs[0].paused);
@@ -53,6 +55,7 @@ async fn the_list_is_newest_update_first_and_carries_the_pause_flag() {
 #[tokio::test]
 async fn jobs_with_the_same_update_time_are_listed_highest_id_first() {
     let (store, options) = fresh("listing tie").await;
+    let me = owner(&store).await.account_id;
     let mut added = Vec::new();
     for url in ["tie-first", "tie-second", "tie-third"] {
         let job = store
@@ -68,7 +71,7 @@ async fn jobs_with_the_same_update_time_are_listed_highest_id_first() {
         .await
         .unwrap();
 
-    let listing = store.list_jobs().await.unwrap();
+    let listing = store.list_jobs(me).await.unwrap();
     assert!(
         listing
             .jobs
@@ -83,13 +86,14 @@ async fn jobs_with_the_same_update_time_are_listed_highest_id_first() {
 #[tokio::test]
 async fn the_list_reads_no_description_but_the_page_does() {
     let (store, _) = fresh("listing description").await;
+    let me = owner(&store).await.account_id;
     let mut new = new_job("https://example.com/list-description");
     new.posting.description = Some("A stored description".into());
     let job = store.add(new).await.unwrap();
 
-    let listing = store.list_jobs().await.unwrap();
+    let listing = store.list_jobs(me).await.unwrap();
     assert_eq!(listing.jobs[0].job.posting.description, None);
-    let detail = store.job_detail(job.id).await.unwrap().unwrap();
+    let detail = store.job_detail(me, job.id).await.unwrap().unwrap();
     assert_eq!(
         detail.view.job.posting.description.as_deref(),
         Some("A stored description")
@@ -99,8 +103,9 @@ async fn the_list_reads_no_description_but_the_page_does() {
 #[tokio::test]
 async fn the_page_returns_the_history_oldest_first_with_the_stage() {
     let (store, _) = fresh("listing history").await;
+    let me = owner(&store).await.account_id;
     let id = to_awaiting(&store, "https://example.com/list-history").await;
-    let detail = store.job_detail(id).await.unwrap().unwrap();
+    let detail = store.job_detail(me, id).await.unwrap().unwrap();
     assert_eq!(detail.view.job.state.stage(), Stage::AwaitingApproval);
     assert_eq!(detail.history.len(), 4);
     assert_eq!(detail.history[0].action, "added");
@@ -115,12 +120,14 @@ async fn the_page_returns_the_history_oldest_first_with_the_stage() {
 #[tokio::test]
 async fn a_job_that_is_not_stored_has_no_page() {
     let (store, _) = fresh("listing missing").await;
-    assert!(store.job_detail(999_999).await.unwrap().is_none());
+    let me = owner(&store).await.account_id;
+    assert!(store.job_detail(me, 999_999).await.unwrap().is_none());
 }
 
 #[tokio::test]
 async fn a_stored_row_the_rules_refuse_is_left_out_of_the_list_and_named() {
     let (store, options) = fresh("listing unreadable").await;
+    let me = owner(&store).await.account_id;
     let good = store
         .add(new_job("https://example.com/list-good"))
         .await
@@ -136,8 +143,14 @@ async fn a_stored_row_the_rules_refuse_is_left_out_of_the_list_and_named() {
     )
     .await
     .unwrap();
+    sqlx::query("UPDATE jobs SET account_id = $1 WHERE id = $2")
+        .bind(me)
+        .bind(bad)
+        .execute(&pool)
+        .await
+        .unwrap();
 
-    let listing = store.list_jobs().await.unwrap();
+    let listing = store.list_jobs(me).await.unwrap();
     assert_eq!(listing.unreadable, vec![bad]);
     assert_eq!(
         listing
@@ -147,7 +160,7 @@ async fn a_stored_row_the_rules_refuse_is_left_out_of_the_list_and_named() {
             .collect::<Vec<_>>(),
         vec![good.id]
     );
-    match store.job_detail(bad).await {
+    match store.job_detail(me, bad).await {
         Err(Error::StoredState { id, problem }) => {
             assert_eq!(id, bad);
             assert!(matches!(
@@ -182,15 +195,16 @@ async fn to_submitted(store: &axoflow_db::Store, url: &str) -> i64 {
 #[tokio::test]
 async fn the_submitted_time_is_set_only_in_submitted_and_confirmed() {
     let (store, _) = fresh("listing submitted").await;
+    let me = owner(&store).await.account_id;
     let waiting = to_awaiting(&store, "https://example.com/list-not-submitted").await;
     let sent = to_submitted(&store, "https://example.com/list-submitted").await;
-    let listing = store.list_jobs().await.unwrap();
+    let listing = store.list_jobs(me).await.unwrap();
     let view_of = |id: i64| listing.jobs.iter().find(|view| view.job.id == id).unwrap();
     assert_eq!(view_of(waiting).submitted_at_ms, None);
     let sent_view = view_of(sent);
     assert_eq!(sent_view.job.state.stage(), Stage::Submitted);
     assert!(sent_view.submitted_at_ms.is_some());
-    let detail = store.job_detail(sent).await.unwrap().unwrap();
+    let detail = store.job_detail(me, sent).await.unwrap().unwrap();
     let submitted_row = detail
         .history
         .iter()

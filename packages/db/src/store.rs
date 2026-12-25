@@ -6,6 +6,7 @@ use std::net::IpAddr;
 use std::str::FromStr;
 use std::time::Duration;
 
+use crate::account::ACCOUNTS_LOCK;
 use crate::error::{Error, InvalidJob};
 use crate::job::{Job, MAX_URL_BYTES, Posting, checked_reason, date_ms};
 use crate::row::{SELECT_JOB, bind_state, job_from_row};
@@ -39,12 +40,16 @@ pub struct Store {
     pub(crate) pool: PgPool,
 }
 
-/// The row of a new job: 13 posting columns, then the reason and the state (the same order as `bind_state`).
-const INSERT_JOB: &str = "INSERT INTO jobs (platform, source, requisition_id, company, title, url, url_key, location, \
-    description, posted_at_ms, salary_min, salary_max, salary_currency, reason, stage, guided, sent_by_you, \
+/// The row of a new posting: its 13 columns, in the order `insert_posting` binds them.
+const INSERT_POSTING: &str = "INSERT INTO postings (platform, source, requisition_id, company, title, url, url_key, \
+    location, description, posted_at_ms, salary_min, salary_max, salary_currency) VALUES ($1, $2, $3, $4, $5, $6, $7, \
+    $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING RETURNING id";
+
+/// The row of a new job: its posting and owner, then the reason and the state (the order of `bind_state`).
+const INSERT_JOB: &str = "INSERT INTO jobs (posting_id, account_id, reason, stage, guided, sent_by_you, \
     left_for_needs_you, left_for_saved, left_for_skipped, maybe_submitted, review_rounds, stopped_by, overruled, \
-    approved, entered_at_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, \
-    $19, $20, $21, $22, $23, $24, $25, $26) ON CONFLICT DO NOTHING RETURNING id";
+    approved, entered_at_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) \
+    ON CONFLICT DO NOTHING RETURNING id";
 
 /// The one statement that writes a job's stage. Its values come from the core's change, bound after the ID.
 const UPDATE_STAGE: &str = "UPDATE jobs SET reason = $2, stage = $3, guided = $4, sent_by_you = $5, \
@@ -54,16 +59,20 @@ const UPDATE_STAGE: &str = "UPDATE jobs SET reason = $2, stage = $3, guided = $4
 const INSERT_HISTORY: &str = "INSERT INTO job_history (job_id, at_ms, from_stage, to_stage, action, who, reason) \
     VALUES ($1, $2, $3, $4, $5, $6, $7)";
 
-const FIND_BY_KEY: &str = "SELECT id FROM jobs WHERE url_key = $1";
+const FIND_BY_KEY: &str = "SELECT id FROM postings WHERE url_key = $1";
 
-const FIND_BY_REQUISITION: &str = "SELECT id FROM jobs WHERE platform = $1 AND lower(company) = lower($2) \
+const FIND_BY_REQUISITION: &str = "SELECT id FROM postings WHERE platform = $1 AND lower(company) = lower($2) \
     AND requisition_id = $3";
 
-/// The job row, locked until the transaction ends.
-pub(crate) const SELECT_JOB_FOR_UPDATE: &str = "SELECT id, platform, source, requisition_id, company, title, url, url_key, \
-    location, description, posted_at_ms, salary_min, salary_max, salary_currency, reason, stage, guided, sent_by_you, \
-    left_for_needs_you, left_for_saved, left_for_skipped, maybe_submitted, review_rounds, stopped_by, overruled, \
-    approved, entered_at_ms FROM jobs WHERE id = $1 FOR UPDATE";
+const FIND_JOB: &str =
+    "SELECT id FROM jobs WHERE posting_id = $1 AND account_id IS NOT DISTINCT FROM $2";
+
+/// The job row, locked until the transaction ends. The posting is read with it and is not locked.
+pub(crate) const SELECT_JOB_FOR_UPDATE: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.company, \
+    p.title, p.url, p.url_key, p.location, p.description, p.posted_at_ms, p.salary_min, p.salary_max, \
+    p.salary_currency, j.reason, j.stage, j.guided, j.sent_by_you, j.left_for_needs_you, j.left_for_saved, \
+    j.left_for_skipped, j.maybe_submitted, j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms \
+    FROM jobs j JOIN postings p ON p.id = j.posting_id WHERE j.id = $1 FOR UPDATE OF j";
 
 impl Store {
     /// Connects to the database at `url`. A URL that does not parse, or a server that cannot be reached, is
@@ -119,8 +128,10 @@ impl Store {
         MIGRATOR.run(&self.pool).await.map_err(Error::Migration)
     }
 
-    /// Adds a job. Returns the new job, or the one already on record when its posting key, or its platform, company
-    /// and requisition ID, matches one. A match adds no row and changes no stage.
+    /// Adds a job for the first account, or with no owner when no account exists yet. Returns the new job, or the one
+    /// already on record when that account has a job for the posting: its posting key, or its platform, company and
+    /// requisition ID, matches one. A match adds no row and changes no stage. A posting that another account has is
+    /// reused.
     pub async fn add(&self, new: NewJob) -> Result<Job, Error> {
         Ok(self.add_and_report(new).await?.0)
     }
@@ -131,15 +142,35 @@ impl Store {
         let key = posting_key(&posting.url).map_err(Error::InvalidJob)?;
         let reason = checked_reason(&new.reason).map_err(Error::InvalidJob)?;
         let mut tx = self.pool.begin().await?;
+        // Shared with every other add and held against a sign-up, so the first account cannot be made between the
+        // read of the owner and the insert, which would leave the job with no owner.
+        sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+            .bind(ACCOUNTS_LOCK)
+            .execute(&mut *tx)
+            .await?;
+        let owner: Option<i64> = sqlx::query_scalar("SELECT id FROM accounts WHERE is_first")
+            .fetch_optional(&mut *tx)
+            .await?;
         let now = db_now(&mut tx).await?;
         let change = open(new.guided, new.sent_by_you, now, new.by, reason);
-        let inserted = insert_job(&mut tx, &posting, &key, &change).await?;
+        let posting_id = match insert_posting(&mut tx, &posting, &key).await? {
+            Some(id) => id,
+            None => existing_posting(&mut tx, &key, &posting).await?,
+        };
+        let inserted = insert_job(&mut tx, posting_id, owner, &change).await?;
         let (id, created) = match inserted {
             Some(id) => {
                 insert_history(&mut tx, id, &change).await?;
                 (id, true)
             }
-            None => (existing_id(&mut tx, &key, &posting).await?, false),
+            None => {
+                let id = sqlx::query_scalar(FIND_JOB)
+                    .bind(posting_id)
+                    .bind(owner)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                (id, false)
+            }
         };
         let job = read_job(&mut tx, id).await?;
         tx.commit().await?;
@@ -238,7 +269,7 @@ fn shape_of(url: &str) -> Option<(IpAddr, u16)> {
 
 /// The posting key, checked against what the unique index and the text type can hold. A key that is too long, or
 /// that holds a NUL (a percent-encoded `%00` decodes to one), is an invalid job, not a database fault.
-fn posting_key(url: &str) -> Result<String, InvalidJob> {
+pub(crate) fn posting_key(url: &str) -> Result<String, InvalidJob> {
     let key = url_key(url);
     if key.len() > MAX_URL_BYTES || key.contains('\0') {
         return Err(InvalidJob {
@@ -284,15 +315,14 @@ pub(crate) async fn db_now(tx: &mut Transaction<'_, Postgres>) -> Result<i64, Er
         .await?)
 }
 
-/// Inserts the row of a new job. Returns its ID, or None when a unique key already holds a job.
-async fn insert_job(
+/// Inserts a posting. Returns its ID, or None when a unique key already holds it.
+pub(crate) async fn insert_posting(
     tx: &mut Transaction<'_, Postgres>,
     posting: &Posting,
     key: &str,
-    change: &Change,
 ) -> Result<Option<i64>, Error> {
     let salary = posting.salary.as_ref();
-    let query = sqlx::query(INSERT_JOB)
+    Ok(sqlx::query_scalar(INSERT_POSTING)
         .bind(posting.platform.clone())
         .bind(posting.source.clone())
         .bind(posting.requisition_id.clone())
@@ -305,7 +335,19 @@ async fn insert_job(
         .bind(date_ms(posting.posted_at))
         .bind(salary.and_then(|salary| salary.min))
         .bind(salary.and_then(|salary| salary.max))
-        .bind(salary.and_then(|salary| salary.currency.clone()));
+        .bind(salary.and_then(|salary| salary.currency.clone()))
+        .fetch_optional(&mut **tx)
+        .await?)
+}
+
+/// Inserts the row of a new job. Returns its ID, or None when the account already has a job for the posting.
+pub(crate) async fn insert_job(
+    tx: &mut Transaction<'_, Postgres>,
+    posting_id: i64,
+    account_id: Option<i64>,
+    change: &Change,
+) -> Result<Option<i64>, Error> {
+    let query = sqlx::query(INSERT_JOB).bind(posting_id).bind(account_id);
     let query = bind_state(query, change.state(), change.reason());
     Ok(query
         .fetch_optional(&mut **tx)
@@ -313,8 +355,9 @@ async fn insert_job(
         .map(|row| row.get::<i64, _>("id")))
 }
 
-/// The ID of the job that a posting matches: the posting key first, then the platform, company and requisition ID.
-async fn existing_id(
+/// The ID of the stored posting that a posting matches: the posting key first, then the platform, company and
+/// requisition ID.
+pub(crate) async fn existing_posting(
     tx: &mut Transaction<'_, Postgres>,
     key: &str,
     posting: &Posting,

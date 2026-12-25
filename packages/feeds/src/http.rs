@@ -34,6 +34,11 @@ impl Client {
         }
     }
 
+    /// True when the client reads a test server and not the platform.
+    pub(crate) fn is_test_origin(&self) -> bool {
+        self.origin.is_some()
+    }
+
     /// The full address of `path`, on the override when one is set, otherwise on `default_origin`.
     fn url(&self, default_origin: &str, path: &str) -> String {
         format!("{}{path}", self.origin.as_deref().unwrap_or(default_origin))

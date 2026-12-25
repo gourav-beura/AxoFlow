@@ -1,6 +1,9 @@
 //! Workday: `POST https://{host}/wday/cxs/{tenant}/{site}/jobs`, a page at a time. The list has no description, and
 //! a location of "N Locations" says only how many there are, so it gives none.
 
+use std::thread;
+use std::time::Duration;
+
 use axoflow_pipeline::Job;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,6 +18,18 @@ use crate::platform::{Platform, encode, workday as parse_board};
 const PAGE_SIZE: usize = 20;
 /// The most pages read: 2,000 postings. A server that repeats a page cannot make the read loop forever.
 const PAGE_LIMIT: usize = 100;
+/// The wait between two pages of one board.
+const PAGE_PAUSE: Duration = Duration::from_millis(250);
+
+/// The wait before a page, so that one company is not asked too fast. None before the first page, and none against a
+/// test server.
+fn page_pause(page_number: usize, test_origin: bool) -> Duration {
+    if page_number == 0 || test_origin {
+        Duration::ZERO
+    } else {
+        PAGE_PAUSE
+    }
+}
 
 #[derive(Deserialize)]
 struct Page {
@@ -50,6 +65,7 @@ pub(crate) fn read(client: &Client, board: &str, now_ms: f64) -> Result<Feed, Fe
     let mut total: Option<u64> = None;
     let mut fetched = 0usize;
     for page_number in 0..PAGE_LIMIT {
+        thread::sleep(page_pause(page_number, client.is_test_origin()));
         let body =
             json!({ "appliedFacets": {}, "limit": PAGE_SIZE, "offset": fetched, "searchText": "" })
                 .to_string();
@@ -91,6 +107,7 @@ impl Posting {
         let url = format!("https://{host}/{}{separator}{external_path}", encode(site));
         Some(Job {
             title: usable(self.title)?,
+            requisition_id: requisition_id(&external_path),
             company: tenant.to_string(),
             url,
             location: usable(self.locations_text).filter(|text| !is_location_count(text)),
@@ -102,6 +119,12 @@ impl Posting {
             ..Job::default()
         })
     }
+}
+
+/// The part after the last `_` of the posting's path, when it has a digit: `R-12345` in `/job/Austin/Engineer_R-12345`.
+fn requisition_id(path: &str) -> Option<String> {
+    let (_, id) = path.rsplit_once('_')?;
+    (id.bytes().any(|byte| byte.is_ascii_digit()) && !id.contains('/')).then(|| id.to_string())
 }
 
 /// "3 Locations" or "1 Location": a count, not a place.
@@ -121,5 +144,19 @@ fn unexpected(board: &str) -> FeedError {
     FeedError::Unexpected {
         platform: Platform::Workday,
         board: board.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::page_pause;
+
+    #[test]
+    fn pages_after_the_first_wait_a_quarter_second_except_against_a_test_server() {
+        assert_eq!(page_pause(0, false), Duration::ZERO);
+        assert_eq!(page_pause(1, false), Duration::from_millis(250));
+        assert_eq!(page_pause(1, true), Duration::ZERO);
     }
 }

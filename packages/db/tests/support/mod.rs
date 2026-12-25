@@ -289,9 +289,11 @@ pub async fn raw_insert_with(
 ) -> Result<i64, sqlx::Error> {
     let key = axoflow_pipeline::url_key(url);
     sqlx::query_scalar::<_, i64>(
-        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, \
+        "WITH p AS (INSERT INTO postings (platform, source, url, url_key) \
+         VALUES ('greenhouse', 'test', $1, $2) RETURNING id) \
+         INSERT INTO jobs (posting_id, reason, stage, guided, sent_by_you, \
          left_for_skipped, maybe_submitted, review_rounds, approved, entered_at_ms) \
-         VALUES ('greenhouse', 'test', $1, $2, 'raw', $3, false, false, $4, $5, 0, $6, 1000) RETURNING id",
+         VALUES ((SELECT id FROM p), 'raw', $3, false, false, $4, $5, 0, $6, 1000) RETURNING id",
     )
     .bind(url.to_string())
     .bind(key)

@@ -7,11 +7,12 @@ use sqlx::{Postgres, Row, postgres::PgArguments};
 use crate::error::{Error, StoredProblem};
 use crate::job::{Job, Posting};
 
-/// The columns of one job, in the order `job_from_row` reads them.
-pub(crate) const SELECT_JOB: &str = "SELECT id, platform, source, requisition_id, company, title, url, url_key, \
-    location, description, posted_at_ms, salary_min, salary_max, salary_currency, reason, stage, guided, sent_by_you, \
-    left_for_needs_you, left_for_saved, left_for_skipped, maybe_submitted, review_rounds, stopped_by, overruled, \
-    approved, entered_at_ms FROM jobs WHERE id = $1";
+/// The columns of one job and its posting, as `job_from_row` reads them.
+pub(crate) const SELECT_JOB: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.company, p.title, p.url, \
+    p.url_key, p.location, p.description, p.posted_at_ms, p.salary_min, p.salary_max, p.salary_currency, j.reason, \
+    j.stage, j.guided, j.sent_by_you, j.left_for_needs_you, j.left_for_saved, j.left_for_skipped, j.maybe_submitted, \
+    j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms \
+    FROM jobs j JOIN postings p ON p.id = j.posting_id WHERE j.id = $1";
 
 /// Binds the reason and the stage state, in the order the INSERT and the UPDATE number them: the reason first.
 pub(crate) fn bind_state(

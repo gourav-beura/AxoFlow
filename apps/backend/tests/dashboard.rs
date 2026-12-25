@@ -502,9 +502,14 @@ async fn ac1_every_value_in_the_list_follows_the_table() {
         } else {
             assert!(card["submittedAt"].is_null(), "{stage}");
         }
-        for empty in ["remote", "score", "activity", "briefVersion"] {
+        for empty in ["score", "activity", "briefVersion"] {
             assert!(card[empty].is_null(), "{empty}");
         }
+        // Only the link's posting says remote (job ingest part 3, AC7).
+        assert_eq!(
+            card["remote"],
+            serde_json::json!((id == link).then_some(true))
+        );
         assert_eq!(card["flags"], serde_json::json!([]));
     }
 }

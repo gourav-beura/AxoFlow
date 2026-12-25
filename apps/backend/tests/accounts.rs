@@ -88,6 +88,7 @@ async fn serve_parser(store: Store, parser: Held) -> SocketAddr {
         access,
         Some(parser),
         Some(support::test_storage()),
+        false,
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -320,10 +321,15 @@ async fn the_owner_s_first_account_gets_the_stored_data() {
     let options = at_version(4).await;
     let pool = server_pool(options.clone()).await;
     let store = Store::connect_with(options).await.unwrap();
-    store
-        .add(new_job("https://example.com/kept-job"))
-        .await
-        .unwrap();
+    // Stored as version 0004 had it, with the posting on the job's own row.
+    sqlx::query(
+        "INSERT INTO jobs (platform, source, url, url_key, reason, stage, guided, sent_by_you, maybe_submitted, \
+         review_rounds, approved, entered_at_ms) VALUES ('greenhouse', 'test', 'https://example.com/kept-job', \
+         'https://example.com/kept-job', 'raw', 'found', false, false, false, 0, false, 1000)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let resume: i64 = sqlx::query_scalar(
         "INSERT INTO resumes (file_name, pdf, uploaded_at_ms) VALUES ('cv.pdf', $1, 1000) RETURNING id",
     )
@@ -360,7 +366,7 @@ async fn the_owner_s_first_account_gets_the_stored_data() {
     let owner = sign_up(addr, "DEV@example.com", OWNER, PASSWORD).await;
     assert_eq!(owner.status, 200, "{}", owner.body);
     validates("Session", &owner.body);
-    assert_eq!(owner.json(), json!({ "email": OWNER, "hasJobs": true }));
+    assert_eq!(owner.json(), json!({ "email": OWNER }));
     let cookie = owner.cookie();
 
     let profile = get(addr, "/api/profile", &cookie).await.json();
@@ -393,7 +399,7 @@ async fn another_person_signs_up_with_nothing_and_no_jobs() {
 
     let signed = sign_up(addr, OTHER_LOGIN, "  Ada@Example.COM ", PASSWORD).await;
     assert_eq!(signed.status, 200, "{}", signed.body);
-    assert_eq!(signed.json(), json!({ "email": ADA, "hasJobs": false }));
+    assert_eq!(signed.json(), json!({ "email": ADA }));
     let ada = signed.cookie();
     assert_eq!(
         get(addr, "/api/profile", &ada).await.json()["profile"],
@@ -434,7 +440,8 @@ async fn another_person_signs_up_with_nothing_and_no_jobs() {
     assert_eq!(count(&pool, "accounts").await, 2);
 
     let empty = get(addr, "/api/jobs", &ada).await;
-    assert_eq!(empty.json(), json!({ "jobs": [] }));
+    assert_eq!(empty.json()["jobs"], json!([]));
+    validates("JobsResponse", &empty.body);
     let path = format!("/api/jobs/{}", job.id);
     assert_eq!(get(addr, &path, &ada).await.status, 404);
     assert_eq!(get(addr, &path, &owner).await.status, 200);
@@ -468,7 +475,7 @@ async fn logging_in_sets_a_session_and_logging_out_ends_it() {
     let second = right.cookie();
     assert_ne!(first, second);
     let read = get(addr, "/api/session", &second).await;
-    assert_eq!(read.json(), json!({ "email": OWNER, "hasJobs": true }));
+    assert_eq!(read.json(), json!({ "email": OWNER }));
     validates("Session", &read.body);
 
     let wrong = log_in(addr, OWNER, NEW_PASSWORD).await;

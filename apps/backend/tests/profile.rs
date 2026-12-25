@@ -98,7 +98,7 @@ async fn serve_files(store: Store, parser: Option<Fake>, storage: Storage) -> So
         hosts: vec!["dash.example.ts.net:8446".to_string()],
         files: None,
     });
-    let app = router(store, None, access, parser, Some(storage));
+    let app = router(store, None, access, parser, Some(storage), false);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {

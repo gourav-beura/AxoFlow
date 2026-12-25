@@ -14,6 +14,7 @@ use crate::access::Access;
 use crate::dashboard;
 use crate::files::Files;
 use crate::http::router;
+use crate::pull::{self, ReadFeed};
 use crate::resume::ResumeParser;
 use crate::runner::STATION_LIMIT;
 use crate::settings::Config;
@@ -32,6 +33,8 @@ pub struct DashboardEndpoint<P = ClaudeReader> {
     pub files: Option<Files>,
     pub parser: Option<P>,
     pub storage: Option<Storage>,
+    /// Whether this server reads the company boards, which the dashboard is told.
+    pub pull_jobs: bool,
 }
 
 /// Runs the server with the stand-ins until a stop signal, with the grace above.
@@ -39,9 +42,24 @@ pub async fn serve(config: Config) -> Result<(), String> {
     serve_with(config, StandIns, shutdown_signal()).await
 }
 
-/// Migrates the database named in `config`, then runs the tools endpoint and the dashboard until `shutdown` completes.
-/// The built files are checked before anything else starts, so a bad folder stops the start with nothing changed.
+/// As `serve_reading`, with the reader of the real job boards.
 pub async fn serve_with<S, F>(config: Config, stations: S, shutdown: F) -> Result<(), String>
+where
+    S: Stations,
+    F: Future<Output = ()> + Send + 'static,
+{
+    serve_reading(config, stations, pull::live_reader(), shutdown).await
+}
+
+/// Migrates the database named in `config`, then runs the tools endpoint and the dashboard until `shutdown` completes,
+/// and the pull of the company boards beside them when it is on. The built files are checked before anything else
+/// starts, so a bad folder stops the start with nothing changed.
+pub async fn serve_reading<S, F>(
+    config: Config,
+    stations: S,
+    read: ReadFeed,
+    shutdown: F,
+) -> Result<(), String>
 where
     S: Stations,
     F: Future<Output = ()> + Send + 'static,
@@ -78,8 +96,17 @@ where
         files,
         parser,
         storage,
+        pull_jobs: config.pull_jobs,
     };
-    run_all(
+    let pulling = config.pull_jobs.then(|| {
+        tokio::spawn(pull::run(
+            store.clone(),
+            pull::seed_boards(),
+            read,
+            pull::CHECK_EVERY,
+        ))
+    });
+    let outcome = run_all(
         store,
         listener,
         config.token,
@@ -89,7 +116,12 @@ where
         shutdown,
         SHUTDOWN_GRACE,
     )
-    .await
+    .await;
+    // What the pull has not saved is read again after a restart.
+    if let Some(pulling) = pulling {
+        pulling.abort();
+    }
+    outcome
 }
 
 /// Runs the endpoint on `listener` and the lease sweep on `store` until `shutdown` completes, then lets running steps
@@ -173,6 +205,7 @@ where
                 endpoint.access,
                 endpoint.parser,
                 endpoint.storage,
+                endpoint.pull_jobs,
             );
             println!("dashboard listening on {dashboard_addr}");
             Some(

@@ -2,15 +2,15 @@
 //! account routes in `accounts.rs`, the profile and résumé routes in `profile.rs`, the application answers in `answers.rs`, and
 //! the built dashboard files for every other path. Every request passes the check in `access.rs` first, whatever its
 //! method and path, and every API request then needs a session (`session.rs`), except sign up, log in, the session read
-//! and the password reset. The job reads change nothing: no lease ends, no stage moves and no row is written. The jobs
-//! belong to the first account; another account sees none.
+//! and the password reset. The job reads change nothing: no lease ends, no stage moves and no row is written. Each account
+//! sees its own jobs, and the board also says where the pull of the company boards stands.
 //!
 //! The fields the database does not hold yet are sent empty, as the contract allows: score, remote, activity, flags,
 //! brief, replies and proof. The outcome of a submitted job is `pending`, because nothing can record another yet.
 
 use std::sync::Arc;
 
-use axoflow_db::{HistoryRow, Job, JobDetail, JobView, Owner, Posting, Store};
+use axoflow_db::{HistoryRow, Job, JobDetail, JobView, Owner, Posting, PullStatus, Store};
 use axoflow_pipeline::Salary;
 use axoflow_pipeline::stage::Stage;
 use axoflow_storage::Storage;
@@ -37,11 +37,12 @@ const MAX_URL_CHARS: usize = 2048;
 /// The largest whole number JSON reads exactly (2^53 - 1), so an amount above it is refused.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-/// What the handlers share: the store and the built files, if any.
+/// What the handlers share: the store, the built files, if any, and whether this server pulls jobs.
 #[derive(Debug)]
 struct Shared {
     store: Store,
     files: Option<Files>,
+    pull_jobs: bool,
 }
 
 /// The dashboard's router: the job, account, profile and answers endpoints, the files for every other GET or HEAD, and
@@ -53,13 +54,18 @@ pub fn router<P: ResumeParser>(
     access: Access,
     parser: Option<P>,
     storage: Option<Storage>,
+    pull_jobs: bool,
 ) -> axum::Router {
     let access = Arc::new(access);
     let profile_routes = profile::routes(store.clone(), Arc::clone(&access), parser, storage);
     let answer_routes = answers::routes(store.clone(), Arc::clone(&access));
     let account_routes = accounts::routes(store.clone(), Arc::clone(&access));
     let sessions = store.clone();
-    let state = Arc::new(Shared { store, files });
+    let state = Arc::new(Shared {
+        store,
+        files,
+        pull_jobs,
+    });
     axum::Router::new()
         .route("/api/jobs", get(list_jobs))
         .route("/api/jobs/{id}", get(get_job))
@@ -77,20 +83,25 @@ async fn list_jobs(
     State(state): State<Arc<Shared>>,
     Extension(owner): Extension<Owner>,
 ) -> Response {
-    if !owner.first {
-        return json_response(StatusCode::OK, &json!({ "jobs": [] }));
-    }
-    match state.store.list_jobs().await {
-        Ok(listing) => {
+    let read = async {
+        let listing = state.store.list_jobs(owner.account_id).await?;
+        let status = state.store.pull_status(owner.account_id).await?;
+        Ok::<_, axoflow_db::Error>((listing, status))
+    };
+    match read.await {
+        Ok((listing, status)) => {
             for id in &listing.unreadable {
                 eprintln!(
                     "dashboard: left stored job {id} off the list: its state is not one the rules accept"
                 );
             }
             let jobs: Result<Vec<Value>, ()> = listing.jobs.iter().map(job_json).collect();
-            match jobs {
-                Ok(jobs) => json_response(StatusCode::OK, &json!({ "jobs": jobs })),
-                Err(()) => internal("the list"),
+            let pull = pull_json(state.pull_jobs, &status, listing.not_shown);
+            match (jobs, pull) {
+                (Ok(jobs), Ok(pull)) => {
+                    json_response(StatusCode::OK, &json!({ "jobs": jobs, "pull": pull }))
+                }
+                _ => internal("the list"),
             }
         }
         Err(error) => {
@@ -100,19 +111,40 @@ async fn list_jobs(
     }
 }
 
+/// Where the pull stands for one account, as the contract describes it.
+fn pull_json(on: bool, status: &PullStatus, not_shown: i64) -> Result<Value, ()> {
+    let running = status
+        .running
+        .filter(|_| on)
+        .map(|(read, boards)| json!({ "boardsRead": read, "boards": boards }));
+    let last_finished = match status.last_finished {
+        Some((at, read, boards)) => {
+            Some(json!({ "at": time(at)?, "boardsRead": read, "boards": boards }))
+        }
+        None => None,
+    };
+    Ok(json!({
+        "on": on,
+        "titlesSaved": status.titles_saved,
+        "running": running,
+        "lastFinished": last_finished,
+        "nextAt": time(status.next_ms)?,
+        "leftOutByLocation": status.left_out_by_location,
+        "leftOutByOther": status.left_out_by_other,
+        "notShown": not_shown,
+    }))
+}
+
 async fn get_job(
     State(state): State<Arc<Shared>>,
     Extension(owner): Extension<Owner>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
-    if !owner.first {
-        return not_found();
-    }
     // A rejected path (not UTF-8 once decoded) is one more ID that no job has, not axum's own 400.
     let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
         return not_found();
     };
-    match state.store.job_detail(id).await {
+    match state.store.job_detail(owner.account_id, id).await {
         Ok(Some(detail)) => match application_json(&detail) {
             Ok(value) => json_response(StatusCode::OK, &value),
             Err(()) => internal("the job"),
@@ -158,7 +190,9 @@ pub fn canonical_id(text: &str) -> Option<i64> {
 fn job_json(view: &JobView) -> Result<Value, ()> {
     let job = &view.job;
     let stage = job.state.stage();
-    let shows_reason = matches!(stage, Stage::Skipped | Stage::Failed | Stage::NeedsYou);
+    // A pulled job says why it matched.
+    let shows_reason =
+        view.held || matches!(stage, Stage::Skipped | Stage::Failed | Stage::NeedsYou);
     let reason = if shows_reason {
         non_blank(&job.reason)
     } else {

@@ -312,6 +312,7 @@ fn config(options: &sqlx::postgres::PgConnectOptions) -> Config {
         },
         anthropic_api_key: None,
         storage: None,
+        pull_jobs: false,
     }
 }
 
@@ -371,6 +372,7 @@ async fn the_stop_signal_stops_both_listeners() {
             files: None,
             parser: None::<ClaudeReader>,
             storage: None,
+            pull_jobs: false,
         }),
         StandIns,
         async move {

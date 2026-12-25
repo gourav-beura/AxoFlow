@@ -6,11 +6,12 @@ publish = false
 description = "The tools server: the MCP endpoint that agent loops call, the station runner, and the commands for the lease and the limits."
 
 # An app: it connects the core (axoflow-pipeline) and the adapters (axoflow-db, axoflow-resume,
-# axoflow-storage) and serves them.
+# axoflow-storage, axoflow-feeds) and serves them.
 # Nothing else.
 # rmcp and axum have no default features; each one lists only what the endpoint uses.
 [dependencies]
 axoflow-db = { path = "../../packages/db" }
+axoflow-feeds = { path = "../../packages/feeds" }
 axoflow-pipeline = { path = "../../packages/pipeline" }
 axoflow-resume = { path = "../../packages/resume" }
 axoflow-storage = { path = "../../packages/storage" }

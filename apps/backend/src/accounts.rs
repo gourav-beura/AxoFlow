@@ -231,10 +231,7 @@ async fn reset_password(State(state): State<Arc<Shared>>, request: Request) -> R
 
 /// A session as the contract describes it.
 fn account(owner: &Owner) -> Response {
-    json_response(
-        StatusCode::OK,
-        &json!({ "email": owner.email, "hasJobs": owner.first }),
-    )
+    json_response(StatusCode::OK, &json!({ "email": owner.email }))
 }
 
 /// The session, with the cookie that carries it.

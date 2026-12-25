@@ -5,10 +5,12 @@ The Claude API adapter (`layer = "adapter"`): the bytes of a PDF résumé in, th
 - `src/request.rs`: the one request. The model is `MODEL`. No tools, no Files API.
 - `src/reply.rs`: the answer's type. The JSON schema is derived from it, with every property required.
 - `src/lib.rs`: `ClaudeReader`. One retry, 120 seconds for the whole call, and output only when the model stopped with `end_turn`.
+- `src/trace.rs`: the record of a call ([ADR-0055](../../docs/adr/0055-langfuse-traces.md)): the instruction, the PDF's size, the tokens of each attempt, and what the app keeps of the answer, with contact details and links replaced and any text that may hold an ID number left out. The must-redact cases are tables in `tests/reading.rs`. `read` returns it with the result. The PDF is never part of it.
 - `src/error.rs`: the kinds of failure. An error holds the kind and the API's request ID, never the key, the résumé, the reply or the SDK's text.
 
 ## Rules
 
 - No test reaches the real API. Use the SDK's mock client (`ClaudeReader::with_client`), with an invented key.
+- A new field of the answer that can hold a contact detail is added to the replaced ones in `src/trace.rs`, with a test.
 - Read no environment variable here. The key comes from the app's `src/settings.rs`.
 - Before you change the request, check the model, the parameters and the stop reasons against the Claude docs.

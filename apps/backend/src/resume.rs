@@ -3,16 +3,20 @@
 
 use std::future::Future;
 
+use axoflow_pipeline::model_call::ModelCall;
 use axoflow_pipeline::profile::Details;
 use axoflow_resume::{ClaudeReader, ReadError};
 
-/// Reads one PDF into the details it states, as reported and not yet cleaned.
+/// Reads one PDF into the details it states, as reported and not yet cleaned, with the record of the call it made.
 pub trait ResumeParser: Send + Sync + 'static {
-    fn read(&self, pdf: Vec<u8>) -> impl Future<Output = Result<Details, ReadError>> + Send;
+    fn read(
+        &self,
+        pdf: Vec<u8>,
+    ) -> impl Future<Output = (Result<Details, ReadError>, ModelCall)> + Send;
 }
 
 impl ResumeParser for ClaudeReader {
-    async fn read(&self, pdf: Vec<u8>) -> Result<Details, ReadError> {
+    async fn read(&self, pdf: Vec<u8>) -> (Result<Details, ReadError>, ModelCall) {
         ClaudeReader::read(self, &pdf).await
     }
 }

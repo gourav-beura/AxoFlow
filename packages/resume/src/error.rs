@@ -37,7 +37,7 @@ impl Failure {
         )
     }
 
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Failure::TimedOut => "no answer in time",
             Failure::Unreachable => "the API could not be reached",

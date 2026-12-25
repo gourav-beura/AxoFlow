@@ -226,7 +226,7 @@ Changing the Postgres image to another major version is not an ordinary deploy: 
 
 ### Secrets, and how to replace one
 
-- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, `AXOFLOW_DASHBOARD_LOGIN`, the listen address, the station setting, `AXOFLOW_PULL_JOBS` when the job pull is turned off, the four `AXOFLOW_STORAGE_*` settings and, when résumés are read, `ANTHROPIC_API_KEY`. `minio.env` holds the file store's credentials, which the backend also has in `backend.env`. All three are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
+- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, `AXOFLOW_DASHBOARD_LOGIN`, the listen address, the station setting, `AXOFLOW_PULL_JOBS` when the job pull is turned off, the four `AXOFLOW_STORAGE_*` settings, when calls are traced the three `AXOFLOW_LANGFUSE_*` settings ([Langfuse](#langfuse)) and, when résumés are read, `ANTHROPIC_API_KEY`. `minio.env` holds the file store's credentials, which the backend also has in `backend.env`. All three are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
 - The database container does not receive the token. The token is not in the repo, the image, GitHub, a log or a command's arguments.
 - The existing CI deploy key logs in as `cephi`, so whoever holds it can read these files. Restricting that key is a separate decision.
 - To replace the token: edit `AXOFLOW_TOOLS_TOKEN` in `backend.env` to a new value of at least 32 letters and digits. The backend reads its environment file only when its container is created, so recreate it on the commit it runs:
@@ -345,3 +345,49 @@ cd /home/cephi/axoflow/dev/backend && echo 'AXOFLOW_PULL_JOBS=off' >>backend.env
 ```
 
 Migration 0007 moves each job's posting into its own table, so a version from before it cannot run on the new database. Going back means restoring the backup the deploy made first ([Backups and restore](#backups-and-restore)).
+
+## Langfuse
+
+Langfuse shows a trace of each call to the Claude API: the instruction, the redacted answer, the tokens, the cost, the time and the outcome ([ADR-0055](adr/0055-langfuse-traces.md)). It runs on cephi-server, in containers of its own, at `https://cephilab.tail6bc98a.ts.net/llmops`. CI does none of the steps below: each is the person's to approve and run.
+
+Know these three things before setting it up:
+
+- It shares a browser origin with the other apps on `:443`.
+- Access cannot be limited per device by port, so every device that reaches `:443` reaches its login page. The login is the protection.
+- The web image is built on the server, and each upgrade means a rebuild.
+
+### Set it up
+
+In this order. Run the commands on cephi-server, logged in as `cephi`, from a checkout of the pull request's commit.
+
+| # | Step | Expected result |
+|---|---|---|
+| 1 | `bash deploy/langfuse-setup.sh` | A plan: the build command, the images and limits, port 8151, the volumes, the secrets file, the retention, the three `backend.env` lines, the nginx lines, and "Nothing was changed". No secret is printed |
+| 2 | Read the plan, then `bash deploy/langfuse-setup.sh --apply`. It builds the web image first, which takes a long time and needs the network, then starts the services, sets the retention, adds the three lines and, last, the nginx route | It ends with "Langfuse is running at ..." and exit 0 |
+| 3 | At once, open `https://cephilab.tail6bc98a.ts.net/llmops` and sign up | You are in the organization AxoFlow as its owner, with the project `axoflow-dev`. The address bar keeps `/llmops` |
+| 4 | `bash deploy/langfuse-setup.sh --close-sign-up` | "Sign-up is closed. Accounts that exist: 1". A new sign-up in a private window is refused. With no account yet, it refuses and changes nothing |
+| 5 | Merge the pull request into `dev` | CI deploys, and the new backend container reads the three lines. To recreate it without a deploy, use the commands under [Secrets](#secrets-and-how-to-replace-one) |
+| 6 | `docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend check-tracing` | "Langfuse accepted the trace check-tracing", and within a minute that trace is in the project, marked `dev` |
+| 7 | Upload a résumé on the Profile page, then open its trace | One generation `read-resume` with the model asked and the one that served it, start and end, the instruction and the PDF's size as input, the answer as output, token counts, a cost in USD and the request ID. Your name, email, phone, address and links read `[removed]`, as does any text that may hold a passport, ID or Social Security number (one with six or more digits close together, so also a large amount), and the PDF is not there |
+
+Setup, with or without `--apply`, stops and changes nothing when Docker, Compose or Buildx does not work; Tailscale is not running; Funnel is on for HTTPS 443, which would open the sign-up page to the internet; port 8151 is used by another program; `langfuse.env` is missing while a Langfuse volume exists; the dev `backend.env` is missing; the shared nginx or its network is missing; or the nginx file has an `/llmops` location that differs from `deploy/langfuse-nginx.conf`. A failed build changes nothing else. A run that was interrupted is finished by running it again. A second `--apply` keeps the secrets, volumes, lines and a closed sign-up. When nginx could not be reloaded after the route was written, the next `--apply` tests and reloads it.
+
+### Server checks
+
+| Check | Command | Expected |
+|---|---|---|
+| The containers are up | `docker ps --filter name=axoflow-langfuse-` | Six containers, all Up |
+| Only one new port, on loopback | `ss -ltn`, compared with before step 2 | The one new line is `127.0.0.1:8151` |
+| The other routes are unchanged | open `/git/`, `/errors/`, `/analytics`, `/jobs/` and `/job-dev/` | As before |
+| Serve is unchanged | `tailscale serve status`, compared with before step 2 | The same entries |
+| The nginx change | `diff <backup named by setup> /home/cephi/prog/forgejo/nginx/conf.d/forgejo.conf` | Only the lines of `deploy/langfuse-nginx.conf` |
+
+### Looking after it
+
+- **Settings.** `/home/cephi/axoflow/langfuse/langfuse.env` (mode 600) holds the database passwords, Langfuse's own keys and the project's key pair. The backend reads `AXOFLOW_LANGFUSE_URL`, `AXOFLOW_LANGFUSE_PROJECT_ID` and `AXOFLOW_LANGFUSE_SECRET_KEY` from the dev `backend.env`. With none of them set, tracing is off; with only some, the backend does not start and names the missing one.
+- **Replace the project's key.** In an editor, give both `LANGFUSE_INIT_PROJECT_PUBLIC_KEY` (`pk-lf-` and new letters and digits) and `LANGFUSE_INIT_PROJECT_SECRET_KEY` (`sk-lf-` likewise) new values in `langfuse.env`; a new secret key alone is ignored. Run `--apply`, recreate the backend container, run `check-tracing`, then delete the old key in Langfuse under the project's API keys.
+- **Update.** Change the version, the source commit and the worker image's digest (and any other digest) in `deploy/langfuse-env.sh` in a pull request, then run the preview and `--apply` from that commit. The web image is built again. Read the release notes first: a database migration cannot be undone, and there is no backup. Then check Langfuse's [retention page](https://langfuse.com/faq/all/self-hosted-delete-old-data-without-license) again: a new version can add a table that holds trace text, which would be kept past 30 days until setup gives it a TTL too. Remove the old web image with `docker image rm` once the new one works.
+- **Turn tracing off.** Remove the three lines from `backend.env` and recreate the backend container. A later `--apply` adds them again.
+- **Remove Langfuse.** Turn tracing off. Then, on cephi-server: `docker rm -f` the six `axoflow-langfuse-` containers; `docker volume rm` the four `axoflow-langfuse-` volumes (this deletes every trace and account); remove the `/llmops` lines from the shared nginx file, then `docker exec forgejo-nginx nginx -t` and `docker exec forgejo-nginx nginx -s reload`; `docker image rm axoflow-langfuse-web:4.105.0-llmops`; delete `/home/cephi/axoflow/langfuse/`.
+- **A lost `langfuse.env`.** Setup stops, because new secrets would not open the volumes. There is no backup of the file. Keys that encrypt stored data cannot be recovered, so remove Langfuse as above, volumes included, and set it up again.
+- **Not backed up.** Traces, accounts, `langfuse.env` and the built image. Losing the server's disk loses them. While Langfuse is down, the backend drops traces and logs how many.

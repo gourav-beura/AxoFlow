@@ -747,6 +747,7 @@ fn config(options: &sqlx::postgres::PgConnectOptions, pull_jobs: bool) -> Config
         },
         anthropic_api_key: None,
         storage: None,
+        tracing: None,
         pull_jobs,
     }
 }

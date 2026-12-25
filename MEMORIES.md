@@ -65,6 +65,15 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - A job's details are at `GET https://{host}/wday/cxs/{tenant}/{site}{externalPath}`: `jobPostingInfo` holds `location`, `additionalLocations` (texts) and `jobDescription`. One probe of one public board on 2026-12-24 showed it; NVIDIA's and Autodesk's lists answered 429 to a single request from the Mac.
 - Boards write places many ways: "USA, UT, Salt Lake City", "CAN, BC, Remote", "IND.DEL.Home Office", "USA.VA.Reston". The link's place (`/job/USA-IL-Chicago/...`) is the main location with punctuation turned into hyphens or dropped.
 
+## 2026-12-25
+
+**Langfuse**
+- The published `langfuse/langfuse` web image cannot run under a path. A base path needs `web/Dockerfile` built with `NEXT_PUBLIC_BASE_PATH`, and `NEXTAUTH_URL` then ends in `<path>/api/auth`. The worker's published image works unchanged.
+- Langfuse reads the quotes of a quoted `LANGFUSE_INIT_*` value as part of it.
+- Its start-up creates the project's API key only when the public key is new, so replacing a key means replacing both halves.
+- Its retention setting needs a paid licence, so a ClickHouse TTL and a MinIO expiry rule do it.
+- Its OTLP endpoint rejects a span with a bad ID with 400, and reports other rejected spans in a 200 answer's `partialSuccess`.
+
 ## 2026-12-23
 
 **Dashboard API**

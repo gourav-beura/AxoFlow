@@ -12,7 +12,9 @@ A job is `remote` in the API when its stored location says so ([ADR-0053](../../
 
 Résumé files are in MinIO, through `axoflow-storage` ([ADR-0049](../../docs/adr/0049-resume-files-in-minio.md)). The four `AXOFLOW_STORAGE_*` settings are all set or all unset; without them uploads and downloads are not set up and everything else works. A file is put and read back before its row is written, its size and SHA-256 are checked before it is sent, and the backend never deletes one. No log line or error body holds the credentials, a stored file's name or its bytes. `move_resumes.rs` moves the PDFs still in Postgres.
 
-The tools server: the MCP endpoint that agent loops call (`board` and `step`), the step runner that runs one station and reports it through the core's rules, the stand-in stations, and the commands. It is the crate `axoflow-backend`, layer `app` (`Cargo.toml`). It connects the core (`axoflow-pipeline`) and the adapters (`axoflow-db`, `axoflow-feeds`, `axoflow-resume`, `axoflow-storage`) and nothing else. The design is in [ADR-0036](../../docs/adr/0036-job-leases.md) (leases) and [ADR-0037](../../docs/adr/0037-tools-server-and-grpc.md) (the endpoint and gRPC).
+Each model call is traced to Langfuse ([ADR-0055](../../docs/adr/0055-langfuse-traces.md)). `tracing.rs` starts a record before a call and finishes it after; a dropped one is sent as `cancelled`. It is off unless the three `AXOFLOW_LANGFUSE_*` settings are set, and it never slows or fails a request. A new model call uses the same two steps with its own adapter's `ModelCall`. No log line holds the key, the address, an input or an output.
+
+The tools server: the MCP endpoint that agent loops call (`board` and `step`), the step runner that runs one station and reports it through the core's rules, the stand-in stations, and the commands. It is the crate `axoflow-backend`, layer `app` (`Cargo.toml`). It connects the core (`axoflow-pipeline`) and the adapters (`axoflow-db`, `axoflow-feeds`, `axoflow-resume`, `axoflow-storage`, `axoflow-langfuse`) and nothing else. The design is in [ADR-0036](../../docs/adr/0036-job-leases.md) (leases) and [ADR-0037](../../docs/adr/0037-tools-server-and-grpc.md) (the endpoint and gRPC).
 
 - `src/settings.rs`: the settings from the environment, read in one place. `serve` refuses a missing or invalid one and names it without its value. `AXOFLOW_TOOLS_HOSTS` adds `Host` names to the loopback names; an empty entry, a scheme, a path, a wildcard or a bad port is refused.
 - `src/http.rs`: the endpoint at `/mcp`, the `Host` check (the loopback names plus the configured ones; the SDK's list is replaced, so it cannot be emptied) and the bearer-token check (constant time).
@@ -20,7 +22,7 @@ The tools server: the MCP endpoint that agent loops call (`board` and `step`), t
 - `src/runner.rs`: runs one station on a claim with a time limit, renews the claim at the renewal interval while it works, and reports the result as one move. A refused renewal stops the station and returns `claim_lost`.
 - `src/stations/`: the station trait, and `stand_in.rs`, the three stand-ins (Scout, Writer, Reviewer) that answer the same way every time. Their history names start with `stand-in-`.
 - `src/server.rs`: `serve`. It migrates the database, listens on loopback, sweeps the leases that run out once per renewal interval, and on Ctrl-C or SIGTERM lets running steps finish for up to 10 seconds.
-- `src/commands.rs`: `add`, `pause`, `resume`, `cap`, `reset-code`, `move-resumes` and `check-storage`.
+- `src/commands.rs`: `add`, `pause`, `resume`, `cap`, `reset-code`, `move-resumes`, `check-storage` and `check-tracing`.
 - `tests/`: the endpoint over HTTP, the runner with scripted stations, the server (the sweep on its timer, the stop grace, SIGTERM and SIGINT), and the commands and settings. `tests/support/mod.rs` reuses the adapter's test support by path.
 
 ## Rules

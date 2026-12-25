@@ -24,8 +24,9 @@ use axoflow_backend::move_resumes::{Moved, check_storage, move_resumes};
 use axoflow_backend::resume::ResumeParser;
 use axoflow_backend::settings::{Config, ConfigError, Dashboard};
 use axoflow_db::Store;
+use axoflow_pipeline::model_call::ModelCall;
 use axoflow_pipeline::profile::Details;
-use axoflow_resume::ReadError;
+use axoflow_resume::{ReadError, started_call};
 use axoflow_storage::{Storage, sha256_hex};
 use axum::body::Bytes;
 use axum::extract::State;
@@ -47,8 +48,8 @@ const B_COOKIE: &str = "__Host-axoflow_session=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA
 struct Reads;
 
 impl ResumeParser for Reads {
-    async fn read(&self, _pdf: Vec<u8>) -> Result<Details, ReadError> {
-        Ok(Details::default())
+    async fn read(&self, pdf: Vec<u8>) -> (Result<Details, ReadError>, ModelCall) {
+        (Ok(Details::default()), started_call(pdf.len()))
     }
 }
 

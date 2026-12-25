@@ -10,7 +10,7 @@
 | [job-sources.md](job-sources.md) | Where job postings come from |
 | [screening.md](screening.md) | How postings are filtered and scored, and what the pull keeps |
 | [engineering-rules.md](engineering-rules.md) | Design rules for the Rust backend and the dashboard, and what checks each one |
-| [deploy.md](deploy.md) | Pull request checks, the Tailscale `/jobs/` site, the `/job-dev/` redirect to the dev app, and the dev backend on cephi-server with its backups |
+| [deploy.md](deploy.md) | Pull request checks, the Tailscale `/jobs/` site, the `/job-dev/` redirect to the dev app, the dev backend on cephi-server with its backups, and Langfuse |
 | [reuse-job-applier.md](reuse-job-applier.md) | What to take from the earlier project |
 | [reference-career-ops.md](reference-career-ops.md) | What to take from the open-source career-ops |
 | [adr/](adr/) | Decisions |

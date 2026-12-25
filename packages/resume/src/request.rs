@@ -17,7 +17,7 @@ pub const MAX_TOKENS: i64 = 16_000;
 /// Lets the API run the request on another Claude model when a safety classifier declines it.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
-const INSTRUCTION: &str = "The attached document is a résumé. Report the details it states, in the given structure.\n\
+pub(crate) const INSTRUCTION: &str = "The attached document is a résumé. Report the details it states, in the given structure.\n\
 - Copy only what the document states, in its own words and its own date formats.\n\
 - Use null for a value the document does not state, and an empty list when it has no such entries.\n\
 - Do not infer, translate, improve or complete anything.\n\

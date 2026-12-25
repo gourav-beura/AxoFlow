@@ -25,8 +25,9 @@ use axoflow_backend::resume::ResumeParser;
 use axoflow_backend::session::COOKIE;
 use axoflow_backend::settings::Dashboard;
 use axoflow_db::Store;
+use axoflow_pipeline::model_call::ModelCall;
 use axoflow_pipeline::profile::Details;
-use axoflow_resume::ReadError;
+use axoflow_resume::{ReadError, started_call};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
@@ -55,14 +56,17 @@ struct Held {
 }
 
 impl ResumeParser for Held {
-    fn read(&self, _pdf: Vec<u8>) -> impl Future<Output = Result<Details, ReadError>> + Send {
+    fn read(
+        &self,
+        pdf: Vec<u8>,
+    ) -> impl Future<Output = (Result<Details, ReadError>, ModelCall)> + Send {
         let held = self.clone();
         async move {
             if held.hold {
                 held.started.notify_one();
                 held.go.notified().await;
             }
-            Ok(details("Ada Byron"))
+            (Ok(details("Ada Byron")), started_call(pdf.len()))
         }
     }
 }

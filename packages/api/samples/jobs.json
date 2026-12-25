@@ -384,5 +384,15 @@
       "foundAt": "2026-12-08T11:15:00Z",
       "updatedAt": "2026-12-17T14:00:00Z"
     }
-  ]
+  ],
+  "pull": {
+    "on": true,
+    "titlesSaved": true,
+    "running": null,
+    "lastFinished": { "at": "2026-12-24T18:31:00.000Z", "boardsRead": 1021, "boards": 1068 },
+    "nextAt": "2026-12-25T00:00:00.000Z",
+    "leftOutByLocation": 214,
+    "leftOutByOther": 37,
+    "notShown": 0
+  }
 }

@@ -751,11 +751,10 @@
       "Session": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["email", "hasJobs"],
+        "required": ["email"],
         "description": "The account this browser is logged in to.",
         "properties": {
-          "email": { "type": "string" },
-          "hasJobs": { "type": "boolean", "description": "True for the first account, the one AxoFlow finds jobs for." }
+          "email": { "type": "string" }
         }
       },
       "LoginRequest": {
@@ -887,9 +886,45 @@
       "JobsResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["jobs"],
+        "required": ["jobs", "pull"],
         "properties": {
-          "jobs": { "type": "array", "items": { "$ref": "#/components/schemas/Job" } }
+          "jobs": { "type": "array", "items": { "$ref": "#/components/schemas/Job" } },
+          "pull": { "$ref": "#/components/schemas/Pull" }
+        }
+      },
+      "Pull": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Where the search of the company job boards stands for this account.",
+        "required": ["on", "titlesSaved", "running", "lastFinished", "nextAt", "leftOutByLocation", "leftOutByOther", "notShown"],
+        "properties": {
+          "on": { "type": "boolean", "description": "False when the server does not search." },
+          "titlesSaved": { "type": "boolean", "description": "True when the account has saved job titles." },
+          "running": { "anyOf": [{ "$ref": "#/components/schemas/PullRunning" }, { "type": "null" }] },
+          "lastFinished": { "anyOf": [{ "$ref": "#/components/schemas/PullFinished" }, { "type": "null" }] },
+          "nextAt": { "type": "string", "format": "date-time" },
+          "leftOutByLocation": { "type": "integer", "minimum": 0, "description": "Jobs with your titles that only the location rule left out." },
+          "leftOutByOther": { "type": "integer", "minimum": 0, "description": "Jobs with your titles that another rule left out." },
+          "notShown": { "type": "integer", "minimum": 0, "description": "Matching jobs past the most the list holds." }
+        }
+      },
+      "PullRunning": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["boardsRead", "boards"],
+        "properties": {
+          "boardsRead": { "type": "integer", "minimum": 0 },
+          "boards": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "PullFinished": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "boardsRead", "boards"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "boardsRead": { "type": "integer", "minimum": 0 },
+          "boards": { "type": "integer", "minimum": 0 }
         }
       },
       "Application": {

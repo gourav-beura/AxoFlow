@@ -21,7 +21,7 @@ The prod site at `/jobs/` has no API. It shows the samples, with a "Sample data"
 
 ## Endpoints
 
-Accounts ([ADR-0047](../../docs/adr/0047-accounts.md)). A `Session` is `{email, hasJobs}`, and each call that logs in sets the cookie:
+Accounts ([ADR-0047](../../docs/adr/0047-accounts.md)). A `Session` is `{email}`, and each call that logs in sets the cookie:
 
 - `GET /api/session` returns the `Session`, or 401 `signed_out`.
 - `POST /api/session` takes `{email, password}` and logs in. 401 `wrong_login`; 429 `too_many_attempts` after 10 failures in a row, for 15 minutes.
@@ -29,9 +29,9 @@ Accounts ([ADR-0047](../../docs/adr/0047-accounts.md)). A `Session` is `{email, 
 - `POST /api/accounts` takes `{email, password}` and signs up. 409 `email_taken` or `first_account_needed`; 400 `invalid_request` names the field.
 - `POST /api/password-reset` takes `{email, code, password}`. 400 `reset_code_invalid`. The owner makes the code with `axoflow-backend reset-code <email>`.
 
-Jobs are the first account's. Another account gets `{"jobs": []}` and 404 for each job.
+Each account reads its own jobs. Another account's job ID is 404, the same as an unknown one.
 
-- `GET /api/jobs` returns `{"jobs": [Job]}`, newest update first. It does not page.
+- `GET /api/jobs` returns `{"jobs": [Job], "pull": Pull}`. Jobs you added come first, newest update first, then the jobs AxoFlow found, newest posting first. It holds at most 300 found jobs, and `pull.notShown` counts the rest. It does not page. `pull` says whether this server searches, whether you have saved job titles, the search that runs, the last one that finished, the next time, and how many jobs with your titles the rules left out ([ADR-0051](../../docs/adr/0051-job-ingest.md)).
 - `GET /api/jobs/{id}` returns one `Application`. `id` is the decimal text the board gives, such as `"12"`. Any other text (`j_001`, `0`, `007`, a number beyond 64 bits) is 404.
 
 The profile ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)):
@@ -62,7 +62,7 @@ The database does not hold these yet, so they come back empty:
 - `brief`, `proof`: null.
 - `history[].verdict`: null.
 
-`outcome` is `"pending"` for a submitted or confirmed job, and null otherwise. `reason` is set only for skipped, failed and needs-you jobs. `source` reads `You sent a link` for a link you sent. A stored job the rules cannot read is left out of the list; asking for it by ID gives 500.
+`outcome` is `"pending"` for a submitted or confirmed job, and null otherwise. `reason` is set for skipped, failed and needs-you jobs, and for a found job that no station works on yet, where it says why the job matched. `source` reads `You sent a link` for a link you sent. A stored job the rules cannot read is left out of the list; asking for it by ID gives 500.
 
 ## Errors
 

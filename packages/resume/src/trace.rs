@@ -195,15 +195,22 @@ impl Secrets {
                 add(value, false);
             }
             if let Some(name) = &details.name {
-                for word in name
-                    .split(|c: char| c.is_whitespace() || c == ',' || c == '.')
-                    .filter(|word| !word.is_empty())
-                {
+                let words = name.split(|c: char| c.is_whitespace() || c == ',' || c == '.');
+                // Also each part between any other marks: a nickname in brackets or quotes, and each half of a
+                // hyphenated name. The words above stay, for a name whose accents are marks of their own.
+                let parts = name.split(|c: char| !c.is_alphanumeric());
+                for word in words.chain(parts.clone()) {
                     add(word, true);
                 }
                 // A name in an unspaced script is often written without the space it was reported with.
                 if name.chars().any(unspaced) {
                     add(&name.split_whitespace().collect::<String>(), false);
+                    add(
+                        &parts
+                            .filter(|part| part.chars().any(unspaced))
+                            .collect::<String>(),
+                        false,
+                    );
                 }
             }
             let links = [&details.linkedin, &details.github, &details.website]
@@ -340,10 +347,18 @@ fn in_phone(character: char) -> bool {
 const ID_DIGITS: usize = 6;
 
 /// Whether the text may hold a passport, ID or Social Security number, labelled or not. It does not say which part is
-/// the number, so the whole text is left out. Digits count together until a word stands between them, and two years,
-/// such as `2019 - 2023`, do not count.
+/// the number, so the whole text is left out. Digits count together until a word stands between them. A year counts
+/// like any other digits, unless all of what was counted together is a date (`is_date`).
 fn may_hold_id_number(text: &str) -> bool {
-    let (mut run, mut years) = (0, 0);
+    // What is being counted: where it starts and ends, its digits, and the word in front of it.
+    let (mut start, mut end, mut run) = (None, 0, 0);
+    let mut before = "";
+    let too_long = |start: Option<usize>, end: usize, run: usize, before: &str| {
+        run >= ID_DIGITS
+            && !start
+                .and_then(|start| text.get(start..end))
+                .is_some_and(|stretch| is_date(stretch, before))
+    };
     for word in text
         .split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -352,27 +367,49 @@ fn may_hold_id_number(text: &str) -> bool {
         let length = word.chars().count();
         // A short word in capitals is a part of some ID numbers, as in `QQ 12 34 56 C`.
         let part = length <= 2 && word.chars().all(char::is_uppercase);
-        if count == 0 {
-            if !part {
-                (run, years) = (0, 0);
+        if count == 0 && !part {
+            if too_long(start, end, run, before) {
+                return true;
             }
+            (start, run, before) = (None, 0, word);
             continue;
         }
         // Some national ID numbers mix letters with fewer digits.
-        if count < length && count >= 4 && length >= 8 {
+        if count > 0 && count < length && count >= 4 && length >= 8 {
             return true;
         }
-        let year = count == 4 && length == 4 && (word.starts_with("19") || word.starts_with("20"));
-        if year && years < 2 {
-            years += 1;
-        } else {
-            run += count;
-        }
-        if run >= ID_DIGITS {
-            return true;
-        }
+        // The word is a slice of the text, so this is its position in it.
+        let at = word.as_ptr().addr() - text.as_ptr().addr();
+        start.get_or_insert(at);
+        end = at + word.len();
+        run += count;
     }
-    false
+    too_long(start, end, run, before)
+}
+
+/// Whether the whole of a stretch of digits is one of the few dates that are long enough to look like an ID number: a
+/// range of two years such as `2019 - 2023`, a month and year such as `01/2019`, or the number and year of a standard
+/// after `ISO` or `IEC`, such as `27001:2013`. Any digit or capital part beside it makes it none of these.
+fn is_date(stretch: &str, before: &str) -> bool {
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let year = |text: &str| {
+        text.len() == 4 && digits(text) && (text.starts_with("19") || text.starts_with("20"))
+    };
+    if let Some((month, of)) = stretch.split_once('/') {
+        return month.len() == 2 && digits(month) && ("01"..="12").contains(&month) && year(of);
+    }
+    if let Some((number, of)) = stretch.split_once(':') {
+        return matches!(before, "ISO" | "IEC")
+            && matches!(number.len(), 4 | 5)
+            && digits(number)
+            && year(of);
+    }
+    stretch
+        .split_once(['-', '\u{2013}', '\u{2014}'])
+        .is_some_and(|(from, to)| {
+            let (from, to) = (from.trim(), to.trim());
+            year(from) && year(to) && from <= to
+        })
 }
 
 /// Replaces each word that holds `@`, `://` or `www.`, or is a domain name with a path.

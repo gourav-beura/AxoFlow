@@ -368,7 +368,7 @@ async fn recorded_with(name: Option<&str>, phone: Option<&str>, text_in: &str) -
 
 /// The person's rule: passport, ID and Social Security numbers are never collected. Each row is a text a model could
 /// copy into the answer, and the part of it that must not be in the trace.
-const MUST_REDACT_NUMBERS: [(&str, &str); 20] = [
+const MUST_REDACT_NUMBERS: [(&str, &str); 32] = [
     ("SSN 123-45-6789", "6789"),
     ("123-45-6789", "6789"),
     ("123456789", "123456789"),
@@ -389,14 +389,44 @@ const MUST_REDACT_NUMBERS: [(&str, &str); 20] = [
     ("Number 123\u{200b}45\u{200b}6789", "6789"),
     ("\u{62a4}\u{7167}E12345678", "12345678"),
     ("1234567890123", "1234567890123"),
+    // A group that looks like a year is part of the number.
+    ("123.45.2019", "123.45"),
+    ("123.45.1987", "123.45"),
+    ("123/45/1987", "123/45"),
+    ("Ref 123/45/1987", "123/45"),
+    ("AB 123 2019", "123 2019"),
+    ("K 2019 1234", "2019 1234"),
+    ("2012 3456", "2012 3456"),
+    ("2012 - 3456", "3456"),
+    ("2019 2023", "2019 2023"),
+    ("123 2012 - 2019", "123 2012"),
+    ("K 2012-2019", "2012-2019"),
+    ("Ref 27001:2013", "27001"),
 ];
 
 /// Contact values the résumé states, repeated in a shorter or an unspaced form: the reported name, the reported phone,
 /// the text, and the part that must not be in the trace.
-const MUST_REDACT_CONTACTS: [(&str, &str, &str, &str); 9] = [
-    ("Ada Byron", "+65 9123 4567", "Ring 9123 4567 today", "4567"),
-    ("Ada Byron", "+65 9123 4567", "Ring 91234567", "4567"),
-    ("Ada Byron", "+353 1 234 5678", "Ring 01 234 5678", "5678"),
+const MUST_REDACT_CONTACTS: [(&str, &str, &str, &str); 14] = [
+    ("Xiaoming (Tom) Wang", "", "Tom led it", "tom"),
+    ("Robert \"Bob\" Smith", "", "Bob led it", "bob"),
+    (
+        "Ana Garc\u{ed}a-L\u{f3}pez",
+        "",
+        "Garc\u{ed}a led it",
+        "garc\u{ed}a",
+    ),
+    (
+        "Ana Garc\u{ed}a-L\u{f3}pez",
+        "",
+        "L\u{f3}pez led it",
+        "l\u{f3}pez",
+    ),
+    (
+        "\u{738b}\u{5c0f}\u{660e}\u{ff08}Tom\u{ff09}",
+        "",
+        "\u{6211}\u{662f}\u{738b}\u{5c0f}\u{660e}",
+        "\u{5c0f}\u{660e}",
+    ),
     ("Wei Li", "", "Mr Li led it", "li led"),
     ("Wei Li", "", "Li, Wei", "li, "),
     (
@@ -426,7 +456,7 @@ const MUST_REDACT_CONTACTS: [(&str, &str, &str, &str); 9] = [
 ];
 
 /// Work history with numbers in it that are no ID numbers, and words that hold a short name: each stays as it is.
-const MUST_KEEP: [&str; 9] = [
+const MUST_KEEP: [&str; 14] = [
     "2019 - 2023",
     "01/2019 to 03/2023",
     "Jan 2019 to Present",
@@ -436,6 +466,27 @@ const MUST_KEEP: [&str; 9] = [
     "S3, EC2, OAuth2 and HTTP/2",
     "Oliver Limited, a Weight list",
     "Grew revenue 3x in 18 months",
+    "2019-2023",
+    "2019 \u{2013} 2023",
+    "Engineer (2012 - 2015).",
+    "01/2019",
+    "Certified to ISO 9001:2015",
+];
+
+/// A local form of the reported phone number: the reported number, the text, and what is recorded of it. Only the
+/// number is replaced.
+const LOCAL_PHONES: [(&str, &str, &str); 3] = [
+    (
+        "+65 9123 4567",
+        "Ring 9123 4567 today",
+        "Ring [removed] today",
+    ),
+    ("+65 9123 4567", "Ring 91234567", "Ring [removed]"),
+    (
+        "+353 1 234 5678",
+        "Ring 01 234 5678 today",
+        "Ring [removed] today",
+    ),
 ];
 
 #[tokio::test]
@@ -459,6 +510,15 @@ async fn shortened_and_unspaced_repeats_of_contact_values_are_removed() {
             !output.to_lowercase().contains(absent),
             "{copied:?}: {output}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_local_form_of_the_phone_number_is_replaced_and_the_words_around_it_stay() {
+    for (phone, copied, recorded) in LOCAL_PHONES {
+        let output = recorded_with(Some("Ada Byron"), Some(phone), copied).await;
+        let output: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(output["summary"], recorded, "{copied:?}");
     }
 }
 

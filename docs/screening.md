@@ -34,13 +34,25 @@ A location can name several places, parted by ` · `, `;`, `|` or line breaks. E
 
 A state or province and a country are read from a place's own words only. For that, one place is read as several where "or", "and", "/", "&" or "+" join them ("San Francisco, CA or Vancouver, BC"), and where a list by punctuation starts the next one ("San Francisco, CA, Vancouver, BC", "US-CA-Santa-Clara, US-TX-Austin"). A part joined by a sign that names no state or country goes with the next one ("Dallas/Fort Worth, TX").
 
-- A state code counts only in capitals. As the first word with no country named, a code that is also a country's code is that country ("IN-Bangalore"), unless the saved city confirms the state ("CA-San-Diego").
+- A state code counts only in capitals. As the first word of the whole place, with no country named, a code that is also a country's code is that country ("IN-Bangalore"), unless the saved city confirms the state ("CA-San-Diego"). After "or", "and", "/", "&", "+" or a list comma it is the state ("Remote in NY or CA").
 - "CA" is Canada beside a province's code ("Richmond, BC, CA"), after Canada's name, before a province's name ("CA-Ontario-Toronto"), or after a town and its province ("Toronto, Ontario, CA"). The United States or a five-digit postal code in the place makes it California, so "Greater Ontario, CA" and "Ontario, CA 91761" are California.
 - A state's code set apart by punctuation decides over a state's name, which is then a town ("Kansas City, MO"). A name before "City" is a town, except the few the rules know, such as "Oklahoma City" and "NYC". "Baja California" and "La Canada" are not in California or Canada.
 - Saved words that stand in a place as written match it, unless they would mean another country there: "Ontario, CA" is not in "Toronto, Ontario, CA".
+- "DC" drops only the name "Washington": "Remote - CA, DC, NY, WA" is in Washington State.
 - Of state names in two countries with neither country named, the last counts: "Ontario, California" is in California.
 
 Only the first 20,000 characters of a location, and the first 500 of each place, are read.
+
+Before these rules read an Ashby or Lever job, its reader completes each place from what the board states ([ADR-0053](adr/0053-places-the-boards-state.md)). A single place in the United States or Canada that names no state or country gets the state's code, or else the country: "San Francisco" becomes "San Francisco, CA", and "Remote" becomes "Remote, United States". A job the board marks as remote gets " (Remote)" on each place that does not say it, so a saved "Remote" matches it and an excluded "Remote" drops it.
+
+### Known limits
+
+- A province's name can be lost when a United States place follows it in the same comma list.
+- "San Francisco, CA, New York" is not found by "NY" or "New York, NY".
+- "CA" is not read as California in "Remote - CA, WA, BC".
+- "Cambridge or London, UK" matches a saved "Cambridge, MA". This is kept: the same rule finds "San Francisco or Seattle" for "Seattle, WA".
+- A list of bare cities, such as "San Francisco, Seattle, New York", is not found by a saved "Seattle, WA". Saving "Seattle" too finds it, and any other place of that name.
+- "Not remote" counts as remote.
 
 Words match whole words only, so "AI" does not match "maintain", and `engineer*` also matches "engineering". A missing or placeholder location, date, salary or description never drops a job.
 

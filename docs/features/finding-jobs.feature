@@ -33,6 +33,18 @@ Feature: Finding jobs
     Then it is found, and it shows Austin first
 
   @R2
+  Scenario: A job whose board states its places
+    Given I want jobs in California
+    When a company board lists a job in "San Francisco" and gives its state as California
+    Then it is found, and it shows "San Francisco, CA"
+
+  @R2
+  Scenario: A remote job
+    Given a company board marks a job as remote
+    When the job is found
+    Then its card says it is remote
+
+  @R2
   Scenario: A job somewhere I did not ask for
     Given I want jobs in Austin, TX
     When a company board lists a job only in Belgrade

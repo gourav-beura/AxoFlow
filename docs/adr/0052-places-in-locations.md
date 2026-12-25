@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-24)
 
+Note (2026-12-25): [ADR-0053](0053-places-the-boards-state.md) completes Ashby and Lever places from the boards' own fields before these rules read them. It also narrows one rule: a code that is also a country's is that country only as the first word of the whole place.
+
 ## Context
 
 Workday's job list gives a job in several places as a count, such as "3 Locations", and has no description. The reader turned the count into no location, and the location rule lets a job with no location through, so most matched Workday jobs had none and many were in unwanted places. Places were also compared as whole words, so a saved "Santa Clara, CA" did not match "US-CA-Santa-Clara".

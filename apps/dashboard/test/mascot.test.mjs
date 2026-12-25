@@ -88,7 +88,7 @@ test("the profile's first load is recall with its own words", async () => {
 });
 
 test("work while a job that is not paused is being submitted, and a background refresh changes nothing", async () => {
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   await page.answer("/api/jobs", 200, boardOf({}));
   assert.equal(page.mood(), "work");
   await page.tick(30_000);

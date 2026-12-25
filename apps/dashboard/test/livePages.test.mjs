@@ -98,7 +98,7 @@ const jobsBack = (doc) => {
 const bodyText = (doc) => doc.body.textContent;
 
 test("the board asks GET /api/jobs from the origin root, with no login added, and shows the jobs it returns", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   assert.equal(page.requests.length, 1);
   assert.equal(page.requests[0].url, "/api/jobs");
   assert.equal(page.requests[0].init.method, "GET");
@@ -112,7 +112,7 @@ test("the board asks GET /api/jobs from the origin root, with no login added, an
 });
 
 test("the first load shows Loading jobs in the status line, with no count, columns or sample job", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   assert.equal(statusText(page.doc), "Loading jobs");
   assert.equal(page.doc.querySelectorAll("section[data-column]").length, 0);
   assert.doesNotMatch(bodyText(page.doc), /\b0 jobs?\b/);
@@ -121,7 +121,7 @@ test("the first load shows Loading jobs in the status line, with no count, colum
 });
 
 test("the status line is one region from the first page, and keeps its node when its text changes", async () => {
-  const page = await mount("/home");
+  const page = await mount("/review");
   const region = statusRegion(page.doc);
   assert.ok(region, "the placeholder page already has the status region");
   assert.equal(region.textContent, "");
@@ -147,7 +147,7 @@ test("the job page asks for GET /api/jobs/{id} with the id as one encoded segmen
 });
 
 test("an answer that does not match the contract is a failed first load, and nothing from it is shown", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   await page.answer(0, 200, { not: "the jobs" });
   assert.ok(bodyText(page.doc).includes("Couldn't load jobs."));
   assert.equal(cards(page.doc).length, 0);
@@ -155,7 +155,7 @@ test("an answer that does not match the contract is a failed first load, and not
 });
 
 test("a 403 on the board and a 404 on the job page each show their message, with Retry", async () => {
-  const board = await mount("/");
+  const board = await mount("/jobs");
   await board.answer(0, 403);
   assert.ok(bodyText(board.doc).includes("This login or address is not allowed to use the dashboard."));
   assert.ok(buttonNamed(board.doc, "Retry"));
@@ -170,7 +170,7 @@ test("a 403 on the board and a 404 on the job page each show their message, with
 });
 
 test("a failed first load shows Retry; Retry shows Loading jobs at once, asks again, and a success replaces the error", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   await page.answer(0, 500);
   assert.ok(bodyText(page.doc).includes("Couldn't load jobs."));
   // The focus starts on Retry, as it does for a keyboard user, so the test shows where it goes when Retry is pressed.
@@ -187,7 +187,7 @@ test("a failed first load shows Retry; Retry shows Loading jobs at once, asks ag
 });
 
 test("the reload asks every 30 seconds while the tab is visible, asks at once on return, and sends nothing while hidden", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   await page.answer(0, 200, jobsSample);
   await page.tick(29_999);
   assert.equal(page.requests.length, 1);
@@ -204,7 +204,7 @@ test("the reload asks every 30 seconds while the tab is visible, asks at once on
 });
 
 test("leaving the page stops its timer and visibility listener, and the placeholder pages send nothing", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   await page.answer(0, 200, jobsSample);
   assert.equal(page.clock.timerCount(), 1, "the interval is the only timer");
   await page.unmount();
@@ -213,7 +213,7 @@ test("leaving the page stops its timer and visibility listener, and the placehol
   await page.tick(5 * 30_000);
   assert.equal(page.requests.length, 1, "nothing is requested after the page is left");
 
-  const placeholder = await mount("/home");
+  const placeholder = await mount("/review");
   await placeholder.tick(5 * 30_000);
   assert.equal(placeholder.requests.length, 0, "a placeholder page requests nothing");
   assert.equal(placeholder.clock.timerCount(), 0, "a placeholder page starts no timer");
@@ -221,7 +221,7 @@ test("leaving the page stops its timer and visibility listener, and the placehol
 });
 
 test("StrictMode mounting the page twice leaves one timer and one visibility listener", async () => {
-  const page = await mount("/", { strict: true });
+  const page = await mount("/jobs", { strict: true });
   for (let index = 0; index < page.requests.length; index += 1) {
     await page.answer(index, 200, jobsSample);
   }
@@ -234,7 +234,7 @@ test("StrictMode mounting the page twice leaves one timer and one visibility lis
 });
 
 test("a refresh that fails keeps the data and shows the refresh line, and the next success removes it", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   await page.answer(0, 200, jobsSample);
   await page.tick(30_000);
   await page.answer(1, 500);
@@ -247,7 +247,7 @@ test("a refresh that fails keeps the data and shows the refresh line, and the ne
 });
 
 test("a successful refresh shows no Loading line, and the focused card keeps the focus when its column changes", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   await page.answer(0, 200, jobsSample);
   const before = cards(page.doc).find((card) => card.getAttribute("href") === "/jobs/j_003");
   assert.ok(before, "the card for j_003 is on the board");
@@ -264,7 +264,7 @@ test("a successful refresh shows no Loading line, and the focused card keeps the
 });
 
 test("when the data arrives after Retry had the focus, the focus goes to the heading, not the page body", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   await page.answer(0, 500);
   buttonNamed(page.doc, "Retry").focus();
   await page.tick(30_000);
@@ -316,7 +316,7 @@ const withoutCard = { ...jobsSample, jobs: jobsSample.jobs.filter((job) => job.i
 
 // The board, loaded, with the focus on the card for j_003.
 async function boardWithFocusedCard() {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   await page.answer(0, 200, jobsSample);
   card(page.doc, "j_003").focus();
   return page;
@@ -354,7 +354,7 @@ test("when a refresh removes the focused card the heading takes the focus, and t
 });
 
 test("data that arrives while the window is unfocused moves the focus from Retry to the heading", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   await page.answer(0, 500);
   buttonNamed(page.doc, "Retry").focus();
   blurWindow(page.doc);
@@ -365,7 +365,7 @@ test("data that arrives while the window is unfocused moves the focus from Retry
 });
 
 test("data that arrives after the user took the focus off Retry leaves the focus alone", async () => {
-  const page = await mount("/");
+  const page = await mount("/jobs");
   await page.answer(0, 500);
   buttonNamed(page.doc, "Retry").focus();
   buttonNamed(page.doc, "Retry").blur();

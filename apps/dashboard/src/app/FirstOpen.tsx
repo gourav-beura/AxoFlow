@@ -4,7 +4,8 @@ import { getProfile } from "../api/client.ts";
 import { SAMPLE_DATA } from "../api/config.ts";
 
 // Opens the portal on the upload step while there is no saved profile. It is mounted once, so it asks once per page
-// load, and only for a page that was opened at "/". A failed request leaves the board where it is.
+// load, and only for a page that was opened at "/" (or the old "/home", which goes there). A failed request leaves Home
+// where it is.
 export function FirstOpen() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -18,7 +19,7 @@ export function FirstOpen() {
   });
 
   useEffect(() => {
-    if (SAMPLE_DATA || openedAt.current !== "/") return undefined;
+    if (SAMPLE_DATA || !["/", "/home"].includes(openedAt.current)) return undefined;
     const controller = new AbortController();
     void getProfile({ signal: controller.signal }).then((outcome) => {
       // Someone who has already gone elsewhere is left there.

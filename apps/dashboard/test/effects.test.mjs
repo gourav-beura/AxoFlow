@@ -49,7 +49,7 @@ test("the counter rolls only when asked by reduced motion's absence, within 400m
 test("a count is plain text at rest, rolls only when it changes after the first load, and reads as one number", async () => {
   const one = jobsSample.jobs[0];
   const board = (size) => ({ ...jobsSample, jobs: Array.from({ length: size }, (_, i) => ({ ...one, id: `j${String(i)}` })) });
-  const page = await app.mount("/");
+  const page = await app.mount("/jobs");
   const total = () => page.doc.querySelector("div.strip").querySelector("b");
   await page.answer("/api/jobs", 200, board(2));
   assert.equal(total().textContent, "2");

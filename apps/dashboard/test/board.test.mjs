@@ -156,13 +156,13 @@ const TYPES = fileURLToPath(new URL("../src/api/types.ts", import.meta.url));
 const SHELL = fileURLToPath(new URL("../src/features/shell/Shell.tsx", import.meta.url));
 
 test("opening a nav item or a job card names that view in the page title", () => {
-  assert.equal(pageTitle("/", undefined), "Jobs");
-  assert.equal(pageTitle("/home", undefined), "Home");
+  assert.equal(pageTitle("/jobs", undefined), "Jobs");
+  assert.equal(pageTitle("/", undefined), "Home");
   assert.equal(
     pageTitle("/jobs/j_002", "Northwind Analytics · Data Platform Engineer"),
     "Northwind Analytics · Data Platform Engineer",
   );
-  assert.equal(documentTitle("/", undefined), "Jobs · AxoFlow");
+  assert.equal(documentTitle("/jobs", undefined), "Jobs · AxoFlow");
   assert.equal(documentTitle("/review", undefined), "Review · AxoFlow");
   const shell = readFileSync(SHELL, "utf8");
   assert.match(shell, /document\.title/);
@@ -201,7 +201,7 @@ test("a dashboard type that disagrees with packages/api/openapi.json fails the t
 test("the saved-skipped-failed filter stays on the job link and the Jobs href", () => {
   assert.equal(includeHidden(""), false);
   assert.equal(includeHidden("?hidden=1"), true);
-  assert.equal(jobsHref("?hidden=1"), "/?hidden=1");
+  assert.equal(jobsHref("?hidden=1"), "/jobs?hidden=1");
   assert.equal(applicationHref("j_015", "?hidden=1"), "/jobs/j_015?hidden=1");
   assert.equal(applicationHref("j_015", ""), "/jobs/j_015");
 });
@@ -241,7 +241,7 @@ test("running text on the application page caps line length", () => {
 const JOBS_IS_CURRENT = /class="nav on"[^>]*>(?:(?!<\/a>)[\s\S])*<span>Jobs<\/span><\/a>/;
 const SCHEMA = fileURLToPath(new URL("../src/api/schema.ts", import.meta.url));
 const NAV_LABELS = ["Home", "Jobs", "Review", "Today", "Activity", "Outreach", "Sources", "Profile and criteria", "Controls"];
-const PLACEHOLDERS = ["Home", "Review", "Today", "Sources", "Activity", "Outreach", "Controls"];
+const PLACEHOLDERS = ["Review", "Today", "Sources", "Activity", "Outreach", "Controls"];
 
 /** @type {{ html: (url: string) => string, close: () => Promise<void> } | undefined} */
 let renderer;
@@ -291,8 +291,8 @@ function hasDecl(blocks, property, value) {
   return blocks.some((block) => pattern.test(block));
 }
 
-test("the Jobs board is the first page and the shell lists every nav item", () => {
-  const html = screen("/");
+test("the Jobs board is at /jobs and the shell lists every nav item", () => {
+  const html = screen("/jobs");
   const text = visibleText(html);
   assert.match(html, /id="bview"/);
   assert.match(html, /data-column="Found"/);
@@ -366,7 +366,7 @@ function sectionText(html, heading) {
 }
 
 test("rendered Jobs board columns follow the ARCHITECTURE.md table", () => {
-  const html = screen("/");
+  const html = screen("/jobs");
   const columns = boardColumns(html);
   assert.deepEqual(
     columns.map((column) => column.column),
@@ -387,7 +387,7 @@ test("rendered Jobs board columns follow the ARCHITECTURE.md table", () => {
 });
 
 test("default-board cards show company, title, platform, and activity from the sample", () => {
-  const html = screen("/");
+  const html = screen("/jobs");
   const { jobs } = loadDashboard();
   const cards = jobCards(html);
   const shown = jobs.filter(onDefaultBoard);
@@ -409,11 +409,11 @@ test("default-board cards show company, title, platform, and activity from the s
 });
 
 test("turning the filter on shows saved, skipped, and failed with no restore or bring-back action", () => {
-  const off = visibleText(screen("/"));
+  const off = visibleText(screen("/jobs"));
   assert.doesNotMatch(off, /Pinecrest Cloud/);
   assert.doesNotMatch(off, /Sable Retail/);
   assert.doesNotMatch(off, /Granite Robotics/);
-  const html = screen("/?hidden=1");
+  const html = screen("/jobs?hidden=1");
   const text = visibleText(html);
   assert.match(text, /Pinecrest Cloud/);
   assert.match(text, /Staff Engineer/);
@@ -427,7 +427,7 @@ test("turning the filter on shows saved, skipped, and failed with no restore or 
   assert.match(html, /data-column="Saved"/);
   assert.match(html, /data-column="Skipped"/);
   assert.match(html, /data-column="Failed"/);
-  assertNoActions(html, "/?hidden=1 filtered board");
+  assertNoActions(html, "/jobs?hidden=1 filtered board");
 });
 
 test("opening a matching application sample shows posting, brief review and resume, replies, history, and proof", () => {
@@ -520,8 +520,8 @@ test("opening a card with no application sample shows list fields and does not i
 
 test("the board and application view offer no skip, save, pause, resume, approve, send-back, answer, mark submitted, restore, or record-outcome action", () => {
   const urls = [
-    "/",
-    "/?hidden=1",
+    "/jobs",
+    "/jobs?hidden=1",
     "/jobs/j_004",
     "/jobs/j_005",
     "/jobs/j_011",
@@ -539,13 +539,13 @@ test("the board and application view offer no skip, save, pause, resume, approve
 test("reduced-motion navigation uses a short cross-fade or a static change", () => {
   const css = readFileSync(APP_CSS, "utf8");
   const motion = withPrefersReducedMotion(() => {
-    const screens = ["/", "/home", "/jobs/j_002"].map((url) => {
+    const screens = ["/jobs", "/review", "/jobs/j_002"].map((url) => {
       const html = screen(url);
       assert.match(html, /data-reduced-motion="reduce"/);
       return { html, text: visibleText(html) };
     });
     assert.match(screens[0].text, /Northwind Analytics/);
-    assert.match(screens[1].text, /Home is a placeholder/);
+    assert.match(screens[1].text, /Review is a placeholder/);
     assert.match(screens[2].text, /Northwind Analytics is hiring a data platform engineer/);
     return reducedMotionOnNavigation(screens, css);
   });
@@ -674,8 +674,8 @@ test("App supplies BrowserRouter basename from Vite BASE_URL", () => {
   assert.match(src, /basename=\{/);
 });
 
-test("a /job-dev basename keeps board and job routes as / and /jobs/:id", () => {
-  const board = screen("/job-dev/", "/job-dev");
+test("a /job-dev basename keeps board and job routes as /jobs and /jobs/:id", () => {
+  const board = screen("/job-dev/jobs", "/job-dev");
   assert.match(board, /id="bview"/);
   const cards = jobCards(board);
   assert.ok(cards.some((card) => card.href.startsWith("/job-dev/jobs/")));
@@ -686,9 +686,9 @@ test("a /job-dev basename keeps board and job routes as / and /jobs/:id", () => 
   assert.match(visibleText(job), /Northwind Analytics is hiring a data platform engineer/);
   const jobNav = /<nav id="side"[\s\S]*?<\/nav>/.exec(job)?.[0] ?? "";
   assert.match(jobNav, JOBS_IS_CURRENT);
-  assert.match(jobNav, /href="\/job-dev\/?"/);
+  assert.match(jobNav, /href="\/job-dev\/jobs"/);
 
-  const filtered = screen("/job-dev/?hidden=1", "/job-dev");
+  const filtered = screen("/job-dev/jobs?hidden=1", "/job-dev");
   const hidden = jobCards(filtered).find((card) => card.id === "j_015");
   assert.ok(hidden);
   assert.match(hidden.href, /\/job-dev\/jobs\/j_015/);
@@ -698,7 +698,7 @@ test("a /job-dev basename keeps board and job routes as / and /jobs/:id", () => 
 test("App BrowserRouter basename for /job-dev/ keeps board and job routes", async () => {
   const published = await createRenderer({ samples: true, base: "/job-dev/" });
   try {
-    const board = published.htmlFromApp("/job-dev/");
+    const board = published.htmlFromApp("/job-dev/jobs");
     assert.match(board, /id="bview"/);
     const cards = jobCards(board);
     assert.ok(cards.some((card) => card.href.startsWith("/job-dev/jobs/")));
@@ -709,9 +709,9 @@ test("App BrowserRouter basename for /job-dev/ keeps board and job routes", asyn
     assert.match(visibleText(job), /Northwind Analytics is hiring a data platform engineer/);
     const jobNav = /<nav id="side"[\s\S]*?<\/nav>/.exec(job)?.[0] ?? "";
     assert.match(jobNav, JOBS_IS_CURRENT);
-    assert.match(jobNav, /href="\/job-dev\/?"/);
+    assert.match(jobNav, /href="\/job-dev\/jobs"/);
 
-    const filtered = published.htmlFromApp("/job-dev/?hidden=1");
+    const filtered = published.htmlFromApp("/job-dev/jobs?hidden=1");
     const hidden = jobCards(filtered).find((card) => card.id === "j_015");
     assert.ok(hidden);
     assert.match(hidden.href, /\/job-dev\/jobs\/j_015/);
@@ -721,10 +721,10 @@ test("App BrowserRouter basename for /job-dev/ keeps board and job routes", asyn
   }
 });
 
-test("App BrowserRouter basename for local Vite BASE_URL / keeps board and job routes at /", async () => {
+test("App BrowserRouter basename for local Vite BASE_URL / keeps board and job routes at /jobs", async () => {
   const local = await createRenderer({ samples: true, base: "/" });
   try {
-    const board = local.htmlFromApp("/");
+    const board = local.htmlFromApp("/jobs");
     assert.match(board, /id="bview"/);
     const cards = jobCards(board);
     assert.ok(cards.some((card) => card.href.startsWith("/jobs/")));
@@ -745,10 +745,10 @@ test("App BrowserRouter basename for local Vite BASE_URL / keeps board and job r
     assert.match(visibleText(job), /Northwind Analytics is hiring a data platform engineer/);
     const jobNav = /<nav id="side"[\s\S]*?<\/nav>/.exec(job)?.[0] ?? "";
     assert.match(jobNav, JOBS_IS_CURRENT);
-    assert.match(jobNav, /href="\/"/);
+    assert.match(jobNav, /href="\/jobs"/);
     assert.doesNotMatch(jobNav, /\/job-dev\//);
 
-    const filtered = local.htmlFromApp("/?hidden=1");
+    const filtered = local.htmlFromApp("/jobs?hidden=1");
     const hidden = jobCards(filtered).find((card) => card.id === "j_015");
     assert.ok(hidden);
     assert.match(hidden.href, /\/jobs\/j_015/);
@@ -760,8 +760,8 @@ test("App BrowserRouter basename for local Vite BASE_URL / keeps board and job r
   }
 });
 
-test("a /jobs basename keeps board and job routes as / and /jobs/:id", () => {
-  const board = screen("/jobs/", "/jobs");
+test("a /jobs basename keeps board and job routes as /jobs and /jobs/:id", () => {
+  const board = screen("/jobs/jobs", "/jobs");
   assert.match(board, /id="bview"/);
   const cards = jobCards(board);
   assert.ok(cards.some((card) => card.href.startsWith("/jobs/jobs/")));
@@ -772,9 +772,9 @@ test("a /jobs basename keeps board and job routes as / and /jobs/:id", () => {
   assert.match(visibleText(job), /Northwind Analytics is hiring a data platform engineer/);
   const jobNav = /<nav id="side"[\s\S]*?<\/nav>/.exec(job)?.[0] ?? "";
   assert.match(jobNav, JOBS_IS_CURRENT);
-  assert.match(jobNav, /href="\/jobs\/?"/);
+  assert.match(jobNav, /href="\/jobs\/jobs"/);
 
-  const filtered = screen("/jobs/?hidden=1", "/jobs");
+  const filtered = screen("/jobs/jobs?hidden=1", "/jobs");
   const hidden = jobCards(filtered).find((card) => card.id === "j_015");
   assert.ok(hidden);
   assert.match(hidden.href, /\/jobs\/jobs\/j_015/);
@@ -784,7 +784,7 @@ test("a /jobs basename keeps board and job routes as / and /jobs/:id", () => {
 test("App BrowserRouter basename for /jobs/ keeps board and job routes", async () => {
   const published = await createRenderer({ samples: true, base: "/jobs/" });
   try {
-    const board = published.htmlFromApp("/jobs/");
+    const board = published.htmlFromApp("/jobs/jobs");
     assert.match(board, /id="bview"/);
     const cards = jobCards(board);
     assert.ok(cards.some((card) => card.href.startsWith("/jobs/jobs/")));
@@ -795,9 +795,9 @@ test("App BrowserRouter basename for /jobs/ keeps board and job routes", async (
     assert.match(visibleText(job), /Northwind Analytics is hiring a data platform engineer/);
     const jobNav = /<nav id="side"[\s\S]*?<\/nav>/.exec(job)?.[0] ?? "";
     assert.match(jobNav, JOBS_IS_CURRENT);
-    assert.match(jobNav, /href="\/jobs\/?"/);
+    assert.match(jobNav, /href="\/jobs\/jobs"/);
 
-    const filtered = published.htmlFromApp("/jobs/?hidden=1");
+    const filtered = published.htmlFromApp("/jobs/jobs?hidden=1");
     const hidden = jobCards(filtered).find((card) => card.id === "j_015");
     assert.ok(hidden);
     assert.match(hidden.href, /\/jobs\/jobs\/j_015/);

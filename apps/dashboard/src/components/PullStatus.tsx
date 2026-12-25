@@ -1,13 +1,23 @@
-// Where the search of the company boards stands: one quiet line under the board's counts, or one note when something
+// Where the search of the company boards stands, on Home and the board: one quiet line, or one note when something
 // is needed from you. It is not a live region, so the 30-second refresh does not interrupt a screen reader.
 import { useState } from "react";
 import { Link } from "react-router";
-import type { Pull } from "../../api/types.ts";
-import { focusLeft } from "../../components/LoadStatus.tsx";
-import { Counter } from "../../components/react-bits/Counter.tsx";
+import { focusLeft } from "./LoadStatus.tsx";
+import { Counter } from "./react-bits/Counter.tsx";
+
+// The fields of the list's "pull" that the line shows.
+export type SearchState = {
+  readonly on: boolean;
+  readonly titlesSaved: boolean;
+  readonly searched: boolean;
+  readonly running: { readonly boardsRead: number; readonly boards: number } | null;
+  readonly lastFinished: { readonly at: string; readonly boardsRead: number; readonly boards: number } | null;
+  readonly nextAt: string;
+  readonly leftOutByLocation: number;
+};
 
 // The source of a job that the search found for this account. The API names it for every such job, also when the
-// posting behind it was first added by hand, so the board can count the found jobs by it.
+// posting behind it was first added by hand, so a page can count the found jobs by it.
 export const FOUND_SOURCE = "company board";
 
 const TIME: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
@@ -38,8 +48,8 @@ function AnswersLink({ label, className }: { readonly label: string; readonly cl
   );
 }
 
-// `matches`: whether the board holds a job the search found.
-export function PullStatus({ pull, matches }: { readonly pull: Pull; readonly matches: boolean }) {
+// `matches`: whether the list holds a job the search found.
+export function PullStatus({ pull, matches }: { readonly pull: SearchState; readonly matches: boolean }) {
   // The line with the link stays while the link has the focus, so a refresh that needs it no more does not drop the
   // focus to the page.
   const [linkFocused, setLinkFocused] = useState(false);

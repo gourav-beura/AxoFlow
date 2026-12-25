@@ -4,6 +4,11 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-25
 
+**Dashboard Home**
+- Safari and iOS before the April 2026 WebKit fix ignore `position: relative` on a table row (bugs.webkit.org 240961). An overlay stretched from a row link then covers the whole page, and current browsers do not show it. Home's list presses the link from the row's click instead.
+- The app's scroller is `#content`, not the window, so keeping a scroll position means saving and setting its `scrollTop`.
+- The app's `.chip` may break anywhere, so a short status in a table column breaks mid-word unless the column is given a width. A test forbids `white-space: nowrap` on chips.
+
 **Places**
 - Ashby's documentation wraps only the main job's address in `postalAddress`; a `secondaryLocations` entry's `address` holds `addressRegion` and `addressCountry` itself. The reader takes both shapes. The real reply's secondary shape was not checked.
 - "New York City" is in the state list for matching, so `complete_place` treats it as a city, or it would never get ", NY".
@@ -15,7 +20,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - A posting's `board` is NULL again once a full read of that board no longer holds it. Only then can another company's board that lists the same link take the posting.
 - The dashboard names a job the pull found by its source, `company board` (`PULLED_SOURCE` in the backend, `FOUND_SOURCE` in the dashboard).
 - `pull` in `JobsResponse` is required, so dashboard tests of the API build send it.
-- A navigation to `/profile` asks for the profile twice in the dashboard's fake DOM, so a test answers both.
+- A test that opens `/` or `/home` and then navigates to `/profile` sees two profile requests (`FirstOpen`'s and the page's), and answers both. One that starts at `/jobs` sees one.
 - A browser mock that routes `**/api/**` also catches the development server's own `/src/api/*.ts` modules, and the page stays blank. Route on the address's path (`/api/` right after the port).
 - The API sends a platform in lower case (`workday`) and the samples in title case, so the dashboard compares it in lower case.
 - Postgres `LEAST` leaves out a NULL, so `LEAST(posted, found)` is the time found for an undated posting. A `COALESCE` inside it changes nothing, and no test can tell it is there.

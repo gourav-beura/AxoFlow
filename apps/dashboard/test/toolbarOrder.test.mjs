@@ -38,7 +38,7 @@ async function toolbarOrder(narrow, resized) {
     window.document.body.appendChild(container);
     const root = createRoot(container);
     await React.act(async () => {
-      root.render(React.createElement(router.MemoryRouter, { initialEntries: ["/"] }, React.createElement(app.AppRoutes)));
+      root.render(React.createElement(router.MemoryRouter, { initialEntries: ["/jobs"] }, React.createElement(app.AppRoutes)));
       await flush();
     });
     if (resized !== undefined) {

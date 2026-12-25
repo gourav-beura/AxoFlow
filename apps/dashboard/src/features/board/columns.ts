@@ -1,3 +1,5 @@
+import { isListed } from "../../components/jobStatus.ts";
+
 // Board columns follow ARCHITECTURE.md. The API sends stage and outcome, never a column.
 export const BOARD_COLUMNS = ["Found", "Preparing", "Needs you", "Ready", "Applied", "Replies"] as const;
 export const FILTER_COLUMNS = ["Saved", "Skipped", "Failed"] as const;
@@ -11,9 +13,7 @@ export type StageAndOutcome = {
   outcome: string | null;
 };
 
-export function onDefaultBoard(job: { stage: string }): boolean {
-  return job.stage !== "saved" && job.stage !== "skipped" && job.stage !== "failed";
-}
+export const onDefaultBoard: (job: { stage: string }) => boolean = isListed;
 
 export function columnForJob(job: StageAndOutcome): Column {
   switch (job.stage) {

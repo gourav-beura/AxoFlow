@@ -423,3 +423,237 @@ fn only_the_start_of_a_very_long_location_is_read() {
     let repeated = "austin ".repeat(1_000);
     assert!(stop(&repeated, &["Austin, TX"], &[]).is_some());
 }
+
+/// Fails with every row of `(saved, location, same place)` that is judged wrongly.
+fn assert_rows(rows: &[(String, String, bool)]) {
+    let wrong: Vec<String> = rows
+        .iter()
+        .filter(|(saved, location, same)| stop(location, &[saved], &[]).is_none() != *same)
+        .map(|(saved, location, same)| format!("{saved} / {location}: want {same}"))
+        .collect();
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// The shapes the reviews of this job found, and their neighbours.
+#[test]
+fn places_from_the_reviews_match_as_written() {
+    const YES: bool = true;
+    const NO: bool = false;
+    #[rustfmt::skip]
+    let table: &[(&str, &str, bool)] = &[
+        // A California city beside a Canadian one in the same place.
+        ("San Francisco, CA", "San Francisco, CA or Vancouver, BC", YES),
+        ("San Francisco, CA", "San Francisco, CA / Toronto, ON", YES),
+        ("San Francisco, CA", "San Francisco, CA, Vancouver, BC", YES),
+        ("San Francisco, CA", "Vancouver, BC, San Francisco, CA", YES),
+        ("San Francisco, CA", "Toronto, ON or San Francisco, CA", YES),
+        ("United States", "San Francisco, CA or Vancouver, BC", YES),
+        ("United States", "San Francisco, CA / Toronto, ON", YES),
+        ("United States", "San Francisco, CA, Vancouver, BC", YES),
+        ("CA", "San Francisco, CA or Vancouver, BC", YES),
+        ("CA", "San Francisco, CA / Toronto, ON", YES),
+        ("CA", "San Francisco, CA, Vancouver, BC", YES),
+        ("Canada", "San Francisco, CA, Vancouver, BC", YES),
+        ("Toronto, ON", "San Francisco, CA / Toronto, ON", YES),
+        ("Vancouver, CA", "San Francisco, CA or Vancouver, BC", NO),
+        ("TX", "Austin, TX, Toronto, Canada", YES),
+        ("Canada", "Austin, TX, Toronto, Canada", YES),
+        ("United States", "San Francisco, CA / Toronto, Canada", YES),
+        // CA first, with the province's name.
+        ("Richmond, CA", "CA-British Columbia-Richmond", NO),
+        ("Ontario, CA", "CA-Ontario-Toronto", NO),
+        ("Ontario, CA", "CA, Ontario, Toronto", NO),
+        ("Windsor, CA", "CA-Ontario-Windsor", NO),
+        ("CA", "CA-Ontario-Windsor", NO),
+        ("United States", "CA, Ontario, Toronto", NO),
+        ("Canada", "CA-British Columbia-Richmond", YES),
+        ("Windsor, ON", "CA-Ontario-Windsor", YES),
+        // Words beside the city Ontario in California.
+        ("Ontario, CA", "Greater Ontario, CA", YES),
+        ("Ontario, CA", "Hybrid - Ontario, CA", YES),
+        ("Ontario, CA", "Ontario, CA 91761", YES),
+        ("Ontario, CA", "2000 Convention Center Way, Ontario, CA 91761", YES),
+        ("Canada", "Greater Ontario, CA", NO),
+        // A state's name beside its city with only a space.
+        ("United States", "Austin Texas", YES),
+        ("United States", "Texas Austin", YES),
+        ("United States", "Boston Massachusetts", YES),
+        ("United States", "California San Jose", YES),
+        ("TX", "Austin Texas", YES),
+        ("TX", "Texas Austin", YES),
+        ("Canada", "Toronto Ontario", YES),
+        ("Remote, United States", "Remote in Texas", YES),
+        ("OK", "Oklahoma City", YES),
+        ("United States", "Oklahoma City", YES),
+        ("United States", "Kansas City", YES),
+        ("Canada", "Quebec City", YES),
+        // New York's short name.
+        ("NY", "NYC", YES),
+        ("NY", "NYC Office", YES),
+        ("United States", "NYC", YES),
+        ("United States", "NYC Office", YES),
+        // Saved words never cross into another country.
+        ("California", "Tijuana, Baja California, Mexico", NO),
+        ("Canada", "La Cañada Flintridge, CA", NO),
+        ("United States", "La Cañada Flintridge, CA", YES),
+        // Several places in one.
+        ("Canada", "Remote - US/Canada", YES),
+        ("Remote, United States", "Remote - US/Canada", YES),
+        ("Remote, Canada", "Remote - US or Canada", YES),
+        ("Dallas, TX", "Dallas/Fort Worth, TX", YES),
+        ("Austin, TX", "US-TX-Austin, US-CA-Santa-Clara", YES),
+        ("Santa Clara, CA", "US-TX-Austin, US-CA-Santa-Clara", YES),
+        ("Toronto, CA", "San Francisco, CA, Toronto, ON", NO),
+    ];
+    let rows: Vec<(String, String, bool)> = table
+        .iter()
+        .map(|(saved, location, same)| (saved.to_string(), location.to_string(), *same))
+        .collect();
+    assert_rows(&rows);
+}
+
+/// Each way of writing one city with its state, in both orders.
+#[test]
+fn every_shape_of_a_city_in_a_state_reads_the_same() {
+    let cities = [
+        ("Austin", "TX", "Texas"),
+        ("San Jose", "CA", "California"),
+        ("Boston", "MA", "Massachusetts"),
+        ("Ontario", "CA", "California"),
+        ("Richmond", "CA", "California"),
+        ("Portland", "OR", "Oregon"),
+    ];
+    let mut rows = Vec::new();
+    for (city, code, name) in cities {
+        let link = city.replace(' ', "-");
+        let shapes = [
+            format!("{city}, {code}"),
+            format!("{city}, {name}"),
+            format!("{city}, {code}, US"),
+            format!("{city}, {name}, United States"),
+            format!("{city} {code} 78701"),
+            format!("US-{code}-{link}"),
+            format!("US, {code}, {city}"),
+            format!("USA.{code}.{city}"),
+            format!("USA - {name} - {city}"),
+            format!("United States, {name}, {city}"),
+            format!("Hybrid - {city}, {code}"),
+            format!("{city}, {code} (Remote)"),
+        ];
+        for location in shapes {
+            for saved in [
+                format!("{city}, {code}"),
+                code.to_string(),
+                "United States".to_string(),
+            ] {
+                rows.push((saved, location.clone(), true));
+            }
+            rows.push(("Canada".to_string(), location.clone(), false));
+            rows.push(("NV".to_string(), location.clone(), false));
+        }
+    }
+    // With a space only, for names that are no city's name.
+    for (city, code, name) in [("Austin", "TX", "Texas"), ("Boston", "MA", "Massachusetts")] {
+        for location in [format!("{city} {name}"), format!("{name} {city}")] {
+            for saved in [
+                format!("{city}, {code}"),
+                code.to_string(),
+                "United States".to_string(),
+            ] {
+                rows.push((saved, location.clone(), true));
+            }
+        }
+    }
+    assert_rows(&rows);
+}
+
+/// Each way of writing one city with its province, in both orders. None of them is in California.
+#[test]
+fn every_shape_of_a_city_in_a_province_stays_in_canada() {
+    let cities = [
+        ("Toronto", "ON", "Ontario"),
+        ("Richmond", "BC", "British Columbia"),
+        ("Windsor", "ON", "Ontario"),
+        ("Ontario", "ON", "Ontario"),
+        ("Calgary", "AB", "Alberta"),
+    ];
+    let mut rows = Vec::new();
+    for (city, code, name) in cities {
+        let shapes = [
+            format!("{city}, {code}"),
+            format!("{city}, {code}, CA"),
+            format!("{city}, {code}, Canada"),
+            format!("{city}, {name}, Canada"),
+            format!("CA-{code}-{city}"),
+            format!("CA-{name}-{city}"),
+            format!("CA, {code}, {city}"),
+            format!("CA, {name}, {city}"),
+            format!("CAN, {code}, {city}"),
+            format!("Canada - {name} - {city}"),
+        ];
+        for location in shapes {
+            for saved in ["Canada", code, name] {
+                rows.push((saved.to_string(), location.clone(), true));
+            }
+            rows.push((format!("{city}, {code}"), location.clone(), true));
+            rows.push((format!("{city}, CA"), location.clone(), false));
+            rows.push(("CA".to_string(), location.clone(), false));
+            rows.push(("United States".to_string(), location.clone(), false));
+        }
+        // "Ontario, Ontario, CA" is not a shape a board writes.
+        if city != name {
+            for location in [format!("{city}, {name}, CA"), format!("{city} {name}, CA")] {
+                rows.push(("Canada".to_string(), location.clone(), true));
+                rows.push((format!("{city}, CA"), location.clone(), false));
+                rows.push(("United States".to_string(), location, false));
+            }
+        }
+    }
+    assert_rows(&rows);
+}
+
+/// Two places in one, joined each way and in both orders: each keeps its own state and country.
+#[test]
+fn places_joined_in_one_keep_their_own_state_and_country() {
+    let mut rows = Vec::new();
+    for (first, second) in [
+        ("San Francisco, CA", "Toronto, ON"),
+        ("San Francisco, CA", "Vancouver, BC, Canada"),
+        ("US-CA-San-Francisco", "Toronto, Ontario, CA"),
+    ] {
+        for join in [" or ", " / ", "/", " and ", " & ", ", "] {
+            // A list that starts with its country is parted at the next country only.
+            let orders: &[(&str, &str)] = if first.starts_with("US-") && join == ", " {
+                &[(second, first)]
+            } else {
+                &[(first, second), (second, first)]
+            };
+            for (one, two) in orders {
+                let location = format!("{one}{join}{two}");
+                for saved in ["San Francisco, CA", "CA", "United States", "Canada"] {
+                    rows.push((saved.to_string(), location.clone(), true));
+                }
+                rows.push(("TX".to_string(), location.clone(), false));
+                rows.push(("Toronto, CA".to_string(), location.clone(), false));
+            }
+        }
+    }
+    assert_rows(&rows);
+}
+
+#[test]
+fn an_excluded_city_in_california_keeps_its_namesake_in_canada() {
+    for (excluded, location) in [
+        ("Richmond, CA", "CA-British Columbia-Richmond"),
+        ("Ontario, CA", "CA-Ontario-Toronto"),
+        ("Ontario, CA", "CA, Ontario, Toronto"),
+        ("Windsor, CA", "CA-Ontario-Windsor"),
+        ("California", "Tijuana, Baja California, Mexico"),
+    ] {
+        assert_eq!(
+            stop(location, &[], &[excluded]),
+            None,
+            "{excluded} must not drop {location}"
+        );
+    }
+}

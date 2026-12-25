@@ -415,7 +415,8 @@ svg {
   color: var(--accent-text);
   padding: 0 8px;
 }
-a.btn.sec {
+a.btn.sec,
+a.btn.pri {
   padding: 0 12px;
 }
 a.btn {

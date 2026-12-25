@@ -311,8 +311,16 @@ async fn a_database_at_0005_keeps_every_pdf_and_gains_the_file_columns() {
     let options = at_version(5).await;
     let pool = server_pool(options.clone()).await;
     let store = Store::connect_with(options).await.unwrap();
-    let me = support::owner(&store).await;
-    for (name, account) in [("owned.pdf", Some(me.account_id)), ("unclaimed.pdf", None)] {
+    // Written by hand: a sign-up of this version would also claim jobs, which have no owner column yet.
+    let me: i64 = sqlx::query_scalar(
+        "INSERT INTO accounts (email, password_hash, is_first, created_at_ms) \
+         VALUES ('owner@example.com', $1, TRUE, 1000) RETURNING id",
+    )
+    .bind(support::NO_PASSWORD)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for (name, account) in [("owned.pdf", Some(me)), ("unclaimed.pdf", None)] {
         sqlx::query(
             "INSERT INTO resumes (file_name, pdf, uploaded_at_ms, account_id) VALUES ($1, $2, 1000, $3)",
         )

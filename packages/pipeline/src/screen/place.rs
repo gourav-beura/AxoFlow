@@ -215,7 +215,7 @@ fn country_at(words: &[Word], at: usize) -> Option<(usize, Country)> {
     ]
     .iter()
     .find_map(|(phrase, country)| phrase_at(words, at, phrase).map(|count| (count, *country)))
-    .or_else(|| match word.low.as_str() {
+    .or(match word.low.as_str() {
         "us" if word.capitals => Some((1, UnitedStates)),
         "can" if word.capitals => Some((1, Canada)),
         _ => None,
@@ -365,14 +365,16 @@ impl Spot {
     }
 }
 
+/// A word of a known place: that place's words, from the first up to the one after the last, its state and country.
+type InKnown = Option<(usize, usize, Option<&'static Region>, Option<Country>)>;
+
 /// A location's place as it is read.
 struct Reading {
     words: Vec<Word>,
     spots: Vec<Spot>,
     /// For each word, whether it is a CA that means Canada.
     canada_ca: Vec<bool>,
-    /// For each word of a known place, that place's words and its state.
-    known: Vec<Option<(usize, usize, Option<&'static Region>, Option<Country>)>>,
+    known: Vec<InKnown>,
 }
 
 /// Reads one spot. Nothing outside `items` says anything about it.

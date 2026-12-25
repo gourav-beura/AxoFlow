@@ -17,7 +17,7 @@ Two checks, in this order ([ADR-0047](../../docs/adr/0047-accounts.md)):
 
 Call the API with a path from the origin's root, such as `/api/jobs`, never a relative one.
 
-`/job-dev/` and `/jobs/` have no API. They keep showing the samples, with a "Sample data" label. The dashboard at the dev address reads this API ([ADR-0042](../../docs/adr/0042-dashboard-reads-the-api.md)).
+The prod site at `/jobs/` has no API. It shows the samples, with a "Sample data" label. The dashboard at the dev address reads this API ([ADR-0042](../../docs/adr/0042-dashboard-reads-the-api.md)), and `https://cephilab.tail6bc98a.ts.net/job-dev/` redirects to it ([ADR-0050](../../docs/adr/0050-job-dev-redirects-to-the-dev-app.md)).
 
 ## Endpoints
 

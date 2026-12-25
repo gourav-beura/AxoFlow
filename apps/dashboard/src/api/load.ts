@@ -1,4 +1,4 @@
-// The invented samples for the two Tailscale sites and for the sample setting. Read only when SAMPLE_DATA is on.
+// The invented samples for the Tailscale prod site and for the sample setting. Read only when SAMPLE_DATA is on.
 import answersSample from "../../../../packages/api/samples/answers.json" with { type: "json" };
 import applicationAwaitingApproval from "../../../../packages/api/samples/application-awaiting-approval.json" with { type: "json" };
 import applicationFound from "../../../../packages/api/samples/application-found.json" with { type: "json" };

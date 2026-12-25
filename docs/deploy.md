@@ -1,24 +1,71 @@
 # Deploy
 
-CI and the two sites are described in [ADR-0030](adr/0030-axoflow-path-urls.md). Which tree each environment publishes is in [ADR-0039](adr/0039-both-sites-react-dashboard.md).
+The path URLs are described in [ADR-0030](adr/0030-axoflow-path-urls.md), the prod site in [ADR-0039](adr/0039-both-sites-react-dashboard.md), and the `/job-dev/` redirect in [ADR-0050](adr/0050-job-dev-redirects-to-the-dev-app.md).
 
 | Event | What runs | Where |
 |---|---|---|
 | Pull request | One job each, run in parallel: repo rules, format, lint and type check, JavaScript tests, Rust tests and the container checks (`npm run check:deploy`). The test jobs report coverage in the run summary (no minimum). The deploy jobs wait for all six | GitHub-hosted Ubuntu runner |
-| Push to `dev` | Check, then deploy the site and the dev backend (below) | [dev](https://cephilab.tail6bc98a.ts.net/job-dev/) |
+| Push to `dev` | Check, then deploy the dev backend with its dashboard (below) and check the `/job-dev/` redirect | [dev](https://cephilab.tail6bc98a.ts.net/job-dev/), which leads to port 8446 |
 | Push to `main` | Check, then deploy | [prod](https://cephilab.tail6bc98a.ts.net/jobs/) |
 
-Both URLs work only on the tailnet. `/job-dev` and `/jobs` redirect to those trailing-slash addresses. The `dev` site at `/job-dev/` and the `prod` site at `/jobs/` both serve the [React dashboard](../apps/dashboard/AGENTS.md) on invented samples, with a "Sample data" label on every page (`packSite` stamps `site: "dashboard"` and sets `VITE_AXOFLOW_DATA=samples` for its build). They have no API. A pack runs the Vite production build with `base` set to that environment's path so assets and client routes match the browser path after Forgejo nginx strips the prefix. The dashboard at the tailnet address on port 8446 (below) reads the API and shows no samples. Local `npm run dev --workspace @axoflow/dashboard` also reads the API, at `/`, and needs the local backend ([API guide](../packages/api/README.md)); for samples locally, run `VITE_AXOFLOW_DATA=samples npm run dev --workspace @axoflow/dashboard` ([ADR-0042](adr/0042-dashboard-reads-the-api.md)).
+Both URLs work only on the tailnet. `/job-dev/` is not a site: it answers 302 to the dev app at `https://cephilab.tail6bc98a.ts.net:8446/`, keeping the path and query. That app reads the API and shows no samples, and only the devices the 8446 rule allows can open it. `/jobs` redirects to `/jobs/`, which serves the [React dashboard](../apps/dashboard/AGENTS.md) on invented samples, with a "Sample data" label on every page and no API (`packSite` stamps `site: "dashboard"` and sets `VITE_AXOFLOW_DATA=samples` for its build). The pack runs the Vite production build with `base` `/jobs/`, so assets and client routes match the browser path after Forgejo nginx strips the prefix. Local `npm run dev --workspace @axoflow/dashboard` reads the API, at `/`, and needs the local backend ([API guide](../packages/api/README.md)); for samples locally, run `VITE_AXOFLOW_DATA=samples npm run dev --workspace @axoflow/dashboard` ([ADR-0042](adr/0042-dashboard-reads-the-api.md)).
 
 ## One-time host setup
 
-On cephi-server, from a checkout of this repo:
+On cephi-server, as `cephi`, from a checkout of this repo:
 
 ```bash
 bash deploy/host-setup.sh
 ```
 
-That starts the two site containers, joins them to the Forgejo Docker network, and adds `/job-dev/` and `/jobs/` to the existing nginx on `:443`. It leaves `/git/`, `/errors/` and `/analytics` alone.
+That starts the prod site container, joins it to the Forgejo Docker network, and adds the `/job-dev` redirect and `/jobs/` to the existing nginx on `:443`. It leaves `/git/`, `/errors/` and `/analytics` alone. Running it again is safe.
+
+### Moving /job-dev/ from the sample site to the dev app
+
+For a server that still serves the dev sample site ([ADR-0050](adr/0050-job-dev-redirects-to-the-dev-app.md)). The dev app already runs on 8446, so do this before the merge. `backend-setup.sh` need not run again for this change.
+
+1. On cephi-server, as `cephi`, in the checkout of this repo, check out the pull request's commit:
+
+   ```bash
+   git fetch origin factory/job-dev-app && git checkout --detach FETCH_HEAD && git log -1 --oneline
+   ```
+
+   Expected: the last line is the pull request's newest commit.
+
+   Then note what the other addresses answer:
+
+   ```bash
+   for p in jobs/ git/ errors/ analytics; do curl -sS -o /dev/null -w "$p %{http_code}\n" "https://cephilab.tail6bc98a.ts.net/$p"; done
+   ```
+
+   Expected: four lines, each with a status code. Keep them.
+2. Run `bash deploy/host-setup.sh`. Expected: `changed /home/cephi/prog/forgejo/nginx/conf.d/forgejo.conf; the file before the change is ...` (keep that file name), then `nginx -t` passes, then `https://cephilab.tail6bc98a.ts.net/job-dev/ redirects to https://cephilab.tail6bc98a.ts.net:8446/`, and it exits 0. The container `axoflow-dev` is gone. It stops with a non-zero exit, and says why, when:
+   - the `/job-dev` locations in the nginx file differ from the ones the repo installed: it changes nothing, so edit them by hand;
+   - `nginx -t` fails: it puts the file back, does not reload and keeps the container;
+   - the redirect check fails: it keeps the container, says what it got and names the backup. Running it again is safe.
+3. On a device allowed on 8446, open `https://cephilab.tail6bc98a.ts.net/job-dev/` and log in. Expected: the address changes to port 8446 and shows the login screen, then the dashboard with no "Sample data" label. Run the command from step 1 again. Expected: the same four answers.
+4. Merge the pull request into `dev`. Expected: CI deploys the backend, and its last step, "Check the /job-dev/ redirect", passes.
+
+A push to `dev` from a branch without this change, between steps 2 and 4, fails its site `deploy` job, because the installed `ensure.sh` refuses `dev`. The sample site does not come back, and the backend job is not affected. A merge before step 2 still deploys the backend, and the redirect check fails with the command to run.
+
+To undo the move, on cephi-server as `cephi`, in this order (the old location needs its container, or nginx cannot load):
+
+1. Start the old container from the files left in `/home/cephi/axoflow/dev/`. Expected: `axoflow-dev` in `docker ps`.
+
+   ```bash
+   cd /home/cephi/axoflow/dev && AXOFLOW_HTTP_PORT=8101 AXOFLOW_CONTAINER=axoflow-dev docker compose -p axoflow-dev -f compose.yml up -d
+   ```
+
+2. Restore the nginx backup that step 2 of the move named. Its name may end in a time, so put the printed name in place of `BACKUP_NAME`. Later edits of the nginx file are lost, so compare the two first if it has changed since.
+
+   ```bash
+   cd /home/cephi/prog/forgejo/nginx/conf.d && cp BACKUP_NAME forgejo.conf
+   ```
+
+   Expected: no output. With the name not replaced, `cp` fails and the nginx file is unchanged.
+
+3. `docker exec forgejo-nginx nginx -t`. Expected: `test is successful`.
+4. `docker exec forgejo-nginx nginx -s reload`. Expected: `/job-dev/` shows the sample site again.
 
 ## One-time GitHub and Tailscale setup
 
@@ -167,7 +214,9 @@ After all six check jobs pass, the `deploy-backend` job builds the image on the 
 - keeps the current image and the one before it, and removes this app's other images;
 - after the check, moves the PDFs still in Postgres to the file store (`move-resumes`). A failure leaves the new version running, fails the job and prints the command to run again.
 
-The site's `deploy` job is unchanged and does not wait for the backend.
+The job's last step asks for `https://cephilab.tail6bc98a.ts.net/job-dev/` without following the redirect, and passes only on a 302 to `https://cephilab.tail6bc98a.ts.net:8446/`. Otherwise it fails and says that the backend is deployed and that `deploy/host-setup.sh` must be run on cephi-server.
+
+The site `deploy` job runs for `main` only and does not wait for the backend.
 
 Deploys, backups and restores take one lock, so only one runs at a time. A second one prints which process it waits for, and gives up after 10 minutes.
 
@@ -223,7 +272,7 @@ Changing the Postgres image to another major version is not an ordinary deploy: 
 - The dashboard: run `tailscale serve --https=8446 off` on cephi-server, and remove the Tailscale rule for port 8446 and its `tests` entries. The backend keeps running for Hermes. Leave 8446 out of the wide rule.
 - The tools endpoint: run `tailscale serve --https=8444 off` on cephi-server, and remove the Tailscale rule for port 8444.
 
-The site and the Forgejo entries on `:443` are not touched by any of these steps.
+The prod site, the `/job-dev/` redirect and the Forgejo entries on `:443` are not touched by any of these steps. With 8446 off, `/job-dev/` leads to a connection error.
 
 ### Server checks, with the expected answers
 
@@ -256,12 +305,12 @@ The dashboard, after the merge is deployed:
 | The jobs need a session | on the same device: `curl -sS -w '\nHTTP %{http_code}\n' https://cephilab.tail6bc98a.ts.net:8446/api/jobs` (Tailscale adds the login) | The `signed_out` error, then `HTTP 401` |
 | The other person's laptop cannot connect | on that laptop: `curl -sS -m 20 -w '\nHTTP %{http_code}\n' https://cephilab.tail6bc98a.ts.net:8446/api/jobs` | `HTTP 000` with curl's connection error. Any HTTP code means the Tailscale rule is wrong |
 | A request with no login is refused (cephi-server) | `curl -sS -w '\nHTTP %{http_code}\n' http://127.0.0.1:8131/api/jobs` | The `forbidden` error, then `HTTP 403` |
-| The sites are unchanged | open `/job-dev/`, `/jobs/`, `/git/`, `/errors/` and `/analytics` on `https://cephilab.tail6bc98a.ts.net` | Forgejo, GlitchTip, Umami and both sites answer as before step 1 |
+| The other addresses are unchanged | open `/job-dev/`, `/jobs/`, `/git/`, `/errors/` and `/analytics` on `https://cephilab.tail6bc98a.ts.net` | Forgejo, GlitchTip, Umami and the prod site answer as before step 1, and `/job-dev/` leads to port 8446 |
 | The tools endpoint is unchanged | the 8444 rows of the table above | As listed there |
 
 ### What the tests prove, and where
 
-The Mac runs the fast tests in `npm run check` and the container checks in `npm run check:deploy`. They prove the host setting and its refusals, the image's user, label and build, that the backend answers `board` and `step` with the tailnet host name, the dashboard's answers with and without a Tailscale login and its built files from the image, that data survives replacing the containers, the move of résumé files to MinIO, the backup, the pruning, the restore (into an emptied store, and of an older `.dump` file), the failed-deploy rollback and the failed-backup refusal, and that setup prints a plan without `--apply`. The container checks run the backend in the database container's network, because Docker Desktop's host mode is not the server's.
+The Mac runs the fast tests in `npm run check` and the container checks in `npm run check:deploy`. They prove each `/job-dev` redirect in a real nginx with `deploy/forgejo-locations.conf` loaded, the host setting and its refusals, the image's user, label and build, that the backend answers `board` and `step` with the tailnet host name, the dashboard's answers with and without a Tailscale login and its built files from the image, that data survives replacing the containers, the move of résumé files to MinIO, the backup, the pruning, the restore (into an emptied store, and of an older `.dump` file), the failed-deploy rollback and the failed-backup refusal, and that setup prints a plan without `--apply`. The container checks run the backend in the database container's network, because Docker Desktop's host mode is not the server's.
 
 Only the server proves the rest: the image on the server's processor, Tailscale Serve passing 8444 and 8446 to the backend, keeping the host name and setting the login, the policy letting only the chosen devices reach 8446, the ZBook getting an answer with the token and 401 without it, another tailnet device being refused, Hermes listing the tools, the cron entry producing a file, and the containers returning after a reboot. The table above lists them.
 

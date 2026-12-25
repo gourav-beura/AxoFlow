@@ -88,7 +88,7 @@ jobs:
 
   deploy-backend:
     # The dev backend on cephi-server. Only a push to dev, or a manual run on dev, sends the image; a pull request and
-    # main never do. The site's deploy job below does not wait for this one.
+    # main never do. The prod site's deploy job below does not wait for this one.
     if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [repo-rules, format, lint, test-js, test-rust, containers]
     runs-on: ubuntu-latest
@@ -163,36 +163,40 @@ jobs:
         run: |
           ssh_opts=(-i "$HOME/.ssh/cephi" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
           ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "/home/cephi/axoflow/dev/backend/backend-deploy.sh dev ${GITHUB_SHA}"
+      # /job-dev/ is a redirect to the dev app (ADR-0050). It is not followed: tag:ci may not reach port 8446.
+      - name: Check the /job-dev/ redirect
+        env:
+          CEPHI_HOST: cephilab.tail6bc98a.ts.net
+        run: |
+          url="https://${CEPHI_HOST}/job-dev/"
+          wanted="302 https://${CEPHI_HOST}:8446/"
+          got=$(curl -sS -o /dev/null --max-time 20 -w '%{http_code} %{redirect_url}' "$url") || true
+          if [[ "$got" != "$wanted" ]]; then
+            echo "${url} answered '${got}', not '${wanted}'." >&2
+            echo "The backend is deployed. Run bash deploy/host-setup.sh on cephi-server, as cephi (docs/deploy.md), then run this job again." >&2
+            exit 1
+          fi
 
   deploy:
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+    # The prod sample site only. The other path on this server is a redirect, with nothing to publish.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [repo-rules, format, lint, test-js, test-rust, containers]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'dev' }}
+    environment: prod
     concurrency:
-      group: deploy-${{ github.ref == 'refs/heads/main' && 'prod' || 'dev' }}
+      group: deploy-prod
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
-      - name: Choose the environment
-        id: target
-        run: |
-          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
-            echo "name=prod" >> "$GITHUB_OUTPUT"
-            echo "path=/jobs/" >> "$GITHUB_OUTPUT"
-          else
-            echo "name=dev" >> "$GITHUB_OUTPUT"
-            echo "path=/job-dev/" >> "$GITHUB_OUTPUT"
-          fi
       - run: npm ci
       - name: Pack the site
-        run: node scripts/pack-site.mjs --environment "${{ steps.target.outputs.name }}" --commit "${GITHUB_SHA}" --out dist/site
+        run: node scripts/pack-site.mjs --environment prod --commit "${GITHUB_SHA}" --out dist/site
       - name: Require deploy secrets
         env:
           TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -226,6 +230,6 @@ jobs:
           chmod 600 ~/.ssh/cephi
           printf '%s\n' "$CEPHI_KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh_opts=(-i "$HOME/.ssh/cephi" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
-          rsync -az --delete -e "ssh ${ssh_opts[*]}" dist/site/ "cephi@${CEPHI_HOST}:/home/cephi/axoflow/${{ steps.target.outputs.name }}/site/"
-          ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "/home/cephi/axoflow/bin/ensure.sh ${{ steps.target.outputs.name }}"
-          curl -fsS "https://${CEPHI_HOST}${{ steps.target.outputs.path }}release.json"
+          rsync -az --delete -e "ssh ${ssh_opts[*]}" dist/site/ "cephi@${CEPHI_HOST}:/home/cephi/axoflow/prod/site/"
+          ssh "${ssh_opts[@]}" "cephi@${CEPHI_HOST}" "/home/cephi/axoflow/bin/ensure.sh prod"
+          curl -fsS "https://${CEPHI_HOST}/jobs/release.json"

@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-22)
 
+Note: [ADR-0050](0050-job-dev-redirects-to-the-dev-app.md) retires the `dev` sample site. Only the `prod` site at `/jobs/` publishes the React build on samples.
+
 ## Decision
 
 - The Tailscale `dev` site at `/job-dev/` and the `prod` site at `/jobs/` both publish the Vite production build of `apps/dashboard`, still on the API samples.

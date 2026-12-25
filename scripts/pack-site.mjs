@@ -1,4 +1,4 @@
-// Pack a static site folder: the React dashboard for `dev` and `prod`.
+// Pack the static site folder: the React dashboard for `prod`.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 const SAMPLE_SETTING = "samples";
 
 export const environments = {
-  dev: { httpPort: 8101, path: "/job-dev/", site: "dashboard" },
   prod: { httpPort: 8102, path: "/jobs/", site: "dashboard" },
 };
 
@@ -27,7 +26,7 @@ function packDashboard({ root, out, base }) {
   }
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  // The two sites have no API, so they always get the samples. The setting is set here, after the caller's environment,
+  // The site has no API, so it always gets the samples. The setting is set here, after the caller's environment,
   // so a caller's own value cannot turn it off.
   const result = spawnSync(
     process.execPath,

@@ -125,7 +125,7 @@ function LiveGate({ children }: { readonly children: ReactNode }) {
   );
 }
 
-// The sample sites have no API and no accounts.
+// The sample build has no API and no accounts.
 export function SessionGate({ children }: { readonly children: ReactNode }) {
   return SAMPLE_DATA ? children : <LiveGate>{children}</LiveGate>;
 }

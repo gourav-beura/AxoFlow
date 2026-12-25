@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -50,33 +51,20 @@ function assertCssUnderBase(css, base) {
   }
 }
 
-test("packSite packs the Vite production dashboard for dev", () => {
+test("packSite and ensure.sh refuse dev", () => {
   withTempDir((dir) => {
     const out = path.join(dir, "site");
-    const packed = packSite({ root, environment: "dev", commit: "abc123", out });
-    assert.deepEqual(packed, environments.dev);
-    const html = packedHtml(out);
-    assert.match(html, /id="root"/);
-    assert.doesNotMatch(html, /AxoFlow working prototype/);
-    assert.match(html, /<script[^>]+src="\/job-dev\//);
-    assert.match(html, /href="\/job-dev\/[^"]+\.css"/);
-    assert.match(html, /rel="icon"[^>]+href="\/job-dev\//);
-    const assets = readdirSync(path.join(out, "assets"));
-    assert.ok(assets.some((file) => file.endsWith(".js")));
-    assert.ok(assets.some((file) => file.endsWith(".css")));
-    assertCssUnderBase(packedCss(out), "/job-dev/");
-    assert.deepEqual(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")), {
-      environment: "dev",
-      commit: "abc123",
-      site: "dashboard",
-    });
+    assert.throws(() => packSite({ root, environment: "dev", commit: "abc123", out }), /unknown environment dev/);
   });
+  const ensure = spawnSync("bash", [path.join(root, "deploy/ensure.sh"), "dev"], { encoding: "utf8" });
+  assert.equal(ensure.status, 1);
+  assert.match(ensure.stderr, /usage: ensure\.sh prod/);
 });
 
 test("packSite replaces a previous pack and rejects an unknown environment", () => {
   withTempDir((dir) => {
     const out = path.join(dir, "site");
-    packSite({ root, environment: "dev", commit: "one", out });
+    packSite({ root, environment: "prod", commit: "one", out });
     packSite({ root, environment: "prod", commit: "two", out });
     assert.equal(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")).commit, "two");
     assert.equal(JSON.parse(readFileSync(path.join(out, "release.json"), "utf8")).site, "dashboard");
@@ -92,23 +80,21 @@ function packedJs(out) {
     .join("\n");
 }
 
-test("both sites are packed with the labelled samples and no API request, whatever the caller's environment holds", () => {
+test("the prod site is packed with the labelled samples and no API request, whatever the caller's environment holds", () => {
   const previous = process.env.VITE_AXOFLOW_DATA;
   process.env.VITE_AXOFLOW_DATA = "not-samples";
   try {
-    for (const environment of ["dev", "prod"]) {
-      withTempDir((dir) => {
-        const out = path.join(dir, "site");
-        packSite({ root, environment, commit: "abc123", out });
-        const js = packedJs(out);
-        assert.match(js, /Sample data/, `${environment} must show the sample label`);
-        assert.match(js, /Northwind Analytics/, `${environment} must hold the samples`);
-        assert.match(js, /Priya Raman/, `${environment} must hold the sample profile`);
-        assert.match(js, /Example Staffing Co/, `${environment} must hold the sample answers`);
-        // The request code is left out of the sample build, so no /api request can be sent from it.
-        assert.doesNotMatch(js, /cache:`no-store`/, `${environment} must send no API request`);
-      });
-    }
+    withTempDir((dir) => {
+      const out = path.join(dir, "site");
+      packSite({ root, environment: "prod", commit: "abc123", out });
+      const js = packedJs(out);
+      assert.match(js, /Sample data/, "prod must show the sample label");
+      assert.match(js, /Northwind Analytics/, "prod must hold the samples");
+      assert.match(js, /Priya Raman/, "prod must hold the sample profile");
+      assert.match(js, /Example Staffing Co/, "prod must hold the sample answers");
+      // The request code is left out of the sample build, so no /api request can be sent from it.
+      assert.doesNotMatch(js, /cache:`no-store`/, "prod must send no API request");
+    });
   } finally {
     if (previous === undefined) delete process.env.VITE_AXOFLOW_DATA;
     else process.env.VITE_AXOFLOW_DATA = previous;
@@ -119,14 +105,9 @@ test("packSite requires commit and fails when the dashboard production build can
   withTempDir((dir) => {
     const out = path.join(dir, "site");
     assert.throws(() => packSite({ root, environment: "prod", commit: "", out }), /commit is required/);
-    assert.throws(() => packSite({ root, environment: "dev", commit: "", out }), /commit is required/);
     mkdirSync(path.join(dir, "apps/dashboard"), { recursive: true });
     assert.throws(
       () => packSite({ root: dir, environment: "prod", commit: "x", out }),
-      /dashboard production build/,
-    );
-    assert.throws(
-      () => packSite({ root: dir, environment: "dev", commit: "x", out }),
       /dashboard production build/,
     );
   });

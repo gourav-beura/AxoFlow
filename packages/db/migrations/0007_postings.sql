@@ -95,7 +95,8 @@ CREATE TABLE pulls (
 );
 
 -- For each candidate a pull began with, the title matches the rules left out. `answers_mark` is a digest of the
--- candidate's application answers as the pull began, so a later read can tell whether the pull used the answers saved now.
+-- candidate's answers that decide a match, as the pull began, so a later read can tell whether the pull used the ones
+-- saved now.
 CREATE TABLE pull_accounts (
     pull_id BIGINT NOT NULL REFERENCES pulls (id) ON DELETE CASCADE,
     account_id BIGINT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,

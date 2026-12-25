@@ -33,9 +33,13 @@ const PULL_TIMES: &str = "WITH clock AS (\
 const CANDIDATES: &str = "SELECT account_id FROM application_answers \
     WHERE account_id IS NOT NULL AND question = 'target_titles' AND state = 'answered' ORDER BY account_id";
 
-/// A digest of an account's application answers. It changes when an answer is added, changed or removed.
-const ANSWERS_MARK: &str = "SELECT md5(COALESCE(jsonb_agg(jsonb_build_array(question, country, state, answer) \
-    ORDER BY question, country)::text, '')) FROM application_answers WHERE account_id = $1";
+/// A digest of the answers of an account that decide a match: the ones `axoflow_pipeline::matching::wanted` reads,
+/// which takes them only when they are answered. It changes when one of them is added, changed or removed, and not
+/// with any other answer. The profile is not in it: its skills word the reason of a match and never decide one.
+const ANSWERS_MARK: &str = "SELECT md5(COALESCE(jsonb_agg(jsonb_build_array(question, country, answer) \
+    ORDER BY question, country)::text, '')) FROM application_answers WHERE account_id = $1 AND state = 'answered' \
+    AND question IN ('target_titles', 'target_locations', 'excluded_title_words', 'excluded_locations', \
+    'excluded_companies', 'sponsorship_now', 'sponsorship_future')";
 
 /// A posting the pull has seen before takes what its board says now. One that you added by hand keeps what it holds.
 const UPDATE_SEEN: &str = "UPDATE postings SET board = $2, \
@@ -193,8 +197,8 @@ pub struct SavedCounts {
 pub struct PullStatus {
     pub titles_saved: bool,
     /// Whether the pull that runs, or the last one that finished, began with this account and with the answers it has
-    /// now. False for an account whose titles were saved after that pull began, also when the pull went on after a
-    /// restart, and for one whose answers changed since: no search has used the answers on every board.
+    /// now that decide a match. False for an account whose titles were saved after that pull began, also when the pull
+    /// went on after a restart, and for one that changed such an answer since: no search has used them on every board.
     pub searched: bool,
     /// Boards read and boards in all, of the pull that runs.
     pub running: Option<(i32, i32)>,
@@ -230,7 +234,8 @@ impl Store {
 
     /// Starts the pull of the time `due_ms`, or takes up the one that was left unfinished. None when it has finished.
     /// A pull of an earlier time that is still open is closed. The candidates are recorded when the pull starts, each
-    /// with the mark of its answers. One that is taken up again records nobody: only some boards are left to read.
+    /// with the mark of its answers that decide a match. One that is taken up again records nobody: only some boards
+    /// are left to read.
     pub async fn begin_pull(
         &self,
         due_ms: i64,
@@ -381,7 +386,8 @@ impl Store {
     }
 
     /// What the account is told about the pull. The left-out counts are those of the last finished pull, or of the
-    /// first one while it runs, and 0 when that pull did not begin with the answers the account has now.
+    /// first one while it runs, and 0 when that pull did not begin with the answers the account has now that decide a
+    /// match.
     pub async fn pull_status(&self, account_id: i64) -> Result<PullStatus, Error> {
         let now = self.now_ms().await?;
         let next_ms = self.pull_times(now).await?.next_ms;

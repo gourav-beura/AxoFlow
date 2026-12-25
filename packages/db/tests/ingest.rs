@@ -39,6 +39,29 @@ async fn answer(store: &Store, who: &Owner, question: &str, from: Option<&str>, 
         .unwrap();
 }
 
+/// Changes one answer, for a country when the question has one. None is no answer.
+async fn change(
+    store: &Store,
+    who: &Owner,
+    question: &str,
+    country: Option<&str>,
+    from: Option<Reply>,
+    to: Option<Reply>,
+) {
+    store
+        .save_answers(
+            who,
+            vec![Change {
+                question: question.into(),
+                country: country.map(Into::into),
+                from,
+                to,
+            }],
+        )
+        .await
+        .unwrap();
+}
+
 /// A signed-in first account with a saved title.
 async fn candidate(store: &Store) -> Owner {
     let me = owner(store).await;
@@ -739,6 +762,79 @@ async fn a_pull_that_began_before_the_answers_changed_has_not_searched_with_them
     assert!(searched(&store, &ada).await);
     answer(&store, &ada, "excluded_companies", None, Some("Acme")).await;
     assert!(!searched(&store, &ada).await, "an added answer");
+}
+
+/// Only the answers the match rules read count. One they do not read, saved after the pull began, leaves the search
+/// and its left-out counts standing, and so does declining to answer one they read. Each one they read does not.
+#[tokio::test]
+async fn only_an_answer_that_decides_a_match_makes_a_pull_not_searched() {
+    let (store, _) = fresh("ingest unread answer").await;
+    let ada = candidate(&store).await;
+    let pull = store
+        .begin_pull(1_000, 1_000, 1, &[ada.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .save_board(
+            pull.id,
+            1_500,
+            BoardSave {
+                platform: "greenhouse".into(),
+                board: "acme".into(),
+                tried_at_ms: 1_200,
+                result: BoardResult::Read,
+                postings: Vec::new(),
+                candidates: vec![ada.account_id],
+                left_out: vec![LeftOut {
+                    account_id: ada.account_id,
+                    by_location: 214,
+                    by_other: 3,
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    store.finish_pull(pull.id, 2_000).await.unwrap();
+    assert!(searched(&store, &ada).await);
+    assert_eq!(left_out(&store, &ada).await, (214, 3));
+
+    let said = |value: &str| Reply::Answered {
+        values: vec![value.to_string()],
+    };
+    let unread = [
+        ("start_availability", None, said("In two weeks")),
+        ("pay_expectation", Some("US"), said("Open to discuss")),
+        ("relocate", None, said("yes")),
+        ("work_authorized", Some("US"), said("yes")),
+        ("gender", Some("US"), said("female")),
+        ("veteran_status", Some("US"), said("no")),
+        ("excluded_companies", None, Reply::Declined {}),
+    ];
+    for (question, country, reply) in unread {
+        change(&store, &ada, question, country, None, Some(reply)).await;
+        assert!(searched(&store, &ada).await, "{question} decides no match");
+        assert_eq!(left_out(&store, &ada).await, (214, 3), "{question}");
+    }
+
+    let read = [
+        ("target_locations", None, said("Austin")),
+        ("excluded_title_words", None, said("Senior")),
+        ("excluded_locations", None, said("Remote")),
+        ("sponsorship_now", Some("US"), said("no")),
+        ("sponsorship_future", Some("US"), said("yes")),
+    ];
+    for (question, country, reply) in read {
+        change(&store, &ada, question, country, None, Some(reply.clone())).await;
+        assert!(!searched(&store, &ada).await, "{question} decides a match");
+        assert_eq!(left_out(&store, &ada).await, (0, 0), "{question}");
+        change(&store, &ada, question, country, Some(reply), None).await;
+        assert!(searched(&store, &ada).await, "{question} removed again");
+    }
+    let declined = Some(Reply::Declined {});
+    let named = Some(said("Acme"));
+    change(&store, &ada, "excluded_companies", None, declined, named).await;
+    assert!(!searched(&store, &ada).await, "a company to leave out");
 }
 
 /// A pull that is taken up again reads only the boards that are left, so it is not a search for an account whose

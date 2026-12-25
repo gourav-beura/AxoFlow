@@ -6,7 +6,8 @@ import type { Pull } from "../../api/types.ts";
 import { focusLeft } from "../../components/LoadStatus.tsx";
 import { Counter } from "../../components/react-bits/Counter.tsx";
 
-// The source of a job that the search found.
+// The source of a job that the search found for this account. The API names it for every such job, also when the
+// posting behind it was first added by hand, so the board can count the found jobs by it.
 export const FOUND_SOURCE = "company board";
 
 const TIME: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };

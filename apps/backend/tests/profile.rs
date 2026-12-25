@@ -259,10 +259,11 @@ async fn an_upload_shows_the_reading_and_a_save_stores_what_you_confirmed() {
         .await
         .unwrap();
     let pool = server_pool(options).await;
-    let before = jobs_side(&pool).await;
     let fake = Fake::default();
     let storage = test_storage();
     let addr = serve_files(store, Some(fake.clone()), storage.clone()).await;
+    // Read after the sign-in: the first account takes the job added before it.
+    let before = jobs_side(&pool).await;
     assert_eq!(
         get_profile(addr).await,
         json!({ "profile": null, "resumeReading": "ready" })

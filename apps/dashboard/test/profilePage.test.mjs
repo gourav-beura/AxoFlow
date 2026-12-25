@@ -957,3 +957,15 @@ function emptyDetails(details) {
     return [key, typeof value === "string" ? "" : null];
   }));
 }
+
+test("Edit links opens the form on the saved links, ready to type", async () => {
+  const page = await mount("/profile");
+  await page.answer(0, 200, profileSample);
+  await page.click("Edit links");
+  assert.equal(page.doc.activeElement, page.byId("pf-linkedin"), "the focus is on the LinkedIn field");
+  await page.type("pf-linkedin", "linkedin.com/in/changed");
+  await page.submit();
+  const sent = JSON.parse(page.requests.at(-1).init.body);
+  assert.equal(sent.details.linkedin, "linkedin.com/in/changed");
+  page.unmount();
+});

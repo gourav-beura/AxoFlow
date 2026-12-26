@@ -1,0 +1,638 @@
+// One fill: one browser, one page, one state. It waits for, reads and changes no other fill. It types only the values
+// of the plan it is given, and has no function that clicks or presses Enter (docs/adr/0062-live-filling.md).
+
+import type { Browser, BrowserContext, CDPSession, ElementHandle, Frame, Locator, Page, Route } from "playwright-core";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import { launch } from "./browser.ts";
+import type { Launched, Screen } from "./browser.ts";
+import { isCaptchaUrl, parse, requestAllowed } from "./hosts.ts";
+import type { Hosts } from "./hosts.ts";
+import { frameShows, guard, readForm, shownFrames, solved } from "./page.ts";
+import type { Action, Field, Frame as Picture, Plan, Reason, Report, State, Value } from "./types.ts";
+
+export interface Timings {
+  typeDelay: number;
+  readBack: number;
+  settle: number;
+  settleLimit: number;
+  openLimit: number;
+  actionLimit: number;
+  captchaEvery: number;
+  closeAfterDone: number;
+  streamIdle: number;
+  frameWait: number;
+}
+
+export const TIMINGS: Timings = {
+  typeDelay: 40,
+  readBack: 300,
+  settle: 1000,
+  settleLimit: 15_000,
+  openLimit: 60_000,
+  actionLimit: 10_000,
+  captchaEvery: 1000,
+  closeAfterDone: 60_000,
+  streamIdle: 15_000,
+  frameWait: 10_000,
+};
+
+export interface Setup {
+  hosts: Hosts;
+  screen: Screen;
+  timings: Timings;
+  /** Extra browser arguments, for a test that needs one. */
+  args?: readonly string[];
+}
+
+const VIEWPORT = { width: 1280, height: 800 };
+const CAPTCHA_SIZE = { width: 150, height: 50 };
+
+/** A promise that fails after `limit`: a page that hangs must not hold its fill for ever. */
+async function within<T>(limit: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("the page did not answer"));
+    }, limit);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const digits = (text: string) => text.replace(/\D/g, "");
+
+/** Whether what the box holds is the value. A phone is compared by its digits, because the page may format it. */
+export function same(value: Value, held: string): boolean {
+  if (value.compare === "exact") return held === oneLine(value.value);
+  const wanted = digits(value.value);
+  const found = digits(held);
+  if (wanted === found) return true;
+  const [long, short] = wanted.length >= found.length ? [wanted, found] : [found, wanted];
+  return short.length >= 7 && long.endsWith(short);
+}
+
+/** A value without line breaks or other control characters, so that typing it never presses Enter or Tab. */
+export function oneLine(value: string): string {
+  return value.replace(/[\p{Cc}\u2028\u2029]/gu, "");
+}
+
+const quoted = (text: string) => `"${text.replace(/["\\]/g, "\\$&")}"`;
+
+export class Fill {
+  readonly id: string;
+  private state: State = "opening";
+  private reason: Reason | null = null;
+  private formVersion = 0;
+  private fields: Field[] = [];
+
+  private readonly url: string;
+  private readonly setup: Setup;
+  private launched: Launched | null = null;
+  private context: BrowserContext | null = null;
+  private page: Page | null = null;
+  private closing: Promise<void> | null = null;
+  private released = false;
+
+  private formRead = false;
+  private planned = false;
+  private queue: Value[] = [];
+  private values: Value[] = [];
+  private typing = false;
+  private scripts = 0;
+  private turnedAway = 0;
+  private readonly ignored = new Set<Frame>();
+
+  private picture: Picture | null = null;
+  private pictures = 0;
+  private waiting: (() => void)[] = [];
+  private cast: Promise<CDPSession> | null = null;
+  private idle: ReturnType<typeof setTimeout> | undefined;
+  private watch: ReturnType<typeof setInterval> | undefined;
+  private openTimer: ReturnType<typeof setTimeout> | undefined;
+  private closeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(id: string, url: string, setup: Setup) {
+    this.id = id;
+    this.url = url;
+    this.setup = setup;
+  }
+
+  report(): Report {
+    return {
+      id: this.id,
+      state: this.state,
+      reason: this.reason,
+      formVersion: this.formVersion,
+      fields: this.fields.map((field) => ({ ...field })),
+    };
+  }
+
+  /** Whether the fill still holds a browser. */
+  get open(): boolean {
+    return !this.released;
+  }
+
+  private isOver(): boolean {
+    return this.state === "done" || this.state === "ended";
+  }
+
+  private current(): State {
+    return this.state;
+  }
+
+  private move(state: State, reason: Reason | null = null): boolean {
+    if (this.isOver()) return false;
+    this.state = state;
+    this.reason = reason;
+    return true;
+  }
+
+  async start(): Promise<void> {
+    try {
+      this.launched = await launch(this.setup.hosts, this.setup.screen, this.setup.args);
+    } catch {
+      await this.end("browser_unavailable");
+      return;
+    }
+    if (this.isOver()) {
+      await this.launched.close().catch(() => undefined);
+      return;
+    }
+    try {
+      await this.prepare(this.launched.browser);
+      await this.load();
+    } catch {
+      await this.end(this.launched.browser.isConnected() ? "not_open" : "browser_crashed");
+    }
+  }
+
+  private async prepare(browser: Browser): Promise<void> {
+    const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: "block", acceptDownloads: false });
+    this.context = context;
+    context.setDefaultTimeout(this.setup.timings.actionLimit);
+    await context.addInitScript(guard, this.setup.hosts.captcha);
+    await context.route("**/*", (route) => this.judge(route));
+    await context.routeWebSocket(/.*/, (socket) => socket.close());
+    const page = await context.newPage();
+    this.page = page;
+    context.on("page", (other) => {
+      if (other !== page) void other.close().catch(() => undefined);
+    });
+    page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
+    page.on("crash", () => void this.end("browser_crashed"));
+    browser.on("disconnected", () => {
+      if (this.closing === null) void this.end("browser_crashed");
+    });
+    const counted = (request: { resourceType(): string }) => {
+      if (request.resourceType() === "script") this.scripts += 1;
+    };
+    page.on("request", counted);
+    page.on("requestfinished", counted);
+    // A redirect off the list is not routed: it fails to resolve.
+    page.on("requestfailed", (request) => {
+      if (request.isNavigationRequest() && !requestAllowed(this.setup.hosts, "GET", request.url())) {
+        this.turnedAway += 1;
+      }
+    });
+  }
+
+  /** Every request passes here. After the form is read, the page stays where it is. */
+  private async judge(route: Route): Promise<void> {
+    const request = route.request();
+    const url = request.url();
+    const { hosts } = this.setup;
+    try {
+      if (!requestAllowed(hosts, request.method(), url)) {
+        if (request.isNavigationRequest()) this.turnedAway += 1;
+        await route.abort("blockedbyclient");
+        return;
+      }
+      if (request.isNavigationRequest()) {
+        // A new window has no frame yet, and is not ours.
+        const frame = request.frame();
+        const main = this.page?.mainFrame();
+        const stays =
+          frame.page() !== this.page ||
+          (this.formRead &&
+            (frame === main ||
+              !(isCaptchaUrl(hosts, url) && (frame.url() === "" || frame.url() === "about:blank" || isCaptchaUrl(hosts, frame.url())))));
+        if (stays) {
+          await route.abort("aborted");
+          return;
+        }
+      }
+      await route.continue();
+    } catch {
+      await route.abort("aborted").catch(() => undefined);
+    }
+  }
+
+  private async load(): Promise<void> {
+    const page = this.page;
+    if (page === null) return;
+    const { openLimit } = this.setup.timings;
+    clearTimeout(this.openTimer);
+    this.openTimer = setTimeout(() => void this.end("not_open"), openLimit);
+    const deadline = Date.now() + openLimit;
+    let opened = false;
+    for (let attempt = 0; attempt < 3 && !opened && Date.now() < deadline; attempt += 1) {
+      const before = this.turnedAway;
+      try {
+        const response = await page.goto(this.url, { waitUntil: "load", timeout: Math.max(1, deadline - Date.now()) });
+        opened = response === null || response.status() < 400;
+      } catch {
+        if (this.isOver()) return;
+        if (this.turnedAway > before) {
+          clearTimeout(this.openTimer);
+          this.needs("check_blocked");
+          return;
+        }
+      }
+    }
+    if (this.isOver()) return;
+    if (!opened) {
+      await this.end("not_open");
+      return;
+    }
+    await this.read();
+  }
+
+  /** Waits until the field list and the page's script requests have not changed for a while. */
+  private async settle(page: Page): Promise<void> {
+    const { settle, settleLimit, actionLimit } = this.setup.timings;
+    const deadline = Date.now() + settleLimit;
+    let last = "";
+    let since = Date.now();
+    while (Date.now() < deadline && !this.isOver()) {
+      const form = await within(actionLimit, page.evaluate(readForm)).catch(() => null);
+      const seen = JSON.stringify([form, this.scripts]);
+      if (seen !== last) {
+        last = seen;
+        since = Date.now();
+      } else if (Date.now() - since >= settle) {
+        return;
+      }
+      await sleep(100);
+    }
+  }
+
+  private closedPosting(page: Page): boolean {
+    const at = parse(page.url());
+    return (
+      at !== null &&
+      this.setup.hosts.form.includes(at.hostname) &&
+      at.pathname === "/embed/job_board" &&
+      at.searchParams.get("error") === "true"
+    );
+  }
+
+  private async read(): Promise<void> {
+    const page = this.page;
+    if (page === null) return;
+    try {
+      await this.settle(page);
+      if (this.isOver()) return;
+      if (this.closedPosting(page)) {
+        await this.end("closed");
+        return;
+      }
+      const { actionLimit } = this.setup.timings;
+      const form = await within(actionLimit, page.evaluate(readForm));
+      const captcha = await this.blocked();
+      const frames = form.isForm ? [] : await within(actionLimit, page.evaluate(shownFrames));
+      if (this.isOver()) return;
+      clearTimeout(this.openTimer);
+      // From here to the end nothing waits, so a plan cannot arrive between the fields and the state.
+      if (form.isForm) {
+        this.formRead = true;
+        this.formVersion += 1;
+        this.planned = false;
+        this.queue = [];
+        this.fields = form.fields.map((field) => ({ ...field, status: "waiting", note: null }));
+      }
+      if (captcha) {
+        this.needs("captcha");
+      } else if (form.isForm) {
+        this.move("opening");
+      } else {
+        const check = frames.some(
+          (src) => src !== "" && src !== "about:blank" && !requestAllowed(this.setup.hosts, "GET", src),
+        );
+        this.needs(check ? "check_blocked" : "unknown_page");
+      }
+    } catch {
+      await this.end(this.launched?.browser.isConnected() === true ? "not_open" : "browser_crashed");
+    }
+  }
+
+  private needs(reason: "captcha" | "check_blocked" | "unknown_page"): void {
+    if (!this.move("needs_you", reason)) return;
+    clearInterval(this.watch);
+    if (reason !== "captcha") return;
+    let looking = false;
+    this.watch = setInterval(() => {
+      if (looking) return;
+      looking = true;
+      void this.blocked().then((still) => {
+        looking = false;
+        if (!still && this.state === "needs_you" && this.reason === "captcha") this.resume();
+      });
+    }, this.setup.timings.captchaEvery);
+  }
+
+  private resume(): void {
+    clearInterval(this.watch);
+    if (!this.formRead) {
+      this.move("opening");
+      const failed = this.page?.url().startsWith("chrome-error:") === true;
+      void (failed ? this.load() : this.read());
+    } else if (this.planned) {
+      this.move("filling");
+      void this.type();
+    } else {
+      this.move("opening");
+    }
+  }
+
+  /** The CAPTCHA frames of the page that are not inside another one. Nothing is sent into them. */
+  private captchaFrames(page: Page): Frame[] {
+    const { hosts } = this.setup;
+    return page.frames().filter((frame) => {
+      const parent = frame.parentFrame();
+      return parent !== null && !isCaptchaUrl(hosts, parent.url());
+    });
+  }
+
+  private async shows(frame: Frame): Promise<boolean> {
+    let element: ElementHandle | null = null;
+    try {
+      element = await frame.frameElement();
+      const src = isCaptchaUrl(this.setup.hosts, frame.url()) ? frame.url() : ((await element.getAttribute("src")) ?? "");
+      if (!isCaptchaUrl(this.setup.hosts, src) || src.includes("size=invisible")) return false;
+      return await (element as ElementHandle<Element>).evaluate(frameShows, CAPTCHA_SIZE);
+    } catch {
+      // The frame is gone.
+      return false;
+    } finally {
+      await element?.dispose().catch(() => undefined);
+    }
+  }
+
+  /** Whether a CAPTCHA can be seen and is not solved. */
+  private async blocked(): Promise<boolean> {
+    const page = this.page;
+    if (page === null || this.isOver()) return false;
+    const { actionLimit } = this.setup.timings;
+    try {
+      for (const frame of this.captchaFrames(page)) {
+        if (this.ignored.has(frame)) continue;
+        if (await within(actionLimit, this.shows(frame))) return !(await within(actionLimit, page.evaluate(solved)));
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  plan(plan: Plan): "form_changed" | "already_planned" | null {
+    if (plan.formVersion !== this.formVersion || this.isOver()) return "form_changed";
+    if (this.planned) return "already_planned";
+    this.planned = true;
+    const values = new Map(plan.values.map((value) => [value.key, value]));
+    const left = new Map(plan.left.map((field) => [field.key, field.note]));
+    this.queue = [];
+    for (const field of this.fields) {
+      const value = values.get(field.key);
+      if (value === undefined) {
+        field.status = "left_for_you";
+        field.note = left.get(field.key) ?? "question";
+      } else {
+        this.queue.push(value);
+      }
+    }
+    this.values = [...this.queue];
+    if (this.state === "opening") {
+      this.move("filling");
+      void this.type();
+    }
+    return null;
+  }
+
+  private box(field: Field): Locator | null {
+    const selector = field.domId === null ? `[data-axo-key=${quoted(field.key)}]` : `[id=${quoted(field.domId)}]`;
+    return this.page?.locator(selector) ?? null;
+  }
+
+  /** One character at a time, so that the person can follow. */
+  private async keys(box: Locator, text: string): Promise<void> {
+    const { typeDelay, actionLimit } = this.setup.timings;
+    for (const character of text) {
+      if (this.isOver()) return;
+      await box.pressSequentially(character, { timeout: actionLimit });
+      await sleep(typeDelay);
+    }
+  }
+
+  private async type(): Promise<void> {
+    if (this.typing) return;
+    this.typing = true;
+    try {
+      while (this.current() === "filling") {
+        const next = this.queue[0];
+        if (next === undefined) {
+          await this.verify();
+          await this.finish();
+          break;
+        }
+        if (await this.blocked()) {
+          this.needs("captcha");
+          return;
+        }
+        if (this.current() !== "filling") break;
+        await this.typeField(next);
+        this.queue.shift();
+      }
+      if (this.current() === "pausing") this.move("paused");
+    } finally {
+      this.typing = false;
+    }
+    // Continue may have been pressed while the loop was ending.
+    if (this.current() === "filling") void this.type();
+  }
+
+  private async typeField(value: Value): Promise<void> {
+    const field = this.fields.find((candidate) => candidate.key === value.key);
+    const box = field === undefined ? null : this.box(field);
+    if (field === undefined || box === null) return;
+    field.status = "typing";
+    try {
+      const held = await box.inputValue();
+      if (held !== "") {
+        field.status = same(value, held) ? "already_there" : "left_for_you";
+        field.note = field.status === "already_there" ? null : "has_other_text";
+        return;
+      }
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (attempt > 0) await box.fill("");
+        if (await this.typeOnce(box, value)) {
+          field.status = "filled";
+          return;
+        }
+      }
+      field.status = "could_not_fill";
+    } catch {
+      field.status = "could_not_fill";
+    }
+  }
+
+  private async typeOnce(box: Locator, value: Value): Promise<boolean> {
+    await this.keys(box, oneLine(value.value));
+    await sleep(this.setup.timings.readBack);
+    return same(value, await box.inputValue());
+  }
+
+  /** Reads every typed box once more: one that lost our text and is empty is typed once more. */
+  private async verify(): Promise<void> {
+    for (const value of this.values) {
+      if (this.current() !== "filling") return;
+      const field = this.fields.find((candidate) => candidate.key === value.key);
+      const box = field === undefined ? null : this.box(field);
+      if (field?.status !== "filled" || box === null) continue;
+      try {
+        if ((await box.inputValue()) === "" && !(await this.typeOnce(box, value))) field.status = "could_not_fill";
+      } catch {
+        field.status = "could_not_fill";
+      }
+    }
+  }
+
+  private async finish(): Promise<void> {
+    if (this.current() !== "filling") return;
+    await this.stopStream();
+    await this.shoot();
+    if (!this.move("done")) return;
+    this.wake();
+    this.closeTimer = setTimeout(() => void this.close(), this.setup.timings.closeAfterDone);
+  }
+
+  control(action: Action): boolean {
+    if (action === "stop") {
+      if (this.isOver()) return false;
+      void this.end("stopped");
+    } else if (action === "pause") {
+      if (this.state !== "filling") return false;
+      this.move(this.typing ? "pausing" : "paused");
+    } else if (action === "continue") {
+      if (this.state !== "paused") return false;
+      this.move("filling");
+      void this.type();
+    } else {
+      if (this.state !== "needs_you") return false;
+      // A false alarm: the frames seen now are ignored from here on, and none is touched.
+      if (this.reason === "captcha" && this.page !== null) {
+        for (const frame of this.captchaFrames(this.page)) this.ignored.add(frame);
+      }
+      this.resume();
+    }
+    return true;
+  }
+
+  private keep(jpeg: Uint8Array): void {
+    this.pictures += 1;
+    this.picture = { number: this.pictures, jpeg };
+    this.wake();
+  }
+
+  private wake(): void {
+    for (const resolve of this.waiting.splice(0)) resolve();
+  }
+
+  private async shoot(): Promise<void> {
+    try {
+      const page = this.page;
+      if (page !== null) this.keep(await page.screenshot({ type: "jpeg", quality: 70, timeout: 3000 }));
+    } catch {
+      // The last picture the stream sent stays.
+    }
+  }
+
+  /** The newest picture after `after`, waiting for one while the fill is open. It streams only while asked. */
+  async frame(after: number): Promise<Picture | null> {
+    const newer = () => (this.picture !== null && this.picture.number > after ? this.picture : null);
+    if (!this.isOver() && this.closing === null) await this.stream();
+    const now = newer();
+    if (now !== null || this.isOver()) return now;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, this.setup.timings.frameWait);
+      this.waiting.push(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    return newer();
+  }
+
+  private async stream(): Promise<void> {
+    const { context, page } = this;
+    if (context === null || page === null) return;
+    clearTimeout(this.idle);
+    this.idle = setTimeout(() => void this.stopStream(), this.setup.timings.streamIdle);
+    if (this.cast !== null) return;
+    this.cast = context.newCDPSession(page);
+    try {
+      const session = await this.cast;
+      session.on("Page.screencastFrame", (event) => {
+        this.keep(Buffer.from(event.data, "base64"));
+        void session.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => undefined);
+      });
+      await session.send("Page.startScreencast", {
+        format: "jpeg",
+        quality: 70,
+        maxWidth: VIEWPORT.width,
+        maxHeight: VIEWPORT.height,
+      });
+    } catch {
+      this.cast = null;
+    }
+  }
+
+  private async stopStream(): Promise<void> {
+    clearTimeout(this.idle);
+    const cast = this.cast;
+    this.cast = null;
+    try {
+      await (await cast)?.detach();
+    } catch {
+      // The page is gone, and the stream with it.
+    }
+  }
+
+  async end(reason: Reason): Promise<void> {
+    if (!this.isOver()) {
+      this.state = "ended";
+      this.reason = reason;
+      if (reason !== "browser_crashed") {
+        await this.stopStream();
+        await this.shoot();
+      }
+      this.wake();
+    }
+    await this.close();
+  }
+
+  private close(): Promise<void> {
+    this.closing ??= (async () => {
+      clearInterval(this.watch);
+      clearTimeout(this.openTimer);
+      clearTimeout(this.closeTimer);
+      await this.stopStream();
+      await within(5000, this.launched?.close() ?? Promise.resolve()).catch(() => undefined);
+      this.released = true;
+    })();
+    return this.closing;
+  }
+}

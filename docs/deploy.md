@@ -226,7 +226,7 @@ Changing the Postgres image to another major version is not an ordinary deploy: 
 
 ### Secrets, and how to replace one
 
-- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, `AXOFLOW_DASHBOARD_LOGIN`, the listen address, the station setting, `AXOFLOW_PULL_JOBS` when the job pull is turned off, the four `AXOFLOW_STORAGE_*` settings, when calls are traced the three `AXOFLOW_LANGFUSE_*` settings ([Langfuse](#langfuse)) and, when résumés are read, `ANTHROPIC_API_KEY`. `minio.env` holds the file store's credentials, which the backend also has in `backend.env`. All three are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
+- `db.env` holds the Postgres user, name and password. `backend.env` holds `DATABASE_URL`, `AXOFLOW_TOOLS_TOKEN`, `AXOFLOW_TOOLS_HOSTS`, `AXOFLOW_DASHBOARD_LOGIN`, the listen address, the station setting, `AXOFLOW_PULL_JOBS` when the job pull is turned off, the four `AXOFLOW_STORAGE_*` settings, when calls are traced the three `AXOFLOW_LANGFUSE_*` settings ([Langfuse](#langfuse)), when errors and page views are reported `GLITCHTIP_DSN`, `UMAMI_URL` and `UMAMI_WEBSITE_ID` ([Error and usage reports](#error-and-usage-reports)) and, when résumés are read, `ANTHROPIC_API_KEY`. `minio.env` holds the file store's credentials, which the backend also has in `backend.env`. All three are in `/home/cephi/axoflow/dev/backend/`, mode 600, owned by `cephi`.
 - The database container does not receive the token. The token is not in the repo, the image, GitHub, a log or a command's arguments.
 - The existing CI deploy key logs in as `cephi`, so whoever holds it can read these files. Restricting that key is a separate decision.
 - To replace the token: edit `AXOFLOW_TOOLS_TOKEN` in `backend.env` to a new value of at least 32 letters and digits. The backend reads its environment file only when its container is created, so recreate it on the commit it runs:
@@ -250,6 +250,7 @@ Changing the Postgres image to another major version is not an ordinary deploy: 
     - `AXOFLOW_STORAGE_ENDPOINT=http://127.0.0.1:8141` and `AXOFLOW_STORAGE_BUCKET=axoflow`
     - `AXOFLOW_STORAGE_ACCESS_KEY=` and `AXOFLOW_STORAGE_SECRET_KEY=`, with the values of `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` in `minio.env`
     - `ANTHROPIC_API_KEY=` a key, if résumés are read (see above)
+    - `GLITCHTIP_DSN=`, `UMAMI_URL=` and `UMAMI_WEBSITE_ID=`, if errors and page views are reported ([Error and usage reports](#error-and-usage-reports)). Without them reporting is off, with no message
   - Lost `minio.env` only: write it again, mode 600, with `MINIO_ROOT_USER=` and `MINIO_ROOT_PASSWORD=` set to the values of `AXOFLOW_STORAGE_ACCESS_KEY` and `AXOFLOW_STORAGE_SECRET_KEY` in `backend.env`. If both files are lost, choose new values and put them in both, then recreate the containers as above.
   - Lost `db.env`: set a new password as in the bullet above. The container's own socket connection needs no password, so `docker exec -it axoflow-db-dev psql -U axoflow -d postgres` works without one. Then write `db.env` and `DATABASE_URL` with the new value and recreate the containers.
 
@@ -411,3 +412,22 @@ Traces from before the change have no user, session or version, and expire withi
 - **Remove Langfuse.** Turn tracing off. Then, on cephi-server: `docker rm -f` the six `axoflow-langfuse-` containers; `docker volume rm` the four `axoflow-langfuse-` volumes (this deletes every trace and account); remove the `/llmops` lines from the shared nginx file, then `docker exec forgejo-nginx nginx -t` and `docker exec forgejo-nginx nginx -s reload`; `docker image rm axoflow-langfuse-web:4.105.0-llmops`; delete `/home/cephi/axoflow/langfuse/`.
 - **A lost `langfuse.env`.** Setup stops, because new secrets would not open the volumes. There is no backup of the file. Keys that encrypt stored data cannot be recovered, so remove Langfuse as above, volumes included, and set it up again.
 - **Not backed up.** Traces, accounts, `langfuse.env` and the built image. Losing the server's disk loses them. While Langfuse is down, the backend drops traces and logs how many.
+
+## Error and usage reports
+
+The backend sends its failures, and the dashboard's errors and page views, to the GlitchTip and Umami that already run on cephi-server ([ADR-0057](adr/0057-reporting-through-the-backend.md)). Dev only. Without the settings, reporting is off and nothing else changes, so nothing on the server changes before the merge. CI does none of the steps below: each is the person's to approve and run, after the deploy.
+
+1. **GlitchTip.** Open `https://cephilab.tail6bc98a.ts.net/errors/`, log in, and create a project named `axoflow-dev`. Keep the project's IP address scrubbing on. Copy its DSN. It looks like `https://<key>@cephilab.tail6bc98a.ts.net/errors/<number>`. Check that the number is not the one Anydea uses (Anydea has project 1).
+2. **Umami.** Open `https://cephilab.tail6bc98a.ts.net/analytics`, log in, and add a website named `AxoFlow dev` with domain `cephilab.tail6bc98a.ts.net`. Copy its website ID. Do not add the tracking script it offers.
+3. **Server, with your approval.** In an editor on cephi-server, add these lines to `/home/cephi/axoflow/dev/backend/backend.env`. Do not paste the DSN into a chat, a commit or a command.
+
+   ```
+   GLITCHTIP_DSN=<the DSN>
+   UMAMI_URL=https://cephilab.tail6bc98a.ts.net/analytics
+   UMAMI_WEBSITE_ID=<the website ID>
+   ```
+
+   Then make a backup (`./backend-backup.sh dev pre-change`) and recreate the backend container, with the commands under [Secrets](#secrets-and-how-to-replace-one).
+4. **Check.** Run `docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend check-reporting`. Both lines say `sent`. One test error appears in the GlitchTip project and one view of `/check` in Umami. A line that says `failed` names why. A line that says `off` gives no reason: the setting is absent (check the spelling of its name), or it is wrong. A wrong setting is named on a separate line, without its value.
+
+To turn a service off, remove its lines and recreate the container. nginx, Tailscale, GlitchTip, Umami and their shared settings are not changed. While a service is down its reports are lost, and the backend logs one line.

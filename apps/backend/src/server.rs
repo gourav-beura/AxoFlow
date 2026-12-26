@@ -6,6 +6,7 @@ use std::future::{Future, IntoFuture};
 use std::time::Duration;
 
 use axoflow_db::Store;
+use axoflow_reporting::{Fault, Reporter};
 use axoflow_resume::ClaudeReader;
 use axoflow_storage::Storage;
 use tokio::sync::watch;
@@ -15,6 +16,7 @@ use crate::dashboard;
 use crate::files::Files;
 use crate::http::router;
 use crate::pull::{self, ReadFeed};
+use crate::reports;
 use crate::resume::ResumeParser;
 use crate::runner::STATION_LIMIT;
 use crate::settings::Config;
@@ -38,6 +40,8 @@ pub struct DashboardEndpoint<P = ClaudeReader> {
     pub pull_jobs: bool,
     /// Where the record of each model call goes.
     pub tracer: Tracer,
+    /// Where errors and page views go.
+    pub reporter: Reporter,
 }
 
 /// Runs the server with the stand-ins until a stop signal, with the grace above.
@@ -84,6 +88,8 @@ where
         None => None,
     };
     let tracer = Tracer::start(config.tracing.as_ref())?;
+    let reporter = reports::start(&config.reporting);
+    reports::report_panics(reporter.clone());
     let store = Store::connect(&config.database_url)
         .await
         .map_err(|error| error.to_string())?;
@@ -102,6 +108,7 @@ where
         storage,
         pull_jobs: config.pull_jobs,
         tracer,
+        reporter: reporter.clone(),
     };
     let pulling = config.pull_jobs.then(|| {
         tokio::spawn(pull::run(
@@ -109,6 +116,7 @@ where
             pull::seed_boards(),
             read,
             pull::CHECK_EVERY,
+            reporter,
         ))
     });
     let outcome = run_all(
@@ -184,7 +192,11 @@ where
     let tools = Tools::new(store.clone(), stations, STATION_LIMIT);
     let in_flight = tools.in_flight();
     let app = router(tools, token, hosts);
-    let sweep = tokio::spawn(sweep_leases(store.clone()));
+    let reporter = dashboard
+        .as_ref()
+        .map(|endpoint| endpoint.reporter.clone())
+        .unwrap_or_default();
+    let sweep = tokio::spawn(sweep_leases(store.clone(), reporter));
 
     // The stop signal is seen by the servers (which stop taking connections) and by the grace timer.
     let (stop, stopped) = watch::channel(false);
@@ -214,6 +226,7 @@ where
                 endpoint.pull_jobs,
             )
             .layer(axum::Extension(endpoint.tracer.clone()));
+            let app = reports::with_reporter(app, endpoint.reporter);
             tracer = endpoint.tracer;
             println!("dashboard listening on {dashboard_addr}");
             Some(
@@ -289,7 +302,7 @@ pub async fn shutdown_signal() {
 
 /// Processes the leases that have run out, once per renewal interval, so a dead loop's job is recovered without a call.
 /// A job whose stored state the rules refuse is logged by its ID and left for a person to look at.
-pub async fn sweep_leases(store: Store) {
+pub async fn sweep_leases(store: Store, reporter: Reporter) {
     loop {
         let renew = match store.settings().await {
             Ok(settings) => u64::try_from(settings.renew_seconds).unwrap_or(60),
@@ -304,7 +317,10 @@ pub async fn sweep_leases(store: Store) {
                     );
                 }
             }
-            Err(error) => eprintln!("tools server: the lease sweep failed: {error}"),
+            Err(error) => {
+                eprintln!("tools server: the lease sweep failed: {error}");
+                reporter.error(Fault::LeaseSweep);
+            }
         }
     }
 }

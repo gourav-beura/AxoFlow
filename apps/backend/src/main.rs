@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use axoflow_backend::commands::{self, Command};
 use axoflow_backend::move_resumes::{check_storage, move_resumes};
+use axoflow_backend::reports::check_reporting;
 use axoflow_backend::server;
 use axoflow_backend::settings::{self, Config};
 use axoflow_backend::tracing::check_tracing;
@@ -34,6 +35,7 @@ async fn main() -> ExitCode {
                 .map(|line| println!("{line}")),
             Err(error) => Err(error.to_string()),
         },
+        Command::CheckReporting => check_reporting(Config::reporting_from_env()).await,
         other => run_command(other).await,
     };
     match outcome {

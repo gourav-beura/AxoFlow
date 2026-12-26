@@ -1,6 +1,7 @@
 // The only place that calls fetch for the dashboard. Requests go to the origin's root, with no login, token or cookie
 // added here: Tailscale Serve sets the login on the way in, and the browser sends its own session cookie, which this
 // code cannot read.
+import { SAMPLE_DATA } from "./config.ts";
 import { contract } from "./contract.ts";
 import { parseAgainstSchema } from "./schema.ts";
 import type {
@@ -11,6 +12,7 @@ import type {
   Profile,
   ProfileResponse,
   ReadResumeRequest,
+  ReportRequest,
   ResetPasswordRequest,
   ResumeReading,
   SaveAnswersRequest,
@@ -351,4 +353,22 @@ export async function logOut(options: RequestOptions): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// A report that gets no answer ends.
+const REPORT_TIMEOUT_MS = 5_000;
+
+// Sends a page view or an error to the backend (docs/adr/0057-reporting-through-the-backend.md). Nothing waits for it
+// and a failed answer is ignored, 401 included, so a report never changes what a person sees. Without a signed-in
+// account, or in a sample build, nothing is sent and it returns false.
+export function sendReport(body: ReportRequest, options: { readonly fetch?: Fetcher } = {}): boolean {
+  if (SAMPLE_DATA || account === undefined) return false;
+  const init = writeOf(body, { signal: AbortSignal.timeout(REPORT_TIMEOUT_MS) });
+  const named = { ...init, headers: { ...(init.headers as Record<string, string>), "AxoFlow-Account": account } };
+  try {
+    void (options.fetch ?? fetch)("/api/reports", named).catch(() => undefined);
+  } catch {
+    // A report is never worth an error of its own.
+  }
+  return true;
 }

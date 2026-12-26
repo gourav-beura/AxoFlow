@@ -4,6 +4,10 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-25
 
+**Reporting**
+- Umami drops a sender its `isbot` check takes for a bot, and answers 200 `{"beep":"boop"}`. `AxoFlow` alone is one; the `User-Agent` in `packages/reporting/src/umami.rs` is not.
+- The image sets `AXOFLOW_RELEASE` to the commit. Setting it in Compose to the image's name would leave traces with no release, which take a full commit only.
+
 **Langfuse users and ClickHouse**
 - ClickHouse's `system.query_log` takes a `<ttl>` from `config.d` only at the first flush after a restart, and renames the table as it was to `query_log_<number>`, which has no TTL. Setup flushes, checks and drops those copies. Compose recreates ClickHouse when the config file changes, through the `axoflow.langfuse.config` label.
 

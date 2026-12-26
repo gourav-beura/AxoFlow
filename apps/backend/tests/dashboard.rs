@@ -28,6 +28,7 @@ use axoflow_backend::tracing::Tracer;
 use axoflow_db::{BoardResult, BoardSave, Posting, SeenPosting, Store};
 use axoflow_pipeline::answers::{Change, Reply};
 use axoflow_pipeline::stage::Step;
+use axoflow_reporting::Reporter;
 use axoflow_resume::ClaudeReader;
 use support::db::{act_with, raw_insert_with, salary};
 use support::{
@@ -947,6 +948,7 @@ async fn ac6_the_dashboard_and_the_tools_listener_stay_apart() {
         storage: None,
         pull_jobs: false,
         tracer: Tracer::off(),
+        reporter: Reporter::off(),
     };
     let server = tokio::spawn(run_all(
         store,

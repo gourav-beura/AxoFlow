@@ -22,6 +22,7 @@ fn args(text: &str) -> Vec<String> {
 fn the_commands_parse_and_bad_input_says_what_to_type() {
     assert_eq!(parse(&args("serve")), Ok(Command::Serve));
     assert_eq!(parse(&args("cap 25")), Ok(Command::Cap(25)));
+    assert_eq!(parse(&args("check-reporting")), Ok(Command::CheckReporting));
     assert_eq!(
         parse(&args("remove-test-jobs")),
         Ok(Command::RemoveTestJobs)
@@ -380,6 +381,67 @@ fn bad_input_exits_non_zero_with_a_message_that_says_what_to_fix() {
     let unknown = run("bogus");
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stderr).starts_with("usage:"));
+}
+
+/// Reporting AC10: the check needs no database setting, and with nothing set each service is off.
+#[test]
+fn check_reporting_with_nothing_set_says_off_and_needs_no_database() {
+    let binary = env!("CARGO_BIN_EXE_axoflow-backend");
+    let output = std::process::Command::new(binary)
+        .arg("check-reporting")
+        .env_clear()
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "GlitchTip: off\nUmami: off\n"
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+}
+
+/// Reporting AC10: one line for each service with what it answered, and exit status 1 when a send failed.
+#[test]
+fn check_reporting_prints_sent_and_failed_and_exits_1_when_one_failed() {
+    let check = |errors: std::net::SocketAddr, views: std::net::SocketAddr| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_axoflow-backend"))
+            .arg("check-reporting")
+            .env_clear()
+            .envs([
+                ("GLITCHTIP_DSN", format!("http://abc123@{errors}/errors/2")),
+                ("UMAMI_URL", format!("http://{views}/analytics")),
+                (
+                    "UMAMI_WEBSITE_ID",
+                    "00000000-1111-2222-3333-444444444444".to_string(),
+                ),
+            ])
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        )
+    };
+    let (errors, _got_error) = support::stand_in();
+    let (views, _got_view) = support::stand_in();
+    assert_eq!(
+        check(errors, views),
+        (Some(0), "GlitchTip: sent\nUmami: sent\n".to_string())
+    );
+
+    // A port with no listener: the listener is dropped at once.
+    let refused = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let (bot, _got_bot) = support::stand_in_answering(r#"{"beep":"boop"}"#);
+    assert_eq!(
+        check(refused, bot),
+        (
+            Some(1),
+            "GlitchTip: failed: unreachable\nUmami: failed: ignored as a bot\n".to_string()
+        )
+    );
 }
 
 #[test]

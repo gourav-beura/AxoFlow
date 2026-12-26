@@ -1,6 +1,6 @@
 # Dashboard API: guide for the frontend
 
-The backend serves five endpoints for accounts and sessions, two for the board and the job page, four for the profile and two for the application answers, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
+The backend serves five endpoints for accounts and sessions, two for the board and the job page, four for the profile, two for the application answers and one for reports, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
 
 ## Where it is
 
@@ -45,6 +45,10 @@ The application answers ([ADR-0046](../../docs/adr/0046-application-answers.md))
 
 - `GET /api/answers` returns `{"answers": [Entry]}`. An entry is `{question, country, reply, savedAt}`, and `reply` is `{"state": "answered", "values": [...]}` or `{"state": "declined"}`. A question with no entry was never answered. The questions, their options and the countries are the `AnswerQuestion` and `CountryCode` schemas.
 - `POST /api/answers` takes `{"changes": [{question, country, from, to}]}` and returns the same shape as the GET. `from` is the reply you loaded and `to` the new one; `null` is no entry. All changes are saved or none. 409 `answers_changed` means a stored reply is neither.
+
+Reports ([ADR-0057](../../docs/adr/0057-reporting-through-the-backend.md)):
+
+- `POST /api/reports` takes `{kind: "page", page}` or `{kind: "error", page, name, frames}` and answers 204, also when reporting is off. `page` is `home`, `jobs`, `job`, `profile` or `other`. A frame is `{file, line, position}`, the file a script's name with no folder; at most 10, the throwing one first. It takes no message or address. The body may be up to 8 KiB.
 
 The writes need `Content-Type: application/json` and an `Origin` that is the dashboard's own. A browser sends `Origin` itself on a same-origin POST. The Vite proxy rewrites the dev server's own origin to the local backend's.
 

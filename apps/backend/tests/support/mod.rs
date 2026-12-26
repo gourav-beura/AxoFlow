@@ -14,7 +14,10 @@
 pub mod db;
 
 use std::future::Future;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axoflow_backend::http::router;
@@ -24,6 +27,7 @@ use axoflow_backend::tools::Tools;
 use axoflow_db::{Job, Owner, Store};
 use axoflow_pipeline::stage::Stage;
 use axoflow_storage::Storage;
+use serde_json::Value;
 use tokio::net::TcpListener;
 
 pub use db::{act, fresh, new_job, server_pool, station, to_awaiting, you};
@@ -246,4 +250,65 @@ pub async fn wait_for_stage(store: &Store, id: i64, stage: Stage) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("job {id} did not reach {stage:?}");
+}
+
+/// Listens on a free loopback port, hands each request's text to the test and answers 200, as a GlitchTip or an Umami
+/// would.
+pub fn stand_in() -> (SocketAddr, Receiver<String>) {
+    stand_in_answering("{}")
+}
+
+/// As `stand_in`, with this body in each answer.
+pub fn stand_in_answering(body: &'static str) -> (SocketAddr, Receiver<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (sent, received) = channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = sent.send(read_request(&mut stream));
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (addr, received)
+}
+
+/// The request with its whole body.
+fn read_request(stream: &mut TcpStream) -> String {
+    let mut bytes = Vec::new();
+    loop {
+        let mut chunk = [0u8; 4096];
+        let read = stream.read(&mut chunk).unwrap();
+        bytes.extend_from_slice(&chunk[..read]);
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+            head.lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .is_some_and(|(_, length)| body.len() >= length.trim().parse().unwrap())
+        });
+        if whole || read == 0 {
+            return text;
+        }
+    }
+}
+
+pub fn next(received: &Receiver<String>) -> String {
+    received
+        .recv_timeout(Duration::from_secs(10))
+        .expect("a report arrives")
+}
+
+pub fn nothing_more(received: &Receiver<String>) {
+    assert!(received.recv_timeout(Duration::from_millis(300)).is_err());
+}
+
+/// The event inside a request: the envelope's third line.
+pub fn event(request: &str) -> Value {
+    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    serde_json::from_str(body.lines().nth(2).unwrap()).unwrap()
 }

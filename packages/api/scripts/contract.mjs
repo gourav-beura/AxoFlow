@@ -12,7 +12,7 @@ export const STAGES = [
 ];
 
 // The operations ADR-0026 names, ADR-0044's profile routes, ADR-0046's answers routes, ADR-0047's account routes and
-// ADR-0049's résumé download, and nothing else.
+// ADR-0049's résumé download and ADR-0057's reports, and nothing else.
 const EXPECTED_OPERATIONS = {
   "get /api/jobs": "listJobs",
   "post /api/jobs": "createJob",
@@ -35,6 +35,7 @@ const EXPECTED_OPERATIONS = {
   "post /api/session/end": "logOut",
   "post /api/accounts": "signUp",
   "post /api/password-reset": "resetPassword",
+  "post /api/reports": "sendReport",
 };
 
 const ACTIONS_NEEDING_STAGE_RULES = ["send-back", "skip", "save", "pause", "resume"];
@@ -125,7 +126,7 @@ async function runChecks(dir, errors) {
       if (!op.operationId) fail("openapi.json", `${key} has no operationId`);
       if (!op.summary || /\n/.test(op.summary)) fail("openapi.json", `${key} needs a one-line summary`);
       if (EXPECTED_OPERATIONS[key] !== op.operationId) {
-        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046, ADR-0047 or ADR-0049 names`);
+        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046, ADR-0047, ADR-0049 or ADR-0057 names`);
       }
 
       if (method === "post" && op.requestBody?.required !== true) {

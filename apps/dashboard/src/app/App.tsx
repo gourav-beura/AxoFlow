@@ -6,6 +6,7 @@ import { PlaceholderPage } from "../features/shell/PlaceholderPage.tsx";
 import { ProfilePage } from "../features/profile/ProfilePage.tsx";
 import { Shell } from "../features/shell/Shell.tsx";
 import { FirstOpen } from "./FirstOpen.tsx";
+import { PageViews } from "./PageViews.tsx";
 import { SessionGate } from "./SessionGate.tsx";
 
 export function AppRoutes() {
@@ -37,6 +38,7 @@ export function App() {
     <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "") || "/"}>
       <SessionGate>
         <AppRoutes />
+        <PageViews />
       </SessionGate>
     </BrowserRouter>
   );

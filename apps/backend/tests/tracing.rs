@@ -33,6 +33,7 @@ use axoflow_db::Store;
 use axoflow_langfuse::Account;
 use axoflow_pipeline::model_call::{ModelCall, Outcome};
 use axoflow_pipeline::profile::Details;
+use axoflow_reporting::Reporter;
 use axoflow_resume::{Failure, ReadError, started_call};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -560,6 +561,7 @@ async fn the_server_traces_a_reading_and_a_stop_waits_for_it_to_be_sent() {
         storage: Some(test_storage()),
         pull_jobs: false,
         tracer: Tracer::start(Some(&settings(slow))).unwrap(),
+        reporter: Reporter::off(),
     };
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(run_all(

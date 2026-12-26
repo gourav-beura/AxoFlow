@@ -103,7 +103,6 @@ async fn approve(
         match approve_one(&shared.store, &owner, &shown, item).await {
             Ok(result) => results.push(result),
             Err(Error::SignedOut) if results.is_empty() => return signed_out(),
-            Err(error) if results.len() < 99 => return failed("the approval", &error),
             Err(error) => {
                 log_failure("the approval", &error);
                 results.push(refused(
@@ -163,8 +162,8 @@ async fn approve_one(
                 fields.insert("job".to_string(), job);
             }
         }
-        Ok(_) => return Ok(missing()),
-        Err(error) => return Err(error),
+        Ok(_) => eprintln!("dashboard: an approved job could not be shown"),
+        Err(error) => log_failure("an approved job", &error),
     }
     Ok(result)
 }

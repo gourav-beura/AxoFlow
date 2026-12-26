@@ -68,7 +68,7 @@ const PICK_NEXT: &str = "SELECT j.id FROM jobs j JOIN job_work w ON w.job_id = j
     AND (w.held OR NOT $4) AND (NOT w.held OR ($3 AND w.released_for_writing AND j.stage IN ('shortlisted', 'drafted') \
     AND coalesce(p.description ~ '\\S', FALSE) AND EXISTS (SELECT 1 FROM profile pr WHERE pr.account_id = j.account_id))) \
     ORDER BY j.sent_by_you DESC, (w.held AND j.stage = 'drafted') DESC, (w.held AND j.review_rounds > 0) DESC, \
-    j.entered_at_ms ASC, j.id ASC LIMIT 1 FOR UPDATE OF w, j SKIP LOCKED";
+    coalesce(w.released_for_writing_at_ms, j.entered_at_ms) ASC, j.id ASC LIMIT 1 FOR UPDATE OF w, j SKIP LOCKED";
 
 /// One job and its work row, locked without waiting. None when another transaction holds them.
 const LOCK_JOB_BY_ID: &str = "SELECT j.id FROM jobs j JOIN job_work w ON w.job_id = j.id WHERE j.id = $1 \

@@ -217,6 +217,11 @@ async fn stopping(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|stopping| *stopping).await;
 }
 
+/// A job that waits for a batch, with what is sent of its account.
+type Waiting = (Arc<AccountCandidate>, ScoreJob);
+/// One account's waiting jobs of one turn, newest posting first.
+type Queue = std::collections::VecDeque<Waiting>;
+
 /// What the task works with.
 #[derive(Debug)]
 pub struct Task<S> {
@@ -473,15 +478,14 @@ impl<S: Scorer> Task<S> {
 
     /// The jobs to send, in order: jobs with no score before updates; within each, accounts take turns, and each
     /// account's newest posting comes first.
-    async fn next_jobs(&self) -> Result<Vec<(Arc<AccountCandidate>, ScoreJob)>, Error> {
-        let mut queues: [Vec<std::collections::VecDeque<(Arc<AccountCandidate>, ScoreJob)>>; 2] =
-            Default::default();
+    async fn next_jobs(&self) -> Result<Vec<Waiting>, Error> {
+        let mut queues: [Vec<Queue>; 2] = Default::default();
         for account_id in self.store.candidates().await? {
             let Some(candidate) = candidate_of(&self.store, account_id).await? else {
                 continue;
             };
             let candidate = Arc::new(candidate);
-            let mut mine: [std::collections::VecDeque<_>; 2] = Default::default();
+            let mut mine: [Queue; 2] = Default::default();
             for job in self.store.score_jobs(account_id, None, true).await? {
                 let turn = standing_of(&job, Some(&candidate)).send;
                 let queue = match turn {

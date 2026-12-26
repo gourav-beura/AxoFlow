@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use axoflow_backend::access::Access;
 use axoflow_backend::dashboard::router;
-use axoflow_backend::settings::Dashboard;
+use axoflow_backend::settings::{Dashboard, TracingSettings};
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_backend::stations::{Letters, Live, Stations};
 use axoflow_backend::tracing::Tracer;
@@ -180,6 +180,14 @@ impl Setup {
     }
 
     fn stations(&self, model: Option<&Model>, writing: &Writing) -> Live<StandIns> {
+        self.wired(model, writing, Tracer::off())
+    }
+
+    fn traced(&self, model: &Model, writing: &Writing, tracer: Tracer) -> Live<StandIns> {
+        self.wired(Some(model), writing, tracer)
+    }
+
+    fn wired(&self, model: Option<&Model>, writing: &Writing, tracer: Tracer) -> Live<StandIns> {
         let claude = model.map(|model| {
             ClaudeLetters::at("test-key-never-real", &format!("http://{}", model.address)).unwrap()
         });
@@ -189,7 +197,7 @@ impl Setup {
                 store: self.store.clone(),
                 claude,
                 writing: writing.clone(),
-                tracer: Tracer::off(),
+                tracer,
                 reporter: Reporter::off(),
             },
         )
@@ -842,4 +850,184 @@ async fn ac8_an_approval_that_took_effect_is_never_answered_as_refused() {
     assert_eq!(read(&body)["results"][0]["result"], "approved");
     assert!(read(&body)["results"][0].get("job").is_none());
     assert_eq!(setup.stage(id).await, Stage::Ready);
+}
+
+/// A verdict that finds the one sentence unsupported, with this problem.
+fn unsupported(problem: &str) -> (u16, String) {
+    message(
+        "end_turn",
+        &json!({"sentences": [{"number": 1, "supported": false, "aboutCandidate": true, "problem": problem}]}),
+    )
+}
+
+/// The third block of a request: the earlier letter, its findings and your comment.
+fn earlier(request: &Value) -> Value {
+    let block = request["messages"][0]["content"][2]["text"]
+        .as_str()
+        .expect("the request holds what was there before");
+    serde_json::from_str(block).unwrap()
+}
+
+#[tokio::test]
+async fn ac9_the_next_writer_request_holds_the_letter_its_findings_and_your_comment() {
+    let setup = Setup::new("letters again").await;
+    let id = setup.applied("again").await;
+    let model = Model::answering(vec![
+        writes("I know Rust deeply."),
+        unsupported("Deeply is not in the profile."),
+        written("Rust"),
+        supported(),
+        written("Rust"),
+        supported(),
+    ]);
+    let writing = Writing::new(true);
+
+    setup.work(&model, &writing).await;
+
+    let after_findings = earlier(&model.asked.lock().unwrap()[2]);
+    assert_eq!(
+        after_findings["earlierLetter"],
+        json!(["I know Rust deeply."])
+    );
+    assert_eq!(
+        after_findings["findings"],
+        json!(["Sentence 1: Deeply is not in the profile."])
+    );
+    assert_eq!(setup.stage(id).await, Stage::AwaitingApproval);
+
+    setup
+        .store
+        .send_back_letter(
+            &setup.me,
+            id,
+            Some("Call me on +1 (512) 555-0142, and be brief."),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    setup.work(&model, &writing).await;
+
+    let after_asking = earlier(&model.asked.lock().unwrap()[4]);
+    assert_eq!(after_asking["earlierLetter"], json!(["I use Rust."]));
+    assert_eq!(
+        after_asking["candidateRequest"],
+        "Call me on [removed], and be brief."
+    );
+}
+
+#[tokio::test]
+async fn ac15_the_letter_says_when_the_profile_or_the_posting_changed_since() {
+    let setup = Setup::new("letters changed").await;
+    let id = setup.applied("changed").await;
+    setup
+        .work(
+            &Model::answering(vec![written("Rust"), supported()]),
+            &Writing::new(true),
+        )
+        .await;
+    let addr = serve(setup.store.clone()).await;
+    let flags = || async {
+        let (status, body) = send(addr, &format!("/api/jobs/{id}"), None).await;
+        assert_eq!(status, 200, "{body}");
+        let letter = read(&body)["brief"]["letter"].clone();
+        (
+            letter["profileChanged"].as_bool().unwrap(),
+            letter["postingChanged"].as_bool().unwrap(),
+        )
+    };
+    assert_eq!(flags().await, (false, false));
+
+    let details = Details {
+        name: Some("Ada Byron".to_string()),
+        summary: Some("Builds engines.".to_string()),
+        skills: vec!["Rust".to_string()],
+        ..Details::default()
+    };
+    setup
+        .store
+        .save_profile(&setup.me, Some(1), None, details)
+        .await
+        .unwrap();
+    assert_eq!(flags().await, (true, false));
+
+    setup
+        .run_sql("UPDATE postings SET description = 'We now build services in Go.'")
+        .await;
+    assert_eq!(flags().await, (true, true));
+    // Nothing is rewritten by itself.
+    assert_eq!(setup.stage(id).await, Stage::AwaitingApproval);
+}
+
+/// The one span of a request that a trace sends.
+fn span(request: &str) -> Value {
+    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    read(body)["resourceSpans"][0]["scopeSpans"][0]["spans"][0].clone()
+}
+
+fn attribute(span: &Value, key: &str) -> String {
+    span["attributes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|attribute| attribute["key"] == key)
+        .and_then(|attribute| attribute["value"]["stringValue"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ac18_each_call_is_one_trace_for_the_account_with_contact_values_replaced() {
+    let setup = Setup::new("letters traced").await;
+    let id = setup.applied("traced").await;
+    let (langfuse, received) = support::stand_in();
+    let url = format!("http://{langfuse}/llmops");
+    let settings = TracingSettings::from_lookup(&|name: &str| match name {
+        "AXOFLOW_LANGFUSE_URL" => Some(url.clone()),
+        "AXOFLOW_LANGFUSE_PROJECT_ID" => Some("invented-project".to_string()),
+        "AXOFLOW_LANGFUSE_SECRET_KEY" => Some("sk-lf-invented-never-real".to_string()),
+        _ => None,
+    })
+    .unwrap()
+    .unwrap();
+    let tracer = Tracer::start(Some(&settings)).unwrap();
+    let model = Model::answering(vec![
+        writes("Write to ada@example.com."),
+        written("Rust"),
+        unsupported("It should not mention ada@example.com."),
+        written("Rust"),
+        supported(),
+    ]);
+    let stations = setup.traced(&model, &Writing::new(true), tracer.clone());
+
+    tick(&setup.store, &stations, &running()).await.unwrap();
+    tracer.stop().await;
+
+    assert_eq!(setup.stage(id).await, Stage::AwaitingApproval);
+    let spans: Vec<Value> = (0..5).map(|_| span(&support::next(&received))).collect();
+    support::nothing_more(&received);
+    let mut names: Vec<&str> = spans
+        .iter()
+        .map(|span| span["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "review-letter",
+            "review-letter",
+            "write-letter",
+            "write-letter",
+            "write-letter"
+        ]
+    );
+    for span in &spans {
+        assert_eq!(attribute(span, "langfuse.user.id"), "owner@example.com");
+        let output = attribute(span, "langfuse.observation.output");
+        assert!(!output.is_empty());
+        assert!(!output.contains("ada@example.com"), "{output}");
+        assert!(
+            !attribute(span, "langfuse.observation.input").contains("Builds services"),
+            "the input holds no profile text"
+        );
+    }
 }

@@ -2013,12 +2013,83 @@ test("the worker is in a profile of its own, non-root, read-only, limited, on lo
   assert.ok(image.includes(`playwright-core@${version} install --with-deps chromium`));
 });
 
-test("the firewall drops the private, link-local and tailnet ranges and the server itself", () => {
-  const script = read("deploy/worker-firewall.sh");
-  assert.equal(spawnSync("bash", ["-n", path.join(deploy, "worker-firewall.sh")]).status, 0);
-  for (const range of ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "--dst-type LOCAL"]) {
-    assert.ok(script.includes(range), range);
+// The rules worker-firewall.sh makes, from stand-in iptables commands that only record them.
+function firewallRules(root, action) {
+  const bin = path.join(root, `firewall-${action}`);
+  mkdirSync(bin, { recursive: true });
+  const log = path.join(bin, "rules.log");
+  for (const name of ["iptables", "ip6tables"]) {
+    writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\necho "${name} $*" >>"${log}"\n[[ "$*" != *" -C "* ]]\n`);
+    chmodSync(path.join(bin, name), 0o755);
   }
+  const result = spawnSync("bash", [path.join(deploy, "worker-firewall.sh"), action], { encoding: "utf8", env: { PATH: `${bin}:${SAFE_PATH}` } });
+  assert.equal(result.status, 0, result.stderr);
+  return readFileSync(log, "utf8").trim().split("\n").map((line) => line.replace(/ -w -t mangle/, ""));
+}
+
+const addressNumber = (address) => address.split(".").reduce((sum, part) => sum * 256 + Number(part), 0);
+
+// What the recorded IPv4 rules do with a packet that arrives on the worker's bridge. `own` are the server's addresses.
+function verdict(rules, destination, { established = false, own = [] } = {}) {
+  const added = rules.filter((rule) => rule.startsWith("iptables "));
+  const jump = added.find((rule) => rule.startsWith("iptables -I PREROUTING 1 -i axoworker0 -j "));
+  if (jump === undefined) return "pass";
+  const chain = jump.split(" ").at(-1);
+  for (const rule of added.filter((line) => line.startsWith(`iptables -A ${chain} `))) {
+    const [matcher, target] = rule.slice(`iptables -A ${chain} `.length).split(" -j ");
+    let matches;
+    if (matcher === "-m conntrack --ctstate ESTABLISHED,RELATED") matches = established;
+    else if (matcher === "-m addrtype --dst-type LOCAL") matches = own.includes(destination);
+    else {
+      const [net, bits] = /^-d (\S+)$/.exec(matcher)[1].split("/");
+      const size = 2 ** (32 - Number(bits));
+      matches = Math.floor(addressNumber(destination) / size) === Math.floor(addressNumber(net) / size);
+    }
+    if (matches) return target === "DROP" ? "drop" : "pass";
+  }
+  return "pass";
+}
+
+test("the firewall drops the private, link-local and tailnet ranges and the server itself", async () => {
+  await withRoot((root) => {
+    const rules = firewallRules(root, "apply");
+    const own = ["198.51.100.1", "203.0.113.9"];
+    for (const address of ["10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.254", "192.168.0.1", "169.254.169.254", "100.64.0.1", "100.127.255.254", ...own]) {
+      assert.equal(verdict(rules, address, { own }), "drop", address);
+    }
+    for (const address of ["1.1.1.1", "172.32.0.1", "100.128.0.1", "192.169.0.1"]) {
+      assert.equal(verdict(rules, address, { own }), "pass", address);
+    }
+    assert.equal(verdict(rules, "10.0.0.1", { established: true }), "pass", "a reply to the server's own connection");
+    assert.ok(rules.includes("ip6tables -I PREROUTING 1 -i axoworker0 -j DROP"));
+    assert.ok(firewallRules(root, "remove").includes("iptables -D PREROUTING -i axoworker0 -j AXOFLOW-WORKER"));
+  });
+});
+
+test("setup says when it has no tailnet address for the worker, and a later run adds it and keeps the token", async () => {
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const env = setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend) });
+    const workerEnv = () => readFileSync(path.join(root, "dev", "backend", "worker.env"), "utf8");
+    const first = runSetup(["dev", "--apply"], env);
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /the worker will not fill.*tailscale ip -4/);
+    assert.match(workerEnv(), /^AXOFLOW_WORKER_TAILNET_ADDRESS=$/m);
+    const token = workerEnv().match(/^AXOFLOW_WORKER_TOKEN=.+$/m)[0];
+    const addressed = stub(
+      root,
+      "tailscale-addressed",
+      `if [[ "$*" == "ip -4" ]]; then echo 100.101.102.103; exit 0; fi
+if [[ "$*" == "serve status --json" ]]; then echo '{}'; fi
+exit 0`,
+      "tailscale",
+    );
+    const second = runSetup(["dev", "--apply"], { ...env, AXOFLOW_TAILSCALE: addressed, AXOFLOW_DOCKER: dockerStub(root, { volumeExists: true }) }, "");
+    assert.equal(second.status, 0, second.stderr);
+    assert.doesNotMatch(second.stdout, /the worker will not fill/);
+    assert.equal(workerEnv(), `${token}\nAXOFLOW_WORKER_TAILNET_ADDRESS=100.101.102.103\n`);
+    assert.equal(statSync(path.join(root, "dev", "backend", "worker.env")).mode & 0o777, 0o600);
+  });
 });
 
 test("setup makes one worker token for both sides, prints it nowhere and says how to install the firewall", async () => {

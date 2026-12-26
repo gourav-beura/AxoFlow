@@ -857,7 +857,7 @@ async fn a_waiting_job_is_not_said_to_be_taken_back_when_it_was_not() {
         fills(&app)
             .await
             .into_iter()
-            .find(|row| row["jobId"] == id.to_string())
+            .find(|row| row["jobId"].as_str() == Some(id.to_string().as_str()))
             .unwrap()
     };
     let change = async |sql: &'static str| {

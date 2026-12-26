@@ -286,6 +286,15 @@ for name in AXOFLOW_WORKER_URL AXOFLOW_WORKER_TOKEN; do
     need_worker_lines=1
   fi
 done
+# The worker tries to reach the server's tailnet address, and refuses to fill if it can. With no address it refuses too,
+# so a worker.env that has none gets one on a later run.
+tailnet_address=$("$AXOFLOW_TAILSCALE" ip -4 2>/dev/null | head -n 1 || true)
+[[ "$tailnet_address" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || tailnet_address=""
+add_tailnet_address=0
+if (( have_worker_env == 1 )) && [[ -n "$tailnet_address" ]] &&
+  ! grep -q '^AXOFLOW_WORKER_TAILNET_ADDRESS=.' "$AXOFLOW_DIR/worker.env"; then
+  add_tailnet_address=1
+fi
 firewall_installed=0
 if command -v "$AXOFLOW_SYSTEMCTL" >/dev/null 2>&1 &&
   "$AXOFLOW_SYSTEMCTL" is-active --quiet axoflow-worker-firewall.service >/dev/null 2>&1; then
@@ -344,6 +353,9 @@ if (( have_worker_env == 0 )); then
   echo "  worker    generate worker.env (mode 600) with the worker's token"
 else
   echo "  worker    keep the existing worker.env"
+fi
+if (( add_tailnet_address == 1 )); then
+  echo "  worker    add the server's tailnet address to worker.env, which has none"
 fi
 if (( need_worker_lines == 1 )); then
   echo "  worker    add the worker's address and token to backend.env"
@@ -470,15 +482,20 @@ fi
 
 if (( have_worker_env == 0 )); then
   worker_token=$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(48)))')
-  # The worker tries to reach this address, and refuses to fill if it can. Without one it refuses too.
-  tailnet_address=$("$AXOFLOW_TAILSCALE" ip -4 2>/dev/null | head -n 1 || true)
-  [[ "$tailnet_address" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || tailnet_address=""
   printf '%s\n' "AXOFLOW_WORKER_TOKEN=$worker_token" "AXOFLOW_WORKER_TAILNET_ADDRESS=$tailnet_address" \
     >"$AXOFLOW_DIR/worker.env.tmp"
   chmod 600 "$AXOFLOW_DIR/worker.env.tmp"
   mv "$AXOFLOW_DIR/worker.env.tmp" "$AXOFLOW_DIR/worker.env"
   unset worker_token
   echo "generated worker.env"
+fi
+if (( add_tailnet_address == 1 )); then
+  # The token stays, and goes from file to file.
+  sed '/^AXOFLOW_WORKER_TAILNET_ADDRESS=/d' "$AXOFLOW_DIR/worker.env" >"$AXOFLOW_DIR/worker.env.tmp"
+  echo "AXOFLOW_WORKER_TAILNET_ADDRESS=$tailnet_address" >>"$AXOFLOW_DIR/worker.env.tmp"
+  chmod 600 "$AXOFLOW_DIR/worker.env.tmp"
+  mv "$AXOFLOW_DIR/worker.env.tmp" "$AXOFLOW_DIR/worker.env"
+  echo "added the tailnet address to worker.env"
 fi
 if (( need_worker_lines == 1 )); then
   # Every other line is kept as it is. The token goes from file to file, so it is in no argument.
@@ -542,6 +559,14 @@ if [[ "$dashboard_use" != ours ]]; then
 fi
 
 date -u +%Y-%m-%dT%H:%M:%SZ >"$AXOFLOW_DIR/setup-done"
+
+if ! grep -q '^AXOFLOW_WORKER_TAILNET_ADDRESS=.' "$AXOFLOW_DIR/worker.env"; then
+  cat <<EOW
+
+Filling forms is off: the worker will not fill without this server's tailnet address, and 'tailscale ip -4' gave none.
+Check that Tailscale is up, then run this setup again with --apply, before the next deploy.
+EOW
+fi
 
 if (( firewall_installed == 0 )); then
   cat <<EOW

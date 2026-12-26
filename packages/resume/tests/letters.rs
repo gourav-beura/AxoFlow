@@ -12,7 +12,7 @@
 use anthropic::Client;
 use anthropic::transport::TransportError;
 use anthropic::transport::mock::{InstantSleep, MockHttpClient};
-use axoflow_pipeline::letter::{Judged, Sentence};
+use axoflow_pipeline::letter::{Judged, Sentence, code_findings};
 use axoflow_pipeline::profile::{Address, Details, Education, Experience, Project};
 use axoflow_pipeline::scoring::{PostingFacts, posting_block};
 use axoflow_resume::{
@@ -360,4 +360,41 @@ fn a_sentence_the_reviewer_could_not_read_as_written_is_not_sent() {
     )
     .unwrap();
     assert!(block.contains("I want to work in Zyxville with your 1,250,000 users."));
+}
+
+#[test]
+fn the_sending_check_and_the_link_check_read_the_same_terms() {
+    let details = details();
+    let found = |text: &str| {
+        let sentences = [sentence(text)];
+        (
+            code_findings(&sentences, &["Rust"], &posting(), None),
+            letter_block(&details, &sentences, &posting()),
+        )
+    };
+    for text in [
+        "I have written ASP.NET/C# services.",
+        "I have used Socket.IO/WebSockets.",
+        "I know my stack (ASP.NET/C#, Socket.IO/WebSockets).",
+        "I hold a B.Com/B.Ed in commerce.",
+    ] {
+        let (findings, block) = found(text);
+        assert!(findings.is_empty(), "{text}: {findings:?}");
+        assert!(block.is_ok_and(|block| block.contains(text)), "{text}");
+    }
+    for text in [
+        "See asp.net/users for it.",
+        "See ASP.NET/C#/Profile for it.",
+        "See ASP.NET/Page?id=1 for it.",
+        "See socket.io/docs for it.",
+        "See socket.io/Evil.com for it.",
+        "See evil.io/WebSockets for it.",
+        "See Monday.com/Careers for it.",
+        "See my-asp.net/WebSockets for it.",
+        "See www.asp.net/C# for it.",
+    ] {
+        let (findings, block) = found(text);
+        assert!(!findings.is_empty(), "{text}");
+        assert!(block.is_err(), "{text}");
+    }
 }

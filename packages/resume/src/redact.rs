@@ -1,6 +1,7 @@
 //! Removes contact values and possible ID numbers from texts, for what is recorded about a call (`trace`) and for what
 //! is sent to score a job (`score`). Removing too much is accepted; leaving a contact value or such a number in is not.
 
+use axoflow_pipeline::letter::is_term_pair;
 use axoflow_pipeline::profile::Details;
 use serde_json::Value;
 
@@ -385,7 +386,8 @@ fn is_date(stretch: &str, before: &str) -> bool {
         })
 }
 
-/// Replaces each word that holds `@`, `://` or `www.`, or is a domain name with a path.
+/// Replaces each word that holds `@`, `://` or `www.`, or is a domain name with a path. A pair of résumé terms that
+/// the letter's link check keeps, such as `ASP.NET/C#`, is none.
 fn links(text: &str) -> String {
     text.split_inclusive(char::is_whitespace)
         .map(|piece| {
@@ -403,12 +405,14 @@ fn is_link(word: &str) -> bool {
     const ENDINGS: [&str; 10] = [
         ".com", ".net", ".org", ".io", ".dev", ".me", ".app", ".co", ".ai", ".in",
     ];
+    let pair = is_term_pair(word);
     let word = word.to_lowercase();
     word.contains('@')
         || word.contains('\u{ff20}')
         || word.contains("://")
         || word.contains("www.")
-        || word
-            .split_once('/')
-            .is_some_and(|(host, _)| ENDINGS.iter().any(|ending| host.ends_with(ending)))
+        || (!pair
+            && word
+                .split_once('/')
+                .is_some_and(|(host, _)| ENDINGS.iter().any(|ending| host.ends_with(ending))))
 }

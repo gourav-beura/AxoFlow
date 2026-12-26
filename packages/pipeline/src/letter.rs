@@ -196,6 +196,18 @@ fn is_term(rest: &str, known: impl Fn(&str) -> bool) -> bool {
             .is_some_and(|first| first.is_uppercase() || known(&word.to_lowercase()))
 }
 
+/// A degree or a tool's name with a second term behind a slash, as in `ASP.NET/C#`, that `holds_link` keeps. The
+/// redaction of what is sent asks this, so that both keep the same terms.
+pub fn is_term_pair(word: &str) -> bool {
+    word.split_once('/').is_some_and(|(first, _)| {
+        let first = first
+            .trim_start_matches(['(', '[', '{', '"', '\''])
+            .to_lowercase();
+        (DEGREES.contains(&first.as_str()) || TECH_NAMES.contains(&first.as_str()))
+            && !holds_link(word, |_| false)
+    })
+}
+
 /// An address: one with `@`, a scheme or `www.`, or a word with a dot and an ending of two letters or more, whatever
 /// the ending. A degree, a tool or a name that `named` knows is no address, unless a path, query or port follows it.
 fn holds_link(text: &str, named: impl Fn(&str) -> bool) -> bool {

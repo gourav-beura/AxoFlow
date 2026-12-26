@@ -9,7 +9,7 @@
 )]
 
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axoflow_db::{NewJob, Owner, Posting, Store, StoredFile};
@@ -61,6 +61,32 @@ pub fn loopback_only(options: PgConnectOptions) -> Result<PgConnectOptions, Stri
     Ok(options.hostaddr(ip))
 }
 
+/// Drops the databases that earlier test programs left, once for each program. The server keeps its data in memory,
+/// which a whole run would otherwise fill. `cargo test` runs one program at a time, and a database that is still in use
+/// is not dropped.
+async fn drop_finished(admin: &PgPool) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let mine = format!("axoflow_test_{}_", std::process::id());
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT datname::text FROM pg_database WHERE starts_with(datname, 'axoflow_test_') \
+         AND NOT starts_with(datname, $1)",
+    )
+    .bind(mine)
+    .fetch_all(admin)
+    .await
+    .unwrap_or_default();
+    for name in names {
+        let statement = format!("DROP DATABASE IF EXISTS \"{name}\"");
+        // One that is in use stays.
+        let _ = sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(admin)
+            .await;
+    }
+}
+
 /// A new, empty database on the server, migrated. Returns the store and the options that reach it.
 pub async fn fresh(name_hint: &str) -> (Store, PgConnectOptions) {
     let server = server_options();
@@ -75,6 +101,7 @@ pub async fn fresh(name_hint: &str) -> (Store, PgConnectOptions) {
         nanos % 1_000_000_000
     );
     let admin = server_pool(server.clone()).await;
+    drop_finished(&admin).await;
     let create = format!("CREATE DATABASE \"{name}\"");
     sqlx::query(sqlx::AssertSqlSafe(create))
         .execute(&admin)

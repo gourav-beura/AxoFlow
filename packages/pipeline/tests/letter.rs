@@ -187,7 +187,7 @@ fn ordinary_resume_wording_is_not_a_link() {
         "I have written ASP.NET/C# services.",
         "I have used Socket.IO/WebSockets.",
         "I know Node.js and Node.js/React, e.g., for U.S. teams, i.e. remote ones.",
-        "I use Vue.js, D3.js and .NET daily.",
+        "I use Vue.js, Three.js and .NET daily.",
         "Why Monday.com? Because of the work.",
     ] {
         let found = code_findings(

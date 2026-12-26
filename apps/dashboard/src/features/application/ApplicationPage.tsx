@@ -168,7 +168,8 @@ function applicationTabs(
   presses: LetterPresses | undefined,
 ): readonly Tab[] {
   const tabs: Tab[] = [];
-  if (job.writing !== null && presses !== undefined) {
+  // A job you just took back has no writing, and keeps the section so that it says so.
+  if (presses !== undefined && (job.writing !== null || presses.done?.press === "take-back")) {
     tabs.push({ id: "brief", label: "Brief", content: <LetterSection job={job} brief={brief} presses={presses} /> });
   } else if (brief !== null) {
     tabs.push({ id: "brief", label: job.guided ? "Answer sheet" : "Brief", content: <BriefSection brief={brief} job={job} /> });

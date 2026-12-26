@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { approveJob, queueJob, sendBackJob, takeBackJob, type SaveOutcome } from "../../api/client.ts";
 import type { Job } from "../../api/types.ts";
 
-export type Press = "approve" | "ask-again" | "write" | "take-back";
+export type Press = "approve" | "ask-again" | "write-again" | "write" | "take-back";
 
 export type Done = {
   readonly press: Press;
@@ -21,6 +21,8 @@ export type LetterPresses = {
   readonly dismiss: () => void;
   readonly approve: (version: number) => void;
   readonly askAgain: (comment: string) => void;
+  // Asks again from the note on an older letter, with no comment.
+  readonly writeAgain: () => void;
   readonly write: () => void;
   readonly takeBack: () => void;
 };
@@ -32,6 +34,7 @@ type Answer = { readonly job: Job | undefined } | { readonly failure: string };
 const FAILED: { readonly [press in Press]: string } = {
   approve: "Couldn't approve the letter. Try again.",
   "ask-again": "Couldn't ask again. Try again.",
+  "write-again": "Couldn't ask again. Try again.",
   write: "Couldn't start the letter. Try again.",
   "take-back": "Couldn't take the job back. Try again.",
 };
@@ -80,6 +83,9 @@ export function useLetterPresses(jobId: string, reload: () => void): LetterPress
     },
     askAgain: (comment) => {
       send("ask-again", async (signal) => answerOf("ask-again", await sendBackJob(jobId, comment, { signal })));
+    },
+    writeAgain: () => {
+      send("write-again", async (signal) => answerOf("write-again", await sendBackJob(jobId, "", { signal })));
     },
     write: () => {
       send("write", async (signal) => answerOf("write", await queueJob(jobId, { signal })));

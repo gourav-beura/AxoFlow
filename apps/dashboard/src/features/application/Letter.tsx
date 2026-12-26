@@ -1,12 +1,13 @@
 // The job page's letter, from being written to approved (docs/adr/0061-writer-and-reviewer.md), in the mockup's draft
 // and brief cards. What the letter says is shown as plain text.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import type { Brief, Job, JobWriting, Letter } from "../../api/types.ts";
 import { Chip } from "../../components/Chip.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { isBeingWritten, jobStatus } from "../../components/jobStatus.ts";
 import { ShinyText } from "../../components/react-bits/ShinyText.tsx";
-import { LetterActions, TakeBackButton, WriteAgainButton, WriteButton } from "./LetterActions.tsx";
+import { AskAgainButton, CommentField, LetterActions, TakeBackButton, WriteAgainButton, WriteButton } from "./LetterActions.tsx";
 import type { LetterPresses, Press } from "./letterPresses.ts";
 import { when } from "./jobFields.ts";
 
@@ -18,6 +19,7 @@ export const SIGN_OFF = "Best regards,";
 const PRESSED: { readonly [press in Press]: string } = {
   approve: "Approved. Nothing has been sent.",
   "ask-again": "Sent back. The Writer is writing it again.",
+  "write-again": "Sent back. The Writer is writing it again.",
   write: "AxoFlow is writing a letter. Nothing is sent.",
   "take-back": "Taken back. No letter is being written.",
 };
@@ -65,8 +67,10 @@ function CopyButton({ letter }: { readonly letter: Letter }) {
         <Icon name={state === "copied" ? "check" : "copy"} size={14} stroke={2} />
         {state === "copied" ? "Copied" : "Copy"}
       </button>
-      <span className="small" role="status">
+      {/* The button says Copied to the eye, and this says it to a screen reader. */}
+      <span className={state === "failed" ? "small" : "sr"} role="status">
         {state === "failed" ? "Couldn't copy. Select the letter and copy it yourself." : ""}
+        {state === "copied" ? "Letter copied." : ""}
       </span>
     </>
   );
@@ -197,21 +201,26 @@ const WORKING = {
 
 type Working = keyof typeof WORKING;
 
+// The card that a press changed flashes, as the mockup's does.
+const flashed = (name: string, flash: boolean): string => (flash ? `${name} flash` : name);
+
 function WorkingCard({
   writing,
   brief,
   presses,
+  flash,
 }: {
   readonly writing: JobWriting & { readonly state: Working };
   readonly brief: Brief | null;
   readonly presses: LetterPresses;
+  readonly flash: boolean;
 }) {
   const look = WORKING[writing.state];
   const again = writing.state === "writing" && writing.round > 1;
   const blocked = blockedLine(writing);
   return (
     <>
-      <section className="card cardp stack">
+      <section className={flashed("card cardp stack", flash)}>
         <h2 className="h" tabIndex={-1} data-letter-head>Letter</h2>
         <div className="row wrap">
           {blocked !== "" ? (
@@ -225,7 +234,15 @@ function WorkingCard({
             <span className="working">{look.shiny ? <ShinyText text={look.line} /> : look.line}</span>
           )}
         </div>
-        {blocked !== "" ? <p className="note">{blocked}</p> : <p className="small">{look.next}</p>}
+        {blocked !== "" ? (
+          <div className="note">
+            <Icon name="alert" size={18} stroke={2} />
+            <div className="grow-text">{blocked}</div>
+            {writing.blocked === "no_profile" ? <Link to="/profile" className="btn sec">Open profile</Link> : null}
+          </div>
+        ) : (
+          <p className="small">{look.next}</p>
+        )}
         {again ? <Findings findings={findingsOf(brief)} /> : null}
       </section>
       <div className="row wrap">
@@ -236,7 +253,7 @@ function WorkingCard({
 }
 
 // Announces each new status and each press once, shows the press as a toast, flashes what changed, and keeps focus on
-// the page when the pressed button goes away.
+// the page when the focused control goes away.
 function usePressFeedback(job: Job, presses: LetterPresses) {
   const status = job.writing === null ? "" : jobStatus(job).label;
   const [said, setSaid] = useState("");
@@ -246,6 +263,9 @@ function usePressFeedback(job: Job, presses: LetterPresses) {
   const lastTurn = useRef(presses.done?.turn ?? 0);
   const root = useRef<HTMLDivElement>(null);
   const moveFocus = useRef(false);
+  // The control that had the focus last, to tell when a reload removed it.
+  const focused = useRef<Element | null>(null);
+  const failed = presses.failure !== undefined;
 
   useEffect(() => {
     const turn = presses.done?.turn ?? 0;
@@ -263,24 +283,34 @@ function usePressFeedback(job: Job, presses: LetterPresses) {
     }
   }, [presses.done, status]);
 
+  // A later press that failed takes the place of the message about the one that worked, and it does not come back.
+  if (failed && toast !== "") setToast("");
+
   useEffect(() => {
     if (toast === "") return undefined;
-    const timers = [
-      window.setTimeout(() => { setToast(""); }, TOAST_MS),
-      window.setTimeout(() => { setFlash(false); }, FLASH_MS),
-    ];
-    return () => { for (const timer of timers) window.clearTimeout(timer); };
+    const timer = window.setTimeout(() => { setToast(""); }, TOAST_MS);
+    return () => { window.clearTimeout(timer); };
   }, [toast, presses.done?.turn]);
 
+  useEffect(() => {
+    if (!flash) return undefined;
+    const timer = window.setTimeout(() => { setFlash(false); }, FLASH_MS);
+    return () => { window.clearTimeout(timer); };
+  }, [flash, presses.done?.turn]);
+
   useLayoutEffect(() => {
-    if (!moveFocus.current || document.activeElement !== document.body) return;
+    const removed = focused.current !== null && !focused.current.isConnected;
+    if (!(moveFocus.current || removed) || document.activeElement !== document.body) return;
     const head = root.current?.querySelector<HTMLElement>("[data-letter-head]");
     if (head === null || head === undefined) return;
     moveFocus.current = false;
+    focused.current = head;
     head.focus({ preventScroll: true });
   });
 
-  return { said, toast, flash, root };
+  const remember = (element: Element): void => { focused.current = element; };
+
+  return { said, toast, flash, root, remember };
 }
 
 function StateCards({
@@ -289,17 +319,30 @@ function StateCards({
   presses,
   comment,
   onComment,
+  flash,
 }: {
   readonly job: Job;
   readonly brief: Brief | null;
   readonly presses: LetterPresses;
   readonly comment: string;
   readonly onComment: (comment: string) => void;
+  readonly flash: boolean;
 }) {
   const writing = job.writing;
   const letter = brief?.letter;
-  if (writing !== null && isWorking(writing)) return <WorkingCard writing={writing} brief={brief} presses={presses} />;
-  if (writing?.state === "queued_before") {
+  // Only a job you just took back is shown with no writing.
+  if (writing === null) {
+    return (
+      <section className={flashed("card cardp stack", flash)}>
+        <h2 className="h" tabIndex={-1} data-letter-head>Taken back</h2>
+        <p>No letter is being written. Apply on Home queues the job again.</p>
+      </section>
+    );
+  }
+  if (isWorking(writing)) {
+    return <WorkingCard writing={writing} brief={brief} presses={presses} flash={flash} />;
+  }
+  if (writing.state === "queued_before") {
     return (
       <section className="card cardp stack">
         <h2 className="h" tabIndex={-1} data-letter-head>Queued before letters were written</h2>
@@ -320,25 +363,31 @@ function StateCards({
         ];
   return (
     <>
-      {writing?.state === "approved" ? (
-        <p className="note ok">
+      {writing.state === "approved" ? (
+        <p className={flashed("note ok", flash)}>
           <Icon name="check" size={18} stroke={2.4} />
           <span tabIndex={-1} data-letter-head>Approved. Nothing has been sent.</span>
         </p>
       ) : null}
-      {writing?.state === "needs_you" ? (
+      {writing.state === "needs_you" ? (
+        // The mockup's question card: what is wrong, then the field and the main button.
         <section className="card cardp stack">
           <h2 className="row" tabIndex={-1} data-letter-head>
             <Chip label="Needs you" tone="orange" icon="alert" />
           </h2>
           {writing.problem !== null ? <p>{writing.problem}</p> : null}
           <Findings findings={findingsOf(brief)} />
+          <div className="row wrap">
+            <CommentField comment={comment} onComment={onComment} placeholder="Add a comment for the Writer" />
+            <AskAgainButton presses={presses} comment={comment} kind="pri" />
+            <TakeBackButton presses={presses} />
+          </div>
         </section>
       ) : null}
-      {writing?.state === "waiting_approval" ? (
+      {writing.state === "waiting_approval" ? (
         <h2 className="sr" tabIndex={-1} data-letter-head>The letter waits for your approval</h2>
       ) : null}
-      {writing !== null && changed.length > 0 ? (
+      {changed.length > 0 ? (
         <div className="note">
           <Icon name="alert" size={18} stroke={2} />
           <div className="grow-text">{changed.join(". ")}.</div>
@@ -351,7 +400,7 @@ function StateCards({
           <Claims letter={letter} />
         </>
       ) : null}
-      {writing === null ? null : (
+      {writing.state === "needs_you" ? null : (
         <LetterActions
           presses={presses}
           version={writing.state === "waiting_approval" && letter !== undefined ? brief?.version : undefined}
@@ -377,8 +426,8 @@ export function LetterSection({
   readonly presses: LetterPresses;
 }) {
   const [comment, setComment] = useState("");
-  const { said, toast, flash, root } = usePressFeedback(job, presses);
-  // A comment that was sent is used up; one that failed stays.
+  const { said, toast, flash, root, remember } = usePressFeedback(job, presses);
+  // A comment that was sent is used up; one that failed, or that another button did not send, stays.
   const done = presses.done;
   const [cleared, setCleared] = useState(done?.turn ?? 0);
   if (done !== undefined && done.turn !== cleared) {
@@ -386,22 +435,24 @@ export function LetterSection({
     if (done.press === "ask-again") setComment("");
   }
   return (
-    <div ref={root} className={flash ? "stack letter-part flash" : "stack letter-part"} aria-busy={isBeingWritten(job)}>
-      <StateCards job={job} brief={brief} presses={presses} comment={comment} onComment={setComment} />
+    <div ref={root} className="stack" onFocus={(event) => { remember(event.target); }}>
+      <div className="stack letter-part" aria-busy={isBeingWritten(job)}>
+        <StateCards job={job} brief={brief} presses={presses} comment={comment} onComment={setComment} flash={flash} />
+      </div>
+      {/* Outside the busy part, or a screen reader may hold the words back until the work ends. */}
       <p className="sr" aria-live="polite">{said}</p>
-      {toast !== "" ? (
-        <div className="toastbox">
-          {/* The words are already in the live region above. */}
-          <div className="toast" aria-hidden="true">
-            <span className="toast-text">{toast}</span>
-          </div>
-        </div>
-      ) : null}
       {presses.failure !== undefined ? (
         <div className="toastbox">
           <div className="toast" role="alert">
             <span className="toast-text">{presses.failure}</span>
             <button type="button" onClick={presses.dismiss}>Dismiss</button>
+          </div>
+        </div>
+      ) : toast !== "" ? (
+        <div className="toastbox">
+          {/* The words are already in the live region above. */}
+          <div className="toast" aria-hidden="true">
+            <span className="toast-text">{toast}</span>
           </div>
         </div>
       ) : null}

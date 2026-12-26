@@ -51,7 +51,42 @@ export function WriteButton({ presses }: { readonly presses: LetterPresses }) {
 
 export function WriteAgainButton({ presses }: { readonly presses: LetterPresses }) {
   return (
-    <ActionButton label="Write it again" busy="Asking" kind="sec" press="ask-again" presses={presses} onPress={() => { presses.askAgain(""); }} />
+    <ActionButton label="Write it again" busy="Asking" kind="sec" press="write-again" presses={presses} onPress={presses.writeAgain} />
+  );
+}
+
+export function AskAgainButton({
+  presses,
+  comment,
+  kind,
+}: {
+  readonly presses: LetterPresses;
+  readonly comment: string;
+  readonly kind: "pri" | "sec";
+}) {
+  return (
+    <ActionButton label="Ask again" busy="Asking" kind={kind} press="ask-again" presses={presses} onPress={() => { presses.askAgain(comment); }} />
+  );
+}
+
+export function CommentField({
+  comment,
+  onComment,
+  placeholder,
+}: {
+  readonly comment: string;
+  readonly onComment: (comment: string) => void;
+  readonly placeholder: string;
+}) {
+  return (
+    <input
+      className="inp comment"
+      value={comment}
+      maxLength={COMMENT_LIMIT}
+      placeholder={placeholder}
+      aria-label="Comment for the Writer"
+      onChange={(event) => { onComment(event.target.value); }}
+    />
   );
 }
 
@@ -81,15 +116,12 @@ export function LetterActions({
             icon
           />
         )}
-        <input
-          className="inp comment"
-          value={comment}
-          maxLength={COMMENT_LIMIT}
-          placeholder="Or send it back with a comment"
-          aria-label="Comment for the Writer"
-          onChange={(event) => { onComment(event.target.value); }}
+        <CommentField
+          comment={comment}
+          onComment={onComment}
+          placeholder={version === undefined ? "Send it back with a comment" : "Or send it back with a comment"}
         />
-        <ActionButton label="Ask again" busy="Asking" kind="sec" press="ask-again" presses={presses} onPress={() => { presses.askAgain(comment); }} />
+        <AskAgainButton presses={presses} comment={comment} kind="sec" />
         <TakeBackButton presses={presses} />
       </div>
       {version === undefined ? null : (

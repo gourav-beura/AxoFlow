@@ -482,6 +482,7 @@ impl Setup {
     async fn other(&self, email: &str, token: u8, summary: &str) -> Owner {
         let owner = support::db::account(&self.store, email, [token; 32]).await;
         let details = Details {
+            name: Some("Grace Hopper".to_string()),
             summary: Some(summary.to_string()),
             skills: vec!["Rust".to_string()],
             ..Details::default()

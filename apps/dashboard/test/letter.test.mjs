@@ -259,3 +259,127 @@ test("Home offers Review for a letter that waits, and says Apply started writing
   await view.answer("/api/jobs/j_041/queue", 200, started);
   assert.equal(view.doc.body.querySelector("[data-said]").textContent, "Queued. AxoFlow is writing a letter. Nothing is sent.");
 });
+
+const flashed = (view) => view.doc.body.querySelectorAll(".flash").map((element) => element.textContent);
+const toasts = (view) => view.doc.body.querySelectorAll(".toast").map((element) => element.textContent);
+const head = (view) => view.doc.body.querySelector("[data-letter-head]");
+
+test("Take back says so once, moves to the new state's heading and keeps the Brief", async () => {
+  const view = await open(page("waiting_approval"));
+  await view.act(() => { view.button("Take back").focus(); });
+  await view.click(view.button("Take back"));
+  const found = { ...applicationFound.job, id: "j_040", company: "Lumen Pay", updatedAt: "2026-12-21T07:05:00Z", writing: null };
+  await view.answer(`${URL}/take-back`, 200, found);
+  const line = "Taken back. No letter is being written.";
+  assert.equal(announced(view), line);
+  assert.equal(toast(view), line);
+  assert.equal(head(view).textContent, "Taken back");
+  assert.equal(view.doc.activeElement, head(view));
+  assert.equal(flashed(view).length, 1);
+  await view.answer(URL, 200, { ...applicationFound, job: found, brief: null });
+  assert.equal(head(view).textContent, "Taken back");
+  assert.equal(view.doc.activeElement, head(view));
+  assert.equal(view.doc.body.querySelector('[data-tab="history"]').getAttribute("hidden") !== null, true);
+});
+
+test("only the card that changed flashes, for 1.4 seconds", async () => {
+  const view = await open(page("waiting_approval"));
+  assert.deepEqual(flashed(view), []);
+  await view.click(view.button("Approve the letter"));
+  const approved = page("approved", { minute: 5 });
+  await view.answer("/api/approvals", 200, { results: [{ jobId: "j_040", result: "approved", job: approved.job }] });
+  assert.deepEqual(flashed(view), ["Approved. Nothing has been sent."]);
+  await view.tick(1_400);
+  assert.deepEqual(flashed(view), []);
+});
+
+test("an approval answered without the job reads the page again", async () => {
+  const view = await open(page("waiting_approval"));
+  await view.click(view.button("Approve the letter"));
+  await view.answer("/api/approvals", 200, { results: [{ jobId: "j_040", result: "approved" }] });
+  assert.equal(announced(view), "Approved. Nothing has been sent.");
+  await view.answer(URL, 200, page("approved", { minute: 5 }));
+  assert.ok(content(view).includes("Approved. Nothing has been sent."));
+  assert.equal(view.button("Approve the letter"), undefined);
+});
+
+test("what is announced stands outside the part marked busy", async () => {
+  const view = await open(page("reviewing"));
+  const busy = view.doc.body.querySelector(".letter-part");
+  assert.equal(busy.getAttribute("aria-busy"), "true");
+  assert.equal(busy.contains(view.doc.body.querySelector('[aria-live="polite"]')), false);
+});
+
+test("Write it again keeps an unsent comment and alone says it is asking", async () => {
+  const older = page("approved", { letter: { ...LETTER, profileChanged: true } });
+  const view = await open(older);
+  await type(view, "Mention Rust.");
+  await view.click(view.button("Write it again"));
+  assert.ok(view.button("Asking"));
+  assert.ok(view.button("Ask again"), "the other button keeps its words");
+  await view.answer(`${URL}/send-back`, 500, {});
+  await view.answer(URL, 200, older);
+  await view.click(view.button("Write it again"));
+  await view.answer(`${URL}/send-back`, 200, page("writing", { minute: 9 }).job);
+  await view.answer(URL, 200, page("waiting_approval", { minute: 10 }));
+  assert.equal(view.props(comment(view)).value, "Mention Rust.");
+});
+
+test("a job that needs you asks again from the card with the findings", async () => {
+  const view = await open(page("needs_you", { writing: { problem: "Three letters had findings." } }));
+  const card = head(view).parentNode;
+  assert.ok(card.textContent.includes("Three letters had findings."));
+  assert.ok(card.contains(comment(view)));
+  assert.equal(comment(view).getAttribute("placeholder"), "Add a comment for the Writer");
+  assert.ok(card.contains(view.button("Ask again")));
+  assert.equal(view.button("Ask again").getAttribute("class"), "btn pri");
+  assert.equal(view.doc.body.querySelectorAll("input.comment").length, 1);
+});
+
+test("with nothing to approve the field does not start with Or", async () => {
+  const view = await open(page("approved"));
+  assert.equal(comment(view).getAttribute("placeholder"), "Send it back with a comment");
+});
+
+test("a failed press takes the place of the message about the one before it", async () => {
+  const view = await open(page("waiting_approval"));
+  await view.click(view.button("Ask again"));
+  const writing = page("writing", { minute: 3 });
+  await view.answer(`${URL}/send-back`, 200, writing.job);
+  await view.answer(URL, 200, writing);
+  assert.equal(toasts(view).length, 1);
+  await view.click(view.button("Take back"));
+  await view.answer(`${URL}/take-back`, 500, {});
+  assert.equal(toasts(view).length, 1);
+  assert.ok(toasts(view)[0].startsWith("Couldn't take the job back."));
+  await view.click(view.button("Dismiss"));
+  assert.deepEqual(toasts(view), []);
+});
+
+test("a reload that removes the focused button keeps the focus in the letter", async () => {
+  const view = await open(page("writing"));
+  await view.act(() => { view.button("Take back").focus(); });
+  await view.tick(5_000);
+  await view.answer(URL, 200, page("waiting_approval", { minute: 2 }));
+  assert.equal(view.doc.activeElement, head(view));
+});
+
+test("Copy is announced, and a blocked letter shows an icon and the way to the profile", async () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const view = await open(page("waiting_approval"));
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { ...globalThis.navigator, clipboard: { writeText: async () => {} } },
+  });
+  try {
+    await view.click(view.button("Copy"));
+    assert.ok(view.doc.body.querySelector('[role="status"].sr').textContent.includes("Letter copied."));
+  } finally {
+    Object.defineProperty(globalThis, "navigator", had);
+  }
+  await view.unmount();
+  const blocked = await open(page("writing", { writing: { blocked: "no_profile" } }));
+  const note = blocked.doc.body.querySelector(".note");
+  assert.ok(note.querySelector("svg"));
+  assert.equal(note.querySelector("a").getAttribute("href"), "/profile");
+});

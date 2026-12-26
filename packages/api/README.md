@@ -1,6 +1,6 @@
 # Dashboard API: guide for the frontend
 
-The backend serves five endpoints for accounts and sessions, two for the board and the job page, four for the profile, two for the application answers and one for reports, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
+The backend serves five endpoints for accounts and sessions, two for the board and the job page, four for the profile, two for the application answers, one for reports and five for filling an employer's form, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
 
 ## Where it is
 
@@ -49,13 +49,21 @@ The application answers ([ADR-0046](../../docs/adr/0046-application-answers.md))
 
 The apply queue ([ADR-0060](../../docs/adr/0060-apply-queue.md)):
 
-- `POST /api/jobs/{id}/queue` takes `{}`, moves a found job that the search found to `shortlisted`, and returns the `Job`. The job stays held and is released to the Writer and Reviewer ([ADR-0061](../../docs/adr/0061-writer-and-reviewer.md)). Nothing is applied.
+- `POST /api/jobs/{id}/queue` takes `{}`, moves a found job that the search found to `shortlisted`, and returns the `Job`. The job stays held and is released to the Writer and Reviewer ([ADR-0061](../../docs/adr/0061-writer-and-reviewer.md)), and a Greenhouse job's form is filled ([ADR-0062](../../docs/adr/0062-live-filling.md)). Nothing is submitted.
 - `POST /api/jobs/{id}/take-back` takes `{}`, moves a job you added back to `found` from any step before it may have been submitted, and returns the `Job`.
 - Queue and take back are writes like the others. Asking for the state the job is already in answers 200 and writes nothing. 409 `wrong_stage` for any other state, and 404 for an unknown ID or another account's job. The body is at most 1 KiB.
 - `POST /api/approvals` takes 1 to 20 jobs, each with the letter version you read, and answers per job: `approved`, or `refused` with `not_found`, `brief_changed` or `wrong_stage`. Each job is approved or refused on its own, in order, so a job that fails does not undo or hide the others. An `approved` result has no `job` only when the job could not be shown afterwards.
 - `POST /api/jobs/{id}/send-back` takes `{"comment"}` (up to 1,000 characters, or empty) and asks for the letter again. It needs the job in `awaiting_approval`, `ready` or `needs_you`, and answers 409 `wrong_stage` otherwise. Its body is at most 8 KiB, and the body of an approval at most 4 KiB.
 - A `Job` says where its letter stands in `writing`, and an `Application` holds the letter in `brief.letter`. `applyQueue` is `started` while a letter is being written, waits, is approved or needs you.
 - Each `Job` says where it stands in `applyQueue`: `can_add`, `queued`, `queued_unlisted` (queued, but the last search no longer listed it as a match) or `not_offered`. A queued job stays in the list while it is queued, and does not count towards the 300 found jobs.
+
+Filling a form ([ADR-0062](../../docs/adr/0062-live-filling.md)). Apply starts the fill; no route submits anything, and no JSON answer holds a typed value:
+
+- `GET /api/fills` returns `{"fills": [FillRow]}`, newest press first: what waits, is open or finished in the last 24 hours. `position` is the place in the waiting list, or null.
+- `GET /api/jobs/{id}/fill` returns `{offer, host, session}`. `offer` says whether the job can be filled, or the first reason why not. `session` is null, or the job's fill with each field's status.
+- `GET /api/jobs/{id}/fill/frame?after=N` returns `image/jpeg` with the header `AxoFlow-Frame`, waiting up to 10 seconds for a picture newer than `N`; 204 when there is none, 404 with no fill.
+- `POST /api/jobs/{id}/fill` takes `{}` and fills the form (again). 409 `fill_not_offered`, 503 `fill_unavailable`.
+- `POST /api/jobs/{id}/fill/control` takes `{"action": "pause" | "continue" | "carry_on" | "stop"}`. 409 `fill_changed` when the state does not allow it.
 
 Reports ([ADR-0057](../../docs/adr/0057-reporting-through-the-backend.md)):
 

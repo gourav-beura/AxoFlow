@@ -908,6 +908,166 @@
           "500": { "$ref": "#/components/responses/Internal" }
         }
       }
+    },
+    "/api/fills": {
+      "get": {
+        "operationId": "listFills",
+        "summary": "List the forms being filled.",
+        "description": "The account's fills, newest press first: waiting, open, and finished ones of the last 24 hours. They are in the server's memory only (ADR-0062).",
+        "parameters": [{"$ref": "#/components/parameters/AccountOfRead"}],
+        "responses": {
+          "200": {
+            "description": "The fills.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FillList" },
+                "examples": { "fill-list": {"externalValue": "samples/fill-list.json"} }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill": {
+      "get": {
+        "operationId": "getFill",
+        "summary": "Read a job's fill.",
+        "description": "Whether the job can be filled, and its fill if it has one. No answer holds a typed value (ADR-0062).",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfRead" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "The offer and the fill.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Fill" },
+                "examples": {
+                  "fill-can-start": { "externalValue": "samples/fill-can-start.json" },
+                  "fill-filling": { "externalValue": "samples/fill-filling.json" },
+                  "fill-needs-you": { "externalValue": "samples/fill-needs-you.json" }
+                }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "operationId": "fillAgain",
+        "summary": "Fill the job's form.",
+        "description": "Starts a new fill, or returns the one that waits or is open. Nothing is submitted. 409 fill_not_offered unless the offer is can_start. Send `{}`.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": { "empty": {"externalValue": "samples/request-empty.json"} }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The offer and the fill.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Fill" },
+                "examples": { "fill-filling": {"externalValue": "samples/fill-filling.json"} }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/FillNotOffered" },
+          "503": { "$ref": "#/components/responses/FillUnavailable" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/frame": {
+      "get": {
+        "operationId": "getFillFrame",
+        "summary": "Get the newest picture of the employer's page.",
+        "description": "A JPEG newer than the frame numbered `after`, waiting up to 10 seconds for one. The `AxoFlow-Frame` header gives its number. A finished fill answers with its last picture. 204 when there is none newer, 404 when the job has no fill.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfRead" },
+          { "$ref": "#/components/parameters/JobId" },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 0 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The picture.",
+            "headers": { "AxoFlow-Frame": {"schema": {"type": "integer", "minimum": 1}} },
+            "content": { "image/jpeg": {"schema": {"type": "string", "format": "binary"}} }
+          },
+          "204": { "description": "Nothing newer." },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/control": {
+      "post": {
+        "operationId": "controlFill",
+        "summary": "Pause, continue, carry on or stop a fill.",
+        "description": "409 fill_changed when the fill's state does not allow the action. No action submits.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/FillControlRequest" },
+              "examples": { "fill-control": {"externalValue": "samples/request-fill-control.json"} }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The fill as it is after.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Fill" },
+                "examples": { "fill-filling": {"externalValue": "samples/fill-filling.json"} }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/FillChanged" },
+          "503": { "$ref": "#/components/responses/FillUnavailable" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
     }
   },
   "components": {
@@ -1779,7 +1939,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable", "storage_unavailable", "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed", "reset_code_invalid"]
+            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable", "storage_unavailable", "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed", "reset_code_invalid", "fill_not_offered", "fill_changed", "fill_unavailable"]
           },
           "message": { "type": "string", "minLength": 1 }
         }
@@ -1940,6 +2100,144 @@
           { "$ref": "#/components/schemas/PageReport" },
           { "$ref": "#/components/schemas/ErrorReport" }
         ]
+      },
+      "FillOffer": {
+        "type": "string",
+        "description": "Whether the job can be filled, or the first reason why not.",
+        "enum": [
+          "not_set_up",
+          "not_yours",
+          "not_supported",
+          "not_applied",
+          "not_listed",
+          "no_profile",
+          "full",
+          "can_start"
+        ]
+      },
+      "FillState": {
+        "type": "string",
+        "enum": ["waiting", "opening", "filling", "pausing", "paused", "needs_you", "done", "ended"]
+      },
+      "FillReason": {
+        "type": ["string", "null"],
+        "description": "Why a fill needs you or ended. Null in every other state.",
+        "enum": [
+          "captcha",
+          "check_blocked",
+          "unknown_page",
+          "stopped",
+          "job_changed",
+          "parked",
+          "time_limit",
+          "restarted",
+          "not_open",
+          "closed",
+          "browser_unavailable",
+          "browser_crashed",
+          null
+        ]
+      },
+      "FillField": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "required", "status", "note"],
+        "properties": {
+          "label": { "type": "string", "maxLength": 200 },
+          "required": { "type": "boolean" },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "typing",
+              "filled",
+              "already_there",
+              "left_for_you",
+              "could_not_fill"
+            ]
+          },
+          "note": {
+            "type": ["string", "null"],
+            "enum": [
+              "choice",
+              "file",
+              "question",
+              "not_in_profile",
+              "name_unclear",
+              "has_other_text",
+              null
+            ]
+          }
+        },
+        "description": "One field of the employer's form. It never holds what is in the box."
+      },
+      "FillSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "state", "reason", "startedAt", "fields"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "state": { "$ref": "#/components/schemas/FillState" },
+          "reason": { "$ref": "#/components/schemas/FillReason" },
+          "startedAt": { "$ref": "#/components/schemas/Time" },
+          "fields": { "type": "array", "items": {"$ref": "#/components/schemas/FillField"} }
+        }
+      },
+      "Fill": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["offer", "host", "session"],
+        "properties": {
+          "offer": { "$ref": "#/components/schemas/FillOffer" },
+          "host": { "type": ["string", "null"], "description": "The host the form is opened on." },
+          "session": { "anyOf": [{"$ref": "#/components/schemas/FillSession"}, {"type": "null"}] }
+        }
+      },
+      "FillRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "jobId",
+          "company",
+          "title",
+          "state",
+          "reason",
+          "position",
+          "filled",
+          "total",
+          "startedAt"
+        ],
+        "properties": {
+          "jobId": { "type": "string" },
+          "company": { "type": ["string", "null"] },
+          "title": { "type": ["string", "null"] },
+          "state": { "$ref": "#/components/schemas/FillState" },
+          "reason": { "$ref": "#/components/schemas/FillReason" },
+          "position": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "The place in the waiting list."
+          },
+          "filled": { "type": "integer", "minimum": 0 },
+          "total": { "type": "integer", "minimum": 0 },
+          "startedAt": { "$ref": "#/components/schemas/Time" }
+        }
+      },
+      "FillList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fills"],
+        "properties": {
+          "fills": { "type": "array", "items": {"$ref": "#/components/schemas/FillRow"} }
+        }
+      },
+      "FillControlRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action"],
+        "properties": {
+          "action": { "type": "string", "enum": ["pause", "continue", "carry_on", "stop"] }
+        }
       }
     },
     "responses": {
@@ -2134,6 +2432,37 @@
             "schema": { "$ref": "#/components/schemas/Error" },
             "examples": {
               "forbidden": { "externalValue": "samples/error-forbidden.json" }
+            }
+          }
+        }
+      },
+      "FillNotOffered": {
+        "description": "The job cannot be filled now.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "fill-not-offered": { "externalValue": "samples/error-fill-not-offered.json" }
+            }
+          }
+        }
+      },
+      "FillChanged": {
+        "description": "The fill's state does not allow this.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": { "fill-changed": {"externalValue": "samples/error-fill-changed.json"} }
+          }
+        }
+      },
+      "FillUnavailable": {
+        "description": "Filling did not answer.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "fill-unavailable": { "externalValue": "samples/error-fill-unavailable.json" }
             }
           }
         }

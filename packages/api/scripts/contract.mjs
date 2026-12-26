@@ -12,7 +12,7 @@ export const STAGES = [
 ];
 
 // The operations ADR-0026 names, ADR-0044's profile routes, ADR-0046's answers routes, ADR-0047's account routes and
-// ADR-0049's résumé download, ADR-0057's reports, ADR-0058's score refresh and ADR-0060's apply queue, and nothing else.
+// ADR-0049's résumé download, ADR-0057's reports, ADR-0058's score refresh, ADR-0060's apply queue and ADR-0062's filling, and nothing else.
 const EXPECTED_OPERATIONS = {
   "get /api/jobs": "listJobs",
   "post /api/jobs": "createJob",
@@ -39,6 +39,11 @@ const EXPECTED_OPERATIONS = {
   "post /api/scores/refresh": "refreshScores",
   "post /api/jobs/{id}/queue": "queueJob",
   "post /api/jobs/{id}/take-back": "takeBackJob",
+  "get /api/fills": "listFills",
+  "get /api/jobs/{id}/fill": "getFill",
+  "post /api/jobs/{id}/fill": "fillAgain",
+  "get /api/jobs/{id}/fill/frame": "getFillFrame",
+  "post /api/jobs/{id}/fill/control": "controlFill",
 };
 
 const ACTIONS_NEEDING_STAGE_RULES = ["send-back", "skip", "save", "pause", "resume"];
@@ -47,7 +52,7 @@ const ERROR_CODES = ["invalid_request", "not_found", "wrong_stage", "unsupported
   "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable",
   "storage_unavailable",
   "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed",
-  "reset_code_invalid"];
+  "reset_code_invalid", "fill_not_offered", "fill_changed", "fill_unavailable"];
 // Answered without a session, so they need not list 401 for a missing one.
 const PUBLIC_OPERATIONS = ["post /api/session", "post /api/accounts", "post /api/password-reset"];
 const APPROVAL_CODES = ["brief_changed", "flagged", "not_found", "wrong_stage"];
@@ -129,7 +134,7 @@ async function runChecks(dir, errors) {
       if (!op.operationId) fail("openapi.json", `${key} has no operationId`);
       if (!op.summary || /\n/.test(op.summary)) fail("openapi.json", `${key} needs a one-line summary`);
       if (EXPECTED_OPERATIONS[key] !== op.operationId) {
-        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046, ADR-0047, ADR-0049, ADR-0057, ADR-0058 or ADR-0060 names`);
+        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046, ADR-0047, ADR-0049, ADR-0057, ADR-0058, ADR-0060 or ADR-0062 names`);
       }
 
       if (method === "post" && op.requestBody?.required !== true) {
@@ -163,7 +168,7 @@ async function runChecks(dir, errors) {
         for (const [mediaType, content] of Object.entries(response?.content ?? {})) {
           const schema = content?.schema ? content.schema : undefined;
           // A file answer is the file itself, so there is no JSON sample for it.
-          if (mediaType === "application/pdf") continue;
+          if (mediaType === "application/pdf" || mediaType === "image/jpeg") continue;
           if (mediaType === "text/event-stream") {
             checkExamples(label, content, undefined, mediaType, `${status} response`, true);
             continue;

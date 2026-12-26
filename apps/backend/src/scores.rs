@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::access::Access;
 use crate::dashboard::time;
+use crate::list_answer::Steps;
 use crate::scoring::{Scoring, candidate_of, standing_of};
 use crate::writes::{accept, internal};
 
@@ -83,15 +84,20 @@ pub(crate) async fn read(
     store: &Store,
     account_id: i64,
     job: Option<i64>,
+    steps: &mut Steps,
 ) -> Result<AccountScores, Error> {
     let candidate = candidate_of(store, account_id).await?;
+    steps.done("candidate");
     // Without job titles the account's pulled jobs are hidden and none is sent.
     let titled = store.candidates().await?.contains(&account_id);
+    steps.done("titles");
     let mut scores = AccountScores {
         has_profile: candidate.is_some(),
         ..AccountScores::default()
     };
-    for mut found in store.score_jobs(account_id, job, false).await? {
+    let found_jobs = store.score_jobs(account_id, job, false).await?;
+    steps.done("scores");
+    for mut found in found_jobs {
         found.eligible &= titled;
         let Standing {
             state,
@@ -202,7 +208,7 @@ async fn refresh(
         return refused;
     }
     let queued = async {
-        let scores = read(&shared.store, owner.account_id, None).await?;
+        let scores = read(&shared.store, owner.account_id, None, &mut Steps::start()).await?;
         shared
             .store
             .request_score_refresh(owner.account_id, &scores.queueable)

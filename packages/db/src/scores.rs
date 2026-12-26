@@ -202,23 +202,30 @@ impl Store {
         job: Option<i64>,
         descriptions: bool,
     ) -> Result<Vec<ScoreJob>, Error> {
+        sqlx::query(sqlx::AssertSqlSafe(Store::score_jobs_statement(
+            descriptions,
+        )))
+        .bind(account_id)
+        .bind(job)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(score_job)
+        .collect()
+    }
+
+    /// The statement `score_jobs` runs, so that the timing test can ask Postgres for its plan.
+    #[doc(hidden)]
+    pub fn score_jobs_statement(descriptions: bool) -> String {
         let description = if descriptions {
             "p.description"
         } else {
             "NULL::TEXT"
         };
-        let sql = SCORE_JOBS
+        SCORE_JOBS
             .replace("{DESCRIPTION}", description)
             .replace("{MARK}", POSTING_MARK)
-            .replace("{HAS_TEXT}", HAS_TEXT);
-        sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(account_id)
-            .bind(job)
-            .fetch_all(&self.pool)
-            .await?
-            .iter()
-            .map(score_job)
-            .collect()
+            .replace("{HAS_TEXT}", HAS_TEXT)
     }
 
     /// Stores a batch and adds the most it can cost to today, in one transaction, before anything is sent. It takes the

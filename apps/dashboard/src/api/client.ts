@@ -54,9 +54,15 @@ const base64url = (text: string): string =>
     .replace(/\//g, "_")
     .replace(/=+$/, "");
 
+// The last list that passed the contract check and the tag the server gave it, for the named account. A reload sends
+// the tag, and a 304 means the list is still this one (docs/adr/0059-faster-job-list.md). Kept in memory only.
+type Tagged<T> = { readonly tag: string; readonly value: T };
+let heldList: Tagged<JobsResponse> | undefined;
+
 // A sign-in, with the account it is for, or a logout.
 export function newSession(email?: string): void {
   sessionNumber += 1;
+  heldList = undefined;
   account = email === undefined ? undefined : base64url(email);
 }
 
@@ -74,42 +80,58 @@ async function send(path: string, init: RequestInit, options: RequestOptions): P
   return response;
 }
 
+// How a reload of a tagged answer asks and keeps: the answer this request says it holds, and where a new one goes.
+type Reuse<T> = {
+  readonly held: Tagged<T> | undefined;
+  readonly keep: (answer: Tagged<T> | undefined) => void;
+};
+
 // Status decides the failure. The body of an error answer is never read. A 200 answer is shown only when it parses
-// as JSON and matches the named schema in the contract.
+// as JSON and matches the named schema in the contract. A 304 is an answer only to a request that sent a tag, and
+// means the value that was sent with it.
 async function getJson<T>(
   path: string,
   schemaName: "JobsResponse" | "Application" | "ProfileResponse" | "AnswersResponse",
   options: RequestOptions,
+  reuse?: Reuse<T>,
 ): Promise<Outcome<T>> {
+  const held = reuse?.held;
   let response: Response;
   try {
     response = await send(path, {
       method: "GET",
-      headers: { Accept: "application/json" },
+      headers: held === undefined
+        ? { Accept: "application/json" }
+        : { Accept: "application/json", "If-None-Match": held.tag },
       cache: "no-store",
       signal: options.signal,
     }, options);
   } catch {
     return FAILED;
   }
+  if (response.status === 304 && held !== undefined) return { ok: true, value: held.value };
   if (response.status === 403) return { ok: false, failure: "forbidden" };
   if (response.status === 404) return { ok: false, failure: "not-found" };
   if (response.status !== 200) return FAILED;
-  try {
-    const body: unknown = await response.json();
-    return {
-      ok: true,
-      value: parseAgainstSchema(body, schemaName, contract) as T,
-    };
-  } catch {
-    return FAILED;
-  }
+  const value = await checked<T>(response, schemaName);
+  if (value === undefined) return FAILED;
+  const tag = response.headers.get("ETag");
+  reuse?.keep(tag === null ? undefined : { tag, value });
+  return { ok: true, value };
 }
 
 export function getJobs(
   options: RequestOptions,
 ): Promise<Outcome<JobsResponse>> {
-  return getJson<JobsResponse>("/api/jobs", "JobsResponse", options);
+  const sentIn = sessionNumber;
+  // With no named account no tag is sent and nothing is kept.
+  const reuse: Reuse<JobsResponse> | undefined = account === undefined ? undefined : {
+    held: heldList,
+    keep: (answer) => {
+      if (sentIn === sessionNumber) heldList = answer;
+    },
+  };
+  return getJson<JobsResponse>("/api/jobs", "JobsResponse", options, reuse);
 }
 
 export function getApplication(

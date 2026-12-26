@@ -222,7 +222,7 @@ The Profile and criteria page reads and saves your profile: upload a PDF résum�
 
 Below the saved profile, the page holds your application answers: the questions a résumé does not answer, each answered, declined or never asked, per country where it depends on one ([ADR-0046](docs/adr/0046-application-answers.md)). Nothing uses them yet.
 
-Home, the board and the job page read `GET /api/jobs` and `GET /api/jobs/{id}`, and reload every 30 seconds while the tab is visible. The Tailscale prod site at `/jobs/` has no API and shows labelled sample data ([ADR-0042](docs/adr/0042-dashboard-reads-the-api.md), [ADR-0050](docs/adr/0050-job-dev-redirects-to-the-dev-app.md)).
+Home, the board and the job page read `GET /api/jobs` and `GET /api/jobs/{id}`, and reload every 30 seconds while the tab is visible. The list is compressed, and an unchanged one is not sent again ([ADR-0059](docs/adr/0059-faster-job-list.md)). The Tailscale prod site at `/jobs/` has no API and shows labelled sample data ([ADR-0042](docs/adr/0042-dashboard-reads-the-api.md), [ADR-0050](docs/adr/0050-job-dev-redirects-to-the-dev-app.md)).
 
 The first page is Home, at `/`: every job found, best match first or newest first, as cards or a list, with search and filters by source, location and remote ([ADR-0054](docs/adr/0054-home-opens-first.md)). A backend task scores the found jobs against the candidate's profile with Claude in batches, within 1 US dollar a day that the database enforces, and the score only orders and explains ([ADR-0058](docs/adr/0058-match-scores.md)). A side panel for details comes later. The Jobs page, at `/jobs`, is a Kanban board where a card moves as its stage changes.
 

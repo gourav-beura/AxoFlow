@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cachedState, REFRESH_INTERVAL_MS, REQUEST_TIMEOUT_MS, startLiveResource } from "../src/components/liveResource.ts";
-import { getJobs } from "../src/api/client.ts";
+import { getJobs, newSession } from "../src/api/client.ts";
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import { fakeClock, fakeVisibility, flush } from "./fakes.mjs";
 
@@ -91,3 +91,26 @@ test("a page with a cached list starts from it, and the cache keeps the last suc
   assert.equal(states.at(-1).status, "ready");
 });
 
+
+test("a 304 keeps the list, moves the last update forward and clears a failed refresh", async (t) => {
+  t.after(() => newSession());
+  newSession("ada@example.com");
+  const { clock, net, states } = start("test:unchanged");
+  net.requests[0].resolve(new Response(JSON.stringify(jobsSample), { status: 200, headers: { ETag: 'W/"a1"' } }));
+  await flush();
+  const loaded = states.at(-1);
+  clock.advance(REFRESH_INTERVAL_MS);
+  net.requests[1].resolve(new Response("", { status: 500 }));
+  await flush();
+  assert.equal(states.at(-1).refreshFailed, true);
+  clock.advance(REFRESH_INTERVAL_MS);
+  assert.equal(net.requests[2].init.headers["If-None-Match"], 'W/"a1"');
+  net.requests[2].resolve(new Response(null, { status: 304 }));
+  await flush();
+  const after = states.at(-1);
+  assert.equal(after.status, "ready");
+  assert.equal(after.value, loaded.value);
+  assert.equal(after.refreshFailed, false);
+  assert.deepEqual(Object.keys(after).sort(), Object.keys(loaded).sort());
+  assert.ok(after.loadedAt > loaded.loadedAt);
+});

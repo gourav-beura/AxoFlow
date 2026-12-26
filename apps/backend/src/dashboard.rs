@@ -22,16 +22,18 @@ use axoflow_storage::Storage;
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::{Value, json};
+use tower_http::compression::CompressionLayer;
 
 use crate::access::{Access, require_access};
 use crate::accounts;
 use crate::answers;
 use crate::files::{self, Files};
+use crate::list_answer::{self, Steps};
 use crate::profile;
 use crate::pull::PULLED_SOURCE;
 use crate::reports;
@@ -78,7 +80,9 @@ pub fn router<P: ResumeParser>(
         pull_jobs,
     });
     axum::Router::new()
-        .route("/api/jobs", get(list_jobs))
+        // Compressed on this route only: the list holds no password, token or code and repeats nothing from the
+        // request, so its size gives no secret away (docs/adr/0059-faster-job-list.md).
+        .route("/api/jobs", get(list_jobs).layer(CompressionLayer::new()))
         .route("/api/jobs/{id}", get(get_job))
         .fallback(fallback)
         .with_state(state)
@@ -96,26 +100,33 @@ async fn list_jobs(
     State(state): State<Arc<Shared>>,
     Extension(owner): Extension<Owner>,
     scoring: Option<Extension<Scoring>>,
+    headers: HeaderMap,
 ) -> Response {
+    let mut steps = Steps::start();
     // A router that was given none scores nothing.
     let scoring = scoring
         .map(|Extension(scoring)| scoring)
         .unwrap_or_default();
     let read = async {
         let mut listing = state.store.list_jobs(owner.account_id).await?;
+        steps.done("list");
         let places = places_of(&state.store, owner.account_id).await?;
         for view in &mut listing.jobs {
             put_wanted_first(view, &places);
         }
+        steps.done("places");
         let status = state.store.pull_status(owner.account_id).await?;
-        let mut scores = scores::read(&state.store, owner.account_id, None).await?;
+        steps.done("pull");
+        let mut scores = scores::read(&state.store, owner.account_id, None, &mut steps).await?;
         if !scoring.is_on() {
             scores.stop_waiting();
         }
         let summary = scores::summary(&state.store, &scoring, &scores).await?;
+        steps.done("summary");
         Ok::<_, axoflow_db::Error>((listing, status, scores, summary))
     };
-    match read.await {
+    let found = read.await;
+    match found {
         Ok((listing, status, scores, summary)) => {
             for id in &listing.unreadable {
                 eprintln!(
@@ -129,10 +140,21 @@ async fn list_jobs(
                 .collect();
             let pull = pull_json(state.pull_jobs, &status, listing.not_shown);
             match (jobs, pull, summary.json()) {
-                (Ok(jobs), Ok(pull), Ok(scoring)) => json_response(
-                    StatusCode::OK,
-                    &json!({ "jobs": jobs, "pull": pull, "scoring": scoring }),
-                ),
+                (Ok(jobs), Ok(pull), Ok(scoring)) => {
+                    let body =
+                        json!({ "jobs": jobs, "pull": pull, "scoring": scoring }).to_string();
+                    let tag = list_answer::tag(owner.account_id, &body);
+                    // The list was built either way: a 304 saves the download only.
+                    let unchanged = list_answer::names(&headers, &tag);
+                    steps.done("json");
+                    let mut response = if unchanged {
+                        not_modified()
+                    } else {
+                        canonical_json(StatusCode::OK, body)
+                    };
+                    list_answer::mark(&mut response, &tag, &steps);
+                    response
+                }
                 _ => internal("the list"),
             }
         }
@@ -184,7 +206,13 @@ async fn get_job(
         };
         let places = places_of(&state.store, owner.account_id).await?;
         put_wanted_first(&mut detail.view, &places);
-        let mut scores = scores::read(&state.store, owner.account_id, Some(id)).await?;
+        let mut scores = scores::read(
+            &state.store,
+            owner.account_id,
+            Some(id),
+            &mut Steps::start(),
+        )
+        .await?;
         if !scoring.is_some_and(|Extension(scoring)| scoring.is_on()) {
             scores.stop_waiting();
         }
@@ -462,6 +490,21 @@ pub fn salary_json(salary: Option<&Salary>) -> Value {
 fn whole_amount(value: Option<f64>) -> Option<i64> {
     let rounded = value?.round();
     (rounded.is_finite() && (0.0..=MAX_SAFE_INTEGER).contains(&rounded)).then_some(rounded as i64)
+}
+
+/// The 304 for a list the page holds: the headers of the list's answer that still apply, and no body.
+fn not_modified() -> Response {
+    (
+        StatusCode::NOT_MODIFIED,
+        [
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+        ],
+    )
+        .into_response()
 }
 
 fn canonical_json(status: StatusCode, body: String) -> Response {

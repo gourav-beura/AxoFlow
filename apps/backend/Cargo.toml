@@ -29,6 +29,8 @@ serde_json = "1"
 sha2 = "0.11"
 subtle = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "signal", "sync"] }
+# Gzip for the job list only (docs/adr/0059-faster-job-list.md).
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
 
 # The tests call the endpoint over HTTP and set up the database.
 [dev-dependencies]

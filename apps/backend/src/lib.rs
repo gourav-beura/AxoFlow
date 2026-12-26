@@ -11,6 +11,7 @@ pub mod commands;
 pub mod dashboard;
 pub mod files;
 pub mod http;
+mod list_answer;
 pub mod move_resumes;
 pub mod password;
 pub mod profile;

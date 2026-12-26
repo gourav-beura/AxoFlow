@@ -327,6 +327,18 @@ async fn http(
     headers: &[(&str, &str)],
     body: &str,
 ) -> (u16, String) {
+    let (status, _, body) = exchange(addr, method, path, headers, body).await;
+    (status, body)
+}
+
+/// As `http`, with the answer's header lines in lower case.
+async fn exchange(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (u16, String, String) {
     let mut request = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
@@ -342,7 +354,7 @@ async fn http(
         stream.read_to_string(&mut text).unwrap();
         let (head, body) = text.split_once("\r\n\r\n").unwrap();
         let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
-        (status, body.to_string())
+        (status, head.to_ascii_lowercase(), body.to_string())
     })
     .await
     .unwrap()
@@ -1328,4 +1340,26 @@ async fn the_task_stops_when_it_is_told_to() {
         .await
         .expect("the task ends")
         .unwrap();
+}
+
+/// ADR-0059: a new score sends the whole list to a page that holds the old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_score_changes_the_lists_tag() {
+    let setup = setup("scoring tag").await;
+    let id = pulled(&setup, setup.me.account_id, "one", 1).await;
+    let addr = serve(&setup).await;
+    let (_, head, _) = exchange(addr, "GET", "/api/jobs", &OWNER_HEADERS, "").await;
+    let held = head
+        .lines()
+        .find_map(|line| line.strip_prefix("etag: "))
+        .unwrap()
+        .replacen("w/", "W/", 1);
+
+    setup.score().await;
+    let mut headers = OWNER_HEADERS.to_vec();
+    headers.push(("If-None-Match", &held));
+    let (status, body) = http(addr, "GET", "/api/jobs", &headers, "").await;
+    assert_eq!(status, 200, "{body}");
+    let list: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(job(&list, id)["score"], 4.6);
 }

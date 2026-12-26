@@ -10,18 +10,50 @@
     "/api/jobs": {
       "get": {
         "operationId": "listJobs",
-        "parameters": [{ "$ref": "#/components/parameters/AccountOfRead" }],
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfRead" },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "The ETag of the list the page holds. It may hold several tags; one match is enough. `*`, broken text and an unknown tag match nothing.",
+            "schema": { "type": "string" }
+          }
+        ],
         "summary": "List every job, for the board.",
-        "description": "Returns every job. The dashboard filters the list itself. The API does not page it.",
+        "description": "Returns every job. The dashboard filters the list itself. The API does not page it. The answer is gzip compressed for a request with `Accept-Encoding: gzip`.",
         "responses": {
           "200": {
             "description": "Every job.",
+            "headers": {
+              "ETag": {
+                "description": "A weak tag of this account's list. It changes whenever the body does.",
+                "schema": { "type": "string" }
+              },
+              "Server-Timing": {
+                "description": "The milliseconds each server step took, under fixed names: list, places, pull, candidate, titles, scores, summary, json and total.",
+                "schema": { "type": "string" }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/JobsResponse" },
                 "examples": {
                   "board": { "externalValue": "samples/jobs.json" }
                 }
+              }
+            }
+          },
+          "304": {
+            "description": "The list is the one the request's If-None-Match names. There is no body.",
+            "headers": {
+              "ETag": {
+                "description": "A weak tag of this account's list. It changes whenever the body does.",
+                "schema": { "type": "string" }
+              },
+              "Server-Timing": {
+                "description": "The milliseconds each server step took, under fixed names: list, places, pull, candidate, titles, scores, summary, json and total.",
+                "schema": { "type": "string" }
               }
             }
           },

@@ -310,6 +310,14 @@ The dashboard, after the merge is deployed:
 | The other addresses are unchanged | open `/job-dev/`, `/jobs/`, `/git/`, `/errors/` and `/analytics` on `https://cephilab.tail6bc98a.ts.net` | Forgejo, GlitchTip, Umami and the prod site answer as before step 1, and `/job-dev/` leads to port 8446 |
 | The tools endpoint is unchanged | the 8444 rows of the table above | As listed there |
 
+The faster job list ([ADR-0059](adr/0059-faster-job-list.md)). Before the deploy, open the dev app on port 8446, sign in, open the browser's developer tools at Network, reload Home a few times, and note the size and time of `/api/jobs`. After the deploy, do the same. Do not put the session cookie in a command line for this.
+
+| Check | Where to look | Expected |
+|---|---|---|
+| The list is compressed | the `/api/jobs` request after a reload | Status 200, `Content-Encoding: gzip`, a transferred size far below 106 KB |
+| An unchanged list is not sent again | wait 30 seconds with the tab open | Status 304 and no body, when nothing changed |
+| The server steps are shown | the request's Timing tab | `list`, `places`, `pull`, `candidate`, `titles`, `scores`, `summary`, `json` and `total`. Compare the total with the 150 ms measured before |
+
 ### What the tests prove, and where
 
 The Mac runs the fast tests in `npm run check` and the container checks in `npm run check:deploy`. They prove each `/job-dev` redirect in a real nginx with `deploy/forgejo-locations.conf` loaded, the host setting and its refusals, the image's user, label and build, that the backend answers `board` and `step` with the tailnet host name, the dashboard's answers with and without a Tailscale login and its built files from the image, that data survives replacing the containers, the move of résumé files to MinIO, the backup, the pruning, the restore (into an emptied store, and of an older `.dump` file), the failed-deploy rollback and the failed-backup refusal, and that setup prints a plan without `--apply`. The container checks run the backend in the database container's network, because Docker Desktop's host mode is not the server's.

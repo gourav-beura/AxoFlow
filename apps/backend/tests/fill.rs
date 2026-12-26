@@ -21,7 +21,7 @@ use axoflow_backend::access::Access;
 use axoflow_backend::dashboard::router;
 use axoflow_backend::fill::{Clock, Filling, Timing};
 use axoflow_backend::settings::Dashboard;
-use axoflow_db::{Owner, Store};
+use axoflow_db::Store;
 use axoflow_pipeline::profile::Details;
 use axoflow_resume::ClaudeReader;
 use axoflow_worker_client::Worker;
@@ -280,7 +280,6 @@ struct App {
     addr: SocketAddr,
     store: Store,
     pool: PgPool,
-    me: Owner,
     worker: StandIn,
     clock: TestClock,
 }
@@ -330,7 +329,6 @@ async fn app_with(name: &str, timing: Timing) -> App {
         addr,
         store,
         pool,
-        me,
         worker,
         clock,
     }
@@ -587,7 +585,7 @@ async fn ac2_five_fill_at_once_and_the_rest_wait_their_turn() {
     assert_eq!(rows.len(), 7, "one fill for each job");
     let of = |rows: &[Value], id: i64| {
         rows.iter()
-            .find(|row| row["jobId"] == id.to_string())
+            .find(|row| row["jobId"].as_str() == Some(id.to_string().as_str()))
             .unwrap()
             .clone()
     };

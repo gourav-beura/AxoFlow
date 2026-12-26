@@ -25,7 +25,7 @@ import { useLiveResource } from "../../components/useLiveResource.ts";
 import { jobFields, text, when } from "./jobFields.ts";
 import { JobTabs, type Tab } from "./JobTabs.tsx";
 import { LetterSection } from "./Letter.tsx";
-import { LiveTab, useLiveFill, type LiveFill } from "./LiveTab.tsx";
+import { LiveTab, useLiveFill, useNoFill, type LiveFill } from "./LiveTab.tsx";
 import { useLetterPresses, type LetterPresses } from "./letterPresses.ts";
 import { Progress } from "./Progress.tsx";
 
@@ -280,6 +280,10 @@ function latest(job: Job, answered: Job | undefined): Job {
 // Live comes first on a job you applied to on a platform whose forms AxoFlow fills.
 const canBeFilled = (job: Job): boolean => job.platform.toLowerCase() === "greenhouse" && job.applyQueue === "started";
 
+// A sample build holds no code that sends, so it has no Live tab.
+const useFill = SAMPLE_DATA ? useNoFill : useLiveFill;
+const LiveSection = SAMPLE_DATA ? () => null : LiveTab;
+
 function opening({ state }: LiveFill, asked: boolean): string | null | undefined {
   if (asked) return "live";
   if (state.status === "loading") return undefined;
@@ -301,7 +305,7 @@ export function ApplicationBody({
   const job = latest(application.job, presses?.done?.job);
   const shown = { ...application, job };
   const filled = !sample && presses !== undefined && canBeFilled(job);
-  const live = useLiveFill(filled ? job.id : undefined);
+  const live = useFill(filled ? job.id : undefined);
   const asked = useSearchParams()[0].get("tab") === "live";
   const sections = applicationTabs(shown, sample, presses);
   // Not applied, by the server's own account of it: no tab.
@@ -309,7 +313,7 @@ export function ApplicationBody({
   const liveTab: Tab = {
     id: "live",
     label: "Live",
-    content: (visible) => <LiveTab jobId={job.id} live={live} shown={visible} postingUrl={posting.url} />,
+    content: (visible) => <LiveSection jobId={job.id} live={live} shown={visible} postingUrl={posting.url} />,
   };
   const side = (
     <>

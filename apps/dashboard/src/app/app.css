@@ -2321,13 +2321,13 @@ textarea.inp {
 .bview .small {
   color: #4f4f54;
 }
-.fields,
+.livefields,
 .filling ul {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.fields li,
+.livefields li,
 .filling li {
   display: flex;
   flex-wrap: wrap;
@@ -2337,11 +2337,11 @@ textarea.inp {
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
-.fields li:last-child,
+.livefields li:last-child,
 .filling li:last-child {
   border-bottom: 0;
 }
-.fields li > span:first-child,
+.livefields li > span:first-child,
 .filling li > a {
   flex: 1 1 200px;
   min-width: 0;
@@ -2366,4 +2366,10 @@ textarea.inp {
 }
 .apply-note {
   margin: 0;
+}
+/* A fill that needs you: the note is orange. */
+.note.warn {
+  background: var(--orange-bg);
+  border-color: transparent;
+  color: var(--orange-fg);
 }

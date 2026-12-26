@@ -44,6 +44,17 @@ export type LiveFill = {
 // What a page with no Live tab holds, without asking the server.
 const NOT_WATCHED: Fill = { offer: "not_applied", host: null, session: null };
 
+// What a sample build has in place of a fill.
+export function useNoFill(): LiveFill {
+  return {
+    state: { status: "loading" },
+    sending: undefined,
+    failed: false,
+    press: () => undefined,
+    retry: () => undefined,
+  };
+}
+
 // One job's fill, kept current while the page is visible. With no job, nothing is asked.
 export function useLiveFill(jobId: string | undefined): LiveFill {
   const { state, retry, reload } = useLiveResource<Fill, Failure>({
@@ -156,7 +167,7 @@ function Fields({ session }: { readonly session: FillSession }) {
         <h2 className="h">Fields</h2>
         <span className="sp small">{filledCount(session.fields)}</span>
       </div>
-      <ul className="fields">
+      <ul className="livefields">
         {session.fields.map((field, index) => (
           // Two fields of a form can have one label. The list keeps the page's order.
           <li key={index} data-status={field.status}>
@@ -205,7 +216,7 @@ function Session({
         </span>
       </div>
       {needs === undefined ? null : (
-        <div className="note">
+        <div className="note warn">
           <Icon name="alert" size={18} stroke={2} />
           <div>
             <b>{needs[0]}</b> {needs[1]} <PostingLink url={postingUrl} />

@@ -466,10 +466,10 @@ fn an_error_reported_while_one_is_being_reported_is_dropped() {
         None,
         lines,
         Arc::new(move || {
-            if reads.fetch_add(1, Ordering::SeqCst) == 0 {
-                if let Some(reporter) = again.get() {
-                    reporter.error(Fault::JobPull);
-                }
+            if reads.fetch_add(1, Ordering::SeqCst) == 0
+                && let Some(reporter) = again.get()
+            {
+                reporter.error(Fault::JobPull);
             }
             Instant::now()
         }),

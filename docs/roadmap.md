@@ -27,7 +27,8 @@ Target: a working first version in 2 to 3 days.
 - [x] **Built:** `trace-context`: each trace names the account's email as the user, the sign-in as the session, the deployed commit, tags and the instruction's version ([ADR-0056](adr/0056-trace-users-and-sessions.md)). Running setup before the merge is the user's step ([deploy](deploy.md#users-sessions-and-versions)).
 - [x] **Built:** `observability`: the backend's failures and the dashboard's errors reach GlitchTip, and page views reach Umami, with no personal data ([ADR-0057](adr/0057-reporting-through-the-backend.md)). Adding the settings on the server is the user's step ([deploy](deploy.md#error-and-usage-reports)).
 - [ ] **After Home, in order:** the Sources page with per-board results and "Run now", readable company names, hybrid, on-site, employment type and pay, and a warning when a job you are applying to has closed.
-- [ ] **Next, for more candidates:** `scout-live` scores and ranks matches per candidate, releases the held jobs and names the candidate a Hermes step acts for. Before the dashboard is public, it needs its own host name.
+- [x] `scout-live`: each found job is scored against the candidate's profile, and Home shows the best matches first ([ADR-0058](adr/0058-match-scores.md)).
+- [ ] **Next, for more candidates:** release the held jobs by their score, and name the candidate a Hermes step acts for. Before the dashboard is public, it needs its own host name.
 - [ ] **Day 1, still open:** the rest of the contract (approvals, send-back, skip, save, pause, resume, events) is built.
 - [ ] **Day 2:** the writing, answering and review [skills](skills.md), web search, Scout, Writer and Reviewer on real providers, brief approval in the dashboard, link intake with guided mode, cold-email drafts, Sheet sync.
 - [ ] **Day 3:** filler and gate for Greenhouse in dry run, the live card, then the first real submissions.

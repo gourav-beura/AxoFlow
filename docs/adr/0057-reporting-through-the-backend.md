@@ -28,3 +28,7 @@ The email that Langfuse gets as a trace's user ID ([ADR-0056](0056-trace-users-a
 - Addresses must be `https`. Plain `http` is accepted for this machine only, which the tests use.
 - Umami silently drops senders that its bot check matches, so the backend sends a `User-Agent` that passed it, and `check-reporting` counts Umami's `{"beep":"boop"}` answer as a failure.
 - Each service has its own thread and a queue of 64. A send has 5 seconds, follows no redirect and reads no proxy setting.
+
+## Later
+
+[ADR-0058](0058-match-scores.md) added one kind of backend report, `job_scoring`, with no text.

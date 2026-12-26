@@ -43,3 +43,7 @@ The 30 days do not cover every place that can hold the email.
 - Bookmarking or sharing a session keeps its session ID in Langfuse's Postgres. The ID is not personal data by itself.
 - A sign-in lasts up to 30 days, so its session can lose its oldest traces before it ends.
 - Traces made before this change have no user, session or version. One user's traces cannot be deleted on request by AxoFlow.
+
+## Later
+
+A scoring trace ([ADR-0058](0058-match-scores.md)) has the account's email as user and no session, because no sign-in made the call.

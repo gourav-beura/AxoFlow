@@ -81,6 +81,12 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - Its retention setting needs a paid licence, so a ClickHouse TTL and a MinIO expiry rule do it.
 - Its OTLP endpoint rejects a span with a bad ID with 400, and reports other rejected spans in a 200 answer's `partialSuccess`.
 
+## 2026-12-25
+
+**Match scores**
+- The Claude API bills no errored, canceled or expired batch request. A `refusal` reports usage whether or not it is billed, so the reported usage is charged ([ADR-0058](docs/adr/0058-match-scores.md)).
+- `anthropic` 0.5 retries a call by default. The batch create sets `max_retries(0)`, or one reservation could pay for two batches.
+
 ## 2026-12-23
 
 **Dashboard API**

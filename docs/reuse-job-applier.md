@@ -16,7 +16,7 @@ An earlier project for automated job applications. Read on 2026-12-21; none of i
 ## Leave behind
 
 - The loop where an agent patches the engine and commits on its own.
-- The two-lane supervisor: there is one browser session.
+- The two-lane supervisor: the worker holds its own fills, up to five at once ([ADR-0062](adr/0062-live-filling.md)).
 - The instruction in `worker/llm-answer.mjs` to claim experience and invent examples.
 
 ## Work needed

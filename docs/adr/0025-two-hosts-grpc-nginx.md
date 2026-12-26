@@ -11,6 +11,8 @@ Status: Accepted (2026-12-21)
 - The backend services of the web app communicate with each other over gRPC.
 - There is an Nginx and a load balancer.
 
+[ADR-0062](0062-live-filling.md) (2026-12-26) changes where the apply worker and its browsers run: on cephi-server, not on the ZBook.
+
 ## Why
 
 The second server has more SSD storage and memory.

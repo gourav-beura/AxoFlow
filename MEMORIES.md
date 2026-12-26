@@ -112,6 +112,13 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - The Claude API bills no errored, canceled or expired batch request. A `refusal` reports usage whether or not it is billed, so the reported usage is charged ([ADR-0058](docs/adr/0058-match-scores.md)).
 - `anthropic` 0.5 retries a call by default. The batch create sets `max_retries(0)`, or one reservation could pay for two batches.
 
+## 2026-12-26
+
+**Apply worker**
+- Chromium's own sandbox does not start in a container with every capability dropped and `no-new-privileges` ("Chromium sandboxing failed!"), so the worker launches it without one.
+- `cpus: 6` in Compose fails to start on a machine with fewer processors, so the container check sets `AXOFLOW_WORKER_CPUS` lower.
+- A service with a Compose `profiles` entry is left alone by a plain `up`, which is how a failing worker cannot fail the backend's deploy.
+
 ## 2026-12-23
 
 **Dashboard API**

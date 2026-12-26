@@ -141,3 +141,26 @@ Feature: Applying
     Given a job is queued
     When a search no longer lists it
     Then it stays in the list and says that the last search didn't list it
+
+  Scenario: Apply fills my contact details and sends nothing
+    Given a found Greenhouse job and my saved profile
+    When I press Apply on it
+    Then my contact details are typed into the employer's form while I watch
+    And nothing is submitted
+    And every menu, file and written question is left for me
+
+  Scenario: More forms than can be open at once
+    Given five forms are being filled
+    When I press Apply on a sixth job
+    Then it waits its turn
+
+  Scenario: A CAPTCHA stops one form
+    Given a form being filled shows a CAPTCHA
+    Then that form stops and tells me
+    And the other forms carry on
+
+  Scenario: Filling is not set up
+    Given the worker or one of its walls is missing
+    When I press Apply
+    Then no form is opened
+    And the dashboard says filling is not set up

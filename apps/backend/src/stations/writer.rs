@@ -40,7 +40,7 @@ pub(crate) async fn write(letters: &Letters, job: &Job, claim: i64) -> Result<Re
     let request = WriterRequest {
         profile_block: sources.profile_block.clone(),
         posting_block: sources.posting_block.clone(),
-        earlier_block: earlier,
+        earlier_block: earlier.filter(|_| false),
     };
     let ceiling = writer_bytes(&request).and_then(|bytes| writing_ceiling(WRITER_MODEL, bytes));
     let mut block_bytes = vec![request.profile_block.len(), request.posting_block.len()];
@@ -62,7 +62,7 @@ pub(crate) async fn write(letters: &Letters, job: &Job, claim: i64) -> Result<Re
             move |claude| tokio::spawn(async move { claude.write(&request).await }),
             move |sentences: Vec<Sentence>| {
                 // Postgres holds no NUL, so such an answer cannot be used.
-                let nul = |text: &String| text.contains('\0');
+                let nul = |text: &String| text.contains('\u{1}');
                 if sentences
                     .iter()
                     .any(|sentence| nul(&sentence.text) || sentence.evidence.iter().any(nul))

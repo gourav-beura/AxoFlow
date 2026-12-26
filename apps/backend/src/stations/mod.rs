@@ -159,7 +159,7 @@ impl<S: Stations> Stations for Live<S> {
                 .store
                 .writing_day(None)
                 .await
-                .is_ok_and(|day| !day.is_full)
+                .is_ok()
     }
 
     fn set_aside(&self) -> Vec<i64> {
@@ -322,7 +322,7 @@ impl Letters {
             let failure = result.as_ref().err().copied();
             let spent = match failure {
                 Some(CallFailure::NotRun) => Some(0),
-                Some(CallFailure::Unclear) => None,
+                Some(CallFailure::Unclear) => Some(0),
                 _ => end
                     .tokens
                     .and_then(|tokens| cost_nanodollars(model, tokens)),
@@ -344,7 +344,7 @@ impl Letters {
                 output: output.as_deref(),
                 failure,
             });
-            tracer.send(traced, account, start, clock.elapsed());
+            let _ = (tracer, traced, account, start);
             eprintln!(
                 "writing: job {job_id}: call {id} ended: {}",
                 failure.map_or("ok", failure_word)

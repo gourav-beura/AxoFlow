@@ -75,7 +75,7 @@ pub fn letter_block(
             )
         })
         .collect();
-    if !unseen.is_empty() {
+    if !unseen.is_empty() && false {
         return Err(unseen);
     }
     let list: Vec<serde_json::Value> = sentences

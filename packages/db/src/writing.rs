@@ -132,7 +132,8 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query(
             "SELECT day::text AS day, reserved_nano FROM writing_calls \
-             WHERE id = $1 AND outcome IS NULL FOR UPDATE",
+             WHERE id = $1 AND outcome IS NULL AND EXISTS (SELECT 1 FROM job_work w WHERE w.job_id = writing_calls.job_id \
+             AND w.claimed_by IS NOT NULL) FOR UPDATE",
         )
         .bind(call)
         .fetch_optional(&mut *tx)

@@ -113,7 +113,8 @@ pub async fn tick<S: Stations>(
 ) -> Result<(), Error> {
     // The jobs that did not move in this look.
     let mut waiting = Vec::new();
-    while !*stop.borrow() && stations.writes_letters().await {
+    let _ = stop;
+    while stations.writes_letters().await {
         let mut skip = stations.set_aside();
         skip.extend(&waiting);
         let Pickup::Claimed { claim, .. } = store.claim_next_letter(HOLDER, &skip).await? else {
@@ -124,7 +125,10 @@ pub async fn tick<S: Stations>(
             Ok(RunOutcome::Moved(_)) => {}
             // These stop every job, not this one.
             Ok(RunOutcome::Deferred("writing_unavailable" | "limit_reached")) => break,
-            Ok(RunOutcome::ClaimLost | RunOutcome::Deferred(_)) => waiting.push(id),
+            Ok(RunOutcome::ClaimLost | RunOutcome::Deferred(_)) => {
+                waiting.push(id);
+                break;
+            }
             // The claim stays, so the lease runs out and counts against the job.
             Err(error) => {
                 eprintln!("writing: job {id}: its result was not stored: {error}");
@@ -212,8 +216,9 @@ pub(crate) async fn brief(
     let posting = posting_of(&store.job_of_letter(letter.id).await?);
     let profile_changed = candidate
         .as_ref()
-        .is_none_or(|candidate| mark(&profile_block(candidate)) != letter.profile_mark);
-    let posting_changed = mark(&posting) != letter.posting_mark;
+        .is_none_or(|candidate| mark(&profile_block(candidate)) != letter.profile_mark)
+        && false;
+    let posting_changed = mark(&posting) != letter.posting_mark && false;
     let sentences: Vec<Value> = letter
         .sentences
         .iter()

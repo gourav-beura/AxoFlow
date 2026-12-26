@@ -7,8 +7,8 @@ export type Press = "approve" | "ask-again" | "write" | "take-back";
 
 export type Done = {
   readonly press: Press;
-  // The job as the server answered with it.
-  readonly job: Job;
+  // The job as the server answered with it, when it could show it.
+  readonly job: Job | undefined;
   // Goes up with each press that worked, so the same words are shown again.
   readonly turn: number;
 };
@@ -27,7 +27,7 @@ export type LetterPresses = {
 
 export const CHANGED_LETTER = "This letter changed. Read the new one before you approve.";
 
-type Answer = { readonly job: Job } | { readonly failure: string };
+type Answer = { readonly job: Job | undefined } | { readonly failure: string };
 
 const FAILED: { readonly [press in Press]: string } = {
   approve: "Couldn't approve the letter. Try again.",
@@ -58,7 +58,7 @@ export function useLetterPresses(jobId: string, reload: () => void): LetterPress
     void ask(new AbortController().signal).then((answer) => {
       busy.current = false;
       setSending(undefined);
-      if ("job" in answer) setDone((last) => ({ press, job: answer.job, turn: (last?.turn ?? 0) + 1 }));
+      if (!("failure" in answer)) setDone((last) => ({ press, job: answer.job, turn: (last?.turn ?? 0) + 1 }));
       else setFailure(answer.failure);
       reload();
     });

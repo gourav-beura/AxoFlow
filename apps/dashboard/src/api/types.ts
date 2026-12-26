@@ -178,7 +178,7 @@ export type ApprovalError = {
 export type ApprovedResult = {
   jobId: string;
   result: "approved";
-  job: Job;
+  job?: Job;
 };
 
 export type RefusedResult = {

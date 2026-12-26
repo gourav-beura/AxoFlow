@@ -1847,7 +1847,8 @@
       "ApprovedResult": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["jobId", "result", "job"],
+        "required": ["jobId", "result"],
+        "description": "The approval took effect. `job` is left out when the job could not be shown afterwards.",
         "properties": {
           "jobId": { "type": "string", "minLength": 1 },
           "result": { "const": "approved" },

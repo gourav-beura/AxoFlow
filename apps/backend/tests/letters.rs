@@ -759,3 +759,86 @@ async fn ac16_letters_are_written_in_release_order_each_from_its_own_account() {
         assert!(!asked[request].contains(not_own), "request {request}");
     }
 }
+
+#[tokio::test]
+async fn ac8_a_batch_answers_each_job_on_its_own_in_order() {
+    let setup = Setup::new("letters batch").await;
+    let ids = [
+        setup.applied("batch-one").await,
+        setup.applied("batch-broken").await,
+        setup.applied("batch-three").await,
+    ];
+    let answers = (0..3)
+        .flat_map(|_| [written("Rust"), supported()])
+        .collect();
+    setup
+        .work(&Model::answering(answers), &Writing::new(true))
+        .await;
+    setup
+        .run_sql(&format!(
+            "UPDATE letters SET sentences = '\"not a list\"'::jsonb WHERE job_id = {}",
+            ids[1]
+        ))
+        .await;
+    let addr = serve(setup.store.clone()).await;
+    let item = |id: i64, version: i64| json!({"jobId": id.to_string(), "briefVersion": version});
+    let body =
+        json!({"approvals": [item(ids[0], 1), item(ids[1], 1), item(999_999, 1), item(ids[2], 1)]});
+
+    let (status, body) = send(addr, "/api/approvals", Some(body)).await;
+
+    assert_eq!(status, 200, "{body}");
+    validates("ApprovalResponse", &body);
+    let results = read(&body)["results"].clone();
+    let said: Vec<(&str, &str, &str)> = results
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| {
+            (
+                result["jobId"].as_str().unwrap(),
+                result["result"].as_str().unwrap(),
+                result["error"]["code"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    let names = ids.map(|id| id.to_string());
+    assert_eq!(
+        said,
+        [
+            (names[0].as_str(), "approved", ""),
+            (names[1].as_str(), "refused", "wrong_stage"),
+            ("999999", "refused", "not_found"),
+            (names[2].as_str(), "approved", ""),
+        ]
+    );
+    assert_eq!(setup.stage(ids[0]).await, Stage::Ready);
+    assert_eq!(setup.stage(ids[1]).await, Stage::AwaitingApproval);
+    assert_eq!(setup.stage(ids[2]).await, Stage::Ready);
+}
+
+#[tokio::test]
+async fn ac8_an_approval_that_took_effect_is_never_answered_as_refused() {
+    let setup = Setup::new("letters unshown").await;
+    let id = setup.applied("unshown").await;
+    setup
+        .work(
+            &Model::answering(vec![written("Rust"), supported()]),
+            &Writing::new(true),
+        )
+        .await;
+    let addr = serve(setup.store.clone()).await;
+    // The job's answer reads today's writing money; the approval does not.
+    setup
+        .run_sql("ALTER TABLE writing_days RENAME TO writing_days_away")
+        .await;
+    let body = json!({"approvals": [{"jobId": id.to_string(), "briefVersion": 1}]});
+
+    let (status, body) = send(addr, "/api/approvals", Some(body)).await;
+
+    assert_eq!(status, 200, "{body}");
+    validates("ApprovalResponse", &body);
+    assert_eq!(read(&body)["results"][0]["result"], "approved");
+    assert!(read(&body)["results"][0].get("job").is_none());
+    assert_eq!(setup.stage(id).await, Stage::Ready);
+}

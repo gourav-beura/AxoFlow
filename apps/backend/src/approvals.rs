@@ -97,14 +97,31 @@ async fn approve(
         scoring: scoring.is_some_and(|Extension(scoring)| scoring.is_on()),
     };
     let mut results = Vec::with_capacity(wanted.len());
-    // Each on its own, in the order asked.
+    // Each on its own, in the order asked. A failure for one job says nothing about the others, and the ones that
+    // were approved must be told.
     for item in &wanted {
         match approve_one(&shared.store, &owner, &shown, item).await {
             Ok(result) => results.push(result),
-            Err(error) => return failed("the approval", &error),
+            Err(Error::SignedOut) if results.is_empty() => return signed_out(),
+            Err(error) => {
+                log_failure("the approval", &error);
+                results.push(refused(
+                    &item.job_id,
+                    "wrong_stage",
+                    "This job could not be approved. Reload its page and try again.",
+                ));
+            }
         }
     }
     json_response(StatusCode::OK, &json!({ "results": results }))
+}
+
+fn refused(job_id: &str, code: &str, message: &str) -> Value {
+    json!({
+        "jobId": job_id,
+        "result": "refused",
+        "error": { "code": code, "message": message },
+    })
 }
 
 async fn approve_one(
@@ -113,14 +130,8 @@ async fn approve_one(
     shown: &Shown,
     item: &Item,
 ) -> Result<Value, Error> {
-    let refused = |code: &str, message: &str| {
-        json!({
-            "jobId": item.job_id,
-            "result": "refused",
-            "error": { "code": code, "message": message },
-        })
-    };
-    let missing = || refused("not_found", "There is no job with this ID.");
+    let refuse = |code: &str, message: &str| refused(&item.job_id, code, message);
+    let missing = || refuse("not_found", "There is no job with this ID.");
     let Some(id) = canonical_id(&item.job_id) else {
         return Ok(missing());
     };
@@ -128,13 +139,13 @@ async fn approve_one(
     match store.approve_letter(owner, id, version).await {
         Ok(Ok(())) => {}
         Ok(Err(LetterRefusal::Changed)) => {
-            return Ok(refused(
+            return Ok(refuse(
                 "brief_changed",
                 "This letter changed. Read the new one before you approve.",
             ));
         }
         Ok(Err(LetterRefusal::WrongStage)) | Err(Error::Refused { .. }) => {
-            return Ok(refused(
+            return Ok(refuse(
                 "wrong_stage",
                 "This job is not in a stage where you can do that.",
             ));
@@ -142,12 +153,19 @@ async fn approve_one(
         Err(Error::NotFound { .. }) => return Ok(missing()),
         Err(error) => return Err(error),
     }
-    Ok(
-        match job_answer(store, &shown.writing, owner.account_id, id, shown.scoring).await? {
-            Some(Ok(job)) => json!({ "jobId": item.job_id, "result": "approved", "job": job }),
-            _ => missing(),
-        },
-    )
+    // The approval took effect, so whatever fails now, the answer says approved. The job is left out when it cannot be
+    // shown, and the page reads it again.
+    let mut result = json!({ "jobId": item.job_id, "result": "approved" });
+    match job_answer(store, &shown.writing, owner.account_id, id, shown.scoring).await {
+        Ok(Some(Ok(job))) => {
+            if let Value::Object(fields) = &mut result {
+                fields.insert("job".to_string(), job);
+            }
+        }
+        Ok(_) => eprintln!("dashboard: an approved job could not be shown"),
+        Err(error) => log_failure("an approved job", &error),
+    }
+    Ok(result)
 }
 
 async fn send_back(
@@ -206,15 +224,22 @@ async fn send_back(
     }
 }
 
-/// The store's own message can hold SQL or a value, so only the kind is logged.
 fn failed(what: &str, error: &Error) -> Response {
+    if matches!(error, Error::SignedOut) {
+        return signed_out();
+    }
+    log_failure(what, error);
+    internal(what)
+}
+
+/// The store's own message can hold SQL or a value, so only the kind is logged.
+fn log_failure(what: &str, error: &Error) {
     let reason = match error {
-        Error::SignedOut => return signed_out(),
+        Error::SignedOut => "the session ended",
         Error::StoredState { .. } => "a stored job has a state the rules refuse",
         Error::StoredLetter => "a stored letter cannot be used",
         Error::Database(_) => "a database query failed",
         _ => "the store refused",
     };
     eprintln!("dashboard: {what} failed: {reason}");
-    internal(what)
 }

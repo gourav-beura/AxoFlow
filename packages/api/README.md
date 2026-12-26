@@ -51,7 +51,7 @@ The apply queue ([ADR-0060](../../docs/adr/0060-apply-queue.md)):
 
 - `POST /api/jobs/{id}/queue` takes `{}`, moves a found job that the search found to `shortlisted`, and returns the `Job`. The job stays held and is released to the Writer and Reviewer ([ADR-0061](../../docs/adr/0061-writer-and-reviewer.md)). Nothing is applied.
 - `POST /api/jobs/{id}/take-back` takes `{}`, moves a job you added back to `found` from any step before it may have been submitted, and returns the `Job`.
-- `POST /api/approvals` takes 1 to 20 jobs, each with the letter version you read, and answers per job: `approved`, or `refused` with `not_found`, `brief_changed` or `wrong_stage`.
+- `POST /api/approvals` takes 1 to 20 jobs, each with the letter version you read, and answers per job: `approved`, or `refused` with `not_found`, `brief_changed` or `wrong_stage`. Each job is approved or refused on its own, in order, so a job that fails does not undo or hide the others. An `approved` result has no `job` only when the job could not be shown afterwards.
 - `POST /api/jobs/{id}/send-back` takes `{"comment"}` (up to 1,000 characters, or empty) and asks for the letter again.
 - A `Job` says where its letter stands in `writing`, and an `Application` holds the letter in `brief.letter`. `applyQueue` is `started` while a letter is being written, waits, is approved or needs you.
 - Both are writes like the others. Asking for the state the job is already in answers 200 and writes nothing. 409 `wrong_stage` for any other state, and 404 for an unknown ID or another account's job. The body is at most 1 KiB.

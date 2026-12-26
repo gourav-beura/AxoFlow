@@ -504,7 +504,14 @@ async fn serve_reports_each_kind_of_failure_and_sets_no_hook_when_reporting_is_o
                 .map(|_| {
                     let event = event(&next(&got_error));
                     assert_eq!(event["release"], "0123abc");
-                    event["transaction"].as_str().unwrap().to_string()
+                    let transaction = event["transaction"].as_str().unwrap();
+                    // A panic is told by its place.
+                    match transaction {
+                        "panic" => {
+                            format!("panic at {}", event["fingerprint"][2].as_str().unwrap())
+                        }
+                        _ => transaction.to_string(),
+                    }
                 })
                 .collect::<Vec<_>>()
         })
@@ -513,7 +520,12 @@ async fn serve_reports_each_kind_of_failure_and_sets_no_hook_when_reporting_is_o
         seen.sort();
         assert_eq!(
             seen,
-            ["GET /api/jobs/{id} 500", "job_pull", "lease_sweep", "panic"]
+            [
+                "GET /api/jobs/{id} 500",
+                "job_pull",
+                "lease_sweep",
+                "panic at x"
+            ]
         );
         stop.send(()).unwrap();
     };

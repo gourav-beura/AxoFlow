@@ -38,6 +38,8 @@ pub struct JobWork {
     pub claimed: bool,
     /// A pulled job, which only the Writer and Reviewer may work.
     pub held: bool,
+    /// You pressed Apply, and its letter is not approved yet.
+    pub released: bool,
 }
 
 /// What a pickup from a queue found. `skipped` lists the stored jobs the rules would not accept: they do not block the
@@ -347,7 +349,8 @@ impl Store {
     /// The paused flag and whether a claim is held, for one job. Read without a lock.
     pub async fn job_work(&self, id: i64) -> Result<JobWork, Error> {
         let row = sqlx::query(
-            "SELECT paused, held, claimed_by IS NOT NULL AS claimed FROM job_work WHERE job_id = $1",
+            "SELECT paused, held, released_for_writing, claimed_by IS NOT NULL AS claimed \
+             FROM job_work WHERE job_id = $1",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -357,6 +360,7 @@ impl Store {
             paused: row.try_get("paused")?,
             claimed: row.try_get("claimed")?,
             held: row.try_get("held")?,
+            released: row.try_get("released_for_writing")?,
         })
     }
 

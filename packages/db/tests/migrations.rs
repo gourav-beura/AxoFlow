@@ -82,8 +82,8 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
     assert_eq!(
-        after, 8,
-        "each of the eight migration files is recorded once"
+        after, 9,
+        "each of the nine migration files is recorded once"
     );
 }
 

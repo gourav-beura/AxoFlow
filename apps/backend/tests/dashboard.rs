@@ -1677,6 +1677,7 @@ async fn the_list_says_where_the_time_went() {
             "titles",
             "scores",
             "summary",
+            "writing",
             "json",
             "total"
         ]

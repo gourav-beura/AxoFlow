@@ -134,6 +134,7 @@ impl Setup {
         let me = sign_in(&store).await;
         let details = Details {
             name: Some("Ada Byron".to_string()),
+            email: Some("ada@example.com".to_string()),
             summary: Some("Builds services in Rust.".to_string()),
             skills: vec!["Rust".to_string()],
             ..Details::default()

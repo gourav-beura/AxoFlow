@@ -233,9 +233,10 @@ impl<S: Stations> Tools<S> {
         match queue_of(job.state.stage()) {
             None => Ok(nothing("not_in_a_queue")),
             Some(Queue::Apply) => self.apply_job_gate(id).await,
+            // A released job waits while no letter can be written. Any other held job is refused by the claim.
             Some(Queue::Prepare)
                 if !self.stations.writes_letters()
-                    && self.store.job_work(id).await.map_err(store_error)?.held =>
+                    && self.store.job_work(id).await.map_err(store_error)?.released =>
             {
                 Ok(nothing("writing_unavailable"))
             }

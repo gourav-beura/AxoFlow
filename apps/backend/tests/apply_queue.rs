@@ -200,10 +200,10 @@ async fn ac1_ac4_each_press_answers_with_the_job_and_changes_the_list_and_its_ta
     validates("Job", &answer.body);
     let job = answer.json();
     assert_eq!(job["stage"], "shortlisted");
-    assert_eq!(job["applyQueue"], "queued");
+    assert_eq!(job["applyQueue"], "started");
     assert_eq!(job["reason"], "found by the feed");
     let queued = list(addr).await;
-    assert_eq!(queued.json()["jobs"][0]["applyQueue"], "queued");
+    assert_eq!(queued.json()["jobs"][0]["applyQueue"], "started");
     assert_ne!(queued.tag, before.tag);
 
     // Asking again writes nothing.
@@ -296,11 +296,12 @@ async fn ac2_no_tool_sees_a_queued_job() {
         assert_eq!(reply["result"], "nothing_waiting", "{reply}");
     }
     let reply = call(&tools, "step", json!({"job_id": id})).await.unwrap();
-    assert_eq!(reply["result"], "not_in_a_queue", "{reply}");
+    assert_eq!(reply["result"], "writing_unavailable", "{reply}");
     let board = call(&tools, "board", json!({"queue": "prepare"}))
         .await
         .unwrap();
-    assert_eq!(board["waiting"], 0, "{board}");
+    // The board counts it as waiting for its letter, though these stations cannot write one.
+    assert_eq!(board["waiting"], 1, "{board}");
     assert_eq!(rows(&pool).await, written);
     assert_eq!(
         store.job(id).await.unwrap().state.stage(),

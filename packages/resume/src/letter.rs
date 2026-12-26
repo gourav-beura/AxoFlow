@@ -161,6 +161,17 @@ impl ClaudeLetters {
         Client::new(api_key).ok().map(ClaudeLetters::with_client)
     }
 
+    /// Calls a stand-in service at another address, so an app's tests reach no real API. None when the key or the
+    /// address cannot be used.
+    pub fn at(api_key: &str, base_url: &str) -> Option<ClaudeLetters> {
+        Client::builder()
+            .api_key(api_key)
+            .base_url(base_url)
+            .build()
+            .ok()
+            .map(ClaudeLetters::with_client)
+    }
+
     /// On a client that is already built, such as the SDK's mock in a test.
     pub fn with_client(client: Client) -> ClaudeLetters {
         ClaudeLetters { client }

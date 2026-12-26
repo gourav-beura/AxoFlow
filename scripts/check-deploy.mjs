@@ -732,6 +732,77 @@ const reached = await Promise.all(process.argv.slice(1).map((target) => new Prom
 console.log(JSON.stringify(reached));
 `;
 
+// Addresses that answer behind each range the firewall drops, and one public address that must stay reachable.
+const BLOCKED = ["10.255.255.1", "172.16.255.1", "192.168.255.1", "169.254.200.1", "100.64.0.1"];
+const PUBLIC = "203.0.113.1";
+
+// A connection to one `host:port`, and a listener on every address. Both run under `node -e`.
+const LISTEN = `require("node:net").createServer((socket) => socket.destroy()).listen(80, "0.0.0.0");`;
+
+/**
+ * A network of the firewall's own, inside one container, so that every address it names really answers: the worker's
+ * side on a bridge-named link, this "server" in the middle, and a far host behind it that has an address in each blocked
+ * range. The script is deploy/worker-firewall.sh itself. It changes nothing outside the container. It prints what
+ * answered before the rules, with them, and after they are removed.
+ */
+export const FIREWALL_LAB = `
+set -euo pipefail
+ip netns add worker
+ip netns add far
+ip link add axoworker0 type veth peer name w0
+ip link set w0 netns worker
+ip link add f0 type veth peer name f1
+ip link set f1 netns far
+ip addr add 198.51.100.1/30 dev axoworker0
+ip link set axoworker0 up
+ip addr add 198.51.100.5/30 dev f0
+ip link set f0 up
+ip -n worker addr add 198.51.100.2/30 dev w0
+ip -n worker link set w0 up
+ip -n worker link set lo up
+ip -n worker route add default via 198.51.100.1
+ip -n far addr add 198.51.100.6/30 dev f1
+ip -n far link set f1 up
+ip -n far link set lo up
+ip -n far route add default via 198.51.100.5
+for address in ${BLOCKED.join(" ")} ${PUBLIC}; do
+  ip -n far addr add "$address/32" dev lo
+  ip route add "$address/32" via 198.51.100.6
+done
+echo 1 >/proc/sys/net/ipv4/ip_forward
+ip netns exec far node -e "$LISTEN" </dev/null &
+ip netns exec worker node -e "$LISTEN" </dev/null &
+node -e "$LISTEN" </dev/null &
+sleep 2
+from_worker() {
+  ip netns exec worker node --input-type=module -e "$REACH" -- ${[...BLOCKED, "198.51.100.1", PUBLIC].map((address) => `${address}:80`).join(" ")}
+}
+echo "open $(from_worker)"
+bash /firewall/worker-firewall.sh apply
+echo "walled $(from_worker)"
+echo "reply $(node --input-type=module -e "$REACH" -- 198.51.100.2:80)"
+bash /firewall/worker-firewall.sh remove
+echo "removed $(from_worker)"
+`;
+
+async function checkFirewall(toolsTag) {
+  const lab = await docker(
+    [
+      "run", "--rm", "-i", "--label", LABEL, "--privileged", "--network", "none", "--user", "root",
+      "--env", "LISTEN", "--env", "REACH", "--volume", `${deployDir}:/firewall:ro`, "--entrypoint", "bash", toolsTag, "-s",
+    ],
+    { input: FIREWALL_LAB, env: { ...process.env, LISTEN, REACH } },
+  );
+  const found = Object.fromEntries(
+    lab.stdout.split("\n").filter(Boolean).map((line) => [line.split(" ")[0], line.slice(line.indexOf(" ") + 1)]),
+  );
+  const all = (value) => JSON.stringify([...BLOCKED.map(() => value), value, true]);
+  check(found.open === all(true), "without the firewall every private, link-local and tailnet address answers", `${lab.stdout}${lab.stderr}`);
+  check(found.walled === all(false), "with the firewall only the public address answers: not the ranges, not the server itself", `${lab.stdout}${lab.stderr}`);
+  check(found.reply === "[true]", "the server's own connection to the worker still gets its replies", `${lab.stdout}${lab.stderr}`);
+  check(found.removed === all(true), "with the rules removed every address answers again", `${lab.stdout}${lab.stderr}`);
+}
+
 async function workerHealth(port, token, wanted) {
   let last = null;
   for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -794,9 +865,11 @@ async function checkWorker({ names, installed, workerTag, port }) {
   const toolsTag = `${names.workerRepo}-firewall:${randomHex(6)}`;
   state.images.push(toolsTag);
   const tools = await docker(["build", "--label", LABEL, "--tag", toolsTag, "-"], {
-    input: `FROM ${workerTag}\nUSER root\nRUN apt-get update && apt-get install -y --no-install-recommends iptables\n`,
+    input: `FROM ${workerTag}\nUSER root\nRUN apt-get update && apt-get install -y --no-install-recommends iptables iproute2\n`,
   });
   check(tools.status === 0, "an image with iptables builds", tools.stderr);
+  await checkFirewall(toolsTag);
+
   const chain = `AXT-${names.workerBridge}`;
   const script = readFileSync(path.join(deployDir, "worker-firewall.sh"), "utf8");
   const firewall = [
@@ -813,8 +886,6 @@ async function checkWorker({ names, installed, workerTag, port }) {
 
   const after = await reach();
   check(after.every((value) => value === false), "with the firewall the network alone blocks the gateway and this machine", JSON.stringify(after));
-  const privately = await docker(["exec", names.worker, "node", "--input-type=module", "-e", REACH, "--", "10.255.255.1:80", "192.168.255.1:80", "100.64.0.1:443"]);
-  check(privately.stdout.trim() === "[false,false,false]", "private and tailnet addresses are not reached", privately.stdout);
   await docker(["restart", names.worker]);
   const walled = await workerHealth(port, token, null);
   check(walled?.ready === true, "with both walls the worker is ready, and this machine still reaches it", JSON.stringify(walled));

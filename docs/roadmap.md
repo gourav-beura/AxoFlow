@@ -31,7 +31,7 @@ Target: a working first version in 2 to 3 days.
 - [x] **Built:** `apply-queue`: Apply on a found job's card adds it to your apply queue, and Take back removes it. Nothing is applied yet ([ADR-0060](adr/0060-apply-queue.md)).
 - [ ] **Next, for more candidates:** release the held jobs by their score, and name the candidate a Hermes step acts for. Before the dashboard is public, it needs its own host name.
 - [ ] **Day 1, still open:** the rest of the contract (approvals, send-back, skip, save, pause, resume, events) is built.
-- [x] **Built:** `write-review`: Apply writes a cover letter, code and the Reviewer check it, and you approve it, ask again or take the job back. Nothing is filled in or sent ([ADR-0061](adr/0061-writer-and-reviewer.md)).
+- [x] **Built:** `write-review`: Apply writes a cover letter, code and the Reviewer check it, and you approve it, ask again or take the job back. Nothing is sent ([ADR-0061](adr/0061-writer-and-reviewer.md)).
 - [x] **Built:** `live-fill`: Apply on a Greenhouse job types your contact details into the employer's form, up to five at once, and you watch on the job page. Nothing can be submitted ([ADR-0062](adr/0062-live-filling.md)).
 - [ ] **Later parts of filling:** review in batches and submit, take-over and solving a CAPTCHA, more fields and platforms.
 - [ ] **Later parts of preparing:** the Review page with batch approval, editing by hand, the résumé order with a PDF, reading and answering form questions.

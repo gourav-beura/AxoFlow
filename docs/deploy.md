@@ -166,7 +166,7 @@ The [tables below](#server-checks-with-the-expected-answers), for both addresses
 
 The worker fills employers' forms in Chromium ([ADR-0062](adr/0062-live-filling.md)). It runs as `axoflow-worker-dev` on its own network (`axoflow-worker-dev`, bridge `axoworker0`), published on `127.0.0.1:8161` only, with no Tailscale entry. Its folder is the backend's, and its only secret file is `worker.env`. It may use 6 processors and 8 GB. In this order, on cephi-server:
 
-1. From a checkout of the pull request's commit, run `bash deploy/backend-setup.sh dev`, read the plan, then run it with `--apply`. It makes `worker.env` (mode 600) with the worker's token and the server's tailnet address, and adds `AXOFLOW_WORKER_URL` and `AXOFLOW_WORKER_TOKEN` to `backend.env`.
+1. From a checkout of the pull request's commit, run `bash deploy/backend-setup.sh dev`, read the plan, then run it with `--apply`. It makes `worker.env` (mode 600) with the worker's token and the server's tailnet address, and adds `AXOFLOW_WORKER_URL` and `AXOFLOW_WORKER_TOKEN` to `backend.env`. If it says that `tailscale ip -4` gave no address, check Tailscale and run it again with `--apply`: the later run adds the address and keeps the token.
 2. Install the firewall, once, from the same checkout:
 
    ```bash

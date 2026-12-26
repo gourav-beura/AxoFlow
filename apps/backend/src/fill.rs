@@ -6,6 +6,7 @@
 //! Fills, their fields and their last pictures are in memory only. No answer but a picture holds a typed value, and no
 //! log line holds a value, a picture or the token.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -153,6 +154,8 @@ struct List {
     entries: Vec<Entry>,
     sessions: u64,
     last_start: Option<Duration>,
+    /// Starts whose fill the list does not name yet.
+    starting: usize,
 }
 
 impl List {
@@ -198,7 +201,6 @@ struct Inner {
     list: Mutex<List>,
     wake: Notify,
     walls_missing: AtomicBool,
-    cleaned: AtomicBool,
     stopping: AtomicBool,
 }
 
@@ -242,7 +244,6 @@ impl Filling {
             list: Mutex::new(List::default()),
             wake: Notify::new(),
             walls_missing: AtomicBool::new(false),
-            cleaned: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
         });
         tokio::spawn(schedule(Arc::clone(&inner)));
@@ -393,6 +394,11 @@ fn release(inner: &Arc<Inner>, worker_id: Option<String>, phase: Phase) {
 /// Ends an open or waiting fill: the list says so at once, and then the worker closes the browser and its last picture
 /// is kept.
 fn finish(inner: &Arc<Inner>, session: u64, why: End) {
+    finish_as(inner, session, why.as_str(), why);
+}
+
+/// As `finish`, where the list says `reason` and the worker is told `why`.
+fn finish_as(inner: &Arc<Inner>, session: u64, reason: &'static str, why: End) {
     let worker_id = {
         let mut list = inner.list();
         let Some(entry) = list.of_session(session) else {
@@ -402,7 +408,7 @@ fn finish(inner: &Arc<Inner>, session: u64, why: End) {
             return;
         }
         entry.phase = Phase::Ended;
-        entry.reason = Some(why.as_str());
+        entry.reason = Some(reason);
         entry.closing = entry.worker_id.is_some();
         entry.worker_id.clone()
     };
@@ -428,14 +434,47 @@ async fn keep_picture(inner: &Inner, session: u64, id: &str) {
     }
 }
 
-async fn stop_worker_fills(inner: &Inner) -> bool {
-    let Ok(ids) = inner.worker.fills().await else {
-        return false;
-    };
-    for id in ids {
+async fn stop_worker_fills(inner: &Inner) {
+    for id in inner.worker.fills().await.unwrap_or_default() {
         let _ = inner.worker.end(&id, End::Stopped).await;
     }
-    true
+}
+
+/// Ends every fill that the worker holds open and the list does not follow: one whose end it did not take, one whose
+/// start answer was lost, and one left from before a restart. One is ended when it is found so twice in a row, so that
+/// an end already on its way is not overtaken.
+async fn reap(inner: &Inner, seen: &mut HashSet<String>) {
+    let Ok(ids) = inner.worker.fills().await else {
+        return;
+    };
+    let orphans: Vec<(String, Option<u64>)> = {
+        let list = inner.list();
+        // A fill being started is not named in the list yet.
+        if list.starting > 0 {
+            return;
+        }
+        ids.into_iter()
+            .filter_map(|id| {
+                let held = list
+                    .entries
+                    .iter()
+                    .find(|e| e.worker_id.as_deref() == Some(id.as_str()));
+                match held {
+                    Some(e) if e.phase.is_active() || e.phase == Phase::Done || e.closing => None,
+                    held => Some((id, held.map(|e| e.session))),
+                }
+            })
+            .collect()
+    };
+    for (id, session) in &orphans {
+        if seen.contains(id)
+            && inner.worker.end(id, End::Stopped).await.is_ok()
+            && let Some(session) = session
+        {
+            keep_picture(inner, *session, id).await;
+        }
+    }
+    *seen = orphans.into_iter().map(|(id, _)| id).collect();
 }
 
 /// Runs the waiting list: checks the worker, forgets old fills, drops jobs that were taken back and starts the next one
@@ -443,6 +482,9 @@ async fn stop_worker_fills(inner: &Inner) -> bool {
 async fn schedule(inner: Arc<Inner>) {
     let mut health_at: Option<tokio::time::Instant> = None;
     let mut jobs_at = tokio::time::Instant::now();
+    let mut orphans = HashSet::new();
+    // What the worker has from before this start is stopped before anything starts. What this misses, `reap` ends.
+    stop_worker_fills(&inner).await;
     while !inner.stopping.load(Ordering::SeqCst) {
         if health_at.is_none_or(|at| at.elapsed() >= inner.timing.health) {
             health_at = Some(tokio::time::Instant::now());
@@ -452,13 +494,11 @@ async fn schedule(inner: Arc<Inner>) {
                     .store(health.walls_missing(), Ordering::SeqCst);
             }
         }
-        if !inner.cleaned.load(Ordering::SeqCst) && stop_worker_fills(&inner).await {
-            inner.cleaned.store(true, Ordering::SeqCst);
-        }
         forget_old(&inner);
         if jobs_at.elapsed() >= inner.timing.job_check {
             jobs_at = tokio::time::Instant::now();
             check_jobs(&inner).await;
+            reap(&inner, &mut orphans).await;
         }
         start_next(&inner);
         tokio::select! {
@@ -523,6 +563,7 @@ fn start_next(inner: &Arc<Inner>) {
     entry.phase = Phase::Opening;
     let session = entry.session;
     list.last_start = Some(now);
+    list.starting += 1;
     drop(list);
     tokio::spawn(run(Arc::clone(inner), session));
 }
@@ -539,43 +580,65 @@ fn end_without_worker(inner: &Inner, session: u64, reason: &'static str) {
 
 /// Opens one fill in the worker and follows it to its end. It waits for no other fill and changes none.
 async fn run(inner: Arc<Inner>, session: u64) {
-    let Some((account_id, job_id)) = inner
+    let opened = open(&inner, session).await;
+    inner.list().starting -= 1;
+    if let Some((account_id, job_id, id)) = opened {
+        follow(&inner, session, account_id, job_id, &id).await;
+    }
+}
+
+/// The job waits for its turn again.
+fn wait_again(inner: &Inner, session: u64) {
+    if let Some(entry) = inner.list().of_session(session)
+        && entry.phase == Phase::Opening
+    {
+        entry.phase = Phase::Waiting;
+    }
+}
+
+/// Starts the fill in the worker and names it in the list. The account, the job and the worker's ID, or None when there
+/// is nothing to follow.
+async fn open(inner: &Inner, session: u64) -> Option<(i64, i64, String)> {
+    let (account_id, job_id) = inner
         .list()
         .of_session(session)
-        .map(|e| (e.account_id, e.job_id))
-    else {
-        return;
+        .map(|e| (e.account_id, e.job_id))?;
+    let job = match inner.store.fill_job(account_id, job_id).await {
+        Ok(job) => job,
+        // A read that failed says nothing about the job.
+        Err(_) => {
+            wait_again(inner, session);
+            return None;
+        }
     };
-    let address = match inner.store.fill_job(account_id, job_id).await {
-        Ok(Some(job)) if job.apply_queue == ApplyQueue::Started => job
-            .board
-            .as_deref()
-            .zip(job.requisition_id.as_deref())
-            .and_then(|(board, requisition)| form_address(board, requisition)),
-        _ => None,
+    let Some(job) = job.filter(|job| job.apply_queue == ApplyQueue::Started) else {
+        end_without_worker(inner, session, End::JobChanged.as_str());
+        return None;
     };
+    let address = job
+        .board
+        .as_deref()
+        .zip(job.requisition_id.as_deref())
+        .and_then(|(board, requisition)| form_address(board, requisition));
+    // The board stopped listing it while it waited.
     let Some(address) = address else {
-        end_without_worker(&inner, session, End::JobChanged.as_str());
-        return;
+        end_without_worker(inner, session, "closed");
+        return None;
     };
     let id = match inner.worker.start(&address).await {
         Ok(id) => id,
+        // A browser is still closing.
         Err(WorkerError::Busy) => {
-            // A browser is still closing: the job waits for its turn again.
-            if let Some(entry) = inner.list().of_session(session)
-                && entry.phase == Phase::Opening
-            {
-                entry.phase = Phase::Waiting;
-            }
-            return;
+            wait_again(inner, session);
+            return None;
         }
         Err(error) => {
             if error == WorkerError::NotReady {
                 inner.walls_missing.store(true, Ordering::SeqCst);
             }
             eprintln!("fill: job {job_id} did not start: {error}");
-            end_without_worker(&inner, session, "browser_unavailable");
-            return;
+            end_without_worker(inner, session, "browser_unavailable");
+            return None;
         }
     };
     let stopped = {
@@ -591,9 +654,9 @@ async fn run(inner: Arc<Inner>, session: u64) {
     if stopped {
         // It was stopped while it was opening.
         let _ = inner.worker.end(&id, End::Stopped).await;
-        return;
+        return None;
     }
-    follow(&inner, session, account_id, job_id, &id).await;
+    Some((account_id, job_id, id))
 }
 
 fn phase_of(state: WorkerState) -> Phase {
@@ -678,9 +741,13 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
             Ok(report) => report,
             Err(error) => {
                 // A worker that restarted has forgotten the fill.
-                if error == WorkerError::Missing || now.saturating_sub(heard) >= inner.timing.silent
-                {
+                if error == WorkerError::Missing {
                     end_without_worker(inner, session, "restarted");
+                    return;
+                }
+                // A silent one may still be typing, so it is told to end the fill.
+                if now.saturating_sub(heard) >= inner.timing.silent {
+                    finish_as(inner, session, "restarted", End::Stopped);
                     return;
                 }
                 continue;

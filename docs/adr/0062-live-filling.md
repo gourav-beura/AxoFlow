@@ -20,7 +20,7 @@ Status: Accepted (2026-12-26)
 All of these are on from before the page opens until the browser closes, and no setting turns them off:
 
 1. The worker has no code that clicks a button or presses Enter. A test reads the source for it.
-2. Every request other than `GET`, `HEAD` and `OPTIONS` is aborted, except to the CAPTCHA providers. Service workers are blocked and WebSockets are closed.
+2. Every request other than `GET`, `HEAD` and `OPTIONS` is aborted, except to the CAPTCHA providers. Service workers are blocked and WebSockets are closed. A WebSocket opened inside a web worker passes neither check, so outside CAPTCHA frames the page gets a `Worker` that runs nothing; a page that needs one does not work here.
 3. After the form is read, every navigation of the page and of its frames is aborted, except a CAPTCHA frame's to a CAPTCHA host. New windows are closed.
 4. In the page and its frames, `submit` events are stopped and `form.submit` and `form.requestSubmit` do nothing.
 5. WebRTC is off.
@@ -30,13 +30,17 @@ One limit stays: the page's own script can put typed text into an ordinary `GET`
 ## The two walls
 
 - **In the browser:** only the listed Greenhouse, font and CAPTCHA hosts resolve (`--host-resolver-rules`), and a request to an IP address is aborted. The lists are code, and no environment variable widens them.
-- **Outside it:** `deploy/worker-firewall.sh` drops everything the worker's container network starts towards private, link-local and tailnet addresses and towards the server itself. The person installs it once with `sudo`.
+- **Outside it:** `deploy/worker-firewall.sh` drops everything the worker's container network starts towards private, link-local and tailnet addresses and towards the server itself. The person installs it once with `sudo`. The container check in CI gives a private network an answering address in each of those ranges, and shows that the script's rules stop them and that they answer again without the rules.
 
 The worker checks both at start and every 10 minutes. When either is missing it refuses to fill, and the dashboard says filling is not set up.
 
 ## CAPTCHAs
 
-A visible, unsolved CAPTCHA stops only that form and tells the person. The worker never clicks, types in, reloads or removes anything in a CAPTCHA frame, and reads only whether the response field is filled. Solving it from the dashboard comes with take-over, in a later job.
+A visible, unsolved CAPTCHA stops only that form and tells the person. The worker never clicks, types in, reloads or removes anything in a CAPTCHA frame, and reads only whether the response field is filled. Solving it from the dashboard comes with take-over, in a later job. A check is often served with status 403 or 429: such a page stays open for the person, and is not loaded again. A full-page CAPTCHA frame that shows nothing is not a CAPTCHA.
+
+## A browser that the backend has let go
+
+Every two seconds the backend lists the worker's open fills and ends any that it does not follow: one it has ended whose end the worker did not take, one whose start answer was lost, and one left from before a restart. So a stopped fill is told again until the worker closes it.
 
 ## The browser's sandbox is off
 

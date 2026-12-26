@@ -192,6 +192,7 @@ async fn save_profile(store: &Store, who: &Owner, summary: &str, phone: &str) {
         .map(|profile| profile.version);
     let details = Details {
         name: Some("Ada Byron".into()),
+        email: Some("ada.byron@example.com".into()),
         phone: Some(phone.into()),
         summary: Some(summary.into()),
         skills: vec!["Rust".into()],

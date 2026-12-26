@@ -329,12 +329,12 @@ async fn jobs(addr: SocketAddr) -> Value {
     serde_json::from_str(&body).unwrap()
 }
 
-fn job<'a>(list: &'a Value, id: i64) -> &'a Value {
+fn job(list: &Value, id: i64) -> &Value {
     list["jobs"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|job| job["id"] == id.to_string())
+        .find(|job| job["id"].as_str() == Some(id.to_string().as_str()))
         .unwrap()
 }
 

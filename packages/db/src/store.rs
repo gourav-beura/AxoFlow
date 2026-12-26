@@ -4,12 +4,14 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::{Postgres, Row, Transaction};
 use std::net::IpAddr;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::account::ACCOUNTS_LOCK;
 use crate::error::{Error, InvalidJob};
 use crate::job::{Job, MAX_URL_BYTES, Posting, checked_reason, date_ms};
 use crate::row::{SELECT_JOB, bind_state, job_from_row};
+use crate::scores::PostingMarks;
 
 /// The migrations in `migrations/`, embedded in the crate. Postgres checks each applied one by its checksum.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -38,6 +40,8 @@ pub struct NewJob {
 #[derive(Debug, Clone)]
 pub struct Store {
     pub(crate) pool: PgPool,
+    /// Posting marks already computed, shared by every clone (`scores.rs`).
+    pub(crate) marks: Arc<PostingMarks>,
 }
 
 /// The row of a new posting: its 13 columns, in the order `insert_posting` binds them.
@@ -120,7 +124,10 @@ impl Store {
             .connect_with(options)
             .await
             .map_err(|_| Error::Connect)?;
-        Ok(Store { pool })
+        Ok(Store {
+            pool,
+            marks: Arc::default(),
+        })
     }
 
     /// Applies the migrations that have not run. Running them again changes nothing.

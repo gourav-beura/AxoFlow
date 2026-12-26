@@ -1,4 +1,4 @@
-# ADR-0059: The job list is compressed, not sent again when unchanged, and timed
+# ADR-0059: The job list is compressed, not sent again when unchanged, timed, and marks a posting once
 
 Status: Accepted (2026-12-25)
 
@@ -24,7 +24,25 @@ The user approved compression with the `tower-http` crate, sending nothing for a
 node scripts/with-test-db.mjs -- cargo test --release -p axoflow-backend --test list_timing --locked -- --ignored --nocapture
 ```
 
-It has not been run yet, so no step has been changed. The numbers before and after the fix, the slowest step and its cause go here.
+### Before the fix, at commit 86fcddb (2026-12-25)
+
+Body of 160,050 bytes, median of 20 requests, in ms:
+
+| list | places | pull | candidate | titles | scores | summary | json | total |
+|---|---|---|---|---|---|---|---|---|
+| 2.621 | 5.011 | 0.835 | 0.392 | 0.061 | 98.606 | 0.599 | 2.726 | 110.535 |
+
+The slowest step was `scores`, the read in `store.score_jobs`. Its plan took 98.7 ms, of which the scans and joins were done in about 1 ms: the time went on computing the output of each row, and no JIT ran. The expression that cost it was the posting mark, which rewrites each whole description with `regexp_replace` and hashes the result, for every pulled job on every request. The plan does not split that time between its expressions, so the timing test now prints the time of each one over the same postings.
+
+### The fix
+
+The board's read no longer computes a mark it has computed before. It reads a SHA-256 of each posting's title, company and description as they are, and the server keeps each mark in memory under that digest, at most 20,000 of them. A mark that is not kept is computed by the same SQL expression as before, in the same snapshot as the read. The scoring task's read, which needs the descriptions, computes every mark as before. So a mark has the same value as before, no database change is needed, and the memory holds digests only, no text of a posting, a profile or an answer. A restart forgets the marks, and the first list after it computes them again.
+
+A test counts the marks computed, and checks that the board's statement holds no `regexp_replace`.
+
+### After the fix
+
+Not run yet.
 
 ## Consequences
 

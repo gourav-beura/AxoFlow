@@ -3,6 +3,10 @@
 //! pass the limit, and a check on the column refuses it for any other writer. What the day holds is only ever lowered by
 //! what the API says it did not charge. The rules of what is sent and shown are in `axoflow_pipeline::scoring`.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+
 use axoflow_pipeline::Salary;
 use axoflow_pipeline::scoring::{
     Checked, Concern, DAILY_LIMIT_NANO, LastRequest, Marks, RequestOutcome, fitting,
@@ -16,14 +20,55 @@ use crate::store::{NOW_MS, Store};
 /// What a description holds before it counts as one.
 const HAS_TEXT: &str = "coalesce(p.description ~ '\\S', FALSE)";
 
+/// The text a posting's mark is made from.
+const MARKED_TEXT: &str = "concat_ws(chr(1), coalesce(p.title, ''), coalesce(p.company, ''), coalesce(p.description, ''))";
+
 /// The digest of a posting's title, company and description with each run of white space as one space. It is computed
 /// here only, so what was sent and what is stored are always compared by the same function.
-const POSTING_MARK: &str = "encode(sha256(convert_to(btrim(regexp_replace(concat_ws(chr(1), coalesce(p.title, ''), \
-    coalesce(p.company, ''), coalesce(p.description, '')), '\\s+', ' ', 'g')), 'UTF8')), 'hex')";
+const POSTING_MARK: &str = "encode(sha256(convert_to(btrim(regexp_replace({MARKED_TEXT}, '\\s+', ' ', 'g')), 'UTF8')), 'hex')";
+
+/// The digest of that text as it is, which says whether a mark computed before is still the posting's. It costs a small
+/// part of the mark, which rewrites the whole description first.
+const CONTENT_KEY: &str = "sha256(convert_to({MARKED_TEXT}, 'UTF8'))";
+
+/// The marks of these jobs' postings.
+const MARKS: &str =
+    "SELECT j.id, {MARK} FROM jobs j JOIN postings p ON p.id = j.posting_id WHERE j.id = ANY($1)";
+
+/// The most marks kept in memory. Past it they are all dropped, and computed again as they are read.
+const MARKS_KEPT: usize = 20_000;
+
+/// The posting marks computed before, each under the digest of the full text it came from. It holds digests only.
+#[derive(Debug, Default)]
+pub(crate) struct PostingMarks {
+    kept: Mutex<HashMap<Vec<u8>, String>>,
+    computed: AtomicU64,
+}
+
+impl PostingMarks {
+    /// Those of these digests whose mark is kept.
+    fn known(&self, keys: &[(i64, Vec<u8>)]) -> HashMap<Vec<u8>, String> {
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        keys.iter()
+            .filter_map(|(_, key)| kept.get_key_value(key))
+            .map(|(key, mark)| (key.clone(), mark.clone()))
+            .collect()
+    }
+
+    fn keep(&self, computed: &[(Vec<u8>, String)]) {
+        let count = u64::try_from(computed.len()).unwrap_or(u64::MAX);
+        self.computed.fetch_add(count, Ordering::Relaxed);
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.len() + computed.len() > MARKS_KEPT {
+            kept.clear();
+        }
+        kept.extend(computed.iter().take(MARKS_KEPT).cloned());
+    }
+}
 
 /// An account's pulled jobs with everything stored about their scores, newest posting first, as the board lists them.
 const SCORE_JOBS: &str = "SELECT j.id, p.title, p.company, p.location, p.salary_min, p.salary_max, \
-    p.salary_currency, {DESCRIPTION} AS description, {MARK} AS posting_mark, \
+    p.salary_currency, {DESCRIPTION} AS description, {MARK} AS posting_mark, {KEY} AS content_key, \
     (w.listed AND j.stage = 'found' AND {HAS_TEXT}) AS eligible, {HAS_TEXT} AS has_description, \
     l.id AS last_id, l.outcome AS last_outcome, l.refresh AS last_refresh, l.candidate_mark AS last_candidate_mark, \
     l.posting_mark AS last_posting_mark, \
@@ -195,37 +240,90 @@ pub struct ScoreDay {
 
 impl Store {
     /// The account's pulled jobs with what is stored about their scores, newest posting first. `job` limits it to one.
-    /// The descriptions, which only a request needs, are read when `descriptions` is set.
+    /// The descriptions, which only a request needs, are read when `descriptions` is set. Without them, as the board
+    /// reads, a posting's mark is computed only when its text was not marked before.
     pub async fn score_jobs(
         &self,
         account_id: i64,
         job: Option<i64>,
         descriptions: bool,
     ) -> Result<Vec<ScoreJob>, Error> {
-        sqlx::query(sqlx::AssertSqlSafe(Store::score_jobs_statement(
-            descriptions,
-        )))
-        .bind(account_id)
-        .bind(job)
-        .fetch_all(&self.pool)
-        .await?
-        .iter()
-        .map(score_job)
-        .collect()
+        let sql = sqlx::AssertSqlSafe(Store::score_jobs_statement(descriptions));
+        if descriptions {
+            return sqlx::query(sql)
+                .bind(account_id)
+                .bind(job)
+                .fetch_all(&self.pool)
+                .await?
+                .iter()
+                .map(|row| -> Result<ScoreJob, Error> {
+                    score_job(row, row.try_get("posting_mark")?)
+                })
+                .collect();
+        }
+        // One snapshot, so a mark computed below is of the text its digest was read from.
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        let rows = sqlx::query(sql)
+            .bind(account_id)
+            .bind(job)
+            .fetch_all(&mut *tx)
+            .await?;
+        let keys = rows
+            .iter()
+            .map(|row| Ok::<_, sqlx::Error>((row.try_get("id")?, row.try_get("content_key")?)))
+            .collect::<Result<Vec<(i64, Vec<u8>)>, sqlx::Error>>()?;
+        let mut marks = self.marks.known(&keys);
+        let unmarked: HashMap<i64, &Vec<u8>> = keys
+            .iter()
+            .filter(|(_, key)| !marks.contains_key(key))
+            .map(|(id, key)| (*id, key))
+            .collect();
+        if !unmarked.is_empty() {
+            let statement = MARKS
+                .replace("{MARK}", POSTING_MARK)
+                .replace("{MARKED_TEXT}", MARKED_TEXT);
+            let computed: Vec<(Vec<u8>, String)> =
+                sqlx::query_as::<_, (i64, String)>(sqlx::AssertSqlSafe(statement))
+                    .bind(unmarked.keys().copied().collect::<Vec<i64>>())
+                    .fetch_all(&mut *tx)
+                    .await?
+                    .into_iter()
+                    .filter_map(|(id, mark)| unmarked.get(&id).map(|&key| (key.clone(), mark)))
+                    .collect();
+            self.marks.keep(&computed);
+            marks.extend(computed);
+        }
+        tx.commit().await?;
+        rows.iter()
+            .zip(&keys)
+            .map(|(row, (_, key))| score_job(row, marks.get(key).cloned().unwrap_or_default()))
+            .collect()
     }
 
-    /// The statement `score_jobs` runs, so that the timing test can ask Postgres for its plan.
+    /// The statement `score_jobs` runs, so that the timing test can ask Postgres for its plan. With the descriptions it
+    /// computes each mark; without them it reads each text's digest, and `score_jobs` adds the marks.
     #[doc(hidden)]
     pub fn score_jobs_statement(descriptions: bool) -> String {
-        let description = if descriptions {
-            "p.description"
+        let (description, mark, key) = if descriptions {
+            ("p.description", POSTING_MARK, "NULL::BYTEA")
         } else {
-            "NULL::TEXT"
+            ("NULL::TEXT", "NULL::TEXT", CONTENT_KEY)
         };
         SCORE_JOBS
             .replace("{DESCRIPTION}", description)
-            .replace("{MARK}", POSTING_MARK)
+            .replace("{MARK}", mark)
+            .replace("{KEY}", key)
+            .replace("{MARKED_TEXT}", MARKED_TEXT)
             .replace("{HAS_TEXT}", HAS_TEXT)
+    }
+
+    /// How many posting marks `score_jobs` has computed for reads without descriptions, for a test.
+    #[doc(hidden)]
+    pub fn posting_marks_computed(&self) -> u64 {
+        self.marks.computed.load(Ordering::Relaxed)
     }
 
     /// Stores a batch and adds the most it can cost to today, in one transaction, before anything is sent. It takes the
@@ -602,7 +700,7 @@ async fn day_of(
     Ok((row.try_get("day")?, row.try_get("next_ms")?))
 }
 
-fn score_job(row: &PgRow) -> Result<ScoreJob, Error> {
+fn score_job(row: &PgRow, posting_mark: String) -> Result<ScoreJob, Error> {
     let last = match row.try_get::<Option<i64>, _>("last_id")? {
         None => None,
         Some(id) => {
@@ -651,7 +749,7 @@ fn score_job(row: &PgRow) -> Result<ScoreJob, Error> {
         salary: has_salary.then_some(salary),
         description: row.try_get("description")?,
         has_description: row.try_get("has_description")?,
-        posting_mark: row.try_get("posting_mark")?,
+        posting_mark,
         eligible: row.try_get("eligible")?,
         last,
         tries: u32::try_from(row.try_get::<i64, _>("tries")?).unwrap_or(u32::MAX),

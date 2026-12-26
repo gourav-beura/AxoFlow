@@ -316,7 +316,7 @@ The faster job list ([ADR-0059](adr/0059-faster-job-list.md)). Before the deploy
 |---|---|---|
 | The list is compressed | the `/api/jobs` request after a reload | Status 200, `Content-Encoding: gzip`, a transferred size far below 106 KB |
 | An unchanged list is not sent again | wait 30 seconds with the tab open | Status 304 and no body, when nothing changed |
-| The server steps are shown | the request's Timing tab | `list`, `places`, `pull`, `candidate`, `titles`, `scores`, `summary`, `json` and `total`. Compare the total with the 150 ms measured before |
+| The server steps are shown | the request's Timing tab | `list`, `places`, `pull`, `candidate`, `titles`, `scores`, `summary`, `json` and `total`. Compare the total with the 150 ms measured before. `scores` is far shorter from the second request after a restart |
 
 ### What the tests prove, and where
 

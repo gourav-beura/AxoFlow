@@ -63,6 +63,24 @@ const WORDS: [&str; 24] = [
     "experience",
 ];
 
+/// The parts of the score read that work on a whole description, each as that read writes it.
+const EXPRESSIONS: [(&str, &str); 4] = [
+    ("has text", "coalesce(p.description ~ '\\S', FALSE)"),
+    (
+        "digest of the text as it is",
+        "sha256(convert_to(concat_ws(chr(1), p.title, p.company, p.description), 'UTF8'))",
+    ),
+    (
+        "white space rewritten",
+        "regexp_replace(concat_ws(chr(1), p.title, p.company, p.description), '\\s+', ' ', 'g')",
+    ),
+    (
+        "the whole mark",
+        "encode(sha256(convert_to(btrim(regexp_replace(concat_ws(chr(1), p.title, p.company, p.description), \
+         '\\s+', ' ', 'g')), 'UTF8')), 'hex')",
+    ),
+];
+
 /// Invented text that differs from job to job, with runs of white space and lines as a posting has them.
 fn description(seed: u64) -> String {
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -274,4 +292,14 @@ async fn the_time_of_each_step_of_the_list() {
         .await
         .unwrap();
     println!("\nThe plan of store.score_jobs:\n{}", lines.join("\n"));
+
+    println!("\nThe time of each expression over every posting:");
+    for (name, expression) in EXPRESSIONS {
+        let plan = format!("EXPLAIN (ANALYZE) SELECT {expression} FROM postings p");
+        let lines: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(plan))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        println!("{name}: {}", lines.last().unwrap());
+    }
 }

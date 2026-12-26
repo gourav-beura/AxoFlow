@@ -39,7 +39,7 @@ export function JobGrid({
                   </span>
                   <span className="small">Found {text.found} · {text.platform}</span>
                 </span>
-                {job.score === null ? <span className="small jc-unscored">Not scored</span> : <ScoreRing score={job.score} />}
+                {job.score === null ? <span className="small jc-unscored">Not scored</span> : <ScoreRing score={job.score} card />}
               </span>
               <h2>{text.title}</h2>
               {reason === "" ? null : <span className="small jc-why">{reason}</span>}

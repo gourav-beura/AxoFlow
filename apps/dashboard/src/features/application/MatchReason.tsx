@@ -1,11 +1,11 @@
 import type { Job } from "../../api/load.ts";
-import { reasons } from "../../components/matchText.ts";
+import { percent, reasons } from "../../components/matchText.ts";
 
 // What the section says, or nothing when there is nothing true to say.
 function sentences(job: Job, hasDescription: boolean): readonly string[] {
   if (job.match !== null && job.score !== null) {
     return [
-      `Scored ${job.score.toFixed(1)} of 5.`,
+      `Scored ${String(percent(job.score))}%.`,
       ...reasons(job.match),
       ...(job.match.stale ? ["This score is older: your profile, answers or the posting changed since."] : []),
     ];

@@ -1594,15 +1594,15 @@ textarea.inp {
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
-/* The prototype's ring: an arc of the accent over the track, with the number on the surface colour. */
+/* The prototype's ring, grown from 30px so that "100%" fits inside: an arc of the accent over the track, with the number on the surface colour. */
 .ring {
   position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   background: conic-gradient(var(--accent) calc(var(--p, 0) * 1%), var(--track) 0);
   color: var(--ink);
@@ -1619,6 +1619,22 @@ textarea.inp {
 }
 .ring > span {
   position: relative;
+}
+.ring.card-ring {
+  width: 56px;
+  height: 56px;
+  font-size: 14px;
+}
+.ring.card-ring > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.ring small {
+  color: var(--sec);
+  font-size: 11px;
+  font-weight: 400;
 }
 .jc h2 {
   margin: 6px 0 0;

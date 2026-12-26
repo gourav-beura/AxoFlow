@@ -16,6 +16,9 @@ const CONCERNS: { readonly [concern in Match["concern"]]: string | null } = {
   pay: "Check the pay",
 };
 
+// A score from 1 to 5 as the person sees it: the whole percentage of 5.
+export const percent = (score: number): number => Math.round((score / 5) * 100);
+
 // Why the job has its score, one sentence each.
 export function reasons({ fits, gaps, concern }: Match): readonly string[] {
   const concerned = CONCERNS[concern];

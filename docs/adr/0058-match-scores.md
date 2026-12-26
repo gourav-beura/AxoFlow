@@ -15,7 +15,8 @@ The user decided the model (`claude-sonnet-5-6`), the limit (1 US dollar a day),
 3. **The answer holds no free text**: a score, up to 3 phrases of the profile, up to 2 phrases of the posting and one of six concerns. The core checks each phrase against the data and drops the others. A score of 3.0 or more with no profile phrase left is a failed answer.
 4. **The limit is reserved before anything is sent.** One transaction adds the highest possible cost of the batch to the day (`America/Chicago`) with a conditional update, and a database check refuses more than 1,000,000,000 billionths. The highest cost counts every byte sent, plus 2,000, as an input token at the cache-write price, and 3,000 output tokens. The create call is never retried by the SDK. A call with no answer keeps its reservation spent. The real cost replaces the reservation when the batch ends.
 5. **Nothing is scored again by itself.** A score is marked older when the sent profile and answers, or the posting's title, company or description, change. The person presses "Update", and those jobs queue behind unscored ones.
-6. **A score only orders and explains.** It moves no stage, releases no held job and sends nothing.
+6. **The person sees a percentage** (`score / 5`, rounded), with the word "match" under it on a card, by their amendment of 2026-12-25. The API and the database keep 1.0 to 5.0.
+7. **A score only orders and explains.** It moves no stage, releases no held job and sends nothing.
 
 ## What the Claude docs say (read 2026-12-25)
 

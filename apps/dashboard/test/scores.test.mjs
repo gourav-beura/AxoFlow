@@ -97,8 +97,8 @@ test("a card shows the ring and the reason, or says it is not scored", async () 
   ]);
   const [first, second] = page.doc.body.querySelectorAll("a[data-job]");
   const ring = first.querySelector(".ring");
-  assert.equal(ring.getAttribute("aria-label"), "Match 4.6 out of 5");
-  assert.equal(ring.textContent, "4.6");
+  assert.equal(ring.getAttribute("aria-label"), "Match 92 percent");
+  assert.equal(ring.textContent, "92%match");
   assert.equal(
     first.querySelector(".jc-why").textContent,
     "Older score. Fits: Rust, Postgres. Not in your profile: Kafka. Check the location.",
@@ -113,7 +113,7 @@ test("the list has a Match column", async () => {
   const page = await open([job("a", 4), job("b", null)], "/?view=list");
   const headings = page.doc.body.querySelectorAll("th").map((th) => th.textContent);
   assert.deepEqual(headings, ["Position", "Source", "Match", "Location", "Status", "Found"]);
-  assert.equal(page.doc.body.querySelector(".ring").textContent, "4.0");
+  assert.equal(page.doc.body.querySelector(".ring").textContent, "80%");
   assert.match(text(page), /Not scored/);
   await page.unmount();
 });
@@ -189,7 +189,7 @@ test("the job page says why it matches, above the description", async () => {
   const said = page.doc.body.querySelector(".why").textContent;
   assert.equal(
     said,
-    "Why this matchScored 4.6 of 5.Fits: Rust, Postgres.Not in your profile: Kafka.Check the pay." +
+    "Why this matchScored 92%.Fits: Rust, Postgres.Not in your profile: Kafka.Check the pay." +
       "This score is older: your profile, answers or the posting changed since.",
   );
   assert.ok(text(page).indexOf("Why this match") < text(page).indexOf("Build services."));

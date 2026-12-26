@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavigationType, useLocation, useNavigationType, useSearchParams } from "react-router";
-import type { Job, Pull } from "../../api/types.ts";
+import type { Job, Pull, Scoring } from "../../api/types.ts";
 import { Axolotl } from "../../components/Axolotl.tsx";
 import { matchesSearch } from "../../components/hiddenFilter.ts";
 import {
+  bestFirst,
   homeFilters,
   homeQuery,
   isFiltered,
@@ -20,6 +21,7 @@ import { SpotlightCard } from "../../components/react-bits/SpotlightCard.tsx";
 import { Filters, SearchField } from "./Filters.tsx";
 import { JobGrid } from "./JobGrid.tsx";
 import { JobTable } from "./JobTable.tsx";
+import { ScoringStatus } from "./ScoringStatus.tsx";
 
 // Where Home was last left. In memory only.
 let left: { readonly query: string; readonly top: number } | undefined;
@@ -78,22 +80,43 @@ function useKeptFocus() {
   };
 }
 
-function Count({ matching, total, filtered }: { readonly matching: number; readonly total: number; readonly filtered: boolean }) {
+function Count({
+  matching,
+  total,
+  filtered,
+  sort,
+}: {
+  readonly matching: number;
+  readonly total: number;
+  readonly filtered: boolean;
+  readonly sort: HomeFilters["sort"];
+}) {
   const noun = total === 1 ? "job" : "jobs";
-  const spoken = filtered ? `${String(matching)} of ${String(total)} ${noun}, newest first` : `${String(total)} ${noun}, newest first`;
+  const order = sort === "new" ? "newest first" : "best match first";
+  const spoken = filtered ? `${String(matching)} of ${String(total)} ${noun}, ${order}` : `${String(total)} ${noun}, ${order}`;
   return (
     <p className="small">
       {/* The digits roll for the eye. A screen reader gets the new sentence once, from the line beside them. */}
       <span aria-hidden="true">
         <Counter value={matching} />
-        {filtered ? <> of <Counter value={total} /></> : null} {noun}, newest first
+        {filtered ? <> of <Counter value={total} /></> : null} {noun}, {order}
       </span>
       <span className="sr" aria-live="polite" aria-atomic="true">{spoken}</span>
     </p>
   );
 }
 
-export function HomeView({ jobs, pull }: { readonly jobs: readonly Job[]; readonly pull?: Pull | undefined }) {
+export function HomeView({
+  jobs,
+  pull,
+  scoring,
+  onUpdated = () => undefined,
+}: {
+  readonly jobs: readonly Job[];
+  readonly pull?: Pull | undefined;
+  readonly scoring?: Scoring | undefined;
+  readonly onUpdated?: () => void;
+}) {
   const [params, setParams] = useSearchParams();
   const search = params.toString();
   // Held here as well as in the address: the address follows a moment later, and a field bound to it would lose the caret.
@@ -105,14 +128,16 @@ export function HomeView({ jobs, pull }: { readonly jobs: readonly Job[]; readon
 
   const change = (next: Partial<HomeFilters>, addedIds: readonly string[] = []): void => {
     // A new search or filter starts again at the first jobs; a change of view keeps the number shown.
-    const filtersChanged = !("view" in next) && !("shown" in next);
+    const filtersChanged = !("view" in next) && !("shown" in next) && !("sort" in next);
     const merged = { ...filters, ...next, ...(filtersChanged ? { shown: STEP } : {}) };
     setAdded(addedIds);
     setState({ search: state.search, filters: merged });
     setParams(homeQuery(merged), { replace: true });
   };
 
-  const listed = newestFirst(jobs.filter(isListed));
+  const found = jobs.filter(isListed);
+  // "Best match" orders the loaded jobs from the API's own order; "Newest" groups them by the day they were found.
+  const listed = filters.sort === "new" ? newestFirst(found) : bestFirst(found);
   const matching = listed.filter((job) => matchesSearch(job, filters.text) && matchesHome(job, filters));
   const shown = matching.slice(0, filters.shown);
   const rest = matching.length - shown.length;
@@ -141,8 +166,9 @@ export function HomeView({ jobs, pull }: { readonly jobs: readonly Job[]; readon
     <div ref={home} className="pad stack home" onFocus={onFocus} onBlur={onBlur}>
       {some ? <SearchField ref={searchField} value={filters.text} onChange={(text) => { change({ text }); }} /> : null}
       {some ? <Filters filters={filters} sources={sources} onChange={change} /> : null}
-      {some ? <Count matching={matching.length} total={listed.length} filtered={isFiltered(filters)} /> : null}
+      {some ? <Count matching={matching.length} total={listed.length} filtered={isFiltered(filters)} sort={filters.sort} /> : null}
       {status}
+      {scoring === undefined ? null : <ScoringStatus scoring={scoring} onUpdated={onUpdated} />}
       {!some ? (
         <SpotlightCard className="card cardp home-empty">
           <Axolotl size={72} />
@@ -185,7 +211,7 @@ export function HomeView({ jobs, pull }: { readonly jobs: readonly Job[]; readon
       ) : some && notShown > 0 ? (
         <p className="small">
           {notShown.toLocaleString()} more {notShown === 1 ? "job that matches your answers is" : "jobs that match your answers are"}{" "}
-          not loaded. Search and filters cover the {listed.length} loaded jobs only.
+          not loaded. Search, filters and sorting cover the {listed.length} loaded jobs only.
         </p>
       ) : null}
     </div>

@@ -73,6 +73,8 @@ pub struct ModelCall {
     pub input: String,
     pub output: Option<String>,
     pub outcome: Outcome,
+    /// Whether the call was made in a batch, which costs half.
+    pub batch: bool,
     /// The service's ID of the request.
     pub request_id: Option<String>,
     /// The version of the instruction that was sent, from 1. None when no model is called.
@@ -100,7 +102,9 @@ impl ModelCall {
             return None;
         }
         self.attempts.iter().try_fold(0u64, |sum, attempt| {
-            sum.checked_add(price_of(&attempt.model)?.cost(attempt.tokens?)?)
+            let price = price_of(&attempt.model)?;
+            let price = if self.batch { price.batch() } else { price };
+            sum.checked_add(price.cost(attempt.tokens?)?)
         })
     }
 }
@@ -125,6 +129,16 @@ impl Price {
         }
     }
 
+    /// The Message Batches API costs half, cache reads and writes included. Every published price is even.
+    fn batch(self) -> Price {
+        Price::new(
+            self.input / 2,
+            self.cache_write / 2,
+            self.cache_read / 2,
+            self.output / 2,
+        )
+    }
+
     fn cost(self, tokens: Tokens) -> Option<u64> {
         let input = tokens.input.checked_mul(self.input)?;
         let cache_write = tokens.cache_write.checked_mul(self.cache_write)?;
@@ -135,6 +149,11 @@ impl Price {
             .checked_add(cache_read)?
             .checked_add(output)
     }
+}
+
+/// What these tokens cost in a batch, in billionths of a dollar. None for a model that is not in the table.
+pub fn batch_cost_nanodollars(model: &str, tokens: Tokens) -> Option<u64> {
+    price_of(model)?.batch().cost(tokens)
 }
 
 /// The published prices. The cache write is the 5-minute one.

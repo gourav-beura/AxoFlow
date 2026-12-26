@@ -45,6 +45,24 @@ impl Tracer {
         }
     }
 
+    /// Sends the record of a call that ran outside a request, such as one of a batch, with the times it ran in.
+    pub fn send(
+        &self,
+        call: ModelCall,
+        account: Option<Account>,
+        start: SystemTime,
+        duration: Duration,
+    ) {
+        if let Some(exporter) = &self.0 {
+            exporter.send(Trace {
+                call,
+                account,
+                start,
+                duration,
+            });
+        }
+    }
+
     /// Sends what is waiting, for up to `STOP_LIMIT`.
     pub async fn stop(&self) {
         if let Some(exporter) = &self.0 {
@@ -109,6 +127,7 @@ pub async fn check_tracing(settings: &TracingSettings) -> Result<String, String>
             input: "An invented trace that checks the connection. No model was called.".to_string(),
             output: None,
             outcome: Outcome::Ok,
+            batch: false,
             request_id: None,
             instruction_version: None,
             tags: &["check"],

@@ -840,6 +840,17 @@ a.btn {
   font-size: 14px;
   line-height: 21px;
 }
+.why {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.why p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+.why .h {
+  padding: 0 0 6px;
+}
 .jd .plain {
   line-height: 21px;
 }
@@ -1563,6 +1574,52 @@ textarea.inp {
 .jc-h .chip.gray {
   background: var(--surface);
 }
+.jc-place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+}
+.jc-unscored {
+  flex: none;
+  color: inherit;
+}
+/* Two lines at most, then cut. */
+.jc-why {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: inherit;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+/* The prototype's ring: an arc of the accent over the track, with the number on the surface colour. */
+.ring {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) calc(var(--p, 0) * 1%), var(--track) 0);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.ring::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.ring > span {
+  position: relative;
+}
 .jc h2 {
   margin: 6px 0 0;
   font-size: 17px;
@@ -1630,7 +1687,7 @@ textarea.inp {
   white-space: nowrap;
 }
 /* The app's chips may break anywhere, so the Status column is given the room a short status needs. */
-.tbl th:nth-child(4) {
+.tbl th:nth-child(5) {
   width: 130px;
 }
 .tbl tbody tr:last-child td {
@@ -1665,6 +1722,12 @@ textarea.inp {
   align-items: center;
   gap: 8px;
   text-align: center;
+}
+.score-older {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
 }
 @media (max-width: 899px) {
   .hbar .search.big::after {

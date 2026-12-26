@@ -6,7 +6,7 @@ use schemars::{JsonSchema, Schema};
 use serde::Deserialize;
 
 /// Lists every property as required. Without this an optional value could be left out instead of set to null.
-fn require_all(schema: &mut Schema) {
+pub(crate) fn require_all(schema: &mut Schema) {
     let names: Option<Vec<String>> = schema
         .get("properties")
         .and_then(|properties| properties.as_object())

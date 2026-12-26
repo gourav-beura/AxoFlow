@@ -31,7 +31,7 @@ Accounts ([ADR-0047](../../docs/adr/0047-accounts.md)). A `Session` is `{email}`
 
 Each account reads its own jobs. Another account's job ID is 404, the same as an unknown one.
 
-- `GET /api/jobs` returns `{"jobs": [Job], "pull": Pull}`. Jobs you added come first, newest update first, then the jobs AxoFlow found, newest posting first. It holds at most 300 found jobs, and `pull.notShown` counts the rest. It does not page. `pull` says whether this server searches, whether you have saved job titles, whether a search began with the answers you have now (`searched`), the search that runs, the last one that finished, the next time, and how many jobs with your titles the rules left out ([ADR-0051](../../docs/adr/0051-job-ingest.md)).
+- `GET /api/jobs` returns `{"jobs": [Job], "pull": Pull, "scoring": Scoring}`. Jobs you added come first, newest update first, then the jobs AxoFlow found, newest posting first. It holds at most 300 found jobs, and `pull.notShown` counts the rest. It does not page. `pull` says whether this server searches, whether you have saved job titles, whether a search began with the answers you have now (`searched`), the search that runs, the last one that finished, the next time, and how many jobs with your titles the rules left out ([ADR-0051](../../docs/adr/0051-job-ingest.md)).
 - `GET /api/jobs/{id}` returns one `Application`. `id` is the decimal text the board gives, such as `"12"`. Any other text (`j_001`, `0`, `007`, a number beyond 64 bits) is 404.
 
 The profile ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)):
@@ -57,11 +57,23 @@ Not built yet:
 - `POST /api/jobs`, the approvals, send-back, skip, save, pause and resume answer 405 with an empty body and change nothing.
 - `GET /api/events` (live events) answers 404 `not_found`.
 
+## Match scores
+
+A job AxoFlow found can have a match score ([ADR-0058](../../docs/adr/0058-match-scores.md)):
+
+- `score`: 1.0 to 5.0 with one decimal, or null.
+- `scoreState`: `scored`, `waiting` (it will be scored), `failed` (it couldn't be scored) or `none`.
+- `match`: null, or `{"fits", "gaps", "concern", "stale", "at"}`. `fits` are up to 3 phrases of your profile that the posting asks for, `gaps` up to 2 phrases of the posting that your profile lacks, `concern` one of `none`, `role`, `seniority`, `location`, `work_authorization` and `pay`, and `stale` is true when the profile, a sent answer or the posting changed since. Nothing is scored again by itself.
+
+`scoring` on the list says where scoring stands: `state` is `off`, `needs_profile`, `idle`, `working`, `limit_reached` or `unavailable`; `sent` and `waiting` count your jobs; `stale` counts the out-of-date and failed scores; `nextAt` is set for `limit_reached` and `unavailable`.
+
+`POST /api/scores/refresh` with `{}` queues those out-of-date and failed scores, within the same daily limit, and answers 204. It needs the session, the `AxoFlow-Account` header and the dashboard's own `Origin`, like every write.
+
 ## Fields that are empty for now
 
 The database does not hold these yet, so they come back empty:
 
-- `score`, `activity`, `briefVersion`: null.
+- `activity`, `briefVersion`: null.
 - `flags`, `replies`: `[]`.
 - `brief`, `proof`: null.
 - `history[].verdict`: null.

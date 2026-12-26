@@ -158,7 +158,7 @@ async fn read_resume<P: ResumeParser>(
     let tracer = tracer.map_or_else(Tracer::off, |Extension(tracer)| tracer);
     let account = Account {
         user_id: owner.email.clone(),
-        session_id: trace_session_id(&owner.session),
+        session_id: Some(trace_session_id(&owner.session)),
     };
     let record = tracer.record(started_call(pdf.len()), Some(account));
     let (result, call) = parser.read(pdf.clone()).await;

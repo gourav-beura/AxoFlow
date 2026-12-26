@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { getJobs, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { loadDashboard } from "../../api/load.ts";
-import type { Job, Pull } from "../../api/types.ts";
+import type { Job, Pull, Scoring } from "../../api/types.ts";
 import { KeepFocus } from "../../components/KeepFocus.tsx";
 import { FailureMessage, FORBIDDEN_MESSAGE, loadStatusText, usePageStatus } from "../../components/LoadStatus.tsx";
 import { useMood } from "../../components/MoodContext.tsx";
@@ -11,7 +11,7 @@ import { useLiveResource } from "../../components/useLiveResource.ts";
 import { HomeView } from "./HomeView.tsx";
 
 // The sample site searches for nothing, so it has no search state.
-type HomeData = { readonly jobs: readonly Job[]; readonly pull?: Pull };
+type HomeData = { readonly jobs: readonly Job[]; readonly pull?: Pull; readonly scoring?: Scoring };
 
 export function HomePage() {
   return SAMPLE_DATA ? <SampleHome /> : <LiveHome />;
@@ -38,7 +38,7 @@ function HomeStateView({ state, retry }: { readonly state: LoadState<HomeData, F
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
-        <HomeView jobs={state.value.jobs} pull={state.value.pull} />
+        <HomeView jobs={state.value.jobs} pull={state.value.pull} scoring={state.value.scoring} onUpdated={retry} />
       ) : (
         <div className="pad stack">
           {state.status === "failed" ? (

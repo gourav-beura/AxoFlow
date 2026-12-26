@@ -458,7 +458,7 @@ async fn a_record_that_is_open_shows_no_email_or_session_id() {
     let tracer = Tracer::start(Some(&settings(addr))).unwrap();
     let account = Account {
         user_id: OWNER.to_string(),
-        session_id: "an-invented-session-id".to_string(),
+        session_id: Some("an-invented-session-id".to_string()),
     };
     let record = tracer.record(started_call(1), Some(account));
     let shown = format!("{record:?} {tracer:?}");
@@ -562,6 +562,7 @@ async fn the_server_traces_a_reading_and_a_stop_waits_for_it_to_be_sent() {
         pull_jobs: false,
         tracer: Tracer::start(Some(&settings(slow))).unwrap(),
         reporter: Reporter::off(),
+        scoring: Default::default(),
     };
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(run_all(

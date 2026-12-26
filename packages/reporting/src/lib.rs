@@ -206,6 +206,8 @@ pub enum Fault {
     LeaseSweep,
     /// The pull of the company boards stopped.
     JobPull,
+    /// Match scoring could not go on: the database, the API, a lost batch or its results. No text.
+    JobScoring,
     /// A panic: the source file and line, never its text.
     Panic { file: String, line: u32 },
     /// An error in the browser, the throwing frame first.
@@ -301,6 +303,14 @@ impl Event {
                 "The job pull stopped.",
                 "job_pull".to_string(),
                 "job_pull".to_string(),
+            ),
+            Fault::JobScoring => (
+                "backend",
+                "rust",
+                "job_scoring",
+                "Match scoring failed.",
+                "job_scoring".to_string(),
+                "job_scoring".to_string(),
             ),
             Fault::Panic { file, line } => {
                 let file = file_name(file).to_string();

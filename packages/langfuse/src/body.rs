@@ -88,7 +88,9 @@ fn attributes(trace: &Trace, environment: &str, release: Option<&str>) -> Vec<Va
     ];
     if let Some(account) = &trace.account {
         list.push(text("langfuse.user.id", &account.user_id));
-        list.push(text("langfuse.session.id", &account.session_id));
+        if let Some(session_id) = &account.session_id {
+            list.push(text("langfuse.session.id", session_id));
+        }
     }
     if let Some(release) = release {
         list.push(text("langfuse.release", release));

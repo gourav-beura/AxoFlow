@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axoflow_db::Store;
 use axoflow_reporting::{Fault, Reporter};
-use axoflow_resume::ClaudeReader;
+use axoflow_resume::{ClaudeReader, ClaudeScorer};
 use axoflow_storage::Storage;
 use tokio::sync::watch;
 
@@ -19,6 +19,7 @@ use crate::pull::{self, ReadFeed};
 use crate::reports;
 use crate::resume::ResumeParser;
 use crate::runner::STATION_LIMIT;
+use crate::scoring::{self, Scoring};
 use crate::settings::Config;
 use crate::stations::Stations;
 use crate::stations::stand_in::StandIns;
@@ -42,6 +43,8 @@ pub struct DashboardEndpoint<P = ClaudeReader> {
     pub tracer: Tracer,
     /// Where errors and page views go.
     pub reporter: Reporter,
+    /// Whether this server scores jobs, and what the scoring task last found.
+    pub scoring: Scoring,
 }
 
 /// Runs the server with the stand-ins until a stop signal, with the grace above.
@@ -59,7 +62,7 @@ where
 }
 
 /// Migrates the database named in `config`, then runs the tools endpoint and the dashboard until `shutdown` completes,
-/// and the pull of the company boards beside them when it is on. The built files are checked before anything else
+/// and the pull of the company boards beside them when it is on, and match scoring when it is on and there is a key. The built files are checked before anything else
 /// starts, so a bad folder stops the start with nothing changed.
 pub async fn serve_reading<S, F>(
     config: Config,
@@ -100,6 +103,32 @@ where
     let dashboard_listener = tokio::net::TcpListener::bind(config.dashboard.addr)
         .await
         .map_err(|_| format!("could not listen on {}", config.dashboard.addr))?;
+    // Scoring needs both: a key to call with, and pulled jobs to score.
+    let scorer = config
+        .anthropic_api_key
+        .as_ref()
+        .filter(|_| config.pull_jobs)
+        .and_then(|key| ClaudeScorer::new(key.expose()));
+    let scoring = Scoring::new(scorer.is_some());
+    let (stop_scoring, scoring_stopped) = watch::channel(false);
+    let scoring_task = scorer.map(|scorer| {
+        tokio::spawn(scoring::run(
+            store.clone(),
+            scorer,
+            scoring.clone(),
+            tracer.clone(),
+            reporter.clone(),
+            scoring::CHECK_EVERY,
+            scoring_stopped,
+        ))
+    });
+    // The stop signal also tells the scoring task, which finishes the call it is in.
+    let (signalled, mut signal_time) = watch::channel(None);
+    let shutdown = async move {
+        shutdown.await;
+        let _ = stop_scoring.send(true);
+        let _ = signalled.send(Some(tokio::time::Instant::now()));
+    };
     let dashboard = DashboardEndpoint {
         listener: dashboard_listener,
         access: Access::new(&config.dashboard),
@@ -109,6 +138,7 @@ where
         pull_jobs: config.pull_jobs,
         tracer,
         reporter: reporter.clone(),
+        scoring,
     };
     let pulling = config.pull_jobs.then(|| {
         tokio::spawn(pull::run(
@@ -130,6 +160,16 @@ where
         SHUTDOWN_GRACE,
     )
     .await;
+    // A create call under way gets what is left of the grace. A batch that is not confirmed is counted as spent.
+    if let Some(mut task) = scoring_task {
+        let since = *signal_time.borrow_and_update();
+        let left = since.map_or(Duration::ZERO, |at| {
+            SHUTDOWN_GRACE.saturating_sub(at.elapsed())
+        });
+        if tokio::time::timeout(left, &mut task).await.is_err() {
+            task.abort();
+        }
+    }
     // What the pull has not saved is read again after a restart.
     if let Some(pulling) = pulling {
         pulling.abort();
@@ -225,7 +265,8 @@ where
                 endpoint.storage,
                 endpoint.pull_jobs,
             )
-            .layer(axum::Extension(endpoint.tracer.clone()));
+            .layer(axum::Extension(endpoint.tracer.clone()))
+            .layer(axum::Extension(endpoint.scoring));
             let app = reports::with_reporter(app, endpoint.reporter);
             tracer = endpoint.tracer;
             println!("dashboard listening on {dashboard_addr}");

@@ -68,17 +68,28 @@ export function Filters({
       >
         Remote only
       </button>
-      <span className="seg sp" role="group" aria-label="Layout">
-        {VIEWS.map(([view, label]) => (
-          <button
-            key={view}
-            type="button"
-            aria-pressed={filters.view === view}
-            onClick={() => { onChange({ view }); }}
-          >
-            {label}
-          </button>
-        ))}
+      <span className="sp row wrap">
+        <select
+          className="fsel"
+          aria-label="Sort"
+          value={filters.sort}
+          onChange={(event) => { onChange({ sort: event.target.value === "new" ? "new" : "match" }); }}
+        >
+          <option value="match">Best match</option>
+          <option value="new">Newest</option>
+        </select>
+        <span className="seg" role="group" aria-label="Layout">
+          {VIEWS.map(([view, label]) => (
+            <button
+              key={view}
+              type="button"
+              aria-pressed={filters.view === view}
+              onClick={() => { onChange({ view }); }}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
       </span>
     </div>
   );

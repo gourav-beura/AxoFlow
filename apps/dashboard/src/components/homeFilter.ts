@@ -7,12 +7,15 @@ const MOST_SHOWN = 1000;
 
 export type HomeView = "cards" | "list";
 
+export type HomeSort = "match" | "new";
+
 export type HomeFilters = {
   readonly text: string;
   readonly source: string;
   readonly location: string;
   readonly remoteOnly: boolean;
   readonly view: HomeView;
+  readonly sort: HomeSort;
   readonly shown: number;
 };
 
@@ -25,6 +28,7 @@ export function homeFilters(search: string): HomeFilters {
     location: query.get("loc") ?? "",
     remoteOnly: query.get("remote") === "1",
     view: query.get("view") === "list" ? "list" : "cards",
+    sort: query.get("sort") === "new" ? "new" : "match",
     shown: Number.isInteger(shown) && shown >= FIRST && shown <= MOST_SHOWN ? shown : FIRST,
   };
 }
@@ -35,6 +39,7 @@ function params(filters: HomeFilters, query = new URLSearchParams()): string {
   if (filters.location !== "") query.set("loc", filters.location);
   if (filters.remoteOnly) query.set("remote", "1");
   if (filters.view === "list") query.set("view", "list");
+  if (filters.sort === "new") query.set("sort", "new");
   if (filters.shown !== FIRST) query.set("n", String(filters.shown));
   const string = query.toString();
   return string === "" ? "" : `?${string}`;
@@ -91,6 +96,11 @@ export function localDay(value: string | number): number {
 // The latest day AxoFlow found a job comes first. Within a day the API's order stays (sort is stable).
 export function newestFirst<T extends { readonly foundAt: string }>(jobs: readonly T[]): readonly T[] {
   return [...jobs].sort((a, b) => localDay(b.foundAt) - localDay(a.foundAt));
+}
+
+// The highest score first, and jobs with no score last. Equal scores keep the API's order (sort is stable).
+export function bestFirst<T extends { readonly score: number | null }>(jobs: readonly T[]): readonly T[] {
+  return [...jobs].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
 }
 
 // The boards send "greenhouse"; the page writes "Greenhouse".

@@ -606,3 +606,36 @@ async fn a_copy_that_does_not_match_changes_nothing() {
             .unwrap();
     assert_eq!(applied, 6);
 }
+
+/// Match scores: 0008 only adds. A database at 0007 keeps its job, gains three empty tables and allows one open batch.
+#[tokio::test]
+async fn a_database_at_0007_keeps_its_jobs_and_gains_the_score_tables() {
+    let options = at_version(7).await;
+    let pool = server_pool(options.clone()).await;
+    let url = "https://example.com/at-0007";
+    let id = support::raw_insert(&pool, url, "found", None, false)
+        .await
+        .unwrap();
+    let store = Store::connect_with(options).await.unwrap();
+    store.migrate().await.unwrap();
+    assert_eq!(store.job(id).await.unwrap().posting.url, url);
+    for table in ["score_days", "score_batches", "score_requests"] {
+        let rows: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
+    sqlx::query("INSERT INTO score_days (day, committed_nano) VALUES ('2026-01-01', 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let open = "INSERT INTO score_batches (day, state, request_count, reserved_nano, created_at_ms) \
+                VALUES ('2026-01-01', 'sending', 1, 0, 0)";
+    sqlx::query(open).execute(&pool).await.unwrap();
+    assert!(
+        sqlx::query(open).execute(&pool).await.is_err(),
+        "a second open batch"
+    );
+}

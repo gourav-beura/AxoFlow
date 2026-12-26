@@ -25,13 +25,13 @@ const TRACES_PATH: &str = "/api/public/otel/v1/traces";
 /// The most of an answer that is read.
 const ANSWER_LIMIT: usize = 64 * 1024;
 
-/// Who made a call: the signed-in account and its sign-in. Its `Debug` output holds neither.
+/// Who a call was made for: the account and, when one of its sign-ins made the call, that sign-in. Its `Debug` output holds neither.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Account {
     /// The account's email, which Langfuse shows as the user.
     pub user_id: String,
-    /// The same for every call of one sign-in.
-    pub session_id: String,
+    /// The same for every call of one sign-in. None when no sign-in made the call, such as a scoring run.
+    pub session_id: Option<String>,
 }
 
 impl core::fmt::Debug for Account {

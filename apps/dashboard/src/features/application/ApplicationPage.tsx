@@ -22,6 +22,7 @@ import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { jobFields, text, when } from "./jobFields.ts";
 import { JobTabs, type Tab } from "./JobTabs.tsx";
+import { MatchReason } from "./MatchReason.tsx";
 
 const FLAGS: { readonly [flag in Flag]: string } = {
   question: "A question for you",
@@ -142,6 +143,7 @@ function applicationTabs({ job, posting, brief, replies, history, proof }: Appli
     label: "Job description",
     content: (
       <section className="card cardp stack jd">
+        <MatchReason job={job} hasDescription={posting.description !== null} />
         <div className="sr"><h2 className="h">Posting</h2></div>
         {posting.description !== null ? <PlainText value={posting.description} /> : null}
         {posting.description === null && job.platform.toLowerCase() === "workday" ? (

@@ -653,3 +653,19 @@ fn browser_errors_leave_room_for_the_backend_errors() {
     reporter.error(browser_at(129));
     assert_eq!(event(&next(&received))["transaction"], "job");
 }
+
+/// AC15: scoring reports one fixed kind, with no text of its own.
+#[test]
+fn a_scoring_fault_is_one_fixed_kind() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (lines, _) = log();
+    let reporter = Reporter::start(Some(dsn(addr)), None, None, lines);
+    reporter.error(Fault::JobScoring);
+    let event = event(&next(&received));
+    assert_eq!(event["transaction"], "job_scoring");
+    assert_eq!(event["exception"]["values"][0]["type"], "job_scoring");
+    assert_eq!(
+        event["exception"]["values"][0]["value"],
+        "Match scoring failed."
+    );
+}

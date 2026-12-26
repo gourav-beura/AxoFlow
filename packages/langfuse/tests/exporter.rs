@@ -38,6 +38,7 @@ fn call() -> ModelCall {
         input: "the invented instruction".to_string(),
         output: Some("the invented answer".to_string()),
         outcome: Outcome::Ok,
+        batch: false,
         request_id: Some("req_test".to_string()),
         instruction_version: Some(1),
         tags: &["profile"],
@@ -52,7 +53,7 @@ fn signed_in() -> Trace {
     let mut trace = trace(call());
     trace.account = Some(Account {
         user_id: EMAIL.to_string(),
-        session_id: SESSION_ID.to_string(),
+        session_id: Some(SESSION_ID.to_string()),
     });
     trace
 }
@@ -507,4 +508,18 @@ async fn no_line_error_or_debug_output_holds_the_email_or_the_session_id() {
     let lines = lines.lock().unwrap().join("\n");
     assert!(lines.contains("the queue of traces is full"), "{lines}");
     clean(&lines);
+}
+
+/// AC15: a call that no sign-in made has its user and no session attribute, not even a placeholder.
+#[tokio::test]
+async fn a_call_with_no_sign_in_sends_the_user_and_no_session() {
+    let (url, requests) = listen(Reply::Answer(200, "{}"));
+    let mut trace = signed_in();
+    if let Some(account) = &mut trace.account {
+        account.session_id = None;
+    }
+    langfuse(&url).deliver(&trace).await.unwrap();
+    let sent = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(sent.body.contains("langfuse.user.id"));
+    assert!(!sent.body.contains("langfuse.session.id"));
 }

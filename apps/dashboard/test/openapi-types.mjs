@@ -6,6 +6,8 @@ const DASHBOARD_SCHEMAS = [
   "Time",
   "Url",
   "Job",
+  "JobMatch",
+  "Scoring",
   "JobsResponse",
   "Pull",
   "PullRunning",

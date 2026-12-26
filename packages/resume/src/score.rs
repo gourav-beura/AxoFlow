@@ -370,13 +370,12 @@ pub fn scored_output(checked: &Checked, details: &Details) -> Option<String> {
 }
 
 /// The record of one job that the model scored in a batch. Its input is the instruction, the job's ID and the sizes of
-/// the two blocks, never their text. `version` is the instruction version the request was sent with: a batch of a
+/// the two blocks, candidate then posting, never their text. `version` is the instruction version the request was sent with: a batch of a
 /// previous build is recorded with its number, without the text this build holds.
 pub fn scored_call(
     job_id: i64,
     version: u32,
-    candidate_bytes: usize,
-    posting_bytes: usize,
+    (candidate_bytes, posting_bytes): (usize, usize),
     model: String,
     tokens: Option<Tokens>,
     output: Option<String>,

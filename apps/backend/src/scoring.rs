@@ -429,8 +429,7 @@ impl<S: Scorer> Task<S> {
                 scored_call(
                     request.job_id,
                     request.instruction_version,
-                    sizes.0,
-                    sizes.1,
+                    sizes,
                     model,
                     tokens,
                     output,

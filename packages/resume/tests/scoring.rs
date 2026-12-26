@@ -477,8 +477,7 @@ fn a_scored_job_is_recorded_with_sizes_and_the_checked_answer() {
     let call = scored_call(
         42,
         SCORE_INSTRUCTION_VERSION,
-        1_234,
-        567,
+        (1_234, 567),
         "claude-sonnet-5-6".to_string(),
         None,
         Some(output),
@@ -506,8 +505,7 @@ async fn the_instruction_and_its_version_are_held_together() {
     let call = scored_call(
         1,
         SCORE_INSTRUCTION_VERSION,
-        0,
-        0,
+        (0, 0),
         "claude-sonnet-5-6".to_string(),
         None,
         None,

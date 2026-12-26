@@ -1,0 +1,1091 @@
+//! Filling the employer's form (docs/adr/0062-live-filling.md): Apply adds the job to the fill list, up to five fills
+//! run at once, and the dashboard watches and controls them under `/api/fills` and `/api/jobs/{id}/fill`. The core says
+//! whether a job can be filled and which value goes in which box; the worker types. Nothing here submits, and no job's
+//! stage or history changes because of a fill.
+//!
+//! Fills, their fields and their last pictures are in memory only. No answer but a picture holds a typed value, and no
+//! log line holds a value, a picture or the token.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axoflow_db::{FillJob, Owner, Store};
+use axoflow_pipeline::claim::ApplyQueue;
+use axoflow_pipeline::fill::{
+    FORM_HOST, Facts, FormField, LeftField, MAX_OPEN_FILLS, MAX_WAITING_FILLS, Note, Offer, Plan,
+    form_address, offer, plan,
+};
+use axoflow_worker_client::{
+    Action, End, Error as WorkerError, Field, Picture, Report, State as WorkerState, Status, Worker,
+};
+use axum::Extension;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+
+use crate::access::Access;
+use crate::dashboard::{canonical_id, json_response, not_found, rfc3339};
+use crate::writes::{accept, internal, refusal};
+
+/// The body of a write here is at most a few words.
+const LIMIT: usize = 1024;
+/// The longest label sent, in characters.
+const MAX_LABEL_CHARS: usize = 200;
+
+/// The time since some fixed moment. A test passes its own, so no limit is waited out for real.
+pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
+
+/// The real clock.
+pub fn monotonic() -> Clock {
+    let start = std::time::Instant::now();
+    Arc::new(move || start.elapsed())
+}
+
+/// The limits and the paces of filling. The limits are read on the clock; the paces are real waits.
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
+    /// Between looks at the waiting list.
+    pub tick: Duration,
+    /// Between two looks at one open fill.
+    pub poll: Duration,
+    /// Between two checks that a job is still in the apply queue.
+    pub job_check: Duration,
+    /// Between two checks of the worker's health.
+    pub health: Duration,
+    /// On the clock: the least time between two starts.
+    pub spacing: Duration,
+    /// On the clock: how long a fill may need you or be paused.
+    pub parked: Duration,
+    /// As `parked`, when another job waits.
+    pub parked_waiting: Duration,
+    /// On the clock: how long one fill may last.
+    pub limit: Duration,
+    /// On the clock: how long a finished fill is kept.
+    pub keep: Duration,
+    /// On the clock: how long the worker may not answer before a fill counts as lost.
+    pub silent: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Timing {
+        Timing {
+            tick: Duration::from_millis(250),
+            poll: Duration::from_millis(500),
+            job_check: Duration::from_secs(2),
+            health: Duration::from_secs(30),
+            spacing: Duration::from_secs(2),
+            parked: Duration::from_secs(10 * 60),
+            parked_waiting: Duration::from_secs(2 * 60),
+            limit: Duration::from_secs(20 * 60),
+            keep: Duration::from_secs(24 * 60 * 60),
+            silent: Duration::from_secs(30),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Waiting,
+    Opening,
+    Filling,
+    Pausing,
+    Paused,
+    NeedsYou,
+    Done,
+    Ended,
+}
+
+impl Phase {
+    fn as_str(self) -> &'static str {
+        match self {
+            Phase::Waiting => "waiting",
+            Phase::Opening => "opening",
+            Phase::Filling => "filling",
+            Phase::Pausing => "pausing",
+            Phase::Paused => "paused",
+            Phase::NeedsYou => "needs_you",
+            Phase::Done => "done",
+            Phase::Ended => "ended",
+        }
+    }
+
+    /// Waiting or holding a place: not finished.
+    fn is_active(self) -> bool {
+        !matches!(self, Phase::Done | Phase::Ended)
+    }
+
+    fn allows(self, action: Action) -> bool {
+        match action {
+            Action::Pause => self == Phase::Filling,
+            Action::Continue => self == Phase::Paused,
+            Action::CarryOn => self == Phase::NeedsYou,
+            Action::Stop => self.is_active(),
+        }
+    }
+}
+
+struct Entry {
+    session: u64,
+    job_id: i64,
+    account_id: i64,
+    company: Option<String>,
+    title: Option<String>,
+    phase: Phase,
+    reason: Option<&'static str>,
+    pressed: Duration,
+    started_at_ms: i64,
+    worker_id: Option<String>,
+    fields: Vec<Field>,
+    picture: Option<Picture>,
+    /// The worker is closing this fill's browser, so its place is not free yet.
+    closing: bool,
+}
+
+#[derive(Default)]
+struct List {
+    /// One entry for each job, in the order of the presses.
+    entries: Vec<Entry>,
+    sessions: u64,
+    last_start: Option<Duration>,
+}
+
+impl List {
+    fn waiting(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| e.phase == Phase::Waiting)
+            .count()
+    }
+
+    fn open(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| e.closing || (e.phase.is_active() && e.phase != Phase::Waiting))
+            .count()
+    }
+
+    fn of_job(&mut self, account_id: i64, job_id: i64) -> Option<&mut Entry> {
+        self.entries
+            .iter_mut()
+            .find(|e| e.account_id == account_id && e.job_id == job_id)
+    }
+
+    fn of_session(&mut self, session: u64) -> Option<&mut Entry> {
+        self.entries.iter_mut().find(|e| e.session == session)
+    }
+
+    /// The place in the waiting list, from 1.
+    fn position(&self, session: u64) -> Option<usize> {
+        self.entries
+            .iter()
+            .filter(|e| e.phase == Phase::Waiting)
+            .position(|e| e.session == session)
+            .map(|at| at + 1)
+    }
+}
+
+struct Inner {
+    store: Store,
+    worker: Worker,
+    timing: Timing,
+    clock: Clock,
+    list: Mutex<List>,
+    wake: Notify,
+    walls_missing: AtomicBool,
+    cleaned: AtomicBool,
+    stopping: AtomicBool,
+}
+
+impl Inner {
+    fn list(&self) -> MutexGuard<'_, List> {
+        self.list.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn now(&self) -> Duration {
+        (self.clock)()
+    }
+}
+
+/// The fill list and what runs it. The default is off: nothing is filled, and the offer is `not_set_up`.
+#[derive(Clone, Default)]
+pub struct Filling(Option<Arc<Inner>>);
+
+impl core::fmt::Debug for Filling {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Filling(..)")
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
+}
+
+impl Filling {
+    /// Starts the task that runs the waiting list. It first stops any fill the worker still has, and starts none of them
+    /// again.
+    pub fn start(store: Store, worker: Worker, timing: Timing, clock: Clock) -> Filling {
+        let inner = Arc::new(Inner {
+            store,
+            worker,
+            timing,
+            clock,
+            list: Mutex::new(List::default()),
+            wake: Notify::new(),
+            walls_missing: AtomicBool::new(false),
+            cleaned: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
+        });
+        tokio::spawn(schedule(Arc::clone(&inner)));
+        Filling(Some(inner))
+    }
+
+    /// Ends every fill the worker has, when the server stops.
+    pub async fn stop_all(&self) {
+        if let Some(inner) = &self.0 {
+            inner.stopping.store(true, Ordering::SeqCst);
+            inner.wake.notify_one();
+            stop_worker_fills(inner).await;
+        }
+    }
+
+    fn set_up(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|inner| !inner.walls_missing.load(Ordering::SeqCst))
+    }
+
+    fn waiting(&self) -> usize {
+        self.0.as_ref().map_or(0, |inner| inner.list().waiting())
+    }
+
+    /// Whether the job can be filled, or None when the account has no such job.
+    async fn offer_for(
+        &self,
+        store: &Store,
+        owner: &Owner,
+        job_id: i64,
+    ) -> Result<Option<(Offer, FillJob)>, axoflow_db::Error> {
+        let Some(job) = store.fill_job(owner.account_id, job_id).await? else {
+            return Ok(None);
+        };
+        let has_profile = store.profile(owner.account_id).await?.is_some();
+        let offered = offer(&Facts {
+            set_up: self.set_up(),
+            first_account: owner.first,
+            platform: &job.platform,
+            requisition_id: job.requisition_id.as_deref(),
+            queue: job.apply_queue,
+            board: job.board.as_deref(),
+            has_profile,
+            waiting: self.waiting(),
+        });
+        Ok(Some((offered, job)))
+    }
+
+    /// Whether the job stands in the apply queue now, so that Apply knows whether its press moved it there.
+    pub(crate) async fn started(&self, store: &Store, account_id: i64, job_id: i64) -> bool {
+        matches!(
+            store.fill_job(account_id, job_id).await,
+            Ok(Some(job)) if job.apply_queue == ApplyQueue::Started
+        )
+    }
+
+    /// Adds the job after Apply moved it, when it can be filled. A fill that cannot start never fails Apply.
+    pub(crate) async fn applied(&self, store: &Store, owner: &Owner, job_id: i64) {
+        match self.offer_for(store, owner, job_id).await {
+            Ok(Some((Offer::CanStart, job))) => self.add(owner.account_id, job_id, job),
+            Ok(_) => {}
+            Err(_) => eprintln!("fill: job {job_id} could not be added to the fill list"),
+        }
+    }
+
+    /// Adds the job to the waiting list, unless it already waits or is open. An earlier finished fill is replaced.
+    fn add(&self, account_id: i64, job_id: i64, job: FillJob) {
+        let Some(inner) = &self.0 else { return };
+        let now = inner.now();
+        let mut list = inner.list();
+        if list
+            .of_job(account_id, job_id)
+            .is_some_and(|e| e.phase.is_active())
+        {
+            return;
+        }
+        let replaced = list
+            .entries
+            .iter()
+            .position(|e| e.account_id == account_id && e.job_id == job_id);
+        if let Some(at) = replaced {
+            let old = list.entries.remove(at);
+            release(inner, old.worker_id, old.phase);
+        }
+        // The oldest finished fills make room.
+        while list.entries.len() >= MAX_WAITING_FILLS {
+            let Some(at) = list.entries.iter().position(|e| !e.phase.is_active()) else {
+                break;
+            };
+            let old = list.entries.remove(at);
+            release(inner, old.worker_id, old.phase);
+        }
+        list.sessions += 1;
+        let session = list.sessions;
+        list.entries.push(Entry {
+            session,
+            job_id,
+            account_id,
+            company: job.company,
+            title: job.title,
+            phase: Phase::Waiting,
+            reason: None,
+            pressed: now,
+            started_at_ms: now_ms(),
+            worker_id: None,
+            fields: Vec::new(),
+            picture: None,
+            closing: false,
+        });
+        drop(list);
+        inner.wake.notify_one();
+    }
+
+    /// Stops the job's fill when it was taken back, or takes it off the waiting list.
+    pub(crate) fn taken_back(&self, account_id: i64, job_id: i64) {
+        let Some(inner) = &self.0 else { return };
+        let session = {
+            let mut list = inner.list();
+            list.of_job(account_id, job_id)
+                .map(|e| (e.session, e.phase))
+        };
+        if let Some((session, phase)) = session {
+            drop_or_end(inner, session, phase, End::JobChanged);
+        }
+    }
+}
+
+/// A job that is no longer in the apply queue: a waiting one leaves the list, and an open one ends.
+fn drop_or_end(inner: &Arc<Inner>, session: u64, phase: Phase, why: End) {
+    if phase == Phase::Waiting {
+        inner.list().entries.retain(|e| e.session != session);
+    } else {
+        finish(inner, session, why);
+    }
+}
+
+/// Closes the browser a finished fill may still hold.
+fn release(inner: &Arc<Inner>, worker_id: Option<String>, phase: Phase) {
+    if let (Some(id), Phase::Done) = (worker_id, phase) {
+        let inner = Arc::clone(inner);
+        tokio::spawn(async move {
+            let _ = inner.worker.end(&id, End::Finished).await;
+        });
+    }
+}
+
+/// Ends an open or waiting fill: the list says so at once, and then the worker closes the browser and its last picture
+/// is kept.
+fn finish(inner: &Arc<Inner>, session: u64, why: End) {
+    let worker_id = {
+        let mut list = inner.list();
+        let Some(entry) = list.of_session(session) else {
+            return;
+        };
+        if !entry.phase.is_active() {
+            return;
+        }
+        entry.phase = Phase::Ended;
+        entry.reason = Some(why.as_str());
+        entry.closing = entry.worker_id.is_some();
+        entry.worker_id.clone()
+    };
+    inner.wake.notify_one();
+    let Some(id) = worker_id else { return };
+    let inner = Arc::clone(inner);
+    tokio::spawn(async move {
+        let _ = inner.worker.end(&id, why).await;
+        keep_picture(&inner, session, &id).await;
+        if let Some(entry) = inner.list().of_session(session) {
+            entry.closing = false;
+        }
+        inner.wake.notify_one();
+    });
+}
+
+/// Copies the fill's last picture, which the worker may drop later.
+async fn keep_picture(inner: &Inner, session: u64, id: &str) {
+    if let Ok(Some(picture)) = inner.worker.frame(id, 0).await
+        && let Some(entry) = inner.list().of_session(session)
+    {
+        entry.picture = Some(picture);
+    }
+}
+
+async fn stop_worker_fills(inner: &Inner) -> bool {
+    let Ok(ids) = inner.worker.fills().await else {
+        return false;
+    };
+    for id in ids {
+        let _ = inner.worker.end(&id, End::Stopped).await;
+    }
+    true
+}
+
+/// Runs the waiting list: checks the worker, forgets old fills, drops jobs that were taken back and starts the next one
+/// when a place is free.
+async fn schedule(inner: Arc<Inner>) {
+    let mut health_at: Option<tokio::time::Instant> = None;
+    let mut jobs_at = tokio::time::Instant::now();
+    while !inner.stopping.load(Ordering::SeqCst) {
+        if health_at.is_none_or(|at| at.elapsed() >= inner.timing.health) {
+            health_at = Some(tokio::time::Instant::now());
+            if let Ok(health) = inner.worker.health().await {
+                inner
+                    .walls_missing
+                    .store(health.walls_missing(), Ordering::SeqCst);
+            }
+        }
+        if !inner.cleaned.load(Ordering::SeqCst) && stop_worker_fills(&inner).await {
+            inner.cleaned.store(true, Ordering::SeqCst);
+        }
+        forget_old(&inner);
+        if jobs_at.elapsed() >= inner.timing.job_check {
+            jobs_at = tokio::time::Instant::now();
+            check_jobs(&inner).await;
+        }
+        start_next(&inner);
+        tokio::select! {
+            () = inner.wake.notified() => {}
+            () = tokio::time::sleep(inner.timing.tick) => {}
+        }
+    }
+}
+
+fn forget_old(inner: &Inner) {
+    let now = inner.now();
+    let keep = inner.timing.keep;
+    inner
+        .list()
+        .entries
+        .retain(|e| e.phase.is_active() || now.saturating_sub(e.pressed) < keep);
+}
+
+/// Stops the fills whose job is no longer in the apply queue.
+async fn check_jobs(inner: &Arc<Inner>) {
+    let active: Vec<(u64, i64, i64, Phase)> = inner
+        .list()
+        .entries
+        .iter()
+        .filter(|e| e.phase.is_active())
+        .map(|e| (e.session, e.account_id, e.job_id, e.phase))
+        .collect();
+    for (session, account_id, job_id, phase) in active {
+        let gone = match inner.store.fill_job(account_id, job_id).await {
+            Ok(Some(job)) => job.apply_queue != ApplyQueue::Started,
+            Ok(None) => true,
+            // A read that failed says nothing about the job.
+            Err(_) => false,
+        };
+        if gone {
+            drop_or_end(inner, session, phase, End::JobChanged);
+        }
+    }
+}
+
+/// Starts the first waiting fill when fewer than five are open and the last start was long enough ago.
+fn start_next(inner: &Arc<Inner>) {
+    let now = inner.now();
+    let mut list = inner.list();
+    let spaced = list
+        .last_start
+        .is_none_or(|at| now.saturating_sub(at) >= inner.timing.spacing);
+    if !spaced || list.open() >= MAX_OPEN_FILLS {
+        return;
+    }
+    // Finished fills that still hold a browser make room.
+    if list.waiting() > 0 {
+        for entry in &mut list.entries {
+            if entry.phase == Phase::Done {
+                release(inner, entry.worker_id.take(), Phase::Done);
+            }
+        }
+    }
+    let Some(entry) = list.entries.iter_mut().find(|e| e.phase == Phase::Waiting) else {
+        return;
+    };
+    entry.phase = Phase::Opening;
+    let session = entry.session;
+    list.last_start = Some(now);
+    drop(list);
+    tokio::spawn(run(Arc::clone(inner), session));
+}
+
+fn end_without_worker(inner: &Inner, session: u64, reason: &'static str) {
+    if let Some(entry) = inner.list().of_session(session)
+        && entry.phase.is_active()
+    {
+        entry.phase = Phase::Ended;
+        entry.reason = Some(reason);
+    }
+    inner.wake.notify_one();
+}
+
+/// Opens one fill in the worker and follows it to its end. It waits for no other fill and changes none.
+async fn run(inner: Arc<Inner>, session: u64) {
+    let Some((account_id, job_id)) = inner
+        .list()
+        .of_session(session)
+        .map(|e| (e.account_id, e.job_id))
+    else {
+        return;
+    };
+    let address = match inner.store.fill_job(account_id, job_id).await {
+        Ok(Some(job)) if job.apply_queue == ApplyQueue::Started => job
+            .board
+            .as_deref()
+            .zip(job.requisition_id.as_deref())
+            .and_then(|(board, requisition)| form_address(board, requisition)),
+        _ => None,
+    };
+    let Some(address) = address else {
+        end_without_worker(&inner, session, End::JobChanged.as_str());
+        return;
+    };
+    let id = match inner.worker.start(&address).await {
+        Ok(id) => id,
+        Err(WorkerError::Busy) => {
+            // A browser is still closing: the job waits for its turn again.
+            if let Some(entry) = inner.list().of_session(session)
+                && entry.phase == Phase::Opening
+            {
+                entry.phase = Phase::Waiting;
+            }
+            return;
+        }
+        Err(error) => {
+            if error == WorkerError::NotReady {
+                inner.walls_missing.store(true, Ordering::SeqCst);
+            }
+            eprintln!("fill: job {job_id} did not start: {error}");
+            end_without_worker(&inner, session, "browser_unavailable");
+            return;
+        }
+    };
+    let stopped = {
+        let mut list = inner.list();
+        match list.of_session(session) {
+            Some(entry) if entry.phase.is_active() => {
+                entry.worker_id = Some(id.clone());
+                false
+            }
+            _ => true,
+        }
+    };
+    if stopped {
+        // It was stopped while it was opening.
+        let _ = inner.worker.end(&id, End::Stopped).await;
+        return;
+    }
+    follow(&inner, session, account_id, job_id, &id).await;
+}
+
+fn phase_of(state: WorkerState) -> Phase {
+    match state {
+        WorkerState::Opening => Phase::Opening,
+        WorkerState::Filling => Phase::Filling,
+        WorkerState::Pausing => Phase::Pausing,
+        WorkerState::Paused => Phase::Paused,
+        WorkerState::NeedsYou => Phase::NeedsYou,
+        WorkerState::Done => Phase::Done,
+        WorkerState::Ended => Phase::Ended,
+    }
+}
+
+/// Takes the worker's report into the list. False when the fill is no longer this one or has ended here.
+fn take(inner: &Inner, session: u64, report: &Report) -> bool {
+    let mut list = inner.list();
+    let Some(entry) = list.of_session(session) else {
+        return false;
+    };
+    if !entry.phase.is_active() {
+        return false;
+    }
+    entry.fields.clone_from(&report.fields);
+    let phase = phase_of(report.state);
+    // Done is shown once its last picture is here.
+    if phase != Phase::Done && phase != Phase::Ended {
+        entry.phase = phase;
+        entry.reason = report.reason.map(|reason| reason.as_str());
+    }
+    true
+}
+
+/// The plan for this reading of the form, from the profile saved now.
+async fn plan_for(inner: &Inner, account_id: i64, fields: &[Field]) -> Option<Plan> {
+    let profile = inner.store.profile(account_id).await.ok()?;
+    let keys: Vec<FormField<'_>> = fields
+        .iter()
+        .map(|field| FormField {
+            key: &field.key,
+            id: field.id.as_deref(),
+            label: &field.label,
+            kind: field.kind,
+        })
+        .collect();
+    Some(match profile {
+        Some(profile) => plan(&keys, &profile.details),
+        None => Plan {
+            values: Vec::new(),
+            left: fields
+                .iter()
+                .map(|field| LeftField {
+                    key: field.key.clone(),
+                    note: Note::NotInProfile,
+                })
+                .collect(),
+        },
+    })
+}
+
+/// Follows one open fill: sends the plan for each reading, keeps the limits, and takes the result.
+async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, id: &str) {
+    let started = inner.now();
+    let mut planned = 0;
+    let mut parked_since = None;
+    let mut heard = started;
+    loop {
+        tokio::time::sleep(inner.timing.poll).await;
+        if inner.stopping.load(Ordering::SeqCst) {
+            return;
+        }
+        let current = inner.list().of_session(session).map(|e| e.phase);
+        if !current.is_some_and(Phase::is_active) {
+            return;
+        }
+        let now = inner.now();
+        if now.saturating_sub(started) >= inner.timing.limit {
+            finish(inner, session, End::TimeLimit);
+            return;
+        }
+        let report = match inner.worker.report(id).await {
+            Ok(report) => report,
+            Err(error) => {
+                // A worker that restarted has forgotten the fill.
+                if error == WorkerError::Missing || now.saturating_sub(heard) >= inner.timing.silent
+                {
+                    end_without_worker(inner, session, "restarted");
+                    return;
+                }
+                continue;
+            }
+        };
+        heard = now;
+        if !take(inner, session, &report) {
+            return;
+        }
+        match report.state {
+            WorkerState::Done | WorkerState::Ended => {
+                keep_picture(inner, session, id).await;
+                let mut list = inner.list();
+                let waiting = list.waiting() > 0;
+                let Some(entry) = list.of_session(session) else {
+                    return;
+                };
+                if !entry.phase.is_active() {
+                    return;
+                }
+                entry.phase = phase_of(report.state);
+                entry.reason = report.reason.map(|reason| reason.as_str());
+                if waiting && entry.phase == Phase::Done {
+                    let worker_id = entry.worker_id.take();
+                    release(inner, worker_id, Phase::Done);
+                }
+                drop(list);
+                inner.wake.notify_one();
+                return;
+            }
+            WorkerState::NeedsYou | WorkerState::Paused => {
+                let since = *parked_since.get_or_insert(now);
+                let allowed = if inner.list().waiting() > 0 {
+                    inner.timing.parked_waiting
+                } else {
+                    inner.timing.parked
+                };
+                if now.saturating_sub(since) >= allowed {
+                    finish(inner, session, End::Parked);
+                    return;
+                }
+            }
+            _ => parked_since = None,
+        }
+        if report.form_version > planned {
+            let Some(made) = plan_for(inner, account_id, &report.fields).await else {
+                continue;
+            };
+            match inner.worker.plan(id, report.form_version, &made).await {
+                Ok(()) | Err(WorkerError::AlreadyPlanned) => planned = report.form_version,
+                Err(error) => eprintln!("fill: job {job_id} was not planned: {error}"),
+            }
+        }
+    }
+}
+
+struct Shared {
+    store: Store,
+    access: Arc<Access>,
+}
+
+pub(crate) fn routes(store: Store, access: Arc<Access>) -> axum::Router {
+    axum::Router::new()
+        .route("/api/fills", get(list_fills))
+        .route("/api/jobs/{id}/fill", get(read_fill).post(fill_again))
+        .route("/api/jobs/{id}/fill/frame", get(frame))
+        .route("/api/jobs/{id}/fill/control", post(control))
+        .with_state(Arc::new(Shared { store, access }))
+}
+
+fn filling_of(extension: Option<Extension<Filling>>) -> Filling {
+    extension
+        .map(|Extension(filling)| filling)
+        .unwrap_or_default()
+}
+
+fn job_id(path: Result<Path<String>, PathRejection>) -> Option<i64> {
+    path.ok().and_then(|Path(text)| canonical_id(&text))
+}
+
+fn started(ms: i64) -> String {
+    rfc3339(ms).unwrap_or_default()
+}
+
+fn label(text: &str) -> String {
+    text.chars().take(MAX_LABEL_CHARS).collect()
+}
+
+async fn list_fills(
+    State(_): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+) -> Response {
+    let filling = filling_of(filling);
+    let mut fills = Vec::new();
+    if let Some(inner) = &filling.0 {
+        let list = inner.list();
+        for entry in list.entries.iter().rev() {
+            if entry.account_id != owner.account_id {
+                continue;
+            }
+            let filled = entry
+                .fields
+                .iter()
+                .filter(|f| matches!(f.status, Status::Filled | Status::AlreadyThere))
+                .count();
+            let total = entry
+                .fields
+                .iter()
+                .filter(|f| f.status != Status::LeftForYou)
+                .count();
+            fills.push(json!({
+                "jobId": entry.job_id.to_string(),
+                "company": entry.company,
+                "title": entry.title,
+                "state": entry.phase.as_str(),
+                "reason": entry.reason,
+                "position": list.position(entry.session),
+                "filled": filled,
+                "total": total,
+                "startedAt": started(entry.started_at_ms),
+            }));
+        }
+    }
+    json_response(StatusCode::OK, &json!({ "fills": fills }))
+}
+
+/// The job page's view of its fill.
+fn fill_json(
+    filling: &Filling,
+    offered: Offer,
+    job: &FillJob,
+    account_id: i64,
+    job_id: i64,
+) -> Value {
+    let session = filling.0.as_ref().and_then(|inner| {
+        let mut list = inner.list();
+        list.of_job(account_id, job_id).map(|entry| {
+            let shown = matches!(entry.phase, Phase::NeedsYou | Phase::Ended);
+            let fields: Vec<Value> = entry
+                .fields
+                .iter()
+                .map(|field| {
+                    json!({
+                        "label": label(&field.label),
+                        "required": field.required,
+                        "status": field.status.as_str(),
+                        "note": field.note.map(Note::as_str),
+                    })
+                })
+                .collect();
+            json!({
+                "id": format!("{}-{}", entry.started_at_ms, entry.session),
+                "state": entry.phase.as_str(),
+                "reason": entry.reason.filter(|_| shown),
+                "startedAt": started(entry.started_at_ms),
+                "fields": fields,
+            })
+        })
+    });
+    let host = (job.platform == "greenhouse").then_some(FORM_HOST);
+    json!({ "offer": offered.as_str(), "host": host, "session": session })
+}
+
+/// The job's offer, or the answer that says why it cannot be read.
+async fn offered(
+    shared: &Shared,
+    filling: &Filling,
+    owner: &Owner,
+    id: i64,
+) -> Result<(Offer, FillJob), Response> {
+    match filling.offer_for(&shared.store, owner, id).await {
+        Ok(Some(found)) => Ok(found),
+        Ok(None) => Err(not_found()),
+        Err(_) => Err(internal("the fill")),
+    }
+}
+
+async fn read_fill(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+) -> Response {
+    let filling = filling_of(filling);
+    let Some(id) = job_id(path) else {
+        return not_found();
+    };
+    match offered(&shared, &filling, &owner, id).await {
+        Ok((offer, job)) => json_response(
+            StatusCode::OK,
+            &fill_json(&filling, offer, &job, owner.account_id, id),
+        ),
+        Err(answer) => answer,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+
+fn unavailable() -> Response {
+    refusal(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "fill_unavailable",
+        "Filling did not answer. Try again in a moment.",
+    )
+}
+
+fn changed() -> Response {
+    refusal(
+        StatusCode::CONFLICT,
+        "fill_changed",
+        "This fill has moved on. The page shows where it is now.",
+    )
+}
+
+/// Fill again: a new fill for a job that can be filled, or the one that is already waiting or open.
+async fn fill_again(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if let Err(refused) = accept::<Empty>(&shared.access, request, LIMIT).await {
+        return refused;
+    }
+    let filling = filling_of(filling);
+    let Some(id) = job_id(path) else {
+        return not_found();
+    };
+    let (offer, job) = match offered(&shared, &filling, &owner, id).await {
+        Ok(found) => found,
+        Err(answer) => return answer,
+    };
+    let active = filling.0.as_ref().is_some_and(|inner| {
+        inner
+            .list()
+            .of_job(owner.account_id, id)
+            .is_some_and(|e| e.phase.is_active())
+    });
+    if !active {
+        let Some(inner) = filling.0.as_ref().filter(|_| offer == Offer::CanStart) else {
+            return refusal(
+                StatusCode::CONFLICT,
+                "fill_not_offered",
+                "This job can't be filled now.",
+            );
+        };
+        if inner.worker.health().await.is_err() {
+            return unavailable();
+        }
+        filling.add(owner.account_id, id, job.clone());
+    }
+    json_response(
+        StatusCode::OK,
+        &fill_json(&filling, offer, &job, owner.account_id, id),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Control {
+    action: Wanted,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Wanted {
+    Pause,
+    Continue,
+    CarryOn,
+    Stop,
+}
+
+async fn control(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let wanted = match accept::<Control>(&shared.access, request, LIMIT).await {
+        Ok(body) => match body.action {
+            Wanted::Pause => Action::Pause,
+            Wanted::Continue => Action::Continue,
+            Wanted::CarryOn => Action::CarryOn,
+            Wanted::Stop => Action::Stop,
+        },
+        Err(refused) => return refused,
+    };
+    let filling = filling_of(filling);
+    let Some(id) = job_id(path) else {
+        return not_found();
+    };
+    let (offer, job) = match offered(&shared, &filling, &owner, id).await {
+        Ok(found) => found,
+        Err(answer) => return answer,
+    };
+    let Some(inner) = &filling.0 else {
+        return changed();
+    };
+    let found = inner
+        .list()
+        .of_job(owner.account_id, id)
+        .map(|e| (e.session, e.phase, e.worker_id.clone()));
+    let Some((session, phase, worker_id)) = found.filter(|(_, phase, _)| phase.allows(wanted))
+    else {
+        return changed();
+    };
+    if wanted == Action::Stop {
+        finish(inner, session, End::Stopped);
+    } else {
+        let Some(worker_id) = worker_id.filter(|_| phase != Phase::Waiting) else {
+            return changed();
+        };
+        match inner.worker.control(&worker_id, wanted).await {
+            Ok(report) => {
+                take(inner, session, &report);
+            }
+            Err(WorkerError::State | WorkerError::Missing) => return changed(),
+            Err(_) => return unavailable(),
+        }
+    }
+    json_response(
+        StatusCode::OK,
+        &fill_json(&filling, offer, &job, owner.account_id, id),
+    )
+}
+
+/// The number after `after=`, or zero.
+fn after_of(uri: &Uri) -> Option<u64> {
+    match uri.query() {
+        None => Some(0),
+        Some(query) => query
+            .strip_prefix("after=")
+            .filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|text| text.parse().ok()),
+    }
+}
+
+fn picture_answer(picture: Option<Picture>) -> Response {
+    let cache = (header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let sniff = (
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    match picture {
+        None => (StatusCode::NO_CONTENT, [cache, sniff]).into_response(),
+        Some(picture) => (
+            StatusCode::OK,
+            [
+                cache,
+                sniff,
+                (header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
+                (
+                    header::HeaderName::from_static("axoflow-frame"),
+                    HeaderValue::from(picture.number),
+                ),
+            ],
+            picture.jpeg,
+        )
+            .into_response(),
+    }
+}
+
+async fn frame(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    uri: Uri,
+) -> Response {
+    let filling = filling_of(filling);
+    let Some(id) = job_id(path) else {
+        return not_found();
+    };
+    let Some(after) = after_of(&uri) else {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "The request is not valid.",
+        );
+    };
+    match shared.store.fill_job(owner.account_id, id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(),
+        Err(_) => return internal("the picture"),
+    }
+    let found = filling.0.as_ref().and_then(|inner| {
+        let mut list = inner.list();
+        list.of_job(owner.account_id, id).map(|e| {
+            let live = e.worker_id.clone().filter(|_| e.phase.is_active());
+            let kept = e.picture.clone().filter(|picture| picture.number > after);
+            (Arc::clone(inner), live, kept)
+        })
+    });
+    let Some((inner, live, kept)) = found else {
+        return not_found();
+    };
+    if let Some(worker_id) = live
+        && let Ok(picture) = inner.worker.frame(&worker_id, after).await
+    {
+        return picture_answer(picture);
+    }
+    picture_answer(kept)
+}

@@ -3,7 +3,8 @@
 //! reports in `reports.rs`, and
 //! the built dashboard files for every other path. Every request passes the check in `access.rs` first, whatever its
 //! method and path, and every API request then needs a session (`session.rs`), except sign up, log in, the session read
-//! and the password reset. Your two apply-queue moves are in `apply_queue.rs`. The job reads change nothing: no lease
+//! and the password reset. Your two apply-queue moves are in `apply_queue.rs`, and
+//! filling a job's form is in `fill.rs`. The job reads change nothing: no lease
 //! ends, no stage moves and no row is written. Each account
 //! sees its own jobs, and the board also says where the pull of the company boards stands.
 //!
@@ -38,6 +39,7 @@ use crate::answers;
 use crate::apply_queue as queue_routes;
 use crate::approvals;
 use crate::files::{self, Files};
+use crate::fill;
 use crate::list_answer::{self, Steps};
 use crate::profile;
 use crate::pull::PULLED_SOURCE;
@@ -81,6 +83,7 @@ pub fn router<P: ResumeParser>(
     let score_routes = scores::routes(store.clone(), Arc::clone(&access));
     let apply_routes = queue_routes::routes(store.clone(), Arc::clone(&access));
     let approval_routes = approvals::routes(store.clone(), Arc::clone(&access));
+    let fill_routes = fill::routes(store.clone(), Arc::clone(&access));
     let sessions = store.clone();
     let state = Arc::new(Shared {
         store,
@@ -101,6 +104,7 @@ pub fn router<P: ResumeParser>(
         .merge(score_routes)
         .merge(apply_routes)
         .merge(approval_routes)
+        .merge(fill_routes)
         // The last layer runs first: the Tailscale and `Host` check, and then the session.
         .layer(middleware::from_fn_with_state(sessions, require_session))
         .layer(middleware::from_fn_with_state(access, require_access))

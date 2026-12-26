@@ -1,6 +1,7 @@
 //! `POST /api/jobs/{id}/queue` and `POST /api/jobs/{id}/take-back`: you add a found job to your apply queue, or take it
 //! back (docs/adr/0060-apply-queue.md). Both pass the checks of every write, and answer with the job as it is after.
-//! Nothing is applied: the job stays held. Adding it releases it for its letter (docs/adr/0061-writer-and-reviewer.md).
+//! Nothing is applied: the job stays held. Adding it releases it for its letter (docs/adr/0061-writer-and-reviewer.md),
+//! and starts filling its form when it can be filled (docs/adr/0062-live-filling.md). Taking it back stops that.
 
 use std::sync::Arc;
 
@@ -16,6 +17,7 @@ use serde::Deserialize;
 
 use crate::access::Access;
 use crate::dashboard::{canonical_id, job_answer, json_response, not_found};
+use crate::fill::Filling;
 use crate::scoring::Scoring;
 use crate::writes::{accept, internal, refusal, signed_out};
 use crate::writing::Writing;
@@ -45,19 +47,16 @@ async fn queue(
     Extension(owner): Extension<Owner>,
     scoring: Option<Extension<Scoring>>,
     writing: Option<Extension<Writing>>,
+    filling: Option<Extension<Filling>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    moved(
-        &shared,
-        &owner,
+    let others = Others {
         scoring,
         writing,
-        path,
-        request,
-        QueueRequest::Add,
-    )
-    .await
+        filling,
+    };
+    moved(&shared, &owner, others, path, request, QueueRequest::Add).await
 }
 
 async fn take_back(
@@ -65,14 +64,19 @@ async fn take_back(
     Extension(owner): Extension<Owner>,
     scoring: Option<Extension<Scoring>>,
     writing: Option<Extension<Writing>>,
+    filling: Option<Extension<Filling>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
+    let others = Others {
+        scoring,
+        writing,
+        filling,
+    };
     moved(
         &shared,
         &owner,
-        scoring,
-        writing,
+        others,
         path,
         request,
         QueueRequest::TakeBack,
@@ -80,11 +84,17 @@ async fn take_back(
     .await
 }
 
+/// What else a move reaches, each of them absent on a server that does not have it.
+struct Others {
+    scoring: Option<Extension<Scoring>>,
+    writing: Option<Extension<Writing>>,
+    filling: Option<Extension<Filling>>,
+}
+
 async fn moved(
     shared: &Shared,
     owner: &Owner,
-    scoring: Option<Extension<Scoring>>,
-    writing: Option<Extension<Writing>>,
+    others: Others,
     path: Result<Path<String>, PathRejection>,
     request: Request,
     wanted: QueueRequest,
@@ -95,12 +105,26 @@ async fn moved(
     let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
         return not_found();
     };
-    let writing = writing
+    let writing = others
+        .writing
         .map(|Extension(writing)| writing)
         .unwrap_or_default();
-    let on = scoring.is_some_and(|Extension(scoring)| scoring.is_on());
+    let filling = others
+        .filling
+        .map(|Extension(filling)| filling)
+        .unwrap_or_default();
+    let on = others
+        .scoring
+        .is_some_and(|Extension(scoring)| scoring.is_on());
     let job = async {
+        let was_started = filling.started(&shared.store, owner.account_id, id).await;
         shared.store.apply_queue_move(owner, id, wanted).await?;
+        match wanted {
+            // The move is saved: only a press that moved the job starts its fill.
+            QueueRequest::Add if !was_started => filling.applied(&shared.store, owner, id).await,
+            QueueRequest::Add => {}
+            QueueRequest::TakeBack => filling.taken_back(owner.account_id, id),
+        }
         job_answer(&shared.store, &writing, owner.account_id, id, on).await
     };
     match job.await {

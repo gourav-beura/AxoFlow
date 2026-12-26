@@ -32,7 +32,14 @@ Body of 160,050 bytes, median of 20 requests, in ms:
 |---|---|---|---|---|---|---|---|---|
 | 2.621 | 5.011 | 0.835 | 0.392 | 0.061 | 98.606 | 0.599 | 2.726 | 110.535 |
 
-The slowest step was `scores`, the read in `store.score_jobs`. Its plan took 98.7 ms, of which the scans and joins were done in about 1 ms: the time went on computing the output of each row, and no JIT ran. The expression that cost it was the posting mark, which rewrites each whole description with `regexp_replace` and hashes the result, for every pulled job on every request. The plan does not split that time between its expressions, so the timing test now prints the time of each one over the same postings.
+The slowest step was `scores`, the read in `store.score_jobs`. Its plan took 98.7 ms, of which the scans and joins were done in about 1 ms: the time went on computing the output of each row, and no JIT ran. The cause was the posting mark, computed for every pulled job on every request: its `regexp_replace` rewrites each whole description. The second run timed each expression over the same 344 postings:
+
+| Expression | ms |
+|---|---|
+| has text (`description ~ '\S'`) | 3.374 |
+| SHA-256 of the text as it is | 4.703 |
+| white space rewritten (`regexp_replace`) | 105.973 |
+| the whole mark | 106.109 |
 
 ### The fix
 
@@ -40,9 +47,15 @@ The board's read no longer computes a mark it has computed before. It reads a SH
 
 A test counts the marks computed, and checks that the board's statement holds no `regexp_replace`.
 
-### After the fix
+### After the fix, at commit 00c104c (2026-12-26)
 
-Not run yet.
+The same command and data, with the same body of 160,050 bytes:
+
+| list | places | pull | candidate | titles | scores | summary | json | total |
+|---|---|---|---|---|---|---|---|---|
+| 2.204 | 5.977 | 0.657 | 0.308 | 0.058 | 12.141 | 0.398 | 3.071 | 25.666 |
+
+`scores` went from 98.6 to 12.1 ms and the total from 110.5 to 25.7 ms. These are reads with the marks in memory. The first list after a restart still computes every mark.
 
 ## Consequences
 

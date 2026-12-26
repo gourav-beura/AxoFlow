@@ -17,7 +17,7 @@ use axoflow_pipeline::scoring::{
 };
 
 /// The steps the adapter takes, without the replacement of contact values it does between them.
-fn sent<'a>(
+fn cut_candidate<'a>(
     details: &Details,
     answers: impl IntoIterator<Item = (&'a Key, &'a Reply)>,
 ) -> Candidate {
@@ -98,7 +98,7 @@ fn sent() -> Candidate {
         answered("start_availability", None, "In March"),
         answered("excluded_companies", None, "Badcorp"),
     ];
-    sent(&details(), answers.iter().map(|(k, r)| (k, r)))
+    cut_candidate(&details(), answers.iter().map(|(k, r)| (k, r)))
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn only_the_allowed_fields_and_answers_are_in_the_candidate_block() {
 #[test]
 fn a_declined_question_is_not_sent() {
     let key = check_key("relocate", None).unwrap();
-    let block = sent(&details(), [(&key, &Reply::Declined {})]);
+    let block = cut_candidate(&details(), [(&key, &Reply::Declined {})]);
     assert!(block.answers.is_empty());
 }
 
@@ -164,7 +164,7 @@ fn a_declined_question_is_not_sent() {
 fn a_long_profile_is_cut_by_whole_entries_and_says_so() {
     let mut long = details();
     long.skills = (0..2000).map(|n| format!("skill number {n:05}")).collect();
-    let block = sent(&long, []);
+    let block = cut_candidate(&long, []);
     assert!(block.profile_was_cut);
     assert!(serde_json::to_string(&block.profile).unwrap().len() <= PART_LIMIT);
     let kept = block.profile.skills.len();
@@ -366,7 +366,7 @@ fn a_phrase_that_holds_a_link_is_dropped_and_a_dotted_skill_is_not() {
 fn a_phrase_with_no_letter_or_digit_is_no_fact_of_the_profile() {
     let mut dashed = details();
     dashed.summary = some("Builds engines -- and tests them.");
-    let block = sent(&dashed, []);
+    let block = cut_candidate(&dashed, []);
     let marks = || reported(4.0, &["--"], &[]);
     assert_eq!(check_answer(marks(), Some(&block), &POSTING, false), None);
 }

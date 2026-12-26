@@ -273,6 +273,13 @@ async fn ac6_the_route_refuses_anything_else() {
     );
     nothing_more(&got_error);
     nothing_more(&got_view);
+
+    // Ten frames are the most that are taken.
+    let most = error(vec![frame("a.js"); 10]);
+    assert_eq!(report(addr, &most).await.0, 204);
+    let sent = event(&next(&got_error));
+    let frames = &sent["exception"]["values"][0]["stacktrace"]["frames"];
+    assert_eq!(frames.as_array().map(Vec::len), Some(10), "{sent}");
 }
 
 #[tokio::test]

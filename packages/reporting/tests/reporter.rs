@@ -13,7 +13,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axoflow_reporting::{
     Check, Dsn, ErrorName, Failure, Fault, Frame, Log, Method, Outcome, Page, Reporter, Umami,
@@ -32,14 +32,29 @@ enum Answer {
 
 /// Listens on a free loopback port, hands each request's text to the test and answers it.
 fn stand_in(answer: Answer) -> (SocketAddr, Receiver<String>) {
+    stand_in_with(vec![answer], None)
+}
+
+/// As `stand_in`, with one answer for each request in turn, the last one for all that follow. With a `gate`, the first
+/// request is not answered until the test sends on it or drops it.
+fn stand_in_with(
+    answers: Vec<Answer>,
+    mut gate: Option<Receiver<()>>,
+) -> (SocketAddr, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let (sent, received) = channel();
     std::thread::spawn(move || {
         let mut held = Vec::new();
+        let mut turn = 0;
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let _ = sent.send(read_request(&mut stream));
+            if let Some(gate) = gate.take() {
+                let _ = gate.recv();
+            }
+            let answer = answers[turn.min(answers.len() - 1)];
+            turn += 1;
             match answer {
                 Answer::Never => held.push(stream),
                 Answer::Status(status, body) => {
@@ -127,6 +142,13 @@ fn an_event_has_only_the_listed_fields_and_the_key_is_in_a_header() {
     let (addr, received) = stand_in(Answer::Status(200, "{}"));
     let (lines, _) = log();
     let reporter = Reporter::start(Some(dsn(addr)), None, Some("axoflow-backend:abc"), lines);
+    let unix = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+    };
+    let before = unix();
     reporter.error(answer_fault(500, "/api/jobs/{id}"));
 
     let request = next(&received);
@@ -171,6 +193,18 @@ fn an_event_has_only_the_listed_fields_and_the_key_is_in_a_header() {
     assert_eq!(event["tags"], json!({ "source": "backend" }));
     assert_eq!(event["exception"]["values"][0]["type"], "ServerError");
     assert!(event["exception"]["values"][0].get("stacktrace").is_none());
+
+    let time = event["timestamp"].as_f64().unwrap();
+    assert!((before..=unix()).contains(&time), "{time}");
+    let id = event["event_id"].as_str().unwrap();
+    assert_eq!(id.len(), 32, "{id}");
+    assert!(
+        id.bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+        "{id}"
+    );
+    reporter.error(Fault::JobPull);
+    assert_ne!(self::event(&next(&received))["event_id"], id);
 }
 
 #[test]
@@ -311,6 +345,54 @@ fn a_service_that_is_down_holds_nothing_up_and_logs_one_line() {
             vec![format!("reporting: GlitchTip is failing: {kind}")]
         );
     }
+}
+
+#[test]
+fn a_service_that_recovers_and_fails_again_gets_a_second_line() {
+    let (fails, works) = (Answer::Status(500, ""), Answer::Status(200, "{}"));
+    let (addr, received) = stand_in_with(vec![fails, fails, works, fails], None);
+    let (lines, logged) = log();
+    let reporter = Reporter::start(Some(dsn(addr)), None, None, lines);
+    for line in 1..=5 {
+        reporter.error(panic_at(line));
+    }
+    for _ in 1..=5 {
+        next(&received);
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while logged.lock().unwrap().len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Long enough for the last answer to be read.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        *logged.lock().unwrap(),
+        vec!["reporting: GlitchTip is failing: HTTP 500"; 2]
+    );
+}
+
+#[test]
+fn only_64_reports_wait_and_the_next_one_is_dropped() {
+    let (release, gate) = channel();
+    let (addr, received) = stand_in_with(vec![Answer::Status(200, "{}")], Some(gate));
+    let (lines, _) = log();
+    let reporter = Reporter::start(Some(dsn(addr)), None, None, lines);
+    // The first one is being sent and is not answered, so it no longer waits.
+    reporter.error(panic_at(1));
+    next(&received);
+    for line in 2..=66 {
+        reporter.error(panic_at(line));
+    }
+    release.send(()).unwrap();
+
+    for line in 2..=65 {
+        assert_eq!(
+            event(&next(&received))["fingerprint"][2],
+            json!(format!("src/x.rs:{line}"))
+        );
+    }
+    nothing_more(&received);
 }
 
 #[test]

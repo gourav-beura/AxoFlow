@@ -108,6 +108,15 @@ test("a thrown error is sent as its kind, page and places, with no message or ad
   assert.equal(page.prevented(), false);
 });
 
+test("only the 10 places nearest the throw are sent", () => {
+  client.newSession(EMAIL);
+  const { reports } = recording();
+  const page = started("/");
+  const lines = Array.from({ length: 12 }, (_, index) => `    at f (${ORIGIN}/assets/a.js:${index + 1}:1)`);
+  page.throws(thrown(new Error("x"), `Error: x\n${lines.join("\n")}`));
+  assert.deepEqual(reports()[0].frames.map((frame) => frame.line), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+});
+
 test("an address inside a message is not read as a place", () => {
   client.newSession(EMAIL);
   const { reports } = recording();

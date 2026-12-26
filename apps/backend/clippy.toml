@@ -1,0 +1,11 @@
+# The app reads its settings from the environment in one place, src/settings.rs (and the test support it shares with
+# the adapter reads AXOFLOW_TEST_DATABASE_URL in one place). Other code reads no environment variable.
+disallowed-methods = [
+    { path = "std::env::var", reason = "settings are read in src/settings.rs only" },
+    { path = "std::env::var_os", reason = "settings are read in src/settings.rs only" },
+    { path = "std::env::vars", reason = "settings are read in src/settings.rs only" },
+    { path = "std::env::vars_os", reason = "settings are read in src/settings.rs only" },
+]
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

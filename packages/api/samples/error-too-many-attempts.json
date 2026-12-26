@@ -1,0 +1,4 @@
+{
+  "code": "too_many_attempts",
+  "message": "Too many failed tries. Wait 15 minutes."
+}

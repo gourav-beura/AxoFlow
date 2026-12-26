@@ -1,0 +1,24 @@
+[package]
+name = "axoflow-langfuse"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Langfuse adapter: sends the record of a model call as OpenTelemetry JSON."
+
+# An adapter: it talks to one Langfuse and nothing else. The OpenTelemetry crates are not used: the body is plain JSON
+# and `reqwest` sends it (docs/adr/0055-langfuse-traces.md).
+[dependencies]
+axoflow-pipeline = { path = "../pipeline" }
+getrandom = "0.4"
+reqwest = { version = "0.13", default-features = false }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
+
+[lints]
+workspace = true
+
+[package.metadata.axoflow]
+layer = "adapter"

@@ -1,0 +1,247 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
+import { getJobs, type Failure } from "../../api/client.ts";
+import { SAMPLE_DATA } from "../../api/config.ts";
+import { loadDashboard } from "../../api/load.ts";
+import type { Job, Pull } from "../../api/types.ts";
+import {
+  applicationHref,
+  filterQuery,
+  includeHidden,
+  matchesSearch,
+  searchText,
+} from "../../components/hiddenFilter.ts";
+import { JobCard } from "../../components/JobCard.tsx";
+import { KeepFocus } from "../../components/KeepFocus.tsx";
+import {
+  FailureMessage,
+  focusLeft,
+  focusPageHeading,
+  FORBIDDEN_MESSAGE,
+  loadStatusText,
+  usePageStatus,
+} from "../../components/LoadStatus.tsx";
+import { isSubmitting } from "../../components/jobStatus.ts";
+import { useMood } from "../../components/MoodContext.tsx";
+import { FOUND_SOURCE, PullStatus } from "../../components/PullStatus.tsx";
+import { Counter } from "../../components/react-bits/Counter.tsx";
+import type { LoadState } from "../../components/refresh.ts";
+import { useLiveResource } from "../../components/useLiveResource.ts";
+import { columnForJob, columnsToShow, onDefaultBoard } from "./columns.ts";
+import { movedJobs } from "./movedJobs.ts";
+
+// The sample site searches for nothing, so it has no search state.
+type BoardData = { readonly jobs: readonly Job[]; readonly pull?: Pull };
+
+export function BoardPage() {
+  return SAMPLE_DATA ? <SampleBoard /> : <LiveBoard />;
+}
+
+function SampleBoard() {
+  const jobs = useMemo(() => loadDashboard().jobs, []);
+  return <BoardView jobs={jobs} />;
+}
+
+function LiveBoard() {
+  const { state, retry } = useLiveResource<BoardData, Failure>({
+    cacheKey: "board",
+    load: (signal) => getJobs({ signal }),
+    failed: "failed",
+  });
+  return <BoardStateView state={state} retry={retry} />;
+}
+
+// The board's loading, failed and loaded states. Loading and the refresh line are reported to the shell's status line.
+export function BoardStateView({
+  state,
+  retry,
+}: {
+  readonly state: LoadState<BoardData, Failure>;
+  readonly retry: () => void;
+}) {
+  usePageStatus(loadStatusText(state));
+  useMood(state.status === "loading" ? "recall" : undefined);
+  return (
+    <KeepFocus ready={state.status === "ready"}>
+      {state.status === "ready" ? (
+        <BoardView jobs={state.value.jobs} pull={state.value.pull} />
+      ) : (
+        <div className="pad stack">
+          {state.status === "failed" ? (
+            <FailureMessage
+              message={state.failure === "forbidden" ? FORBIDDEN_MESSAGE : "Couldn't load jobs."}
+              onRetry={retry}
+            />
+          ) : null}
+        </div>
+      )}
+    </KeepFocus>
+  );
+}
+
+// The link of the card that has the focus. A card that moves to another column is a new element with the same link, so
+// the board puts the focus back on it when a refresh removed the one that had it. When the card left the board, the
+// toolbar heading takes the focus.
+function focusedCardOf(target: EventTarget): string | undefined {
+  if (!(target instanceof Element)) return undefined;
+  return target.closest("a.kc")?.getAttribute("href") ?? undefined;
+}
+
+const NONE: ReadonlySet<string> = new Set();
+// As long as the flash in app.css.
+const FLASH_MS = 1400;
+
+// The cards a refresh has just moved to another column. Nothing has moved when the page opens, and a change of the search
+// or the switch moves nothing.
+function useMovedCards(jobs: readonly Job[], filter: string): ReadonlySet<string> {
+  const [seen, setSeen] = useState({ jobs, filter, moved: NONE });
+  if (seen.jobs !== jobs) setSeen({ jobs, filter, moved: movedJobs(seen.jobs, jobs) });
+  else if (seen.filter !== filter) setSeen({ jobs, filter, moved: NONE });
+
+  useEffect(() => {
+    if (seen.moved.size === 0) return undefined;
+    const timer = window.setTimeout(() => { setSeen((now) => ({ ...now, moved: NONE })); }, FLASH_MS);
+    return () => { window.clearTimeout(timer); };
+  }, [seen.moved]);
+
+  return seen.moved;
+}
+
+export function BoardView({
+  jobs,
+  pull,
+}: {
+  readonly jobs: readonly Job[];
+  readonly pull?: Pull | undefined;
+}) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Found jobs past the most the list holds. They count, and are not shown.
+  const notShown = pull?.notShown ?? 0;
+  const found = jobs.filter((job) => job.source === FOUND_SOURCE).length;
+  const showHidden = includeHidden(searchParams.toString());
+  const query = searchText(searchParams.toString());
+  const searching = query.trim() !== "";
+  const columns = columnsToShow(showHidden);
+  const visible = showHidden ? jobs : jobs.filter(onDefaultBoard);
+  const matching = visible.filter((job) => matchesSearch(job, query));
+  const needYou = jobs.filter((job) => columnForJob(job) === "Needs you").length;
+  const moved = useMovedCards(jobs, filterQuery(showHidden, query));
+  useMood(jobs.some(isSubmitting) ? "work" : undefined);
+  const colsRef = useRef<HTMLDivElement>(null);
+  const focusedCard = useRef<string | undefined>(undefined);
+
+  // Runs after each render. Only a focus lost to the page body is put back, so a click on empty space keeps it there.
+  useEffect(() => {
+    const cols = colsRef.current;
+    const link = focusedCard.current;
+    if (cols === null || link === undefined) return;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    const card = Array.from(cols.querySelectorAll<HTMLElement>("a.kc")).find(
+      (element) => element.getAttribute("href") === link,
+    );
+    if (card === undefined) {
+      focusedCard.current = undefined;
+      focusPageHeading();
+      return;
+    }
+    card.focus({ preventScroll: true });
+  });
+
+  return (
+    <div id="bview">
+      <div className="strip">
+        <span>
+          <b><Counter value={jobs.length + notShown} /></b> {jobs.length + notShown === 1 ? "job" : "jobs"}
+        </span>
+        <span className="sep">·</span>
+        <span>
+          <b><Counter value={needYou} /></b> need you
+        </span>
+        {searching ? <span className="sep">·</span> : null}
+        <span className="dim" aria-live="polite" aria-atomic="true">
+          {!searching
+            ? ""
+            : notShown > 0
+              ? `Showing ${String(matching.length)} of ${String(jobs.length)} loaded jobs. The search covers loaded jobs only.`
+              : `Showing ${String(matching.length)} of ${String(jobs.length)} jobs`}
+        </span>
+        <label className="row sp">
+          <button
+            type="button"
+            className="sw"
+            role="switch"
+            aria-checked={showHidden}
+            aria-label="Show saved, skipped, and failed"
+            onClick={() => {
+              setSearchParams(filterQuery(!showHidden, query), { replace: true });
+            }}
+          />
+          <span className="small">Saved, skipped, and failed</span>
+        </label>
+      </div>
+      {pull === undefined ? null : <PullStatus pull={pull} matches={found > 0} />}
+      <div
+        id="cols"
+        ref={colsRef}
+        onFocus={(event) => {
+          const link = focusedCardOf(event.target);
+          if (link !== undefined) focusedCard.current = link;
+        }}
+        onBlur={(event) => {
+          if (focusLeft(event)) focusedCard.current = undefined;
+        }}
+      >
+        {columns.map((column) => {
+          // The total is the column's, whatever the search hides.
+          const hidden = column === "Found" ? notShown : 0;
+          const total = visible.filter((job) => columnForJob(job) === column).length + hidden;
+          const cards = matching.filter((job) => columnForJob(job) === column);
+          return (
+            <section
+              key={column}
+              className="col"
+              aria-label={column}
+              data-column={column}
+            >
+              <div className="colh">
+                <span>{column}</span>
+                <span>{total}</span>
+              </div>
+              <div className="cl">
+                {cards.length === 0 ? (
+                  <div className="empty">Nothing here</div>
+                ) : null}
+                {cards.map((job) => (
+                  <JobCard
+                    key={job.id}
+                    to={applicationHref(job.id, searchParams.toString())}
+                    company={job.company}
+                    title={job.title}
+                    platform={job.platform}
+                    stage={job.stage}
+                    outcome={job.outcome}
+                    activity={job.activity}
+                    moved={moved.has(job.id)}
+                    paused={job.paused}
+                    guided={job.guided}
+                    found={
+                      column === "Found"
+                        ? { location: job.location, remote: job.remote === true, foundAt: job.foundAt }
+                        : undefined
+                    }
+                  />
+                ))}
+                {hidden > 0 ? (
+                  <p className="small colnote">
+                    Showing the {found} newest. {hidden.toLocaleString()} more {hidden === 1 ? "matches" : "match"}.
+                    Narrow your titles or locations to see fewer.
+                  </p>
+                ) : null}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

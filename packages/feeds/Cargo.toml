@@ -1,0 +1,28 @@
+[package]
+name = "axoflow-feeds"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Company job feeds: reads a Greenhouse, Lever, Ashby or Workday board into the core's Job type."
+
+# An adapter: it talks to the job boards over HTTPS and parses their replies into the core's types.
+# The core (axoflow-pipeline) is the only workspace crate it depends on.
+[dependencies]
+axoflow-pipeline = { path = "../pipeline" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Reads the ISO 8601 dates in Greenhouse and Ashby feeds, with their offsets. Only the parsing feature is on.
+time = { version = "0.3", default-features = false, features = ["parsing"] }
+# Blocking HTTPS client. Its default features are rustls and gzip.
+ureq = "3.6"
+
+# The example writes the command's notes, so its tests run with the others.
+[[example]]
+name = "try-feed"
+test = true
+
+[lints]
+workspace = true
+
+[package.metadata.axoflow]
+layer = "adapter"

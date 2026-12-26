@@ -1,0 +1,34 @@
+{
+  "company": "Sable Retail",
+  "title": "Backend Engineer",
+  "platform": "Lever",
+  "source": "Lever feed",
+  "location": "On site, Lisbon",
+  "remote": false,
+  "score": 2,
+  "scoreState": "scored",
+  "match": {
+    "fits": [
+      "Python",
+      "Postgres"
+    ],
+    "gaps": [
+      "Kafka"
+    ],
+    "concern": "none",
+    "stale": false,
+    "at": "2026-12-21T06:00:00Z"
+  },
+  "paused": false,
+  "guided": false,
+  "activity": null,
+  "reason": "Location is not on your list",
+  "flags": [],
+  "briefVersion": null,
+  "outcome": null,
+  "submittedAt": null,
+  "id": "j_016",
+  "stage": "skipped",
+  "foundAt": "2026-12-13T08:20:00Z",
+  "updatedAt": "2026-12-14T08:21:00Z"
+}

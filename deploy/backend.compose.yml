@@ -1,0 +1,85 @@
+# The dev backend, its Postgres and its file store on cephi-server. The values come from deploy/backend-env.sh, which the scripts export
+# before they run docker compose. Secrets are in db.env, minio.env and backend.env, beside this file, and are never in this file.
+# The backend shares the host network (network_mode) so it listens on the server's loopback only, and it publishes no
+# port. Its two listeners are on loopback: the tools endpoint, and the dashboard (the API and the built page) that
+# Tailscale Serve reaches on the tailnet address. Postgres and MinIO publish on 127.0.0.1 only. No container joins the
+# Forgejo network.
+
+services:
+  db:
+    image: ${AXOFLOW_DB_IMAGE}
+    container_name: ${AXOFLOW_DB_CONTAINER}
+    restart: unless-stopped
+    env_file: db.env
+    ports:
+      - "127.0.0.1:${AXOFLOW_DB_PORT}:5432"
+    volumes:
+      # The volume is external, so `docker compose down -v` does not delete the data.
+      - axoflow-db:/var/lib/postgresql
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # The résumé files (docs/adr/0049-resume-files-in-minio.md). The console is off.
+  minio:
+    image: ${AXOFLOW_MINIO_IMAGE}
+    container_name: ${AXOFLOW_MINIO_CONTAINER}
+    restart: unless-stopped
+    command: ["server", "/data", "--address", ":9000"]
+    env_file: minio.env
+    environment:
+      MINIO_BROWSER: "off"
+    ports:
+      - "127.0.0.1:${AXOFLOW_MINIO_PORT}:9000"
+    volumes:
+      # External, as the database's is.
+      - axoflow-minio:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  backend:
+    image: ${AXOFLOW_BACKEND_IMAGE}
+    container_name: ${AXOFLOW_BACKEND_CONTAINER}
+    restart: unless-stopped
+    depends_on:
+      - db
+    network_mode: ${AXOFLOW_BACKEND_NETWORK_MODE}
+    env_file: backend.env
+    environment:
+      AXOFLOW_TOOLS_ADDR: "127.0.0.1:${AXOFLOW_BACKEND_PORT}"
+      AXOFLOW_STATIONS: "stand-in"
+      AXOFLOW_DASHBOARD_ADDR: "127.0.0.1:${AXOFLOW_DASHBOARD_PORT}"
+      AXOFLOW_DASHBOARD_HOSTS: "${AXOFLOW_DASHBOARD_TAILNET_URL}"
+      AXOFLOW_DASHBOARD_FILES: "/app/dashboard"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  axoflow-db:
+    external: true
+    name: ${AXOFLOW_DB_VOLUME}
+  axoflow-minio:
+    external: true
+    name: ${AXOFLOW_MINIO_VOLUME}

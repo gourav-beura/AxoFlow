@@ -1,0 +1,322 @@
+// Generated from packages/api/openapi.json. Do not edit by hand.
+
+export type Stage = "found" | "shortlisted" | "drafted" | "awaiting_approval" | "ready" | "submitting" | "waiting_code" | "filled" | "with_you" | "submitted" | "confirmed" | "needs_you" | "saved" | "skipped" | "failed";
+
+export type Outcome = "pending" | "callback" | "interview" | "offer" | "rejected" | null;
+
+export type Flag = "question" | "new_answer" | "review_finding" | "low_score";
+
+export type Time = string;
+
+export type Url = string;
+
+export type Job = {
+  id: string;
+  company: string | null;
+  title: string | null;
+  platform: string;
+  source: string;
+  location: string | null;
+  remote: boolean | null;
+  score: number | null;
+  scoreState: "none" | "waiting" | "scored" | "failed";
+  match: JobMatch | null;
+  stage: Stage;
+  paused: boolean;
+  guided: boolean;
+  activity: string | null;
+  reason: string | null;
+  flags: readonly Flag[];
+  briefVersion: number | null;
+  outcome: Outcome;
+  foundAt: Time;
+  updatedAt: Time;
+  submittedAt: Time | null;
+};
+
+export type JobMatch = {
+  fits: readonly string[];
+  gaps: readonly string[];
+  concern: "none" | "role" | "seniority" | "location" | "work_authorization" | "pay";
+  stale: boolean;
+  at: Time;
+};
+
+export type Scoring = {
+  state: "off" | "needs_profile" | "idle" | "working" | "limit_reached" | "unavailable";
+  sent: number;
+  waiting: number;
+  stale: number;
+  nextAt: Time | null;
+};
+
+export type JobsResponse = {
+  jobs: readonly Job[];
+  pull: Pull;
+  scoring: Scoring;
+};
+
+export type Pull = {
+  on: boolean;
+  titlesSaved: boolean;
+  searched: boolean;
+  running: PullRunning | null;
+  lastFinished: PullFinished | null;
+  nextAt: string;
+  leftOutByLocation: number;
+  leftOutByOther: number;
+  notShown: number;
+};
+
+export type PullRunning = {
+  boardsRead: number;
+  boards: number;
+};
+
+export type PullFinished = {
+  at: string;
+  boardsRead: number;
+  boards: number;
+};
+
+export type Salary = {
+  min: number | null;
+  max: number | null;
+  currency: string;
+};
+
+export type Posting = {
+  url: Url;
+  description: string | null;
+  postedAt: Time | null;
+  salary: Salary | null;
+};
+
+export type Answer = {
+  question: string;
+  required: boolean;
+  value: string | null;
+  source: "profile" | "answer_bank" | "drafted" | null;
+  isNew: boolean;
+};
+
+export type FactCheck = {
+  passed: boolean;
+  unsupportedClaims: readonly string[];
+};
+
+export type Review = {
+  verdict: "PASS" | "CHANGES";
+  findings: readonly string[];
+};
+
+export type Resume = {
+  sections: readonly {
+    name: string;
+    original: readonly string[];
+    tailored: readonly string[];
+  }[];
+};
+
+export type Brief = {
+  version: number;
+  answers: readonly Answer[];
+  factCheck: FactCheck | null;
+  review: Review | null;
+  resume: Resume | null;
+};
+
+export type Reply = {
+  id: string;
+  senderName: string | null;
+  senderAddress: string;
+  subject: string;
+  receivedAt: Time;
+  body: string;
+};
+
+export type HistoryEntry = {
+  at: Time;
+  by: string;
+  text: string;
+  verdict: string | null;
+};
+
+export type Proof = {
+  checkedAt: Time;
+  fields: readonly {
+    label: string;
+    approved: string | null;
+    readBack: string | null;
+    matches: boolean;
+  }[];
+};
+
+export type Application = {
+  job: Job;
+  posting: Posting;
+  brief: Brief | null;
+  replies: readonly Reply[];
+  history: readonly HistoryEntry[];
+  proof: Proof | null;
+};
+
+export type Address = {
+  street: string | null;
+  city: string | null;
+  region: string | null;
+  postalCode: string | null;
+  country: string | null;
+};
+
+export type Education = {
+  school: string | null;
+  degree: string | null;
+  field: string | null;
+  start: string | null;
+  end: string | null;
+};
+
+export type Experience = {
+  company: string | null;
+  title: string | null;
+  location: string | null;
+  start: string | null;
+  end: string | null;
+  highlights: readonly string[];
+};
+
+export type Project = {
+  name: string | null;
+  link: string | null;
+  highlights: readonly string[];
+};
+
+export type Certification = {
+  name: string | null;
+  issuer: string | null;
+  date: string | null;
+};
+
+export type ProfileDetails = {
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  address: Address;
+  linkedin: string | null;
+  github: string | null;
+  website: string | null;
+  summary: string | null;
+  education: readonly Education[];
+  experience: readonly Experience[];
+  projects: readonly Project[];
+  skills: readonly string[];
+  certifications: readonly Certification[];
+};
+
+export type ResumeFile = {
+  fileName: string;
+  uploadedAt: Time;
+};
+
+export type Profile = {
+  version: number;
+  savedAt: Time;
+  resume: ResumeFile | null;
+  details: ProfileDetails;
+};
+
+export type ProfileResponse = {
+  profile: Profile | null;
+  resumeReading: "ready" | "not_set_up";
+};
+
+export type ResumeReading = {
+  resumeId: string;
+  fileName: string;
+  details: ProfileDetails;
+  notices: readonly ("shortened" | "id_number_removed")[];
+};
+
+export type ReadResumeRequest = {
+  fileName: string;
+  contentBase64: string;
+};
+
+export type SaveProfileRequest = {
+  version: number | null;
+  resumeId: string | null;
+  details: ProfileDetails;
+};
+
+export type AnswerQuestion = "work_authorized" | "work_permit" | "sponsorship_now" | "sponsorship_future" | "pay_expectation" | "work_arrangement" | "employment_type" | "relocate" | "start_availability" | "target_titles" | "target_locations" | "excluded_title_words" | "excluded_locations" | "excluded_companies" | "gender" | "hispanic_or_latino" | "race" | "veteran_status" | "disability";
+
+export type CountryCode = "AD" | "AE" | "AF" | "AG" | "AI" | "AL" | "AM" | "AO" | "AQ" | "AR" | "AS" | "AT" | "AU" | "AW" | "AX" | "AZ" | "BA" | "BB" | "BD" | "BE" | "BF" | "BG" | "BH" | "BI" | "BJ" | "BL" | "BM" | "BN" | "BO" | "BQ" | "BR" | "BS" | "BT" | "BV" | "BW" | "BY" | "BZ" | "CA" | "CC" | "CD" | "CF" | "CG" | "CH" | "CI" | "CK" | "CL" | "CM" | "CN" | "CO" | "CR" | "CU" | "CV" | "CW" | "CX" | "CY" | "CZ" | "DE" | "DJ" | "DK" | "DM" | "DO" | "DZ" | "EC" | "EE" | "EG" | "EH" | "ER" | "ES" | "ET" | "FI" | "FJ" | "FK" | "FM" | "FO" | "FR" | "GA" | "GB" | "GD" | "GE" | "GF" | "GG" | "GH" | "GI" | "GL" | "GM" | "GN" | "GP" | "GQ" | "GR" | "GS" | "GT" | "GU" | "GW" | "GY" | "HK" | "HM" | "HN" | "HR" | "HT" | "HU" | "ID" | "IE" | "IL" | "IM" | "IN" | "IO" | "IQ" | "IR" | "IS" | "IT" | "JE" | "JM" | "JO" | "JP" | "KE" | "KG" | "KH" | "KI" | "KM" | "KN" | "KP" | "KR" | "KW" | "KY" | "KZ" | "LA" | "LB" | "LC" | "LI" | "LK" | "LR" | "LS" | "LT" | "LU" | "LV" | "LY" | "MA" | "MC" | "MD" | "ME" | "MF" | "MG" | "MH" | "MK" | "ML" | "MM" | "MN" | "MO" | "MP" | "MQ" | "MR" | "MS" | "MT" | "MU" | "MV" | "MW" | "MX" | "MY" | "MZ" | "NA" | "NC" | "NE" | "NF" | "NG" | "NI" | "NL" | "NO" | "NP" | "NR" | "NU" | "NZ" | "OM" | "PA" | "PE" | "PF" | "PG" | "PH" | "PK" | "PL" | "PM" | "PN" | "PR" | "PS" | "PT" | "PW" | "PY" | "QA" | "RE" | "RO" | "RS" | "RU" | "RW" | "SA" | "SB" | "SC" | "SD" | "SE" | "SG" | "SH" | "SI" | "SJ" | "SK" | "SL" | "SM" | "SN" | "SO" | "SR" | "SS" | "ST" | "SV" | "SX" | "SY" | "SZ" | "TC" | "TD" | "TF" | "TG" | "TH" | "TJ" | "TK" | "TL" | "TM" | "TN" | "TO" | "TR" | "TT" | "TV" | "TW" | "TZ" | "UA" | "UG" | "UM" | "US" | "UY" | "UZ" | "VA" | "VC" | "VE" | "VG" | "VI" | "VN" | "VU" | "WF" | "WS" | "YE" | "YT" | "ZA" | "ZM" | "ZW";
+
+export type AnswerReply = {
+  state: "answered";
+  values: readonly string[];
+} | {
+  state: "declined";
+};
+
+export type AnswerEntry = {
+  question: AnswerQuestion;
+  country: CountryCode | null;
+  reply: AnswerReply;
+  savedAt: Time;
+};
+
+export type AnswersResponse = {
+  answers: readonly AnswerEntry[];
+};
+
+export type AnswerChange = {
+  question: AnswerQuestion;
+  country: CountryCode | null;
+  from: AnswerReply | null;
+  to: AnswerReply | null;
+};
+
+export type SaveAnswersRequest = {
+  changes: readonly AnswerChange[];
+};
+
+export type Session = {
+  email: string;
+};
+
+export type LoginRequest = {
+  email: string;
+  password: string;
+};
+
+export type ResetPasswordRequest = {
+  email: string;
+  code: string;
+  password: string;
+};
+
+export type PageName = "home" | "jobs" | "job" | "profile" | "other";
+
+export type ErrorName = "Error" | "TypeError" | "RangeError" | "ReferenceError" | "SyntaxError" | "URIError" | "EvalError" | "AggregateError" | "DOMException" | "Other";
+
+export type ReportFrame = {
+  file: string;
+  line: number;
+  position: number;
+};
+
+export type PageReport = {
+  kind: "page";
+  page: PageName;
+};
+
+export type ErrorReport = {
+  kind: "error";
+  page: PageName;
+  name: ErrorName;
+  frames: readonly ReportFrame[];
+};
+
+export type ReportRequest = PageReport | ErrorReport;

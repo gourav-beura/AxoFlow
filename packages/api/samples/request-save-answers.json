@@ -1,0 +1,55 @@
+{
+  "changes": [
+    {
+      "question": "sponsorship_now",
+      "country": "US",
+      "from": null,
+      "to": {
+        "state": "answered",
+        "values": [
+          "no"
+        ]
+      }
+    },
+    {
+      "question": "relocate",
+      "country": null,
+      "from": {
+        "state": "answered",
+        "values": [
+          "yes"
+        ]
+      },
+      "to": {
+        "state": "answered",
+        "values": [
+          "no"
+        ]
+      }
+    },
+    {
+      "question": "gender",
+      "country": "US",
+      "from": {
+        "state": "answered",
+        "values": [
+          "female"
+        ]
+      },
+      "to": {
+        "state": "declined"
+      }
+    },
+    {
+      "question": "pay_expectation",
+      "country": "US",
+      "from": {
+        "state": "answered",
+        "values": [
+          "USD 140,000 a year"
+        ]
+      },
+      "to": null
+    }
+  ]
+}

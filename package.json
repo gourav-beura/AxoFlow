@@ -1,0 +1,24 @@
+{
+  "name": "axoflow",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check:remote": "node scripts/check-remote.mjs",
+    "check:deploy": "node scripts/check-deploy.mjs",
+    "advisories": "node scripts/advisories.mjs",
+    "check": "npm run check:repo && npm run check:format && npm run check:lint && npm run check:js && npm run check:rust",
+    "check:repo": "node scripts/check.mjs && node scripts/crates.mjs",
+    "check:format": "cargo fmt --all --check",
+    "check:lint": "npm run lint --workspaces --if-present && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo clippy -p axoflow-pipeline --lib --locked -- -D warnings",
+    "check:js": "node --test 'scripts/test/*.test.mjs' && npm run test --workspaces --if-present",
+    "check:rust": "node scripts/with-test-db.mjs -- cargo test --workspace --locked",
+    "coverage:js": "node --test --experimental-test-coverage 'scripts/test/*.test.mjs' && npm run coverage --workspaces --if-present",
+    "coverage:rust": "node scripts/with-test-db.mjs -- cargo llvm-cov --workspace --locked && node scripts/with-test-db.mjs -- cargo test --doc --workspace --locked"
+  }
+}

@@ -1,0 +1,58 @@
+/* Adapted from React Bits Counter (MIT + Commons Clause), see LICENSE.md.
+   The new digit is in the flow, so with no motion it shows at once and the old one stays clipped. */
+.counter__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.counter__row {
+  display: inline-flex;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.counter__digit {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.counter__strip {
+  display: block;
+  position: relative;
+}
+
+.counter__old {
+  position: absolute;
+  left: 0;
+  top: -100%;
+}
+
+.counter--down .counter__old {
+  top: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .counter__strip--roll {
+    animation: counter-up 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .counter--down .counter__strip--roll {
+    animation-name: counter-down;
+  }
+}
+
+@keyframes counter-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes counter-down {
+  from {
+    transform: translateY(-100%);
+  }
+}

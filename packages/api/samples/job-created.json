@@ -1,0 +1,23 @@
+{
+  "company": null,
+  "title": null,
+  "platform": "Greenhouse",
+  "source": "You sent a link",
+  "location": null,
+  "remote": null,
+  "score": null,
+  "scoreState": "none",
+  "match": null,
+  "paused": false,
+  "guided": false,
+  "activity": "reading link",
+  "reason": null,
+  "flags": [],
+  "briefVersion": null,
+  "outcome": null,
+  "submittedAt": null,
+  "id": "j_001",
+  "stage": "found",
+  "foundAt": "2026-12-21T08:02:00Z",
+  "updatedAt": "2026-12-21T08:02:10Z"
+}

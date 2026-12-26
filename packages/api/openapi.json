@@ -1,0 +1,1994 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AxoFlow dashboard API",
+    "version": "1.0.0",
+    "summary": "What the dashboard reads and the actions it sends to the backend.",
+    "description": "The contract from ADR-0026. The dashboard and the backend both build and test against this file, and a change here updates the samples in samples/ in the same commit.\n\nThe API sends the stage and never a board column. The dashboard sends what the user did, and the stage rules in ARCHITECTURE.md decide the result, and may refuse. No operation submits an application.\n\nRules that both sides follow:\n\n- Unknown fields: request and response objects reject any field this description does not define.\n- Untrusted text: the posting description, form questions, reply bodies and every other text taken from a page or an email are plain text. The dashboard never renders them as HTML.\n- Links: `url` accepts only http and https, in requests and responses, at most 2048 characters.\n- Comment: 1 to 2000 characters, and not only spaces.\n- Every request needs a session cookie, except the session read's own answer, sign up, log in and the password reset: without one it is 401 `signed_out`.\n- A profile, a résumé and answers belong to one account, and no request can name another's.\n- A page names its account in `AxoFlow-Account`, on every POST that needs a session except logout, and on reads. A request whose session is for another account is 401 `signed_out`.\n- Every POST needs a JSON body, even `{}`. Requests without `Content-Type: application/json` get 415. This stops a plain form post from another site from acting for you.\n- Same job twice in one approval request: 400, and nothing is approved.\n- Repeats: pausing a paused job, or resuming one that is not paused, returns 200 with the job unchanged. `resume` lifts a pause only. It does not bring back a saved job.\n- A job that has gone: a job named by an event can return 404 when it is fetched, for example a link that turned out to be a job already on record. The dashboard drops the card.\n- Times are RFC 3339 in UTC, ending in `Z`.\n- The profile's, the answers' and the account writes also need an `Origin` header that is the dashboard's own, so that another site in your browser cannot write. Any other is 403, checked before the body is read.\n- Profile values are your own data, and plain text like the rest. The dashboard shows links in a profile as text.\n- Which stages allow which action is not repeated here. ARCHITECTURE.md holds the stage rules, and the backend applies them.\n- Approvals are per job: each job is approved or refused on its own."
+  },
+  "paths": {
+    "/api/jobs": {
+      "get": {
+        "operationId": "listJobs",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfRead" },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "The ETag of the list the page holds. It may hold several tags; one match is enough. `*`, broken text and an unknown tag match nothing.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "summary": "List every job, for the board.",
+        "description": "Returns every job. The dashboard filters the list itself. The API does not page it. The answer is gzip compressed for a request with `Accept-Encoding: gzip`.",
+        "responses": {
+          "200": {
+            "description": "Every job.",
+            "headers": {
+              "ETag": {
+                "description": "A weak tag of this account's list. It changes whenever the body does.",
+                "schema": { "type": "string" }
+              },
+              "Server-Timing": {
+                "description": "The milliseconds each server step took, under fixed names: list, places, pull, candidate, titles, scores, summary, json and total.",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/JobsResponse" },
+                "examples": {
+                  "board": { "externalValue": "samples/jobs.json" }
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The list is the one the request's If-None-Match names. There is no body.",
+            "headers": {
+              "ETag": {
+                "description": "A weak tag of this account's list. It changes whenever the body does.",
+                "schema": { "type": "string" }
+              },
+              "Server-Timing": {
+                "description": "The milliseconds each server step took, under fixed names: list, places, pull, candidate, titles, scores, summary, json and total.",
+                "schema": { "type": "string" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "operationId": "createJob",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
+        "summary": "Add a link you pasted.",
+        "description": "Adds a job from a link. A link already on record returns that job with 200. A new link returns the new job with 201, in stage found, with its company and title null until the link has been read.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateJobRequest" },
+              "examples": {
+                "link": { "externalValue": "samples/request-create-job.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The link is already known. This is the existing job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "existing": { "externalValue": "samples/job-existing.json" }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The link is new. This is the new job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "created": { "externalValue": "samples/job-created.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}": {
+      "get": {
+        "operationId": "getApplication",
+        "summary": "Read one application for the job page.",
+        "description": "Returns the job with its posting, brief, replies, history and pre-submit proof. A guided job's answer sheet is its brief.",
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfRead" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "The application.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Application" },
+                "examples": {
+                  "found": { "externalValue": "samples/application-found.json" },
+                  "awaitingApproval": { "externalValue": "samples/application-awaiting-approval.json" },
+                  "needsYou": { "externalValue": "samples/application-needs-you.json" },
+                  "withYou": { "externalValue": "samples/application-with-you.json" },
+                  "submitted": { "externalValue": "samples/application-submitted.json" }
+                }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/approvals": {
+      "post": {
+        "operationId": "approveJobs",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
+        "summary": "Approve briefs the user read, one or a batch.",
+        "description": "Each job names the brief version the user read. If the brief has changed since, the job is refused with `brief_changed`. A flagged brief is refused with `flagged` unless it is the only job in the request. Each job is approved or refused on its own, and the results come back in the same order as the request.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ApprovalRequest" },
+              "examples": {
+                "batch": { "externalValue": "samples/request-approvals.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One result per job, in order.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ApprovalResponse" },
+                "examples": {
+                  "approvedAndChanged": { "externalValue": "samples/approvals-response.json" },
+                  "refusals": { "externalValue": "samples/approvals-refusals.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/send-back": {
+      "post": {
+        "operationId": "sendBackJob",
+        "summary": "Send a job back to be redrafted, with a comment.",
+        "description": "Sends the job back with your comment. The stage rules decide whether it can go back from its current stage.",
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CommentRequest" },
+              "examples": {
+                "comment": { "externalValue": "samples/request-send-back.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The job after it was sent back.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "sentBack": { "externalValue": "samples/job-sent-back.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/skip": {
+      "post": {
+        "operationId": "skipJob",
+        "summary": "Skip a job you do not want.",
+        "description": "Moves the job to skipped, if the stage rules allow it. Send `{}`.",
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The skipped job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "skipped": { "externalValue": "samples/job-skipped.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/save": {
+      "post": {
+        "operationId": "saveJob",
+        "summary": "Save a job to look at later.",
+        "description": "Moves the job to saved, if the stage rules allow it. Send `{}`.",
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "saved": { "externalValue": "samples/job-saved.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/pause": {
+      "post": {
+        "operationId": "pauseJob",
+        "summary": "Pause a job without changing its stage.",
+        "description": "Sets the pause flag. Pausing a paused job returns it unchanged. Send `{}`.",
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The paused job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "paused": { "externalValue": "samples/job-paused.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/resume": {
+      "post": {
+        "operationId": "resumeJob",
+        "summary": "Lift the pause on a job.",
+        "description": "Clears the pause flag only. It does not bring back a saved job. Resuming a job that is not paused returns it unchanged. Send `{}`.",
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The resumed job.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "resumed": { "externalValue": "samples/job-resumed.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/events": {
+      "get": {
+        "operationId": "streamEvents",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfRead" }],
+        "summary": "Stream job changes as Server-Sent Events.",
+        "description": "Each change is an event named `job`. Its data is JSON matching JobChanged, `{ jobId }`, with no other content. The dashboard then fetches that job again. Missed events are not replayed. After a dropped connection, the dashboard reconnects first and then reloads the board. Comment lines (starting with `:`) may be sent to keep the connection open, and clients ignore them.",
+        "responses": {
+          "200": {
+            "description": "A stream of job events.",
+            "content": {
+              "text/event-stream": {
+                "schema": { "type": "string" },
+                "examples": {
+                  "stream": { "externalValue": "samples/events.txt" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/profile": {
+      "get": {
+        "operationId": "getProfile",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfRead" }],
+        "summary": "Read your profile, and whether résumés can be read.",
+        "description": "Returns the one saved profile, or null before the first save. `resumeReading` is `not_set_up` when the server has no Claude API key.",
+        "responses": {
+          "200": {
+            "description": "The profile.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProfileResponse" },
+                "examples": {
+                  "profile": { "externalValue": "samples/profile.json" },
+                  "empty": { "externalValue": "samples/profile-empty.json" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "operationId": "saveProfile",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
+        "summary": "Save the profile you confirmed.",
+        "description": "Stores the whole profile. `version` is the one you loaded, or null before the first save. `resumeId` names the upload to keep with the profile, and null keeps the résumé already saved. Needs `Origin` to be the dashboard's own, or it is 403. A refused field is 400 with a message of the form `field: sentence`, such as `experience[0].start: Use 200 characters or fewer.`",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SaveProfileRequest" },
+              "examples": {
+                "save": { "externalValue": "samples/request-save-profile.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved profile.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Profile" },
+                "examples": {
+                  "saved": { "externalValue": "samples/profile-saved.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": { "$ref": "#/components/responses/ProfileChanged" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/profile/resume": {
+      "get": {
+        "operationId": "getResume",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfRead" }],
+        "summary": "Download your own résumé.",
+        "description": "The PDF saved with your profile, byte for byte, after its size and SHA-256 are checked. There is no id: the session says whose it is. It is sent with `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. 404 when you have no résumé.",
+        "responses": {
+          "200": {
+            "description": "The PDF.",
+            "content": {
+              "application/pdf": {
+                "schema": { "type": "string", "format": "binary" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/StorageUnavailable" }
+        }
+      },
+      "post": {
+        "operationId": "readResume",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
+        "summary": "Upload a PDF résumé and read it into the profile form.",
+        "description": "The PDF is sent whole to Anthropic's Claude API and, once read, stored on the server. Nothing in the profile changes until you save. One reading runs at a time, and it can take up to 2 minutes. Needs `Origin` to be the dashboard's own, or it is 403. A file that is not a PDF is 400, and one over 5 MiB (5,242,880 bytes) is 413.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ReadResumeRequest" },
+              "examples": {
+                "upload": { "externalValue": "samples/request-read-resume.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the résumé states.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResumeReading" },
+                "examples": {
+                  "reading": { "externalValue": "samples/resume-reading.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": { "$ref": "#/components/responses/ResumeInProgress" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "422": { "$ref": "#/components/responses/ResumeUnreadable" },
+          "503": { "$ref": "#/components/responses/ParserUnavailable" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/answers": {
+      "get": {
+        "operationId": "getAnswers",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfRead" }],
+        "summary": "Read your application answers.",
+        "description": "Every answered or declined question, in the order of `AnswerQuestion` and then by country. A question with no entry was never answered.",
+        "responses": {
+          "200": {
+            "description": "The answers.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AnswersResponse" },
+                "examples": {
+                  "answers": { "externalValue": "samples/answers.json" },
+                  "empty": { "externalValue": "samples/answers-empty.json" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "operationId": "saveAnswers",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
+        "summary": "Save changes to your application answers.",
+        "description": "All changes are saved together or not at all. A stored reply that is neither `from` nor `to` is 409 `answers_changed`; one that already is `to` counts as done, so a save can be sent again. Each question and country is named at most once. Needs `Origin` to be the dashboard's own, or it is 403. A refused value is 400 with a message of the form `field: sentence`, where the field is the question or `question.COUNTRY`; it never holds the value. The body may be up to 1 MiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SaveAnswersRequest" },
+              "examples": {
+                "save": { "externalValue": "samples/request-save-answers.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answers after the save.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AnswersResponse" },
+                "examples": {
+                  "saved": { "externalValue": "samples/answers-saved.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": { "$ref": "#/components/responses/AnswersChanged" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/session": {
+      "get": {
+        "operationId": "getSession",
+        "summary": "Read the account this browser is logged in to.",
+        "description": "Returns the account of the session cookie. Without a session that stands it is 401 `signed_out`.",
+        "responses": {
+          "200": {
+            "description": "The account.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Session" },
+                "examples": { "session": { "externalValue": "samples/session.json" } }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "operationId": "logIn",
+        "summary": "Log in.",
+        "description": "A wrong password and an unknown email are the same 401 `wrong_login`. After 10 failures in a row for an email, further tries within 15 minutes of the last one are 429 `too_many_attempts`, even with the right password. Needs `Origin` to be the dashboard's own, or it is 403. The body may be up to 16 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" },
+              "examples": { "logIn": { "externalValue": "samples/request-log-in.json" } }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie `__Host-axoflow_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, for 30 days.",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Session" },
+                "examples": { "session": { "externalValue": "samples/session.json" } }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/WrongLogin" },
+          "429": { "$ref": "#/components/responses/TooManyAttempts" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/session/end": {
+      "post": {
+        "operationId": "logOut",
+        "summary": "Log out of this browser.",
+        "description": "Ends this session and clears the cookie. The account's other sessions still work. Needs `Origin` to be the dashboard's own, or it is 403. The body may be up to 16 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": { "logOut": { "externalValue": "samples/request-log-out.json" } }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Logged out." },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/accounts": {
+      "post": {
+        "operationId": "signUp",
+        "summary": "Create an account and log in to it.",
+        "description": "While no account exists, only the owner's Tailscale login may sign up, and that account takes the stored data; any other gets 409 `first_account_needed`. An email already used, in any letter case, is 409 `email_taken`. A refused email or password is 400 with a message of the form `field: sentence` that never holds the value. Needs `Origin` to be the dashboard's own, or it is 403. The body may be up to 16 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" },
+              "examples": { "signUp": { "externalValue": "samples/request-sign-up.json" } }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed up and logged in.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie `__Host-axoflow_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, for 30 days.",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Session" },
+                "examples": { "session": { "externalValue": "samples/session.json" } }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": { "$ref": "#/components/responses/SignUpRefused" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/password-reset": {
+      "post": {
+        "operationId": "resetPassword",
+        "summary": "Set a new password with a code from the owner.",
+        "description": "A wrong, used, replaced or expired code and an unknown email are the same 400 `reset_code_invalid`. A refused new password is 400 `invalid_request` and does not use up the code. A success ends every older session of the account and logs in. Needs `Origin` to be the dashboard's own, or it is 403. The body may be up to 16 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ResetPasswordRequest" },
+              "examples": { "reset": { "externalValue": "samples/request-reset-password.json" } }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The password is changed, and you are logged in.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie `__Host-axoflow_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, for 30 days.",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Session" },
+                "examples": { "session": { "externalValue": "samples/session.json" } }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/ResetRefused" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/scores/refresh": {
+      "post": {
+        "operationId": "refreshScores",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
+        "summary": "Score the out-of-date and failed jobs again.",
+        "description": "Queues the signed-in account's out-of-date and failed scores behind the jobs with no score, within the same daily limit (ADR-0058). Sending it twice queues each job once. Needs `Origin` to be the dashboard's own, or it is 403. Send `{}`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Queued."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/reports": {
+      "post": {
+        "operationId": "sendReport",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
+        "summary": "Report a page view or an error of the dashboard.",
+        "description": "The backend passes a page view to Umami and an error to GlitchTip, when they are set up (ADR-0057). It holds no message, address, search text, job number or account. Needs `Origin` to be the dashboard's own, or it is 403. A valid body is 204 whether or not anything is sent. The body may be up to 8 KiB.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ReportRequest" },
+              "examples": {
+                "page": { "externalValue": "samples/request-report-page.json" },
+                "error": { "externalValue": "samples/request-report-error.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Taken." },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "AccountOfRead": {
+        "name": "AxoFlow-Account",
+        "in": "header",
+        "required": false,
+        "description": "The account the page shows: its email, as UTF-8 in base64url without padding. When it is sent and the session is for another account, the answer is 401 `signed_out` and nothing is read.",
+        "schema": { "type": "string" }
+      },
+      "AccountOfWrite": {
+        "name": "AxoFlow-Account",
+        "in": "header",
+        "required": true,
+        "description": "The account the page shows: its email, as UTF-8 in base64url without padding. The session cookie is the browser's, and another tab can change it, so a write without this header, or with another account's, is 401 `signed_out` and nothing is written.",
+        "schema": { "type": "string" }
+      },
+      "JobId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The job id, as the board gives it: the decimal number as text.",
+        "schema": { "type": "string", "minLength": 1 }
+      }
+    },
+    "schemas": {
+      "Session": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["email"],
+        "description": "The account this browser is logged in to.",
+        "properties": {
+          "email": { "type": "string" }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["email", "password"],
+        "description": "An email and a password.",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Trimmed, and compared without letter case. At most 254 characters, one `@`, no spaces or control characters."
+          },
+          "password": { "type": "string" }
+        }
+      },
+      "ResetPasswordRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["email", "code", "password"],
+        "description": "A reset code from the owner and the new password.",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Trimmed, and compared without letter case. At most 254 characters, one `@`, no spaces or control characters."
+          },
+          "code": { "type": "string" },
+          "password": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 200,
+            "description": "Any characters. Not the email, one repeated character or a common password."
+          }
+        }
+      },
+      "Stage": {
+        "type": "string",
+        "description": "One of the 15 stages in ARCHITECTURE.md.",
+        "enum": [
+          "found",
+          "shortlisted",
+          "drafted",
+          "awaiting_approval",
+          "ready",
+          "submitting",
+          "waiting_code",
+          "filled",
+          "with_you",
+          "submitted",
+          "confirmed",
+          "needs_you",
+          "saved",
+          "skipped",
+          "failed"
+        ]
+      },
+      "Outcome": {
+        "description": "The result after a job is submitted. Null before that.",
+        "type": ["string", "null"],
+        "enum": ["pending", "callback", "interview", "offer", "rejected", null]
+      },
+      "Flag": {
+        "type": "string",
+        "enum": ["question", "new_answer", "review_finding", "low_score"]
+      },
+      "Time": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$",
+        "description": "RFC 3339 in UTC, ending in Z."
+      },
+      "Url": {
+        "type": "string",
+        "maxLength": 2048,
+        "pattern": "^https?://\\S+$",
+        "description": "An http or https link, at most 2048 characters."
+      },
+      "Job": {
+        "type": "object",
+        "description": "A card on the board. The board column comes from stage and outcome by the table in ARCHITECTURE.md. The API sends no column.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "company",
+          "title",
+          "platform",
+          "source",
+          "location",
+          "remote",
+          "score",
+          "scoreState",
+          "match",
+          "stage",
+          "paused",
+          "guided",
+          "activity",
+          "reason",
+          "flags",
+          "briefVersion",
+          "outcome",
+          "foundAt",
+          "updatedAt",
+          "submittedAt"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "description": "Opaque." },
+          "company": { "type": ["string", "null"], "description": "Null until a link you added has been read." },
+          "title": { "type": ["string", "null"], "description": "Null until a link you added has been read." },
+          "platform": { "type": "string", "description": "Such as Greenhouse." },
+          "source": { "type": "string", "description": "Where it was found, or that you sent the link." },
+          "location": { "type": ["string", "null"] },
+          "remote": { "type": ["boolean", "null"], "description": "True when the job's location says remote. Null otherwise." },
+          "score": { "type": ["number", "null"], "minimum": 1, "maximum": 5, "description": "How well the job matches the account's profile and answers, with one decimal. Null when it has no score." },
+          "scoreState": { "type": "string", "enum": ["none", "waiting", "scored", "failed"], "description": "`scored` when it has a score, which may be out of date; `waiting` when it will be scored; `failed` when it couldn't be scored; `none` when it is not scored, such as a job with no description, or with no saved profile or scoring off on the server." },
+          "match": { "anyOf": [{ "$ref": "#/components/schemas/JobMatch" }, { "type": "null" }], "description": "Why the job has its score. Null without a score." },
+          "stage": { "$ref": "#/components/schemas/Stage" },
+          "paused": { "type": "boolean", "description": "A flag, not a stage." },
+          "guided": { "type": "boolean", "description": "True when you fill the form yourself." },
+          "activity": { "type": ["string", "null"], "description": "The short line on the card." },
+          "reason": { "type": ["string", "null"], "description": "Why it was skipped, failed or needs you." },
+          "flags": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/components/schemas/Flag" },
+            "description": "Empty for a clean brief."
+          },
+          "briefVersion": { "type": ["integer", "null"], "minimum": 1 },
+          "outcome": { "$ref": "#/components/schemas/Outcome" },
+          "foundAt": { "$ref": "#/components/schemas/Time" },
+          "updatedAt": { "$ref": "#/components/schemas/Time" },
+          "submittedAt": { "anyOf": [{ "$ref": "#/components/schemas/Time" }, { "type": "null" }] }
+        }
+      },
+      "JobMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fits", "gaps", "concern", "stale", "at"],
+        "properties": {
+          "fits": { "type": "array", "maxItems": 3, "items": { "type": "string", "minLength": 2, "maxLength": 60 }, "description": "Phrases of the profile that the posting asks for." },
+          "gaps": { "type": "array", "maxItems": 2, "items": { "type": "string", "minLength": 2, "maxLength": 60 }, "description": "Phrases of the posting that the profile does not show." },
+          "concern": { "type": "string", "enum": ["none", "role", "seniority", "location", "work_authorization", "pay"] },
+          "stale": { "type": "boolean", "description": "True when the profile, a sent answer or the posting changed since it was scored." },
+          "at": { "$ref": "#/components/schemas/Time" }
+        }
+      },
+      "Scoring": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Where match scoring stands for this account (ADR-0058).",
+        "required": ["state", "sent", "waiting", "stale", "nextAt"],
+        "properties": {
+          "state": { "type": "string", "enum": ["off", "needs_profile", "idle", "working", "limit_reached", "unavailable"], "description": "`off` when the server does not score; `needs_profile` without a saved profile; `working` while jobs are sent or wait; `limit_reached` when today's limit is reached; `unavailable` when Claude did not answer or refused." },
+          "sent": { "type": "integer", "minimum": 0, "description": "This account's jobs being scored now." },
+          "waiting": { "type": "integer", "minimum": 0, "description": "This account's jobs that wait to be scored." },
+          "stale": { "type": "integer", "minimum": 0, "description": "Jobs that `POST /api/scores/refresh` would queue: out-of-date and failed scores." },
+          "nextAt": { "anyOf": [{ "$ref": "#/components/schemas/Time" }, { "type": "null" }], "description": "When scoring goes on, for `limit_reached` and `unavailable`." }
+        }
+      },
+      "JobsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobs", "pull", "scoring"],
+        "properties": {
+          "jobs": { "type": "array", "items": { "$ref": "#/components/schemas/Job" } },
+          "pull": { "$ref": "#/components/schemas/Pull" },
+          "scoring": { "$ref": "#/components/schemas/Scoring" }
+        }
+      },
+      "Pull": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Where the search of the company job boards stands for this account.",
+        "required": ["on", "titlesSaved", "searched", "running", "lastFinished", "nextAt", "leftOutByLocation", "leftOutByOther", "notShown"],
+        "properties": {
+          "on": { "type": "boolean", "description": "False when the server does not search." },
+          "titlesSaved": { "type": "boolean", "description": "True when the account has saved job titles." },
+          "searched": { "type": "boolean", "description": "True when the search that runs, or the last one that finished, began with the answers this account has now. False when the account's titles were saved, or one of its answers that decide a match (titles, locations, exclusions, sponsorship) changed, after that search began: no search has used them on every board. The left-out counts are then 0." },
+          "running": { "anyOf": [{ "$ref": "#/components/schemas/PullRunning" }, { "type": "null" }] },
+          "lastFinished": { "anyOf": [{ "$ref": "#/components/schemas/PullFinished" }, { "type": "null" }] },
+          "nextAt": { "type": "string", "format": "date-time" },
+          "leftOutByLocation": { "type": "integer", "minimum": 0, "description": "Jobs with your titles that only the location rule left out." },
+          "leftOutByOther": { "type": "integer", "minimum": 0, "description": "Jobs with your titles that another rule left out." },
+          "notShown": { "type": "integer", "minimum": 0, "description": "Matching jobs past the most the list holds." }
+        }
+      },
+      "PullRunning": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["boardsRead", "boards"],
+        "properties": {
+          "boardsRead": { "type": "integer", "minimum": 0 },
+          "boards": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "PullFinished": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "boardsRead", "boards"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "boardsRead": { "type": "integer", "minimum": 0 },
+          "boards": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "Application": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["job", "posting", "brief", "replies", "history", "proof"],
+        "properties": {
+          "job": { "$ref": "#/components/schemas/Job" },
+          "posting": { "$ref": "#/components/schemas/Posting" },
+          "brief": { "anyOf": [{ "$ref": "#/components/schemas/Brief" }, { "type": "null" }] },
+          "replies": { "type": "array", "items": { "$ref": "#/components/schemas/Reply" } },
+          "history": {
+            "type": "array",
+            "description": "Every step, oldest first.",
+            "items": { "$ref": "#/components/schemas/HistoryEntry" }
+          },
+          "proof": { "anyOf": [{ "$ref": "#/components/schemas/Proof" }, { "type": "null" }] }
+        }
+      },
+      "Posting": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "description", "postedAt", "salary"],
+        "properties": {
+          "url": { "$ref": "#/components/schemas/Url" },
+          "description": { "type": ["string", "null"], "description": "Plain text. Never HTML." },
+          "postedAt": { "anyOf": [{ "$ref": "#/components/schemas/Time" }, { "type": "null" }] },
+          "salary": { "anyOf": [{ "$ref": "#/components/schemas/Salary" }, { "type": "null" }] }
+        }
+      },
+      "Salary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["min", "max", "currency"],
+        "properties": {
+          "min": { "type": ["integer", "null"], "minimum": 0 },
+          "max": { "type": ["integer", "null"], "minimum": 0 },
+          "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+        }
+      },
+      "Brief": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "answers", "factCheck", "review", "resume"],
+        "description": "The answer sheet for a guided job is this brief, with no second copy.",
+        "properties": {
+          "version": { "type": "integer", "minimum": 1 },
+          "answers": { "type": "array", "items": { "$ref": "#/components/schemas/Answer" } },
+          "factCheck": { "anyOf": [{ "$ref": "#/components/schemas/FactCheck" }, { "type": "null" }] },
+          "review": { "anyOf": [{ "$ref": "#/components/schemas/Review" }, { "type": "null" }] },
+          "resume": { "anyOf": [{ "$ref": "#/components/schemas/Resume" }, { "type": "null" }] }
+        }
+      },
+      "Answer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "required", "value", "source", "isNew"],
+        "properties": {
+          "question": { "type": "string", "minLength": 1 },
+          "required": { "type": "boolean" },
+          "value": { "type": ["string", "null"], "description": "Null when no answer is known yet." },
+          "source": {
+            "type": ["string", "null"],
+            "enum": ["profile", "answer_bank", "drafted", null],
+            "description": "Null when unknown."
+          },
+          "isNew": { "type": "boolean", "description": "True for a question the form asked that the answer bank does not hold." }
+        }
+      },
+      "FactCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["passed", "unsupportedClaims"],
+        "properties": {
+          "passed": { "type": "boolean" },
+          "unsupportedClaims": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "Review": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["verdict", "findings"],
+        "properties": {
+          "verdict": { "type": "string", "enum": ["PASS", "CHANGES"] },
+          "findings": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "Resume": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sections"],
+        "description": "A tailored résumé reorders lines only. Each section holds the same lines in the original and the tailored order.",
+        "properties": {
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "original", "tailored"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "original": { "type": "array", "items": { "type": "string" } },
+                "tailored": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      },
+      "Reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "senderName", "senderAddress", "subject", "receivedAt", "body"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "senderName": { "type": ["string", "null"] },
+          "senderAddress": { "type": "string", "minLength": 1 },
+          "subject": { "type": "string" },
+          "receivedAt": { "$ref": "#/components/schemas/Time" },
+          "body": { "type": "string", "description": "Plain text. Never HTML." }
+        }
+      },
+      "HistoryEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "by", "text", "verdict"],
+        "properties": {
+          "at": { "$ref": "#/components/schemas/Time" },
+          "by": { "type": "string", "minLength": 1, "description": "'you', or the name of the station that did the step, such as Scout, Writer, Reviewer or Filler." },
+          "text": { "type": "string" },
+          "verdict": { "type": ["string", "null"] }
+        }
+      },
+      "Proof": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["checkedAt", "fields"],
+        "description": "The pre-submit check: each approved value against the value read back from the form.",
+        "properties": {
+          "checkedAt": { "$ref": "#/components/schemas/Time" },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["label", "approved", "readBack", "matches"],
+              "properties": {
+                "label": { "type": "string", "minLength": 1 },
+                "approved": { "type": ["string", "null"] },
+                "readBack": { "type": ["string", "null"] },
+                "matches": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      },
+      "ProfileResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["profile", "resumeReading"],
+        "properties": {
+          "profile": {
+            "anyOf": [
+              { "$ref": "#/components/schemas/Profile" },
+              { "type": "null" }
+            ]
+          },
+          "resumeReading": {
+            "type": "string",
+            "enum": ["ready", "not_set_up"]
+          }
+        }
+      },
+      "Profile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "savedAt", "resume", "details"],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "savedAt": { "$ref": "#/components/schemas/Time" },
+          "resume": {
+            "anyOf": [
+              { "$ref": "#/components/schemas/ResumeFile" },
+              { "type": "null" }
+            ]
+          },
+          "details": { "$ref": "#/components/schemas/ProfileDetails" }
+        }
+      },
+      "ResumeFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fileName", "uploadedAt"],
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "uploadedAt": { "$ref": "#/components/schemas/Time" }
+        }
+      },
+      "ProfileDetails": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "email", "phone", "address", "linkedin", "github", "website", "summary", "education", "experience", "projects", "skills", "certifications"],
+        "description": "What a profile says about you. Every key is present. Dates are text as the résumé writes them. Lengths are in Unicode characters. Saving also needs a name and an email.",
+        "properties": {
+          "name": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "email": {
+            "type": ["string", "null"],
+            "maxLength": 254
+          },
+          "phone": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "address": { "$ref": "#/components/schemas/Address" },
+          "linkedin": {
+            "type": ["string", "null"],
+            "maxLength": 2048
+          },
+          "github": {
+            "type": ["string", "null"],
+            "maxLength": 2048
+          },
+          "website": {
+            "type": ["string", "null"],
+            "maxLength": 2048
+          },
+          "summary": {
+            "type": ["string", "null"],
+            "maxLength": 4000
+          },
+          "education": {
+            "type": "array",
+            "maxItems": 30,
+            "items": { "$ref": "#/components/schemas/Education" }
+          },
+          "experience": {
+            "type": "array",
+            "maxItems": 30,
+            "items": { "$ref": "#/components/schemas/Experience" }
+          },
+          "projects": {
+            "type": "array",
+            "maxItems": 30,
+            "items": { "$ref": "#/components/schemas/Project" }
+          },
+          "skills": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "certifications": {
+            "type": "array",
+            "maxItems": 30,
+            "items": { "$ref": "#/components/schemas/Certification" }
+          }
+        }
+      },
+      "Address": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["street", "city", "region", "postalCode", "country"],
+        "properties": {
+          "street": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "city": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "region": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "postalCode": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "country": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          }
+        }
+      },
+      "Education": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["school", "degree", "field", "start", "end"],
+        "properties": {
+          "school": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "degree": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "field": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "start": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "end": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          }
+        }
+      },
+      "Experience": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["company", "title", "location", "start", "end", "highlights"],
+        "properties": {
+          "company": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "title": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "location": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "start": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "end": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "highlights": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          }
+        }
+      },
+      "Project": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "link", "highlights"],
+        "properties": {
+          "name": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "link": {
+            "type": ["string", "null"],
+            "maxLength": 2048
+          },
+          "highlights": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          }
+        }
+      },
+      "Certification": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "issuer", "date"],
+        "properties": {
+          "name": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "issuer": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "date": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          }
+        }
+      },
+      "ReadResumeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fileName", "contentBase64"],
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "contentBase64": {
+            "type": "string",
+            "contentEncoding": "base64"
+          }
+        }
+      },
+      "ResumeReading": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["resumeId", "fileName", "details", "notices"],
+        "properties": {
+          "resumeId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "details": { "$ref": "#/components/schemas/ProfileDetails" },
+          "notices": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["shortened", "id_number_removed"]
+            }
+          }
+        }
+      },
+      "AnswerQuestion": {
+        "type": "string",
+        "description": "The fixed list of questions, in the order answers are listed. `x-questions` says what each takes: its kind (`one` of the options, `many` of them, a `text`, or a `list` of texts) and its country (`required`, `none`, or the one country that is allowed). `x-limits` are the limits on a reply. The core has the same list and limits.",
+        "enum": ["work_authorized", "work_permit", "sponsorship_now", "sponsorship_future", "pay_expectation", "work_arrangement", "employment_type", "relocate", "start_availability", "target_titles", "target_locations", "excluded_title_words", "excluded_locations", "excluded_companies", "gender", "hispanic_or_latino", "race", "veteran_status", "disability"],
+        "x-limits": { "text": 200, "listItem": 100, "listItems": 50, "countries": 20, "changes": 200 },
+        "x-questions": {
+          "work_authorized": {"kind": "one", "country": "required", "options": ["yes", "no"]},
+          "work_permit": {"kind": "one", "country": "required", "options": ["citizen", "permanent_resident", "refugee_or_asylee", "work_visa", "student_visa", "other"]},
+          "sponsorship_now": {"kind": "one", "country": "required", "options": ["yes", "no"]},
+          "sponsorship_future": {"kind": "one", "country": "required", "options": ["yes", "no"]},
+          "pay_expectation": {"kind": "text", "country": "required"},
+          "work_arrangement": {"kind": "many", "country": "none", "options": ["on_site", "hybrid", "remote"]},
+          "employment_type": {"kind": "many", "country": "none", "options": ["full_time", "part_time", "contract", "internship"]},
+          "relocate": {"kind": "one", "country": "none", "options": ["yes", "no"]},
+          "start_availability": {"kind": "text", "country": "none"},
+          "target_titles": {"kind": "list", "country": "none"},
+          "target_locations": {"kind": "list", "country": "none"},
+          "excluded_title_words": {"kind": "list", "country": "none"},
+          "excluded_locations": {"kind": "list", "country": "none"},
+          "excluded_companies": {"kind": "list", "country": "none"},
+          "gender": {"kind": "one", "country": "US", "options": ["female", "male", "non_binary"]},
+          "hispanic_or_latino": {"kind": "one", "country": "US", "options": ["yes", "no"]},
+          "race": {"kind": "one", "country": "US", "options": ["american_indian_or_alaska_native", "asian", "black_or_african_american", "native_hawaiian_or_other_pacific_islander", "white", "two_or_more"]},
+          "veteran_status": {"kind": "one", "country": "US", "options": ["yes", "no"]},
+          "disability": {"kind": "one", "country": "US", "options": ["yes", "no"]}
+        }
+      },
+      "CountryCode": {
+        "type": "string",
+        "description": "An ISO 3166-1 alpha-2 country code.",
+        "enum": [
+          "AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", "AT", "AU", "AW", "AX", "AZ", "BA", "BB",
+          "BD", "BE", "BF", "BG", "BH", "BI", "BJ", "BL", "BM", "BN", "BO", "BQ", "BR", "BS", "BT", "BV", "BW", "BY",
+          "BZ", "CA", "CC", "CD", "CF", "CG", "CH", "CI", "CK", "CL", "CM", "CN", "CO", "CR", "CU", "CV", "CW", "CX",
+          "CY", "CZ", "DE", "DJ", "DK", "DM", "DO", "DZ", "EC", "EE", "EG", "EH", "ER", "ES", "ET", "FI", "FJ", "FK",
+          "FM", "FO", "FR", "GA", "GB", "GD", "GE", "GF", "GG", "GH", "GI", "GL", "GM", "GN", "GP", "GQ", "GR", "GS",
+          "GT", "GU", "GW", "GY", "HK", "HM", "HN", "HR", "HT", "HU", "ID", "IE", "IL", "IM", "IN", "IO", "IQ", "IR",
+          "IS", "IT", "JE", "JM", "JO", "JP", "KE", "KG", "KH", "KI", "KM", "KN", "KP", "KR", "KW", "KY", "KZ", "LA",
+          "LB", "LC", "LI", "LK", "LR", "LS", "LT", "LU", "LV", "LY", "MA", "MC", "MD", "ME", "MF", "MG", "MH", "MK",
+          "ML", "MM", "MN", "MO", "MP", "MQ", "MR", "MS", "MT", "MU", "MV", "MW", "MX", "MY", "MZ", "NA", "NC", "NE",
+          "NF", "NG", "NI", "NL", "NO", "NP", "NR", "NU", "NZ", "OM", "PA", "PE", "PF", "PG", "PH", "PK", "PL", "PM",
+          "PN", "PR", "PS", "PT", "PW", "PY", "QA", "RE", "RO", "RS", "RU", "RW", "SA", "SB", "SC", "SD", "SE", "SG",
+          "SH", "SI", "SJ", "SK", "SL", "SM", "SN", "SO", "SR", "SS", "ST", "SV", "SX", "SY", "SZ", "TC", "TD", "TF",
+          "TG", "TH", "TJ", "TK", "TL", "TM", "TN", "TO", "TR", "TT", "TV", "TW", "TZ", "UA", "UG", "UM", "US", "UY",
+          "UZ", "VA", "VC", "VE", "VG", "VI", "VN", "VU", "WF", "WS", "YE", "YT", "ZA", "ZM", "ZW"
+        ]
+      },
+      "AnswerReply": {
+        "description": "A reply to a question: an answer with its values, or declined. No reply at all is no entry. Values are texts for every kind of question. A text takes one value of up to 200 characters, and a list up to 50 items of up to 100 characters each.",
+        "anyOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["state", "values"],
+            "properties": {
+              "state": { "type": "string", "enum": ["answered"] },
+              "values": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "type": "string", "minLength": 1, "maxLength": 200 } }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["state"],
+            "properties": { "state": { "type": "string", "enum": ["declined"] } }
+          }
+        ]
+      },
+      "AnswerEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "country", "reply", "savedAt"],
+        "properties": {
+          "question": {"$ref": "#/components/schemas/AnswerQuestion"},
+          "country": {"anyOf": [{"$ref": "#/components/schemas/CountryCode"}, {"type": "null"}]},
+          "reply": {"$ref": "#/components/schemas/AnswerReply"},
+          "savedAt": {"$ref": "#/components/schemas/Time"}
+        }
+      },
+      "AnswersResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["answers"],
+        "properties": {
+          "answers": {"type": "array", "items": {"$ref": "#/components/schemas/AnswerEntry"}}
+        }
+      },
+      "AnswerChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "country", "from", "to"],
+        "description": "`from` is the reply the page loaded and `to` is the new one. null is no entry.",
+        "properties": {
+          "question": {"$ref": "#/components/schemas/AnswerQuestion"},
+          "country": {"anyOf": [{"$ref": "#/components/schemas/CountryCode"}, {"type": "null"}]},
+          "from": {"anyOf": [{"$ref": "#/components/schemas/AnswerReply"}, {"type": "null"}]},
+          "to": {"anyOf": [{"$ref": "#/components/schemas/AnswerReply"}, {"type": "null"}]}
+        }
+      },
+      "SaveAnswersRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["changes"],
+        "properties": {
+          "changes": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/components/schemas/AnswerChange"}}
+        }
+      },
+      "SaveProfileRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "resumeId", "details"],
+        "properties": {
+          "version": {
+            "type": ["integer", "null"],
+            "minimum": 1
+          },
+          "resumeId": {
+            "type": ["string", "null"],
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "details": { "$ref": "#/components/schemas/ProfileDetails" }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "message"],
+        "description": "Every refusal has this shape. The message is a plain sentence that can be shown to the user.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable", "storage_unavailable", "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed", "reset_code_invalid"]
+          },
+          "message": { "type": "string", "minLength": 1 }
+        }
+      },
+      "ApprovalError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "message"],
+        "description": "The reason one job in an approval was refused.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": ["brief_changed", "flagged", "not_found", "wrong_stage"]
+          },
+          "message": { "type": "string", "minLength": 1 }
+        }
+      },
+      "CreateJobRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url"],
+        "properties": {
+          "url": { "$ref": "#/components/schemas/Url" }
+        }
+      },
+      "CommentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["comment"],
+        "properties": {
+          "comment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "\\S",
+            "description": "Not only spaces."
+          }
+        }
+      },
+      "EmptyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Send {}. The body must still be a JSON object."
+      },
+      "ApprovalItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobId", "briefVersion"],
+        "properties": {
+          "jobId": { "type": "string", "minLength": 1 },
+          "briefVersion": { "type": "integer", "minimum": 1, "description": "The brief version the user read." }
+        }
+      },
+      "ApprovalRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["approvals"],
+        "properties": {
+          "approvals": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": { "$ref": "#/components/schemas/ApprovalItem" }
+          }
+        }
+      },
+      "ApprovedResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobId", "result", "job"],
+        "properties": {
+          "jobId": { "type": "string", "minLength": 1 },
+          "result": { "const": "approved" },
+          "job": { "$ref": "#/components/schemas/Job" }
+        }
+      },
+      "RefusedResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobId", "result", "error"],
+        "properties": {
+          "jobId": { "type": "string", "minLength": 1 },
+          "result": { "const": "refused" },
+          "error": { "$ref": "#/components/schemas/ApprovalError" }
+        }
+      },
+      "ApprovalResult": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/ApprovedResult" },
+          { "$ref": "#/components/schemas/RefusedResult" }
+        ]
+      },
+      "ApprovalResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["results"],
+        "properties": {
+          "results": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/components/schemas/ApprovalResult" }
+          }
+        }
+      },
+      "JobChanged": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["jobId"],
+        "description": "The data of a job event.",
+        "properties": {
+          "jobId": { "type": "string", "minLength": 1 }
+        }
+      },
+      "PageName": {
+        "type": "string",
+        "enum": ["home", "jobs", "job", "profile", "other"]
+      },
+      "ErrorName": {
+        "type": "string",
+        "enum": ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError", "DOMException", "Other"]
+      },
+      "ReportFrame": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "position"],
+        "properties": {
+          "file": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,80}\\.m?js$" },
+          "line": { "type": "integer", "minimum": 1, "maximum": 10000000 },
+          "position": { "type": "integer", "minimum": 1, "maximum": 10000000 }
+        }
+      },
+      "PageReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "page"],
+        "properties": {
+          "kind": { "const": "page" },
+          "page": { "$ref": "#/components/schemas/PageName" }
+        }
+      },
+      "ErrorReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "page", "name", "frames"],
+        "properties": {
+          "kind": { "const": "error" },
+          "page": { "$ref": "#/components/schemas/PageName" },
+          "name": { "$ref": "#/components/schemas/ErrorName" },
+          "frames": {
+            "type": "array",
+            "maxItems": 10,
+            "items": { "$ref": "#/components/schemas/ReportFrame" },
+            "description": "The throwing frame first."
+          }
+        }
+      },
+      "ReportRequest": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/PageReport" },
+          { "$ref": "#/components/schemas/ErrorReport" }
+        ]
+      }
+    },
+    "responses": {
+      "SignedOut": {
+        "description": "There is no session that stands: none, an ended or expired one, or one the server cannot read. Nothing is read or written.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": { "signedOut": { "externalValue": "samples/error-signed-out.json" } }
+          }
+        }
+      },
+      "WrongLogin": {
+        "description": "The email or the password is wrong.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": { "wrongLogin": { "externalValue": "samples/error-wrong-login.json" } }
+          }
+        }
+      },
+      "TooManyAttempts": {
+        "description": "Too many failed tries for this email.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": { "tooManyAttempts": { "externalValue": "samples/error-too-many-attempts.json" } }
+          }
+        }
+      },
+      "SignUpRefused": {
+        "description": "The account cannot be created.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "emailTaken": { "externalValue": "samples/error-email-taken.json" },
+              "firstAccountNeeded": { "externalValue": "samples/error-first-account-needed.json" }
+            }
+          }
+        }
+      },
+      "ResetRefused": {
+        "description": "The reset is refused.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "resetCodeInvalid": { "externalValue": "samples/error-reset-code-invalid.json" },
+              "invalidRequest": { "externalValue": "samples/error-invalid-request.json" }
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "The request is not valid.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "invalidRequest": { "externalValue": "samples/error-invalid-request.json" }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No job has this id, or the account has no résumé.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "notFound": { "externalValue": "samples/error-not-found.json" }
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "The stage rules do not allow this action from the job's stage.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "wrongStage": { "externalValue": "samples/error-wrong-stage.json" }
+            }
+          }
+        }
+      },
+      "UnsupportedMediaType": {
+        "description": "The body is not application/json.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "unsupportedMediaType": { "externalValue": "samples/error-unsupported-media-type.json" }
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Something went wrong on the server.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "internal": { "externalValue": "samples/error-internal.json" }
+            }
+          }
+        }
+      },
+      "ProfileChanged": {
+        "description": "The profile changed since you loaded it, or the upload it names is gone.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "profileChanged": { "externalValue": "samples/error-profile-changed.json" }
+            }
+          }
+        }
+      },
+      "AnswersChanged": {
+        "description": "An answer was saved since you loaded it.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "answersChanged": { "externalValue": "samples/error-answers-changed.json" }
+            }
+          }
+        }
+      },
+      "ResumeInProgress": {
+        "description": "Another résumé is being read.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "resumeInProgress": { "externalValue": "samples/error-resume-in-progress.json" }
+            }
+          }
+        }
+      },
+      "FileTooLarge": {
+        "description": "The file or the request is over the size limit.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "fileTooLarge": { "externalValue": "samples/error-file-too-large.json" }
+            }
+          }
+        }
+      },
+      "ResumeUnreadable": {
+        "description": "The file was read and no complete result came of it, such as for a PDF with a password.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "resumeUnreadable": { "externalValue": "samples/error-resume-unreadable.json" }
+            }
+          }
+        }
+      },
+      "ParserUnavailable": {
+        "description": "`parser_unavailable`: reading résumés is not set up, or the Claude API did not answer. `storage_unavailable`: the file store is not set up or did not answer. Nothing was saved.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "parserUnavailable": { "externalValue": "samples/error-parser-unavailable.json" },
+              "storageUnavailable": { "externalValue": "samples/error-storage-unavailable.json" }
+            }
+          }
+        }
+      },
+      "StorageUnavailable": {
+        "description": "The file store that holds résumés is not set up or did not answer.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "storageUnavailable": { "externalValue": "samples/error-storage-unavailable.json" }
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The request has no one Tailscale user login, or its host is not the dashboard address. Nothing is read or changed. A write also needs the dashboard's own `Origin`.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "forbidden": { "externalValue": "samples/error-forbidden.json" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

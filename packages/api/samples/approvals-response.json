@@ -1,0 +1,50 @@
+{
+  "results": [
+    {
+      "jobId": "j_005",
+      "result": "approved",
+      "job": {
+        "company": "Lumen Pay",
+        "title": "Platform Engineer",
+        "platform": "Greenhouse",
+        "source": "Greenhouse feed",
+        "location": "Hybrid, London",
+        "remote": false,
+        "score": 5,
+        "scoreState": "scored",
+        "match": {
+          "fits": [
+            "Python",
+            "Postgres"
+          ],
+          "gaps": [
+            "Kafka"
+          ],
+          "concern": "none",
+          "stale": false,
+          "at": "2026-12-21T06:00:00Z"
+        },
+        "paused": false,
+        "guided": false,
+        "activity": "approved, waiting for the gate",
+        "reason": null,
+        "flags": [],
+        "briefVersion": 3,
+        "outcome": null,
+        "submittedAt": null,
+        "id": "j_005",
+        "stage": "ready",
+        "foundAt": "2026-12-17T13:20:00Z",
+        "updatedAt": "2026-12-21T09:10:00Z"
+      }
+    },
+    {
+      "jobId": "j_006",
+      "result": "refused",
+      "error": {
+        "code": "brief_changed",
+        "message": "The brief changed after you read it. Open it again to see the new version."
+      }
+    }
+  ]
+}

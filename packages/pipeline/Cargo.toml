@@ -1,0 +1,28 @@
+[package]
+name = "axoflow-pipeline"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Job screening rules: hard filters, pre-score and the checks on the Scout's verdict."
+
+# No default features on the normal dependencies: the library is built without the standard library
+# (`#![no_std]` in src/lib.rs), so each one must work with `alloc` alone. scripts/crates.mjs refuses default features
+# and any feature not on its list for the core's normal dependencies, in their dependency lines and in this file's [features] table. It does not check what a dependency does inside
+# itself, and the library's own Clippy run in the gate sees only what the library's build turns on.
+[dependencies]
+regex = { version = "1", default-features = false, features = ["unicode", "perf"] }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+spin = { version = "0.10", default-features = false, features = ["lazy"] }
+unicode-normalization = { version = "0.1", default-features = false }
+url = { version = "2", default-features = false }
+
+# The tests use the standard library, and serde_json's file and stream readers.
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true
+
+[package.metadata.axoflow]
+layer = "core"

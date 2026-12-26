@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AxoFlow working prototype</title>
+<meta name="claude:search" content="A clickable prototype of AxoFlow, a job-application dashboard, running on made-up data. It has a Kanban board of jobs that move through stages by themselves, a job page with a live form that fills in, an answer sheet to copy from, a daily summary with replies, a cold-email drafter, example screening rules, and diagrams of how the system works. Styled like a Mac app with a sidebar. Also called a mock-up, demo or Kanban job tracker.">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <nav id="side" aria-label="Main"></nav>
+  <div id="main">
+    <header id="toolbar"></header>
+    <main id="content"></main>
+  </div>
+  <nav id="tabbar" aria-label="Main"></nav>
+</div>
+<button type="button" id="fab" data-act="chat"></button>
+<aside id="chat" aria-label="Ask Hermes"></aside>
+<div id="toast" aria-live="polite"></div>
+<div id="modal"></div>
+<script src="mascot.js"></script>
+<script src="diagrams.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

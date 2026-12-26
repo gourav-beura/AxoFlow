@@ -98,6 +98,7 @@ async fn moved(
     let writing = writing
         .map(|Extension(writing)| writing)
         .unwrap_or_default();
+    let on = scoring.is_some_and(|Extension(scoring)| scoring.is_on());
     let job = async {
         shared.store.apply_queue_move(owner, id, wanted).await?;
         job_answer(&shared.store, &writing, owner.account_id, id, on).await

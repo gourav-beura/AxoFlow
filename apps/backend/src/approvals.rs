@@ -90,9 +90,12 @@ async fn approve(
     {
         return invalid("Give 1 to 20 different jobs, each with the version you read.");
     }
-    let writing = writing
-        .map(|Extension(writing)| writing)
-        .unwrap_or_default();
+    let shown = Shown {
+        writing: writing
+            .map(|Extension(writing)| writing)
+            .unwrap_or_default(),
+        scoring: scoring.is_some_and(|Extension(scoring)| scoring.is_on()),
+    };
     let mut results = Vec::with_capacity(wanted.len());
     // Each on its own, in the order asked.
     for item in &wanted {
@@ -165,9 +168,12 @@ async fn send_back(
     let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
         return not_found();
     };
-    let writing = writing
-        .map(|Extension(writing)| writing)
-        .unwrap_or_default();
+    let shown = Shown {
+        writing: writing
+            .map(|Extension(writing)| writing)
+            .unwrap_or_default(),
+        scoring: scoring.is_some_and(|Extension(scoring)| scoring.is_on()),
+    };
     match shared
         .store
         .send_back_letter(&owner, id, Some(&comment))

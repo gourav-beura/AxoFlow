@@ -127,7 +127,6 @@
                   "found": { "externalValue": "samples/application-found.json" },
                   "awaitingApproval": { "externalValue": "samples/application-awaiting-approval.json" },
                   "needsYou": { "externalValue": "samples/application-needs-you.json" },
-                  "letter": { "externalValue": "samples/application-letter.json" },
                   "withYou": { "externalValue": "samples/application-with-you.json" },
                   "submitted": { "externalValue": "samples/application-submitted.json" }
                 }

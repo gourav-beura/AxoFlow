@@ -692,7 +692,7 @@ fn nano(amount: u64) -> i64 {
     i64::try_from(amount).unwrap_or(i64::MAX)
 }
 
-async fn day_of(
+pub(crate) async fn day_of(
     tx: &mut Transaction<'_, Postgres>,
     at_ms: Option<i64>,
 ) -> Result<(String, i64), Error> {

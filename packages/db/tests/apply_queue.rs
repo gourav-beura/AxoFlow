@@ -38,6 +38,15 @@ async fn set_titles(store: &Store, who: &Owner) {
         .unwrap();
 }
 
+/// As a job queued before letters were written: queued and not released.
+async fn unreleased(pool: &PgPool, id: i64) {
+    sqlx::query("UPDATE job_work SET released_for_writing = false WHERE job_id = $1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 /// A store with a signed-in first account that has a saved title, and a pool to set what a pull would set.
 async fn setup(name: &str) -> (Store, PgPool, Owner) {
     let (store, options) = fresh(name).await;
@@ -147,6 +156,7 @@ async fn ac2_ac3_no_queue_takes_a_queued_job_and_it_cannot_be_submitted() {
     let (store, pool, me) = setup("queue held").await;
     let id = pulled(&store, &pool, "a").await;
     press(&store, &me, id, QueueRequest::Add).await.unwrap();
+    unreleased(&pool, id).await;
     let before = history(&store, &me, id).await;
 
     for queue in [Queue::Prepare, Queue::Apply] {
@@ -201,15 +211,6 @@ async fn ac7_ac9_a_job_that_cannot_be_moved_is_refused_and_nothing_is_written() 
     let (store, pool, me) = setup("queue refused").await;
     let skipped = pulled(&store, &pool, "skipped").await;
     store.act(skipped, &act(Step::Skip, you())).await.unwrap();
-    let drafted = pulled(&store, &pool, "drafted").await;
-    store
-        .act(drafted, &act(Step::Shortlist, you()))
-        .await
-        .unwrap();
-    store
-        .act(drafted, &act(Step::DraftWritten, station("writer")))
-        .await
-        .unwrap();
     let free = pulled(&store, &pool, "free").await;
     flags(&pool, free, false, true).await;
     let gone = pulled(&store, &pool, "gone").await;
@@ -217,7 +218,7 @@ async fn ac7_ac9_a_job_that_cannot_be_moved_is_refused_and_nothing_is_written() 
 
     for (id, request) in [
         (skipped, QueueRequest::Add),
-        (drafted, QueueRequest::TakeBack),
+        (skipped, QueueRequest::TakeBack),
         (free, QueueRequest::Add),
         (gone, QueueRequest::Add),
     ] {

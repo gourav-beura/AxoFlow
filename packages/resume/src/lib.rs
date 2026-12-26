@@ -1,5 +1,6 @@
-//! The Claude API adapter: turns the bytes of a PDF résumé into the core's profile types, or a typed error, and scores
-//! jobs against a profile in Message Batches (`score`, docs/adr/0058-match-scores.md). It is the only code that talks
+//! The Claude API adapter: turns the bytes of a PDF résumé into the core's profile types, or a typed error, scores
+//! jobs against a profile in Message Batches (`score`, docs/adr/0058-match-scores.md), and writes and reviews cover
+//! letters (`letter` and `review`, docs/adr/0061-writer-and-reviewer.md). It is the only code that talks
 //! to the Claude API (docs/adr/0044-resume-reading-and-profile.md).
 //!
 //! One request, with no tools and no Files API: the PDF and then the instruction, with the answer held to a JSON schema.
@@ -7,9 +8,11 @@
 //! The adapter reads no environment variable: the caller gives it the key.
 
 mod error;
+mod letter;
 mod redact;
 mod reply;
 mod request;
+mod review;
 mod score;
 mod trace;
 
@@ -21,7 +24,16 @@ use axoflow_pipeline::model_call::{ModelCall, Outcome};
 use axoflow_pipeline::profile::Details;
 
 pub use error::{Failure, ReadError};
+pub use letter::{
+    CallEnd, CallFailure, ClaudeLetters, LETTER_CALL_LIMIT, LetterCall, WRITER_INSTRUCTION_VERSION,
+    WRITER_MODEL, WriterRequest, earlier_block, letter_profile, profile_block, recorded_findings,
+    recorded_letter, writer_bytes, writer_record,
+};
 pub use request::{MAX_TOKENS, MODEL};
+pub use review::{
+    REVIEWER_INSTRUCTION_VERSION, REVIEWER_MODEL, ReviewRequest, letter_block, review_bytes,
+    review_record,
+};
 pub use score::{
     BatchError, BatchState, ClaudeScorer, SCORE_INSTRUCTION_VERSION, SCORE_MAX_TOKENS, SCORE_MODEL,
     ScoreAnswer, ScoreLine, ScoreRequest, candidate_block, custom_id, request_bytes, scored_call,

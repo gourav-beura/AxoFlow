@@ -10,7 +10,7 @@
 
 use axoflow_pipeline::claim::{
     ApplyQueue, Expiry, Queue, QueueMove, QueueRequest, StartRefusal, apply_queue, claim_survives,
-    may_pause, may_start_submitting, on_expiry, queue_move, queue_of,
+    may_claim, may_pause, may_start_submitting, on_expiry, queue_move, queue_of,
 };
 use axoflow_pipeline::stage::{Stage, Step};
 
@@ -125,19 +125,32 @@ fn a_claim_survives_only_a_move_into_a_submit_stage() {
 }
 
 #[test]
-fn only_a_held_found_job_can_be_added_and_only_a_held_shortlisted_job_is_queued() {
+fn where_a_job_stands_with_the_queue_follows_its_stage_and_flags() {
     for stage in Stage::ALL {
-        for (held, listed) in [(true, true), (true, false), (false, true), (false, false)] {
+        for (held, listed, released) in [
+            (true, true, false),
+            (true, false, false),
+            (true, true, true),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let started = matches!(
+                stage,
+                Stage::Drafted | Stage::AwaitingApproval | Stage::Ready | Stage::NeedsYou
+            );
             let expected = match (stage, held, listed) {
+                (_, false, _) => ApplyQueue::NotOffered,
                 (Stage::Found, true, true) => ApplyQueue::CanAdd,
+                (Stage::Shortlisted, true, _) if released => ApplyQueue::Started,
                 (Stage::Shortlisted, true, true) => ApplyQueue::Queued,
                 (Stage::Shortlisted, true, false) => ApplyQueue::QueuedUnlisted,
+                _ if started => ApplyQueue::Started,
                 _ => ApplyQueue::NotOffered,
             };
             assert_eq!(
-                apply_queue(stage, held, listed),
+                apply_queue(stage, held, listed, released),
                 expected,
-                "{stage:?} held {held} listed {listed}"
+                "{stage:?} held {held} listed {listed} released {released}"
             );
         }
     }
@@ -145,35 +158,63 @@ fn only_a_held_found_job_can_be_added_and_only_a_held_shortlisted_job_is_queued(
     assert_eq!(ApplyQueue::CanAdd.as_str(), "can_add");
     assert_eq!(ApplyQueue::Queued.as_str(), "queued");
     assert_eq!(ApplyQueue::QueuedUnlisted.as_str(), "queued_unlisted");
+    assert_eq!(ApplyQueue::Started.as_str(), "started");
 }
 
 #[test]
-fn a_press_makes_one_move_does_nothing_when_done_and_is_refused_otherwise() {
+fn a_press_makes_one_move_releases_does_nothing_when_done_or_is_refused() {
     use QueueRequest::{Add, TakeBack};
     let shortlist = QueueMove::Make(Step::Shortlist);
     let take_back = QueueMove::Make(Step::TakeBack);
+    let release = QueueMove::Release;
     let done = QueueMove::AlreadyDone;
     let refused = QueueMove::Refused;
     let cases = [
-        (Add, Stage::Found, true, true, shortlist),
-        (Add, Stage::Found, true, false, refused),
-        (Add, Stage::Found, false, true, refused),
-        (Add, Stage::Shortlisted, true, true, done),
-        (Add, Stage::Shortlisted, true, false, done),
-        (Add, Stage::Shortlisted, false, true, refused),
-        (Add, Stage::Skipped, true, true, refused),
-        (TakeBack, Stage::Shortlisted, true, true, take_back),
-        (TakeBack, Stage::Shortlisted, true, false, take_back),
-        (TakeBack, Stage::Shortlisted, false, true, refused),
-        (TakeBack, Stage::Found, true, true, done),
-        (TakeBack, Stage::Found, true, false, done),
-        (TakeBack, Stage::Drafted, true, true, refused),
+        (Add, Stage::Found, true, true, false, shortlist),
+        (Add, Stage::Found, true, false, false, refused),
+        (Add, Stage::Found, false, true, false, refused),
+        (Add, Stage::Shortlisted, true, true, false, release),
+        (Add, Stage::Shortlisted, true, false, false, release),
+        (Add, Stage::Shortlisted, true, true, true, done),
+        (Add, Stage::Drafted, true, true, true, done),
+        (Add, Stage::Shortlisted, false, true, false, refused),
+        (Add, Stage::Skipped, true, true, false, refused),
+        (TakeBack, Stage::Shortlisted, true, true, false, take_back),
+        (TakeBack, Stage::Shortlisted, true, false, true, take_back),
+        (TakeBack, Stage::Shortlisted, false, true, false, refused),
+        (TakeBack, Stage::Drafted, true, true, true, take_back),
+        (
+            TakeBack,
+            Stage::AwaitingApproval,
+            true,
+            true,
+            true,
+            take_back,
+        ),
+        (TakeBack, Stage::Ready, true, true, false, take_back),
+        (TakeBack, Stage::NeedsYou, true, true, true, take_back),
+        (TakeBack, Stage::Found, true, true, false, done),
+        (TakeBack, Stage::Found, true, false, false, done),
+        (TakeBack, Stage::Submitting, true, true, false, refused),
     ];
-    for (request, stage, held, listed, expected) in cases {
+    for (request, stage, held, listed, released, expected) in cases {
         assert_eq!(
-            queue_move(request, stage, held, listed),
+            queue_move(request, stage, held, listed, released),
             expected,
-            "{request:?} {stage:?} held {held} listed {listed}"
+            "{request:?} {stage:?} held {held} listed {listed} released {released}"
+        );
+    }
+}
+
+#[test]
+fn a_held_job_is_claimed_only_when_released_and_being_written_or_reviewed() {
+    for stage in Stage::ALL {
+        assert_eq!(may_claim(stage, false, false), queue_of(stage).is_some());
+        assert!(!may_claim(stage, true, false), "{stage:?}");
+        assert_eq!(
+            may_claim(stage, true, true),
+            matches!(stage, Stage::Shortlisted | Stage::Drafted),
+            "{stage:?}"
         );
     }
 }

@@ -639,3 +639,40 @@ async fn a_database_at_0007_keeps_its_jobs_and_gains_the_score_tables() {
         "a second open batch"
     );
 }
+
+/// Letters: 0009 only adds. A database at 0008 keeps its job, which is not released, and gains three empty tables.
+#[tokio::test]
+async fn a_database_at_0008_keeps_its_jobs_unreleased_and_gains_the_letter_tables() {
+    let options = at_version(8).await;
+    let pool = server_pool(options.clone()).await;
+    let url = "https://example.com/at-0008";
+    let id = support::raw_insert(&pool, url, "shortlisted", None, false)
+        .await
+        .unwrap();
+    let store = Store::connect_with(options).await.unwrap();
+    store.migrate().await.unwrap();
+    assert_eq!(store.job(id).await.unwrap().posting.url, url);
+    let released: bool =
+        sqlx::query_scalar("SELECT released_for_writing FROM job_work WHERE job_id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!released);
+    for table in ["letters", "writing_days", "writing_calls"] {
+        let rows: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
+    assert!(
+        sqlx::query(
+            "INSERT INTO writing_days (day, committed_nano) VALUES ('2026-01-01', 3000000001)"
+        )
+        .execute(&pool)
+        .await
+        .is_err()
+    );
+}

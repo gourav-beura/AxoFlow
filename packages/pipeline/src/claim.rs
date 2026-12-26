@@ -4,7 +4,8 @@
 //! The design is in `docs/adr/0036-job-leases.md`.
 //!
 //! The apply queue's rules are here too, because a queued job stays held: which job can be added, which is queued, and
-//! what a press does to it (`docs/adr/0060-apply-queue.md`).
+//! what a press does to it (`docs/adr/0060-apply-queue.md`). A held job that was released for writing is taken by the
+//! Writer and Reviewer only (`docs/adr/0061-writer-and-reviewer.md`).
 
 use crate::stage::{Stage, Step};
 
@@ -123,6 +124,13 @@ pub fn claim_survives(to: Stage) -> bool {
     matches!(to, Stage::Submitting | Stage::WaitingCode)
 }
 
+/// Whether a pickup or a claim may take a job. A held job is taken only when it was released for writing and is in a
+/// stage the Writer or Reviewer works.
+pub fn may_claim(stage: Stage, held: bool, released: bool) -> bool {
+    queue_of(stage).is_some()
+        && (!held || (released && matches!(stage, Stage::Shortlisted | Stage::Drafted)))
+}
+
 /// Where a job stands with your apply queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyQueue {
@@ -130,10 +138,12 @@ pub enum ApplyQueue {
     NotOffered,
     /// A pulled job in `found` that its board still lists.
     CanAdd,
-    /// You added it. It is `shortlisted` and still held, so no station works on it.
+    /// You added it before letters were written. It is `shortlisted`, held and not released.
     Queued,
     /// Queued, and the last search no longer listed it as a match.
     QueuedUnlisted,
+    /// Its letter is being written, waits for you, is approved, or needs you. You can take it back.
+    Started,
 }
 
 impl ApplyQueue {
@@ -144,17 +154,25 @@ impl ApplyQueue {
             ApplyQueue::CanAdd => "can_add",
             ApplyQueue::Queued => "queued",
             ApplyQueue::QueuedUnlisted => "queued_unlisted",
+            ApplyQueue::Started => "started",
         }
     }
 }
 
-/// Where a job stands, from its stage and its two flags. A job that is not held is in the prepare queue's reach, so it
-/// is never offered and never counts as queued.
-pub fn apply_queue(stage: Stage, held: bool, listed: bool) -> ApplyQueue {
-    match (stage, held, listed) {
-        (Stage::Found, true, true) => ApplyQueue::CanAdd,
-        (Stage::Shortlisted, true, true) => ApplyQueue::Queued,
-        (Stage::Shortlisted, true, false) => ApplyQueue::QueuedUnlisted,
+/// Where a job stands, from its stage, its flags and whether it was released. A job that is not held is in the prepare
+/// queue's reach, so it is never offered and never counts as queued.
+pub fn apply_queue(stage: Stage, held: bool, listed: bool, released: bool) -> ApplyQueue {
+    if !held {
+        return ApplyQueue::NotOffered;
+    }
+    match stage {
+        Stage::Found if listed => ApplyQueue::CanAdd,
+        Stage::Shortlisted if released => ApplyQueue::Started,
+        Stage::Shortlisted if listed => ApplyQueue::Queued,
+        Stage::Shortlisted => ApplyQueue::QueuedUnlisted,
+        Stage::Drafted | Stage::AwaitingApproval | Stage::Ready | Stage::NeedsYou => {
+            ApplyQueue::Started
+        }
         _ => ApplyQueue::NotOffered,
     }
 }
@@ -171,22 +189,31 @@ pub enum QueueRequest {
 pub enum QueueMove {
     /// Ask the stage rules for this step, as you.
     Make(Step),
+    /// Release a job that was queued before letters were written. No stage changes.
+    Release,
     /// The job is already where you asked for it to be. Nothing is written.
     AlreadyDone,
     /// The job cannot be moved that way.
     Refused,
 }
 
-/// What a request does, from the job's stage and its two flags. Neither move changes a flag.
-pub fn queue_move(request: QueueRequest, stage: Stage, held: bool, listed: bool) -> QueueMove {
-    match (request, apply_queue(stage, held, listed)) {
+/// What a request does, from the job's stage and its flags. `Make(Shortlist)` and `Release` release the job for
+/// writing, and `Make(TakeBack)` ends that.
+pub fn queue_move(
+    request: QueueRequest,
+    stage: Stage,
+    held: bool,
+    listed: bool,
+    released: bool,
+) -> QueueMove {
+    match (request, apply_queue(stage, held, listed, released)) {
         (QueueRequest::Add, ApplyQueue::CanAdd) => QueueMove::Make(Step::Shortlist),
-        (QueueRequest::Add, ApplyQueue::Queued | ApplyQueue::QueuedUnlisted) => {
-            QueueMove::AlreadyDone
-        }
-        (QueueRequest::TakeBack, ApplyQueue::Queued | ApplyQueue::QueuedUnlisted) => {
-            QueueMove::Make(Step::TakeBack)
-        }
+        (QueueRequest::Add, ApplyQueue::Queued | ApplyQueue::QueuedUnlisted) => QueueMove::Release,
+        (QueueRequest::Add, ApplyQueue::Started) => QueueMove::AlreadyDone,
+        (
+            QueueRequest::TakeBack,
+            ApplyQueue::Queued | ApplyQueue::QueuedUnlisted | ApplyQueue::Started,
+        ) => QueueMove::Make(Step::TakeBack),
         (QueueRequest::TakeBack, _) if stage == Stage::Found => QueueMove::AlreadyDone,
         _ => QueueMove::Refused,
     }

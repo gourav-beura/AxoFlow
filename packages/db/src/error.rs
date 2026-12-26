@@ -65,6 +65,8 @@ pub enum Error {
     InvalidAnswers(answers::Refused),
     /// A stored answer is one the rules refuse. Nothing is shown from it.
     StoredAnswers,
+    /// A stored letter cannot be read, or a letter move does not fit it. Nothing was written.
+    StoredLetter,
 }
 
 /// A posting field that cannot be saved.
@@ -161,6 +163,7 @@ impl core::fmt::Display for Error {
             Error::AnswersChanged => write!(f, "the answers changed since they were loaded"),
             Error::InvalidAnswers(refused) => write!(f, "{refused}"),
             Error::StoredAnswers => write!(f, "a stored answer is not one the rules accept"),
+            Error::StoredLetter => write!(f, "a stored letter cannot be used"),
         }
     }
 }

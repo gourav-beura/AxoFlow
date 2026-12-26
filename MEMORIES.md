@@ -4,6 +4,12 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-26
 
+**Letters and remote checks**
+- `npm run check:remote` checks only committed work, and its task exit code can be the wrapper's. Read the `exit N` line the command writes to its log.
+- `cargo test` stops at the first failing test binary. To see every failure in one remote run, add `--no-fail-fast` to `check:rust` in a temporary commit and drop it after.
+- The sample site build must hold no API write. A hook that imports the client, such as `useLetterPresses`, is used only by the live page's own component.
+- A headless Chrome started by a screenshot script can leave a helper process after its main process is killed. Look for its `--user-data-dir` in `ps`.
+
 **Dashboard layout**
 - `.sr` text is positioned absolutely, so the `#content` scroller has `position: relative`. Without it the hidden text of a card far down the list lengthens the document, and at 390px the page scrolls past the tab bar. The fake DOM has no layout, so measure it in a browser.
 

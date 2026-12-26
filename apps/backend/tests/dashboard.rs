@@ -22,6 +22,7 @@ use axoflow_backend::access::Access;
 use axoflow_backend::dashboard::router;
 use axoflow_backend::files::Files;
 use axoflow_backend::server::{DashboardEndpoint, run_all};
+use axoflow_backend::session::hash_secret;
 use axoflow_backend::settings::{Config, ConfigError, Dashboard, check_stand_in, valid_login};
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_backend::tracing::Tracer;
@@ -1456,7 +1457,7 @@ async fn no_other_route_is_compressed() {
         "console.log(1);".repeat(50),
     )
     .unwrap();
-    let addr = serve_dashboard(store, Some(Files::new(&root).unwrap()), Vec::new()).await;
+    let addr = serve_dashboard(store, Some(Files::open(&root).unwrap()), Vec::new()).await;
 
     let job = format!("/api/jobs/{id}");
     for (method, path) in [

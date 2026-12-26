@@ -1,13 +1,16 @@
-//! The Claude API adapter: turns the bytes of a PDF résumé into the core's profile types, or a typed error. It is the
-//! only code that talks to the Claude API (docs/adr/0044-resume-reading-and-profile.md).
+//! The Claude API adapter: turns the bytes of a PDF résumé into the core's profile types, or a typed error, and scores
+//! jobs against a profile in Message Batches (`score`, docs/adr/0058-match-scores.md). It is the only code that talks
+//! to the Claude API (docs/adr/0044-resume-reading-and-profile.md).
 //!
 //! One request, with no tools and no Files API: the PDF and then the instruction, with the answer held to a JSON schema.
 //! The details it returns are what the model reported; `axoflow_pipeline::profile::read_details` cleans and limits them.
 //! The adapter reads no environment variable: the caller gives it the key.
 
 mod error;
+mod redact;
 mod reply;
 mod request;
+mod score;
 mod trace;
 
 use std::time::Duration;
@@ -19,6 +22,11 @@ use axoflow_pipeline::profile::Details;
 
 pub use error::{Failure, ReadError};
 pub use request::{MAX_TOKENS, MODEL};
+pub use score::{
+    BatchError, BatchState, ClaudeScorer, SCORE_INSTRUCTION_VERSION, SCORE_MAX_TOKENS, SCORE_MODEL,
+    ScoreAnswer, ScoreLine, ScoreRequest, candidate_block, custom_id, request_bytes, scored_call,
+    scored_output, sent_candidate,
+};
 pub use trace::started_call;
 
 /// The time for the whole call, the retry included.

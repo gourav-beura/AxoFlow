@@ -722,6 +722,48 @@
         }
       }
     },
+    "/api/scores/refresh": {
+      "post": {
+        "operationId": "refreshScores",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
+        "summary": "Score the out-of-date and failed jobs again.",
+        "description": "Queues the signed-in account's out-of-date and failed scores behind the jobs with no score, within the same daily limit (ADR-0058). Sending it twice queues each job once. Needs `Origin` to be the dashboard's own, or it is 403. Send `{}`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Queued."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
     "/api/reports": {
       "post": {
         "operationId": "sendReport",
@@ -873,6 +915,8 @@
           "location",
           "remote",
           "score",
+          "scoreState",
+          "match",
           "stage",
           "paused",
           "guided",
@@ -893,7 +937,9 @@
           "source": { "type": "string", "description": "Where it was found, or that you sent the link." },
           "location": { "type": ["string", "null"] },
           "remote": { "type": ["boolean", "null"], "description": "True when the job's location says remote. Null otherwise." },
-          "score": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "Null before the Scout has scored it." },
+          "score": { "type": ["number", "null"], "minimum": 1, "maximum": 5, "description": "How well the job matches the account's profile and answers, with one decimal. Null when it has no score." },
+          "scoreState": { "type": "string", "enum": ["none", "waiting", "scored", "failed"], "description": "`scored` when it has a score, which may be out of date; `waiting` when it will be scored; `failed` when it couldn't be scored; `none` when it is not scored, such as a job with no description, or with no saved profile or scoring off on the server." },
+          "match": { "anyOf": [{ "$ref": "#/components/schemas/JobMatch" }, { "type": "null" }], "description": "Why the job has its score. Null without a score." },
           "stage": { "$ref": "#/components/schemas/Stage" },
           "paused": { "type": "boolean", "description": "A flag, not a stage." },
           "guided": { "type": "boolean", "description": "True when you fill the form yourself." },
@@ -912,13 +958,39 @@
           "submittedAt": { "anyOf": [{ "$ref": "#/components/schemas/Time" }, { "type": "null" }] }
         }
       },
+      "JobMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fits", "gaps", "concern", "stale", "at"],
+        "properties": {
+          "fits": { "type": "array", "maxItems": 3, "items": { "type": "string", "minLength": 2, "maxLength": 60 }, "description": "Phrases of the profile that the posting asks for." },
+          "gaps": { "type": "array", "maxItems": 2, "items": { "type": "string", "minLength": 2, "maxLength": 60 }, "description": "Phrases of the posting that the profile does not show." },
+          "concern": { "type": "string", "enum": ["none", "role", "seniority", "location", "work_authorization", "pay"] },
+          "stale": { "type": "boolean", "description": "True when the profile, a sent answer or the posting changed since it was scored." },
+          "at": { "$ref": "#/components/schemas/Time" }
+        }
+      },
+      "Scoring": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Where match scoring stands for this account (ADR-0058).",
+        "required": ["state", "sent", "waiting", "stale", "nextAt"],
+        "properties": {
+          "state": { "type": "string", "enum": ["off", "needs_profile", "idle", "working", "limit_reached", "unavailable"], "description": "`off` when the server does not score; `needs_profile` without a saved profile; `working` while jobs are sent or wait; `limit_reached` when today's limit is reached; `unavailable` when Claude did not answer or refused." },
+          "sent": { "type": "integer", "minimum": 0, "description": "This account's jobs being scored now." },
+          "waiting": { "type": "integer", "minimum": 0, "description": "This account's jobs that wait to be scored." },
+          "stale": { "type": "integer", "minimum": 0, "description": "Jobs that `POST /api/scores/refresh` would queue: out-of-date and failed scores." },
+          "nextAt": { "anyOf": [{ "$ref": "#/components/schemas/Time" }, { "type": "null" }], "description": "When scoring goes on, for `limit_reached` and `unavailable`." }
+        }
+      },
       "JobsResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["jobs", "pull"],
+        "required": ["jobs", "pull", "scoring"],
         "properties": {
           "jobs": { "type": "array", "items": { "$ref": "#/components/schemas/Job" } },
-          "pull": { "$ref": "#/components/schemas/Pull" }
+          "pull": { "$ref": "#/components/schemas/Pull" },
+          "scoring": { "$ref": "#/components/schemas/Scoring" }
         }
       },
       "Pull": {

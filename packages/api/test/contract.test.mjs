@@ -33,6 +33,16 @@ test("the real description and samples pass", async () => {
   assert.deepEqual(await checkPackage(packageDir), []);
 });
 
+// JSON Schema requires the names in `required` to be unique, and a strict validator refuses the contract otherwise.
+test("no schema requires a name twice", () => {
+  const walk = (value, at) => {
+    if (value === null || typeof value !== "object") return;
+    if (Array.isArray(value.required)) assert.deepEqual(value.required, [...new Set(value.required)], at);
+    for (const [key, inner] of Object.entries(value)) walk(inner, `${at}/${key}`);
+  };
+  walk(readJson(path.join(packageDir, "openapi.json")), "#");
+});
+
 test("an invalid description fails", () =>
   withCopy(async (dir) => {
     const spec = readJson(path.join(dir, "openapi.json"));

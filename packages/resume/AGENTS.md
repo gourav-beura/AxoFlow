@@ -6,6 +6,8 @@ The Claude API adapter (`layer = "adapter"`): the bytes of a PDF résumé in, th
 - `src/reply.rs`: the answer's type. The JSON schema is derived from it, with every property required.
 - `src/lib.rs`: `ClaudeReader`. One retry, 120 seconds for the whole call, and output only when the model stopped with `end_turn`.
 - `src/trace.rs`: the record of a call ([ADR-0055](../../docs/adr/0055-langfuse-traces.md)): the instruction, the PDF's size, the tokens of each attempt, and what the app keeps of the answer, with contact details and links replaced and any text that may hold an ID number left out. The account's email is the trace's user ID, which the app adds; it is still replaced in this content. The must-redact cases are tables in `tests/reading.rs`. `read` returns it with the result. The PDF is never part of it.
+- `src/score.rs`: match scoring through the Message Batches API ([ADR-0058](../../docs/adr/0058-match-scores.md)). The create call is never retried (`max_retries(0)`), because each try has its own reservation. When you change the text of `INSTRUCTION`, raise `SCORE_INSTRUCTION_VERSION`.
+- `src/redact.rs`: the removal of contact values and texts that may hold an ID number, used by traces and by the scoring request. In a scoring request's answers only, the city, region and country stay (ADR-0058).
 - `src/error.rs`: the kinds of failure. An error holds the kind and the API's request ID, never the key, the résumé, the reply or the SDK's text.
 
 ## Rules

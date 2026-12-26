@@ -5,9 +5,10 @@ import { StatusChip } from "../../components/Chip.tsx";
 import { CompanyMark } from "../../components/CompanyMark.tsx";
 import { homeJobHref, type HomeFilters } from "../../components/homeFilter.ts";
 import { jobStatus } from "../../components/jobStatus.ts";
+import { ScoreRing } from "../../components/ScoreRing.tsx";
 import { jobText } from "./jobText.ts";
 
-const HEADINGS = ["Position", "Source", "Location", "Status", "Found"];
+const HEADINGS = ["Position", "Source", "Match", "Location", "Status", "Found"];
 
 // A press anywhere in a row is a press on its one link. Nothing is laid over the page for this: Safari before 2026
 // ignores "position" on a table row, so an overlay stretched from the link would cover every row and control.
@@ -55,6 +56,7 @@ export function JobTable({
                   </Link>
                 </td>
                 <td>{text.platform}</td>
+                <td>{job.score === null ? <span className="small when">Not scored</span> : <ScoreRing score={job.score} />}</td>
                 <td className="small">
                   {text.place} {text.remote ? <span className="chip gray">Remote</span> : null}
                 </td>

@@ -5,6 +5,8 @@ import { after, before, test } from "node:test";
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
 import { createApp, createRenderer } from "./render.mjs";
 
+const SCORING = { state: "idle", sent: 0, waiting: 0, stale: 0, nextAt: null };
+
 let app;
 let samples;
 
@@ -44,7 +46,7 @@ const job = (id, more = {}) => ({
   ...more,
 });
 
-const list = (jobs, pull = {}) => ({ jobs, pull: { ...PULL, ...pull } });
+const list = (jobs, pull = {}) => ({ jobs, pull: { ...PULL, ...pull }, scoring: SCORING });
 const many = (count) => Array.from({ length: count }, (_, index) => job(`j${String(index)}`, { company: `co${String(index)}` }));
 
 async function open(jobs, url = "/", pull = {}) {
@@ -99,7 +101,7 @@ test("under the base /jobs/, Home is /jobs and the board is /jobs/jobs, and a sa
   assert.match(home, /class="pad stack home"/);
   assert.match(home, /Sample data/);
   assert.doesNotMatch(home, /pull-line|company boards/);
-  assert.match(home, /href="\/jobs\/jobs\/j_001\?from=home"/);
+  assert.match(home, /href="\/jobs\/jobs\/j_002\?from=home"/);
   assert.match(samples.htmlFromApp("/jobs/jobs"), /id="bview"/);
 });
 
@@ -109,13 +111,13 @@ test("search by title or company, with the count changed and no request", async 
     job("2", { company: "northwind", title: "Data Engineer" }),
   ]);
   const sent = page.requests.length;
-  assert.equal(spoken(page), "2 jobs, newest first");
+  assert.equal(spoken(page), "2 jobs, best match first");
   await type(page, "Search by title or company", " ACME ");
   assert.deepEqual(ids(page), ["1"]);
-  assert.equal(spoken(page), "1 of 2 jobs, newest first");
+  assert.equal(spoken(page), "1 of 2 jobs, best match first");
   await type(page, "Search by title or company", "engineer");
   assert.deepEqual(ids(page), ["1", "2"]);
-  assert.equal(spoken(page), "2 of 2 jobs, newest first");
+  assert.equal(spoken(page), "2 of 2 jobs, best match first");
   await type(page, "Search by title or company", "https://example.com/job");
   assert.deepEqual(ids(page), []);
   assert.equal(page.requests.length, sent);
@@ -143,13 +145,13 @@ test("source, location and remote filter alone and together", async () => {
   await source("workday");
   await type(page, "Location", "pune");
   assert.deepEqual(ids(page), ["w1"]);
-  assert.equal(spoken(page), "1 of 4 jobs, newest first");
+  assert.equal(spoken(page), "1 of 4 jobs, best match first");
   await page.unmount();
 });
 
 test("newest found day first in both views and after filtering", async () => {
   const at = (day, hour = 12) => ({ foundAt: new Date(2026, 11, day, hour).toISOString() });
-  const page = await open([job("a", at(20)), job("b", at(22)), job("c", at(21)), job("d", at(22, 1))]);
+  const page = await open([job("a", at(20)), job("b", at(22)), job("c", at(21)), job("d", at(22, 1))], "/?sort=new");
   assert.deepEqual(ids(page), ["b", "d", "c", "a"]);
   await page.click(page.button("List"));
   assert.deepEqual(ids(page), ["b", "d", "c", "a"]);
@@ -185,7 +187,7 @@ test("Found today follows the person's calendar day around midnight, in cards an
   const page = await open([
     job("late", { foundAt: new Date(2026, 11, 24, 23, 50).toISOString() }),
     job("new", { foundAt: new Date(2026, 11, 25, 0, 10).toISOString() }),
-  ]);
+  ], "/?sort=new");
   const [today, yesterday] = links(page);
   assert.match(today.textContent, /Found today · /);
   assert.match(yesterday.textContent, /Found Dec 24 · /);
@@ -201,7 +203,7 @@ test("nothing from the prototype that needs a made-up value or does nothing", as
     const shown = `${text(page)} ${page.doc.getElementById("toolbar").textContent}`;
     assert.doesNotMatch(
       shown,
-      /match score|Best match|\$|Add your own job|paste|\bPass\b|Save|Applied today|Up next|Saved for later|Ask Axo|Run now|Review next batch/i,
+      /\$|Add your own job|paste|\bPass\b|Save|Applied today|Up next|Saved for later|Ask Axo|Run now|Review next batch/i,
       view,
     );
     const names = page.doc.getElementById("content").querySelectorAll("button").map((b) => b.textContent);
@@ -258,7 +260,7 @@ test("cards and list show the same jobs, mark the pressed view and give one link
   assert.deepEqual(rows.map((row) => row.querySelectorAll("a").length), [1, 1, 1]);
   assert.deepEqual(
     page.doc.body.querySelectorAll("th").map((th) => th.textContent),
-    ["Position", "Source", "Location", "Status", "Found"],
+    ["Position", "Source", "Match", "Location", "Status", "Found"],
   );
   assert.equal(links(page)[0].getAttribute("href"), "/jobs/j0?from=home&q=co&view=list");
   await page.click(page.button("Cards"));
@@ -368,14 +370,14 @@ test("saved, skipped and failed jobs never show, and a job gone on refresh leave
   const jobs = [job("1"), job("2"), job("s", { stage: "saved" }), job("k", { stage: "skipped" }), job("f", { stage: "failed" })];
   const page = await open(jobs, "/?q=acme");
   assert.deepEqual(ids(page), ["1", "2"]);
-  assert.equal(spoken(page), "2 of 2 jobs, newest first");
+  assert.equal(spoken(page), "2 of 2 jobs, best match first");
   links(page)[1].focus();
   await page.tick(30_000);
   await page.answer("/api/jobs", 200, list([job("1")]));
   assert.deepEqual(ids(page), ["1"]);
   assert.equal(field(page, "Search by title or company").value, "acme");
   assert.ok(page.doc.activeElement === page.doc.getElementById("view-heading"));
-  assert.equal(spoken(page), "1 of 1 job, newest first");
+  assert.equal(spoken(page), "1 of 1 job, best match first");
   await page.unmount();
 });
 
@@ -435,12 +437,12 @@ test("no jobs, no match, loading, failed and a failed refresh each read as they 
 
 test("one job reads as one, and past the list's limit a note follows the last job", async () => {
   const one = await open([job("1")]);
-  assert.equal(spoken(one), "1 job, newest first");
+  assert.equal(spoken(one), "1 job, best match first");
   await one.unmount();
   const page = await open(many(13), "/", { notShown: 40 });
   assert.doesNotMatch(text(page), /more jobs that match/);
   await page.click(page.button("Show more (1 left)"));
-  assert.match(text(page), /40 more jobs that match your answers are not loaded\. Search and filters cover the 13 loaded jobs only\./);
+  assert.match(text(page), /40 more jobs that match your answers are not loaded\. Search, filters and sorting cover the 13 loaded jobs only\./);
   await page.unmount();
 });
 
@@ -516,7 +518,7 @@ test("the list's Source and Location cells read as the card does", async () => {
   );
   const cells = () =>
     page.doc.body.querySelectorAll("tbody")[0].querySelectorAll("tr").map((row) => {
-      const [, source, location] = row.querySelectorAll("td");
+      const [, source, , location] = row.querySelectorAll("td");
       return [source.textContent, location.textContent.trim(), location.querySelectorAll(".chip.gray").length];
     });
   assert.deepEqual(cells(), [
@@ -616,7 +618,7 @@ test("Back returns to the place Home was left at, not to an older one where a jo
 test("past the limit with no match, the note does not use \"match\" against the filters", async () => {
   const page = await open(many(13), "/?q=zzz", { notShown: 40 });
   assert.match(text(page), /No jobs match these filters/);
-  assert.match(text(page), /40 more jobs that match your answers are not loaded\. Search and filters cover the 13 loaded jobs only\./);
+  assert.match(text(page), /40 more jobs that match your answers are not loaded\. Search, filters and sorting cover the 13 loaded jobs only\./);
   assert.doesNotMatch(text(page), /more jobs match\./);
   await page.unmount();
   const one = await open(many(1), "/", { notShown: 1 });

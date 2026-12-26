@@ -21,3 +21,7 @@ The list already holds every job at once (300 at most), so filtering needs no re
 
 - Links to the board use `/jobs`. Under the `/jobs/` base of the sample site, the board is `/jobs/jobs`.
 - Past 300 found jobs, search and filters cover the loaded ones only, and Home says how many more match.
+
+## Later
+
+[ADR-0058](0058-match-scores.md) made the match score real, so Home shows it and orders by it, with "Newest" as the other order.

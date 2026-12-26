@@ -3,6 +3,7 @@
 The adapter for error and usage reports ([ADR-0057](../../docs/adr/0057-reporting-through-the-backend.md)). It is the crate `axoflow-reporting`, layer `adapter`. It depends on no workspace crate.
 
 - `src/lib.rs`: `Reporter`, the closed types it takes, the 10 minute memory of errors, one queue and sender thread for each service, and the check.
+- The backend's `job_scoring` kind ([ADR-0058](../../docs/adr/0058-match-scores.md)) has no text.
 - `src/address.rs`: which addresses are accepted.
 - `src/glitchtip.rs`: the DSN and the Sentry envelope.
 - `src/umami.rs`: the settings and the page view.

@@ -214,3 +214,21 @@ fn the_country_limit_names_the_change_that_adds_a_country() {
         format!("sponsorship_now.{}: Use at most 20 countries.", codes[19])
     );
 }
+
+/// AC3: a question added to the list fails here until someone decides whether scoring sends it.
+#[test]
+fn every_question_has_a_decision_on_whether_scoring_sends_it() {
+    use axoflow_pipeline::answers::QUESTIONS;
+    use axoflow_pipeline::scoring::{NOT_SENT_ANSWERS, SENT_ANSWERS};
+
+    for question in &QUESTIONS {
+        let sent = SENT_ANSWERS.contains(&question.id);
+        let kept = NOT_SENT_ANSWERS.contains(&question.id);
+        assert!(
+            sent != kept,
+            "{} needs one decision in scoring.rs",
+            question.id
+        );
+    }
+    assert_eq!(SENT_ANSWERS.len() + NOT_SENT_ANSWERS.len(), QUESTIONS.len());
+}

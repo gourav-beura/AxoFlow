@@ -30,3 +30,7 @@ Traces help to find why a reading went wrong and what it cost. They are not a re
 - **A rebuild at each upgrade.** The web image is AxoFlow's own build. The Dockerfile at that commit takes some of its base images by tag, so two builds need not be identical.
 - A program on cephi-server can reach the loopback port and the backend's `backend.env` holds the project's secret key.
 - Redaction removes what it recognizes. A name of a person in a description can stay. An ID number written in words, or split by words, is not recognized, and one of eight digits written as two rising years with a dash (`2012-2019`) is read as a date range. Some date forms, such as `2019, 2021`, lose their text. A highlight with a large number, such as an amount of money, is lost from the trace.
+
+## Later
+
+[ADR-0058](0058-match-scores.md) added a trace for each scoring result: task `score-job`, tag `scoring`, the batch price, and no profile or posting text in its input.

@@ -3,7 +3,7 @@ name = "axoflow-resume"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "Claude API adapter: reads a PDF résumé into the core's profile types."
+description = "Claude API adapter: reads a PDF résumé into the core's profile types, and scores jobs against a profile."
 
 # An adapter: it talks to the Claude API and nothing else. The core (axoflow-pipeline) is the only workspace crate it
 # depends on. `anthropic` is the official SDK; `schemars` derives the answer's schema.

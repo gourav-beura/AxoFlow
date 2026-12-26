@@ -11,6 +11,19 @@
         "location": "Hybrid, London",
         "remote": false,
         "score": 5,
+        "scoreState": "scored",
+        "match": {
+          "fits": [
+            "Python",
+            "Postgres"
+          ],
+          "gaps": [
+            "Kafka"
+          ],
+          "concern": "none",
+          "stale": false,
+          "at": "2026-12-21T06:00:00Z"
+        },
         "paused": false,
         "guided": false,
         "activity": "approved, waiting for the gate",

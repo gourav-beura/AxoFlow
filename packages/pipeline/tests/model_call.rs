@@ -5,7 +5,7 @@
     reason = "a test unwraps its setup and fails if the setup is wrong"
 )]
 
-use axoflow_pipeline::model_call::{Attempt, ModelCall, Outcome, Tokens};
+use axoflow_pipeline::model_call::{Attempt, ModelCall, Outcome, Tokens, batch_cost_nanodollars};
 
 fn tokens(input: u64, output: u64, cache_read: u64, cache_write: u64) -> Tokens {
     Tokens {
@@ -31,6 +31,7 @@ fn call(attempts: &[(&str, Option<Tokens>)]) -> ModelCall {
         input: String::new(),
         output: None,
         outcome: Outcome::Ok,
+        batch: false,
         request_id: None,
         instruction_version: Some(1),
         tags: &["a-tag"],
@@ -102,4 +103,24 @@ fn negative_counts_are_unknown_and_sums_do_not_overflow() {
     let one = call(&[("claude-opus-5-6", huge)]);
     assert_eq!(one.tokens().unwrap().input, u64::MAX);
     assert_eq!(one.cost_nanodollars(), None);
+}
+
+/// AC7: a batch call costs half of the same call's normal cost, cache reads and writes included.
+#[test]
+fn a_batch_call_costs_half_of_the_same_call() {
+    let used = tokens(1_000_000, 1_000_000, 1_000_000, 1_000_000);
+    for model in [
+        "claude-opus-5-6",
+        "claude-opus-5",
+        "claude-sonnet-5-6",
+        "claude-sonnet-5",
+    ] {
+        let normal = call(&[(model, Some(used))]);
+        let mut batched = normal.clone();
+        batched.batch = true;
+        let half = normal.cost_nanodollars().unwrap() / 2;
+        assert_eq!(batched.cost_nanodollars(), Some(half), "{model}");
+        assert_eq!(batch_cost_nanodollars(model, used), Some(half), "{model}");
+    }
+    assert_eq!(batch_cost_nanodollars("claude-other", used), None);
 }

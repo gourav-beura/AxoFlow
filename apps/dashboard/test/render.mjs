@@ -208,7 +208,7 @@ export async function createApp({ samples = false } = {}) {
           if (request === undefined) throw new Error(`no request waits for ${address}`);
           request.done = true;
           await act(() => {
-            request.resolve(new Response(body === undefined ? "" : JSON.stringify(body), { status }));
+            request.resolve(new Response(body === undefined ? null : JSON.stringify(body), { status }));
           });
         },
         tick: (ms) => act(() => { clock.advance(ms); }),

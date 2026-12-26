@@ -111,6 +111,16 @@ impl Store {
         })
     }
 
+    /// The account's email, or None.
+    pub async fn account_email(&self, account_id: i64) -> Result<Option<String>, Error> {
+        Ok(
+            sqlx::query_scalar("SELECT email FROM accounts WHERE id = $1")
+                .bind(account_id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
     /// The account with this email, or None.
     pub async fn credentials(&self, email: &str) -> Result<Option<Credentials>, Error> {
         let found: Option<(i64, String)> =

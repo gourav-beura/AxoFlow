@@ -330,7 +330,7 @@ test("another account in the same browser is noticed when the tab is used again"
 
 test("every account gets a board that says where the search stands", async () => {
   const page = await signedIn("/", OTHER);
-  await page.answer("/api/jobs", 200, { jobs: [], pull: jobsSample.pull });
+  await page.answer("/api/jobs", 200, { jobs: [], pull: jobsSample.pull, scoring: jobsSample.scoring });
   assert.match(page.text(), /Last search finished/);
   assert.doesNotMatch(page.text(), /first account only/);
 });

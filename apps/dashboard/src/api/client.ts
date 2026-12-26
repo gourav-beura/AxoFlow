@@ -355,6 +355,13 @@ export async function logOut(options: RequestOptions): Promise<boolean> {
   }
 }
 
+// Queues the account's out-of-date and failed match scores. True when the server took it.
+export async function refreshScores(options: RequestOptions): Promise<boolean> {
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(SAVE_TIMEOUT_MS)]);
+  const response = await postJson("/api/scores/refresh", {}, { ...options, signal });
+  return response?.status === 204;
+}
+
 // A report that gets no answer ends.
 const REPORT_TIMEOUT_MS = 5_000;
 

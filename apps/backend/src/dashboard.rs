@@ -6,9 +6,12 @@
 //! and the password reset. The job reads change nothing: no lease ends, no stage moves and no row is written. Each account
 //! sees its own jobs, and the board also says where the pull of the company boards stands.
 //!
+//! A pulled job carries its match score and the list says where scoring stands for the account (`scoring.rs`).
+//!
 //! A job is remote when its stored location says so. The fields the database does not hold yet are sent empty, as the
-//! contract allows: score, activity, flags, brief, replies and proof. The outcome of a submitted job is `pending`, because nothing can record another yet.
+//! contract allows: activity, flags, brief, replies and proof. The outcome of a submitted job is `pending`, because nothing can record another yet.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axoflow_db::{HistoryRow, JobDetail, JobView, Owner, Posting, PullStatus, Store};
@@ -33,6 +36,8 @@ use crate::profile;
 use crate::pull::PULLED_SOURCE;
 use crate::reports;
 use crate::resume::ResumeParser;
+use crate::scores::{self, AccountScores, JobScore};
+use crate::scoring::Scoring;
 use crate::session::require_session;
 
 /// The longest URL the contract allows, in characters.
@@ -65,6 +70,7 @@ pub fn router<P: ResumeParser>(
     let answer_routes = answers::routes(store.clone(), Arc::clone(&access));
     let account_routes = accounts::routes(store.clone(), Arc::clone(&access));
     let report_routes = reports::routes(Arc::clone(&access));
+    let score_routes = scores::routes(store.clone(), Arc::clone(&access));
     let sessions = store.clone();
     let state = Arc::new(Shared {
         store,
@@ -80,6 +86,7 @@ pub fn router<P: ResumeParser>(
         .merge(answer_routes)
         .merge(account_routes)
         .merge(report_routes)
+        .merge(score_routes)
         // The last layer runs first: the Tailscale and `Host` check, and then the session.
         .layer(middleware::from_fn_with_state(sessions, require_session))
         .layer(middleware::from_fn_with_state(access, require_access))
@@ -88,7 +95,12 @@ pub fn router<P: ResumeParser>(
 async fn list_jobs(
     State(state): State<Arc<Shared>>,
     Extension(owner): Extension<Owner>,
+    scoring: Option<Extension<Scoring>>,
 ) -> Response {
+    // A router that was given none scores nothing.
+    let scoring = scoring
+        .map(|Extension(scoring)| scoring)
+        .unwrap_or_default();
     let read = async {
         let mut listing = state.store.list_jobs(owner.account_id).await?;
         let places = places_of(&state.store, owner.account_id).await?;
@@ -96,21 +108,31 @@ async fn list_jobs(
             put_wanted_first(view, &places);
         }
         let status = state.store.pull_status(owner.account_id).await?;
-        Ok::<_, axoflow_db::Error>((listing, status))
+        let mut scores = scores::read(&state.store, owner.account_id, None).await?;
+        if !scoring.is_on() {
+            scores.stop_waiting();
+        }
+        let summary = scores::summary(&state.store, &scoring, &scores).await?;
+        Ok::<_, axoflow_db::Error>((listing, status, scores, summary))
     };
     match read.await {
-        Ok((listing, status)) => {
+        Ok((listing, status, scores, summary)) => {
             for id in &listing.unreadable {
                 eprintln!(
                     "dashboard: left stored job {id} off the list: its state is not one the rules accept"
                 );
             }
-            let jobs: Result<Vec<Value>, ()> = listing.jobs.iter().map(job_json).collect();
+            let jobs: Result<Vec<Value>, ()> = listing
+                .jobs
+                .iter()
+                .map(|view| job_json(view, scores.jobs.get(&view.job.id)))
+                .collect();
             let pull = pull_json(state.pull_jobs, &status, listing.not_shown);
-            match (jobs, pull) {
-                (Ok(jobs), Ok(pull)) => {
-                    json_response(StatusCode::OK, &json!({ "jobs": jobs, "pull": pull }))
-                }
+            match (jobs, pull, summary.json()) {
+                (Ok(jobs), Ok(pull), Ok(scoring)) => json_response(
+                    StatusCode::OK,
+                    &json!({ "jobs": jobs, "pull": pull, "scoring": scoring }),
+                ),
                 _ => internal("the list"),
             }
         }
@@ -149,6 +171,7 @@ fn pull_json(on: bool, status: &PullStatus, not_shown: i64) -> Result<Value, ()>
 async fn get_job(
     State(state): State<Arc<Shared>>,
     Extension(owner): Extension<Owner>,
+    scoring: Option<Extension<Scoring>>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
     // A rejected path (not UTF-8 once decoded) is one more ID that no job has, not axum's own 400.
@@ -161,10 +184,14 @@ async fn get_job(
         };
         let places = places_of(&state.store, owner.account_id).await?;
         put_wanted_first(&mut detail.view, &places);
-        Ok(Some(detail))
+        let mut scores = scores::read(&state.store, owner.account_id, Some(id)).await?;
+        if !scoring.is_some_and(|Extension(scoring)| scoring.is_on()) {
+            scores.stop_waiting();
+        }
+        Ok(Some((detail, scores)))
     };
     match read.await {
-        Ok(Some(detail)) => match application_json(&detail) {
+        Ok(Some((detail, AccountScores { jobs, .. }))) => match application_json(&detail, &jobs) {
             Ok(value) => json_response(StatusCode::OK, &value),
             Err(()) => internal("the job"),
         },
@@ -236,7 +263,7 @@ fn remote_shown(location: Option<&str>) -> Value {
 }
 
 /// One card on the board, as the contract describes a `Job`.
-fn job_json(view: &JobView) -> Result<Value, ()> {
+fn job_json(view: &JobView, score: Option<&JobScore>) -> Result<Value, ()> {
     let job = &view.job;
     let stage = job.state.stage();
     // A pulled job says why it matched.
@@ -260,7 +287,9 @@ fn job_json(view: &JobView) -> Result<Value, ()> {
         "source": source_shown(view),
         "location": job.posting.location,
         "remote": remote_shown(job.posting.location.as_deref()),
-        "score": null,
+        "score": score.and_then(JobScore::score),
+        "scoreState": score.map_or("none", |s| s.state.as_str()),
+        "match": score.map_or(Ok(Value::Null), JobScore::json)?,
         "stage": stage.as_str(),
         "paused": view.paused,
         "guided": job.state.guided(),
@@ -276,10 +305,10 @@ fn job_json(view: &JobView) -> Result<Value, ()> {
 }
 
 /// The job page: the job, its posting, its history, and the empty fields the database does not hold yet.
-fn application_json(detail: &JobDetail) -> Result<Value, ()> {
+fn application_json(detail: &JobDetail, scores: &HashMap<i64, JobScore>) -> Result<Value, ()> {
     let history: Result<Vec<Value>, ()> = detail.history.iter().map(history_json).collect();
     Ok(json!({
-        "job": job_json(&detail.view)?,
+        "job": job_json(&detail.view, scores.get(&detail.view.job.id))?,
         "posting": posting_json(&detail.view.job.posting)?,
         "brief": null,
         "replies": [],
@@ -334,7 +363,7 @@ fn non_blank(text: &str) -> Option<String> {
 }
 
 /// A time in epoch milliseconds, as RFC 3339 in UTC. A time the calendar cannot hold is an error.
-fn time(ms: i64) -> Result<Value, ()> {
+pub(crate) fn time(ms: i64) -> Result<Value, ()> {
     rfc3339(ms).map(Value::String).ok_or(())
 }
 

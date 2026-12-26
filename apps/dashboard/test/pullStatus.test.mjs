@@ -8,6 +8,8 @@ import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "j
 import profileSample from "../../../packages/api/samples/profile.json" with { type: "json" };
 import { createApp, createRenderer, jobCards, visibleText } from "./render.mjs";
 
+const SCORING = { state: "idle", sent: 0, waiting: 0, stale: 0, nextAt: null };
+
 let live;
 let samples;
 let app;
@@ -152,7 +154,7 @@ test("past 300 found jobs the counts include the rest and the column says how ma
   const html = await live.component(
     "/src/features/board/BoardPage.tsx",
     "BoardView",
-    { jobs: [found], pull: { ...PULL, notShown: 150 } },
+    { jobs: [found], pull: { ...PULL, notShown: 150 }, scoring: SCORING },
     "/?q=acme",
   );
   assert.match(visibleText(html), /The search covers loaded jobs only\./);
@@ -160,11 +162,11 @@ test("past 300 found jobs the counts include the rest and the column says how ma
 
 test("a refresh updates the line and leaves the focus on its link", async () => {
   const page = await app.mount("/jobs");
-  await page.answer("/api/jobs", 200, { jobs: [], pull: { ...PULL, running: { boardsRead: 1, boards: 9 }, leftOutByLocation: 2 } });
+  await page.answer("/api/jobs", 200, { jobs: [], pull: { ...PULL, running: { boardsRead: 1, boards: 9 }, leftOutByLocation: 2 }, scoring: SCORING });
   const link = page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers");
   await page.act(() => { link.focus(); });
   await page.tick(30_000);
-  await page.answer("/api/jobs", 200, { jobs: [], pull: { ...PULL, leftOutByLocation: 2 } });
+  await page.answer("/api/jobs", 200, { jobs: [], pull: { ...PULL, leftOutByLocation: 2 }, scoring: SCORING });
   assert.match(page.doc.body.textContent, /Last search finished/);
   assert.equal(page.doc.activeElement, link);
   await page.unmount();
@@ -172,11 +174,11 @@ test("a refresh updates the line and leaves the focus on its link", async () => 
 
 test("a refresh that takes the note away leaves the focus on its link", async () => {
   const page = await app.mount("/jobs");
-  await page.answer("/api/jobs", 200, { jobs: [], pull: PULL });
+  await page.answer("/api/jobs", 200, { jobs: [], pull: PULL, scoring: SCORING });
   const link = page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers");
   await page.act(() => { link.focus(); });
   await page.tick(30_000);
-  await page.answer("/api/jobs", 200, { jobs: [], pull: { ...PULL, running: { boardsRead: 1, boards: 9 } } });
+  await page.answer("/api/jobs", 200, { jobs: [], pull: { ...PULL, running: { boardsRead: 1, boards: 9 } }, scoring: SCORING });
   assert.match(page.doc.body.textContent, /Looking for jobs/);
   assert.doesNotMatch(page.doc.body.textContent, /No open jobs match/);
   // Compared here, not by the assertion: its message for two elements that differ would print the whole page.
@@ -187,7 +189,7 @@ test("a refresh that takes the note away leaves the focus on its link", async ()
 
 test("the link opens the profile at the answers, with the focus on Edit answers", async () => {
   const page = await app.mount("/jobs");
-  await page.answer("/api/jobs", 200, { jobs: [], pull: PULL });
+  await page.answer("/api/jobs", 200, { jobs: [], pull: PULL, scoring: SCORING });
   const link = page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers");
   await page.click(link);
   await page.answer("/api/profile", 200, profileSample);
@@ -199,7 +201,7 @@ test("the link opens the profile at the answers, with the focus on Edit answers"
 
 test("a request for the answers that the profile's failed load never met is gone on a later visit", async () => {
   const page = await app.mount("/jobs");
-  await page.answer("/api/jobs", 200, { jobs: [], pull: PULL });
+  await page.answer("/api/jobs", 200, { jobs: [], pull: PULL, scoring: SCORING });
   await page.click(page.doc.body.querySelectorAll("a").find((a) => a.textContent === "Edit answers"));
   await page.answer("/api/profile", 500, {});
   assert.match(page.doc.body.textContent, /Couldn't load your profile\./);

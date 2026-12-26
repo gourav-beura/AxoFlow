@@ -8,6 +8,8 @@
       "location": null,
       "remote": null,
       "score": null,
+      "scoreState": "waiting",
+      "match": null,
       "paused": false,
       "guided": false,
       "activity": "reading link",
@@ -28,7 +30,21 @@
       "source": "Greenhouse feed",
       "location": "Remote, Europe",
       "remote": true,
-      "score": 4,
+      "score": 4.6,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "data pipelines",
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": null,
@@ -49,7 +65,20 @@
       "source": "Ashby board",
       "location": "Leeds, UK",
       "remote": false,
-      "score": 5,
+      "score": 4.6,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Go",
+          "distributed systems"
+        ],
+        "gaps": [
+          "Kubernetes"
+        ],
+        "concern": "location",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": "waiting for a brief",
@@ -71,6 +100,19 @@
       "location": "Remote, UK",
       "remote": true,
       "score": 4,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": true,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": true,
       "guided": false,
       "activity": "paused by you",
@@ -92,6 +134,19 @@
       "location": "Hybrid, London",
       "remote": false,
       "score": 5,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": "waiting for your approval",
@@ -113,6 +168,19 @@
       "location": "Remote, Europe",
       "remote": true,
       "score": 2,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": "review found one issue",
@@ -137,6 +205,19 @@
       "location": null,
       "remote": null,
       "score": 4,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": "approved, waiting for the gate",
@@ -158,6 +239,19 @@
       "location": null,
       "remote": null,
       "score": 4,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": "sending form",
@@ -179,6 +273,19 @@
       "location": null,
       "remote": null,
       "score": 4,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": "waiting for the code",
@@ -200,6 +307,19 @@
       "location": null,
       "remote": null,
       "score": 3,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": "dry run complete",
@@ -221,6 +341,19 @@
       "location": "Remote",
       "remote": true,
       "score": 5,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": true,
       "activity": "waiting for you to submit",
@@ -242,6 +375,19 @@
       "location": "Remote, Nordics",
       "remote": true,
       "score": 4,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": null,
@@ -263,6 +409,19 @@
       "location": "Remote, UK",
       "remote": true,
       "score": 5,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": "reply: callback requested",
@@ -284,6 +443,19 @@
       "location": null,
       "remote": null,
       "score": 4,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": "waiting for your answer",
@@ -308,6 +480,19 @@
       "location": null,
       "remote": null,
       "score": 4,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": null,
@@ -329,6 +514,19 @@
       "location": "On site, Lisbon",
       "remote": false,
       "score": 2,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": null,
@@ -350,6 +548,19 @@
       "location": null,
       "remote": null,
       "score": 3,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": null,
@@ -371,6 +582,19 @@
       "location": "Berlin, Germany",
       "remote": false,
       "score": 5,
+      "scoreState": "scored",
+      "match": {
+        "fits": [
+          "Python",
+          "Postgres"
+        ],
+        "gaps": [
+          "Kafka"
+        ],
+        "concern": "none",
+        "stale": false,
+        "at": "2026-12-21T06:00:00Z"
+      },
       "paused": false,
       "guided": false,
       "activity": "interview invite confirmed by email",
@@ -390,10 +614,21 @@
     "titlesSaved": true,
     "searched": true,
     "running": null,
-    "lastFinished": { "at": "2026-12-24T18:31:00.000Z", "boardsRead": 1021, "boards": 1068 },
+    "lastFinished": {
+      "at": "2026-12-24T18:31:00.000Z",
+      "boardsRead": 1021,
+      "boards": 1068
+    },
     "nextAt": "2026-12-25T00:00:00.000Z",
     "leftOutByLocation": 214,
     "leftOutByOther": 37,
     "notShown": 0
+  },
+  "scoring": {
+    "state": "working",
+    "sent": 1,
+    "waiting": 2,
+    "stale": 1,
+    "nextAt": null
   }
 }

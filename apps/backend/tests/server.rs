@@ -387,6 +387,7 @@ async fn the_stop_signal_stops_both_listeners() {
             pull_jobs: false,
             tracer: Tracer::off(),
             reporter: Reporter::off(),
+            scoring: Default::default(),
         }),
         StandIns,
         async move {

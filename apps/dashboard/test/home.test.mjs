@@ -15,12 +15,12 @@ import {
 } from "../src/components/homeFilter.ts";
 import { isListed } from "../src/components/jobStatus.ts";
 
-const DEFAULTS = { text: "", source: "", location: "", remoteOnly: false, view: "cards", shown: 12 };
+const DEFAULTS = { text: "", source: "", location: "", remoteOnly: false, view: "cards", sort: "match", shown: 12 };
 
 test("the filters are read from the address and written back to it", () => {
   assert.deepEqual(homeFilters(""), DEFAULTS);
   assert.equal(homeQuery(DEFAULTS), "");
-  const set = { text: "data", source: "workday", location: "pune", remoteOnly: true, view: "list", shown: 36 };
+  const set = { text: "data", source: "workday", location: "pune", remoteOnly: true, view: "list", sort: "match", shown: 36 };
   assert.deepEqual(homeFilters(homeQuery(set)), set);
 });
 
@@ -41,7 +41,7 @@ test("source, location and remote apply together", () => {
   assert.ok(!matchesHome({ ...job, remote: null }, all));
   assert.ok(!matchesHome({ ...job, remote: false }, all));
   assert.ok(isFiltered(all));
-  assert.ok(!isFiltered({ ...DEFAULTS, text: "  ", location: " ", view: "list", shown: 24 }));
+  assert.ok(!isFiltered({ ...DEFAULTS, text: "  ", location: " ", view: "list", sort: "match", shown: 24 }));
 });
 
 test("a long list of places shows one, the first that holds the wanted text", () => {

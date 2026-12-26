@@ -19,6 +19,8 @@ export type Job = {
   location: string | null;
   remote: boolean | null;
   score: number | null;
+  scoreState: "none" | "waiting" | "scored" | "failed";
+  match: JobMatch | null;
   stage: Stage;
   paused: boolean;
   guided: boolean;
@@ -32,9 +34,26 @@ export type Job = {
   submittedAt: Time | null;
 };
 
+export type JobMatch = {
+  fits: readonly string[];
+  gaps: readonly string[];
+  concern: "none" | "role" | "seniority" | "location" | "work_authorization" | "pay";
+  stale: boolean;
+  at: Time;
+};
+
+export type Scoring = {
+  state: "off" | "needs_profile" | "idle" | "working" | "limit_reached" | "unavailable";
+  sent: number;
+  waiting: number;
+  stale: number;
+  nextAt: Time | null;
+};
+
 export type JobsResponse = {
   jobs: readonly Job[];
   pull: Pull;
+  scoring: Scoring;
 };
 
 export type Pull = {

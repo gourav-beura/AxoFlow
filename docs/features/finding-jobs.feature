@@ -86,3 +86,15 @@ Feature: Finding jobs
     Given a source had a scheduled run while the ZBook was off
     When I look at search coverage for that day
     Then that run is shown as missed
+
+  Scenario: Found jobs are scored and the best matches come first
+    Given a candidate with saved job titles and a saved profile
+    When found jobs have been scored
+    Then Home lists the best matches first with a short reason
+    And no job changes stage
+
+  Scenario: Scoring never passes the daily limit
+    Given 1 US dollar of scoring is committed today
+    When more found jobs wait
+    Then nothing more is sent until the next day
+    And Home says when scoring goes on

@@ -6,6 +6,8 @@
   "location": null,
   "remote": null,
   "score": null,
+  "scoreState": "none",
+  "match": null,
   "paused": false,
   "guided": false,
   "activity": "reading link",

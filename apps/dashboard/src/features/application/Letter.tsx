@@ -328,10 +328,9 @@ function StateCards({
       ) : null}
       {writing?.state === "needs_you" ? (
         <section className="card cardp stack">
-          <h2 className="h" tabIndex={-1} data-letter-head>Needs you</h2>
-          <div className="row">
+          <h2 className="row" tabIndex={-1} data-letter-head>
             <Chip label="Needs you" tone="orange" icon="alert" />
-          </div>
+          </h2>
           {writing.problem !== null ? <p>{writing.problem}</p> : null}
           <Findings findings={findingsOf(brief)} />
         </section>

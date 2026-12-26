@@ -1034,6 +1034,11 @@ a.btn {
   flex: 1 1 200px;
   width: auto;
 }
+@media (max-width: 899px) {
+  .inp.comment {
+    flex-basis: 100%;
+  }
+}
 .note.ok {
   background: var(--green-bg);
   border-color: transparent;

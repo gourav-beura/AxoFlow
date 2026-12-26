@@ -24,6 +24,7 @@ All browser work runs in [CloakBrowser](adr/0003-cloakbrowser.md), a browser bui
 | Finds openings daily | Ingest loop, [job sources](job-sources.md), [screening](screening.md) | Company boards built, web search designed |
 | Send any link or page | [intake-link](../hermes/skills/intake-link/SKILL.md) | Designed |
 | Applies daily at a set time | Apply loop | Designed |
+| Cover letter written, checked and approved by you | [ADR-0061](adr/0061-writer-and-reviewer.md) | Built |
 | Kanban board, live card | Dashboard | Designed |
 | Fill together, guided for other platforms | [ADR-0010](adr/0010-guided-mode.md) | Proposed |
 | Tracks replies, daily digest | Reply watch, Tracker, Digest | Designed |

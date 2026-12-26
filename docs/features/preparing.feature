@@ -73,3 +73,18 @@ Feature: Preparing and approving applications
     Given a job's lease has run out twice
     When it runs out a third time
     Then the job needs me, and the reason says why
+
+  @R12
+  Scenario: Apply writes a letter
+    Given a found job with a description and my saved profile
+    When I press Apply on it
+    Then a letter is written, checked in code and reviewed
+    And it waits for me on the job page
+    And nothing is filled in or sent
+
+  @R14
+  Scenario: I approve the letter I read
+    Given a letter is waiting for me
+    When I approve it
+    Then the job is ready
+    And the page says nothing has been sent

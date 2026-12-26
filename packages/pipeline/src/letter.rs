@@ -153,10 +153,16 @@ fn numbers(text: &str) -> Vec<String> {
 /// What does not show, or changes the order text shows in: controls, format characters, line and paragraph separators,
 /// whatever Unicode says to leave out when it cannot be drawn (variation selectors and fillers are among these), private
 /// and unassigned code points, and the blank Braille pattern.
-static HIDDEN: Lazy<Regex> = Lazy::new(|| {
+static HIDDEN: Lazy<Regex> = Lazy::new(hidden_pattern);
+
+#[expect(
+    clippy::expect_used,
+    reason = "the pattern is a fixed literal that the tests compile, so a failure is a source bug and not input"
+)]
+fn hidden_pattern() -> Regex {
     Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}\x{2800}]")
         .expect("a fixed pattern in src/letter must compile")
-});
+}
 
 /// A text holding one of these would not read as the text you copy.
 fn holds_hidden(text: &str) -> bool {
@@ -223,7 +229,7 @@ fn holds_link(text: &str, named: impl Fn(&str) -> bool) -> bool {
         let known_host = known(&run);
         let mut next = after.chars();
         let followed = match next.next() {
-            Some('/') => !(known_host && is_term(next.as_str(), &known)),
+            Some('/') => !(known_host && is_term(next.as_str(), known)),
             // A question mark or `#` with nothing after it is punctuation.
             Some('?' | '#') => next.next().is_some_and(char::is_alphanumeric),
             Some(':') => next.next().is_some_and(|c| c.is_ascii_digit()),

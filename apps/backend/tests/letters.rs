@@ -232,6 +232,56 @@ async fn ac5_ac7_three_letters_that_code_stops_need_you_and_call_no_reviewer() {
     assert_eq!(model.models(), ["claude-sonnet-5-6"; 3]);
 }
 
+fn writes(text: &str) -> (u16, String) {
+    message(
+        "end_turn",
+        &json!({"sentences": [{"text": text, "evidence": ["Rust"], "startsParagraph": true}]}),
+    )
+}
+
+#[tokio::test]
+async fn ac5_ac6_a_sentence_the_reviewer_could_not_see_never_reaches_it_or_you() {
+    let setup = Setup::new("letters unseen").await;
+    let id = setup.applied("unseen").await;
+    // The number stands in the posting, so only the check of what the Reviewer can see stops the letter.
+    sqlx::query("UPDATE postings SET description = 'We use Rust. Quote ref 250000.'")
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    let hidden = || writes("I led NASA, ref 250000.");
+    let model = Model::answering(vec![hidden(), hidden(), hidden()]);
+
+    setup.work(&model, &Writing::new(true)).await;
+
+    assert_eq!(model.models(), ["claude-sonnet-5-6"; 3], "no Reviewer call");
+    assert_eq!(setup.stage(id).await, Stage::NeedsYou);
+    let letter = setup.store.letter(id).await.unwrap().unwrap();
+    assert_eq!(letter.passed, Some(false));
+    assert!(
+        letter.code_findings[0].contains("the Reviewer cannot check it"),
+        "{:?}",
+        letter.code_findings
+    );
+}
+
+#[tokio::test]
+async fn ac13_an_answer_with_a_nul_cannot_be_used() {
+    let setup = Setup::new("letters nul").await;
+    let id = setup.applied("nul").await;
+    let nul = || writes("I use \u{0} Rust.");
+    let model = Model::answering(vec![nul(), nul()]);
+    let writing = Writing::new(true);
+
+    setup.work(&model, &writing).await;
+    assert_eq!(setup.stage(id).await, Stage::Shortlisted);
+    assert!(!setup.store.job_work(id).await.unwrap().claimed);
+    setup.work(&model, &writing).await;
+
+    assert_eq!(setup.stage(id).await, Stage::NeedsYou);
+    assert_eq!(model.models().len(), 2);
+    assert!(setup.store.letter(id).await.unwrap().is_none());
+}
+
 #[tokio::test]
 async fn ac12_a_busy_service_pauses_writing_and_moves_nothing() {
     let setup = Setup::new("letters busy").await;

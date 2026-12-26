@@ -50,6 +50,39 @@ impl Secrets {
         Secrets::collect([details, details], false)
     }
 
+    /// As `of`, for a letter the model wrote. A city, region or country that the posting names goes to the model with
+    /// the posting already, so it stays. Everything else is removed.
+    pub(crate) fn for_letter(details: &Details, posting: &str) -> Secrets {
+        let mut secrets = Secrets::of([details, details]);
+        let lowered = |text: &str| text.trim().chars().map(lower).collect::<Vec<char>>();
+        let posting = lowered(posting);
+        let address = &details.address;
+        let places: Vec<Vec<char>> = [&address.city, &address.region, &address.country]
+            .into_iter()
+            .flatten()
+            .map(|place| lowered(place))
+            .collect();
+        let name: Vec<Vec<char>> = details
+            .name
+            .iter()
+            .flat_map(|name| name.split(|c: char| !c.is_alphanumeric()))
+            .map(lowered)
+            .collect();
+        let part_of_word = |index: usize| posting.get(index).is_some_and(|c| c.is_alphanumeric());
+        let posted = |value: &[char]| {
+            !value.is_empty()
+                && posting.windows(value.len()).enumerate().any(|(at, found)| {
+                    found == value
+                        && !at.checked_sub(1).is_some_and(part_of_word)
+                        && !part_of_word(at + value.len())
+                })
+        };
+        secrets.values.retain(|secret| {
+            !(places.contains(&secret.text) && !name.contains(&secret.text) && posted(&secret.text))
+        });
+        secrets
+    }
+
     fn collect(all: [&Details; 2], places: bool) -> Secrets {
         let mut values = Vec::new();
         let mut add = |value: &str, whole: bool| {

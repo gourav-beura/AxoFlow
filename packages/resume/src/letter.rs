@@ -27,7 +27,7 @@ use crate::score::sent_candidate;
 pub const WRITER_MODEL: &str = "claude-sonnet-5-6";
 
 /// Raised by hand each time the text of `INSTRUCTION` changes. A test holds the two together.
-pub const WRITER_INSTRUCTION_VERSION: u32 = 1;
+pub const WRITER_INSTRUCTION_VERSION: u32 = 2;
 
 pub(crate) const INSTRUCTION: &str = "You write a cover letter for one candidate and one job posting. The first block of the message is the candidate's saved profile, as JSON. The second block is the job posting, as one JSON object. A third block, when there is one, holds an earlier letter, what was found wrong with it, and what the candidate asks you to change.\n\
 \n\
@@ -40,6 +40,7 @@ Rules:\n\
 - For each sentence, give as evidence the short phrases of the profile, copied word for word, that support what it says about the candidate. A sentence about the company or the role alone has no evidence.\n\
 - Write a number only when it stands in that sentence's evidence or in the posting.\n\
 - Write no link, email address, phone number or placeholder such as [Company].\n\
+- Write no street address, and no city, region or country that the posting does not name. Write no number of six or more digits without grouping commas, and no list of years.\n\
 - Set startsParagraph to true on the first sentence of each paragraph.";
 
 /// The time for one call. It has one try.

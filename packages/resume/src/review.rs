@@ -52,23 +52,49 @@ pub struct ReviewRequest {
     pub letter_block: String,
 }
 
-/// The letter as it is sent to the Reviewer, with contact values and possible ID numbers removed. A sentence that is
-/// left out for that keeps its number, with no text.
-pub fn letter_block(details: &Details, sentences: &[Sentence]) -> String {
-    let secrets = Secrets::of([details, details]);
-    let clean = |text: &str| secrets.scrub_for_sending(text).unwrap_or_default();
+/// The letter as it is sent to the Reviewer. Err names each sentence that removing contact values and possible ID
+/// numbers would change: the Reviewer would not see what you are asked to approve, so such a letter is not sent. A
+/// city, region or country that the posting names stays. Evidence is cleaned, as the Reviewer reads the whole profile.
+pub fn letter_block(
+    details: &Details,
+    sentences: &[Sentence],
+    posting_block: &str,
+) -> Result<String, Vec<String>> {
+    let secrets = Secrets::for_letter(details, posting_block);
+    let unseen: Vec<String> = sentences
+        .iter()
+        .enumerate()
+        .filter(|(_, sentence)| {
+            secrets.scrub_for_sending(&sentence.text).as_deref() != Some(&sentence.text)
+        })
+        .map(|(index, _)| {
+            format!(
+                "Sentence {}: it holds your name, a place from your address, a contact detail or a long number, \
+                 so the Reviewer cannot check it.",
+                index + 1
+            )
+        })
+        .collect();
+    if !unseen.is_empty() {
+        return Err(unseen);
+    }
     let list: Vec<serde_json::Value> = sentences
         .iter()
         .enumerate()
         .map(|(index, sentence)| {
+            let evidence: Vec<String> = sentence
+                .evidence
+                .iter()
+                .map(|phrase| secrets.scrub_for_sending(phrase).unwrap_or_default())
+                .collect();
             serde_json::json!({
                 "number": index + 1,
-                "text": clean(&sentence.text),
-                "evidence": sentence.evidence.iter().map(|phrase| clean(phrase)).collect::<Vec<_>>(),
+                "text": sentence.text,
+                "evidence": evidence,
             })
         })
         .collect();
-    serde_json::Value::Array(list).to_string()
+    Ok(serde_json::Value::Array(list).to_string())
 }
 
 fn review_params(request: &ReviewRequest) -> anthropic::types::messages::MessageCreateParams {

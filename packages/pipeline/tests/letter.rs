@@ -42,7 +42,7 @@ fn a_letter_with_true_phrases_and_numbers_passes_the_code_checks() {
         sentence("I led 4 engineers.", &["team of 4 engineers"]),
         sentence("You run 40 services and pay from 85,000.", &[]),
     ];
-    assert!(code_findings(&letter, &PROFILE, POSTING).is_empty());
+    assert!(code_findings(&letter, &PROFILE, POSTING, Some("Acme")).is_empty());
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn each_fault_is_named() {
         (sentence("I am [removed].", &[]), "placeholder"),
     ];
     for (bad, expected) in cases {
-        let found = code_findings(std::slice::from_ref(&bad), &PROFILE, POSTING);
+        let found = code_findings(std::slice::from_ref(&bad), &PROFILE, POSTING, Some("Acme"));
         assert!(
             found.iter().any(|finding| finding.contains(expected)),
             "{}: {found:?}",
@@ -81,13 +81,55 @@ fn each_fault_is_named() {
         );
     }
     assert!(
-        code_findings(&[], &PROFILE, POSTING)[0].contains("no sentences"),
+        code_findings(&[], &PROFILE, POSTING, Some("Acme"))[0].contains("no sentences"),
         "an empty letter"
     );
     let long = [sentence(&"word ".repeat(351), &[])];
-    assert!(code_findings(&long, &PROFILE, POSTING)[0].contains("at most 350"));
+    assert!(code_findings(&long, &PROFILE, POSTING, Some("Acme"))[0].contains("at most 350"));
     let fine = [sentence(&"word ".repeat(350), &[])];
-    assert!(code_findings(&fine, &PROFILE, POSTING).is_empty());
+    assert!(code_findings(&fine, &PROFILE, POSTING, Some("Acme")).is_empty());
+}
+
+#[test]
+fn links_phones_and_hidden_characters_a_posting_can_steer_in_are_findings() {
+    let posting = r#"{"description":"Write to apply-now.io or call 512–555–0142."}"#;
+    let link = "link, email address or phone number";
+    let hidden = "a character you cannot see";
+    let cases = [
+        ("Apply at apply-now.io today.", link),
+        ("See careers.example.net for more.", link),
+        ("Call 512\u{2013}555\u{2013}0142 today.", link),
+        ("Call 512/555/0142 today.", link),
+        ("Call 512\u{a0}555\u{a0}0142 today.", link),
+        ("Visit evil\u{200b}.com now.", hidden),
+        ("I use \u{202e}tsuR.", hidden),
+        ("I use\u{0007} Rust.", hidden),
+    ];
+    for (text, expected) in cases {
+        let found = code_findings(&[sentence(text, &[])], &PROFILE, posting, Some("Acme"));
+        assert!(
+            found.iter().any(|finding| finding.contains(expected)),
+            "{text:?}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_company_or_tool_whose_name_looks_like_a_host_is_not_a_link() {
+    let profile = ["Booking.com", "ASP.NET"];
+    for text in [
+        "At Booking.com I used ASP.NET and Node.js/React.",
+        "I want to join Monday.com.",
+        "I have used Socket.IO.",
+    ] {
+        let found = code_findings(
+            &[sentence(text, &[])],
+            &profile,
+            POSTING,
+            Some("Monday.com Ltd"),
+        );
+        assert!(found.is_empty(), "{text}: {found:?}");
+    }
 }
 
 #[test]

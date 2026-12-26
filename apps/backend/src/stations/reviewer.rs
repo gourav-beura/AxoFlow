@@ -2,7 +2,7 @@
 //! profile (docs/adr/0061-writer-and-reviewer.md). A letter that code stops costs nothing.
 
 use axoflow_db::{Error, Job, LetterReview, WritingStation};
-use axoflow_pipeline::letter::{code_findings, review_findings, writing_ceiling};
+use axoflow_pipeline::letter::{code_findings, cut_findings, review_findings, writing_ceiling};
 use axoflow_resume::{
     REVIEWER_INSTRUCTION_VERSION, REVIEWER_MODEL, ReviewRequest, letter_block, recorded_findings,
     review_bytes, review_record,
@@ -18,24 +18,31 @@ pub(crate) async fn review(letters: &Letters, job: &Job, claim: i64) -> Result<R
     let Some(letter) = letters.store.letter(job.id).await? else {
         return Ok(Reply::Deferred("no_letter"));
     };
-    let found = code_findings(
+    let mut found = code_findings(
         &letter.sentences,
         &sources.candidate.profile_texts(),
         &sources.posting_block,
+        job.posting.company.as_deref(),
     );
-    if !found.is_empty() {
-        return Ok(Reply::Checked(LetterReview {
-            code_findings: found,
-            ..LetterReview::default()
-        }));
-    }
+    // The Reviewer must see every sentence as it can be approved, so a letter it could not see is not sent to it.
+    let sent = letter_block(&sources.details, &letter.sentences, &sources.posting_block);
+    let letter_block = match sent {
+        Ok(block) if found.is_empty() => block,
+        sent => {
+            found.extend(sent.err().unwrap_or_default());
+            return Ok(Reply::Checked(LetterReview {
+                code_findings: cut_findings(found),
+                ..LetterReview::default()
+            }));
+        }
+    };
     let Some(claude) = letters.claude.clone() else {
         return Ok(Reply::Deferred("no_key"));
     };
     let request = ReviewRequest {
         profile_block: sources.profile_block.clone(),
         posting_block: sources.posting_block.clone(),
-        letter_block: letter_block(&sources.details, &letter.sentences),
+        letter_block,
     };
     let ceiling = review_bytes(&request).and_then(|bytes| writing_ceiling(REVIEWER_MODEL, bytes));
     let call = PaidCall {
@@ -59,6 +66,13 @@ pub(crate) async fn review(letters: &Letters, job: &Job, claim: i64) -> Result<R
             claude,
             move |claude| tokio::spawn(async move { claude.review(&request).await }),
             move |judged| {
+                // Postgres holds no NUL, so such an answer cannot be used.
+                if judged
+                    .iter()
+                    .any(|one| one.problem.as_ref().is_some_and(|text| text.contains('\0')))
+                {
+                    return None;
+                }
                 let findings = review_findings(&sentences, &judged)?;
                 let traced = recorded_findings(&details, &findings);
                 Some((findings, traced))

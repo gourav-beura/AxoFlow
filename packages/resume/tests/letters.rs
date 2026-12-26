@@ -130,7 +130,7 @@ fn review_request() -> ReviewRequest {
     ReviewRequest {
         profile_block: profile_block(&letter_candidate(&details)),
         posting_block: posting(),
-        letter_block: letter_block(&details, &[sentence("I use Rust.")]),
+        letter_block: letter_block(&details, &[sentence("I use Rust.")], &posting()).unwrap(),
     }
 }
 
@@ -298,5 +298,43 @@ fn ac18_a_record_names_the_task_version_and_sizes_only() {
     assert!(!writer.input.contains("Ada"));
     assert_eq!(review_record(call).task, "review-letter");
     assert_eq!(REVIEWER_INSTRUCTION_VERSION, 1);
-    assert_eq!(WRITER_INSTRUCTION_VERSION, 1);
+    assert_eq!(WRITER_INSTRUCTION_VERSION, 2);
+}
+
+#[test]
+fn a_sentence_the_reviewer_could_not_read_as_written_is_not_sent() {
+    let details = details();
+    for text in [
+        "I ran 9 services for ref 250000.",
+        "I worked there in 2023, 2024.",
+        "I am Ada Byron.",
+        "Write to ada.byron@example.com.",
+        "Call 512-555-0142.",
+        "I live in Zyxville.",
+    ] {
+        let found = letter_block(
+            &details,
+            &[sentence("I use Rust."), sentence(text)],
+            &posting(),
+        )
+        .unwrap_err();
+        assert_eq!(found.len(), 1, "{text}: {found:?}");
+        assert!(found[0].starts_with("Sentence 2:"), "{found:?}");
+    }
+    // A place the posting names goes to the model with the posting already.
+    let posting = posting_block(PostingFacts {
+        title: Some("Engineer"),
+        location: Some("Zyxville"),
+        description: "We serve 1,250,000 users.",
+        ..PostingFacts::default()
+    });
+    let block = letter_block(
+        &details,
+        &[sentence(
+            "I want to work in Zyxville with your 1,250,000 users.",
+        )],
+        &posting,
+    )
+    .unwrap();
+    assert!(block.contains("I want to work in Zyxville with your 1,250,000 users."));
 }

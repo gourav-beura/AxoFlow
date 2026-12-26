@@ -2,7 +2,7 @@
 //! the letter before it, its findings and your comment (docs/adr/0061-writer-and-reviewer.md).
 
 use axoflow_db::{Error, Job, NewLetter, WritingStation};
-use axoflow_pipeline::letter::{greeting, writing_ceiling};
+use axoflow_pipeline::letter::{Sentence, greeting, writing_ceiling};
 use axoflow_resume::{
     WRITER_INSTRUCTION_VERSION, WRITER_MODEL, WriterRequest, earlier_block, recorded_letter,
     writer_bytes, writer_record,
@@ -60,7 +60,15 @@ pub(crate) async fn write(letters: &Letters, job: &Job, claim: i64) -> Result<Re
             call,
             claude,
             move |claude| tokio::spawn(async move { claude.write(&request).await }),
-            move |sentences| {
+            move |sentences: Vec<Sentence>| {
+                // Postgres holds no NUL, so such an answer cannot be used.
+                let nul = |text: &String| text.contains('\0');
+                if sentences
+                    .iter()
+                    .any(|sentence| nul(&sentence.text) || sentence.evidence.iter().any(nul))
+                {
+                    return None;
+                }
                 let traced = recorded_letter(&details, &sentences);
                 Some((sentences, traced))
             },

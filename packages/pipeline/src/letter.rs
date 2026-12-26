@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::model_call::{Tokens, cost_nanodollars};
-use crate::scoring::{OVERHEAD_TOKENS, SentProfile, holds_link, plain, stands};
+use crate::scoring::{OVERHEAD_TOKENS, SentProfile, plain, stands};
 use crate::stage::Stage;
 
 /// The most the server commits to writing and reviewing in one day, in billionths of a dollar: 3 US dollars.
@@ -58,9 +58,21 @@ pub fn cut_findings(findings: impl IntoIterator<Item = String>) -> Vec<String> {
 }
 
 /// The checks code makes on a letter before the Reviewer sees it. `profile` is every text of the profile that was
-/// sent, and `posting` is the posting block. Empty when the letter passes.
-pub fn code_findings(sentences: &[Sentence], profile: &[&str], posting: &str) -> Vec<String> {
+/// sent, `posting` is the posting block and `company` the posting's company. Empty when the letter passes.
+pub fn code_findings(
+    sentences: &[Sentence],
+    profile: &[&str],
+    posting: &str,
+    company: Option<&str>,
+) -> Vec<String> {
     let profile: Vec<String> = profile.iter().map(|text| plain(text)).collect();
+    let company = plain(company.unwrap_or_default());
+    // A name such as `Booking.com` or `Socket.IO` is no link when the profile or the company's name holds it.
+    let named = |host: &str| {
+        TECH_NAMES.contains(&host)
+            || stands(host, &company)
+            || profile.iter().any(|text| stands(host, text))
+    };
     let posting_numbers = numbers(posting);
     let mut findings = Vec::new();
     let words: usize = sentences
@@ -97,7 +109,12 @@ pub fn code_findings(sentences: &[Sentence], profile: &[&str], posting: &str) ->
                 ));
             }
         }
-        if holds_link(&sentence.text) || holds_phone(&sentence.text) {
+        if holds_hidden(&sentence.text) {
+            findings.push(format!(
+                "Sentence {number}: it holds a character you cannot see."
+            ));
+        }
+        if holds_link(&sentence.text, named) || holds_phone(&sentence.text) {
             findings.push(format!(
                 "Sentence {number}: it holds a link, email address or phone number."
             ));
@@ -134,10 +151,92 @@ fn numbers(text: &str) -> Vec<String> {
     found
 }
 
-/// A run of digits and phone marks with 10 digits or more, or a number written as `555-0142`.
+/// A character that does not show, or that changes the order text shows in: a control, zero-width or bidirectional
+/// character. The text you read would not be the text you copy.
+fn holds_hidden(text: &str) -> bool {
+    text.chars().any(|c| {
+        c.is_control()
+            || matches!(
+                c,
+                '\u{00ad}'
+                    | '\u{034f}'
+                    | '\u{061c}'
+                    | '\u{115f}'
+                    | '\u{1160}'
+                    | '\u{17b4}'
+                    | '\u{17b5}'
+                    | '\u{180e}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}'
+                    | '\u{3164}'
+                    | '\u{feff}'
+                    | '\u{ffa0}'
+                    | '\u{e0000}'..='\u{e007f}'
+            )
+    })
+}
+
+/// The endings that make a word with a dot a link, when nothing else follows it.
+const HOST_ENDINGS: [&str; 24] = [
+    "ai", "app", "biz", "ca", "careers", "co", "com", "de", "dev", "eu", "in", "info", "io",
+    "jobs", "ly", "me", "net", "online", "org", "sh", "site", "tech", "uk", "xyz",
+];
+
+/// Names of tools that look like a host.
+const TECH_NAMES: [&str; 4] = ["ado.net", "asp.net", "socket.io", "vb.net"];
+
+/// An address: one with `@`, a scheme or `www.`, a host with a path, query or port, or a bare host with a known ending
+/// that `named` does not know. `.js` is no ending, so that `Node.js/React` stays a phrase.
+fn holds_link(text: &str, named: impl Fn(&str) -> bool) -> bool {
+    let lower = text.to_lowercase();
+    if ["@", "\u{ff20}", "://", "www."]
+        .iter()
+        .any(|mark| lower.contains(mark))
+    {
+        return true;
+    }
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-');
+    let mut rest = lower.as_str();
+    while let Some(start) = rest.find(part) {
+        let tail = rest.get(start..).unwrap_or_default();
+        let length = tail.find(|c| !part(c)).unwrap_or(tail.len());
+        let (run, after) = tail.split_at_checked(length).unwrap_or((tail, ""));
+        rest = after;
+        let run = run.trim_matches(['.', '-']);
+        let Some((host, ending)) = run.rsplit_once('.') else {
+            continue;
+        };
+        if host.is_empty() || ending.chars().count() < 2 || !ending.chars().all(char::is_alphabetic)
+        {
+            continue;
+        }
+        let mut next = after.chars();
+        let followed = match next.next() {
+            Some('/' | '?' | '#') => true,
+            Some(':') => next.next().is_some_and(|c| c.is_ascii_digit()),
+            _ => false,
+        };
+        if (followed && ending != "js") || (HOST_ENDINGS.contains(&ending) && !named(run)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A run of digits and phone marks with 10 digits or more, or a number written as `555-0142`. The marks are those the
+/// redaction reads: any space, dash, slash, dot or bracket.
 fn holds_phone(text: &str) -> bool {
-    let in_phone = |c: char| c.is_numeric() || matches!(c, ' ' | '-' | '.' | '(' | ')' | '+');
-    text.split(|c| !in_phone(c)).any(|run| {
+    let plain: String = text
+        .chars()
+        .map(|c| match c {
+            '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+            c if c.is_whitespace() => ' ',
+            c => c,
+        })
+        .collect();
+    let in_phone = |c: char| c.is_numeric() || matches!(c, ' ' | '-' | '.' | '(' | ')' | '+' | '/');
+    plain.split(|c| !in_phone(c)).any(|run| {
         let digits = run.chars().filter(|c| c.is_numeric()).count();
         let local = run.split_whitespace().any(|word| {
             word.trim_matches('.')

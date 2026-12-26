@@ -6,6 +6,7 @@
   "location": "On site, Lisbon",
   "remote": false,
   "score": 2,
+  "applyQueue": "not_offered",
   "scoreState": "scored",
   "match": {
     "fits": [

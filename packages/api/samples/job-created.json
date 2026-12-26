@@ -6,6 +6,7 @@
   "location": null,
   "remote": null,
   "score": null,
+  "applyQueue": "not_offered",
   "scoreState": "none",
   "match": null,
   "paused": false,

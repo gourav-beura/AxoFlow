@@ -45,6 +45,8 @@ pub enum Step {
     /// A screening rule stopped the job.
     Stopped(Rule),
     Shortlist,
+    /// Take a shortlisted job out of your apply queue, back to `found`.
+    TakeBack,
     DraftWritten,
     ReviewPassed,
     ReviewFindings,
@@ -73,7 +75,7 @@ pub enum Step {
 
 impl Step {
     /// The moves only you make: approve, send back, you submitted it, put back after your reply, confirm it was not
-    /// sent, skip, save, bring back and restore. A station cannot make them.
+    /// sent, skip, save, bring back, restore and take back. A station cannot make them.
     pub(super) fn is_yours(self) -> bool {
         matches!(
             self,
@@ -86,6 +88,7 @@ impl Step {
                 | Step::Save
                 | Step::BringBack
                 | Step::Restore
+                | Step::TakeBack
         )
     }
 
@@ -94,6 +97,7 @@ impl Step {
         match self {
             Step::Stopped(_) => "stopped",
             Step::Shortlist => "shortlist",
+            Step::TakeBack => "take_back",
             Step::DraftWritten => "draft_written",
             Step::ReviewPassed => "review_passed",
             Step::ReviewFindings => "review_findings",

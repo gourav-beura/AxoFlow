@@ -8,6 +8,8 @@ use sqlx::migrate::MigrateError;
 pub enum Error {
     /// No job has this ID.
     NotFound { id: i64 },
+    /// The job is not one the apply queue can move that way. Nothing was written.
+    NotInApplyQueue { id: i64, stage: Stage },
     /// The stage rules refused the move, and nothing was written.
     Refused { id: i64, refusal: Refusal },
     /// The posting cannot be saved as it is.
@@ -103,6 +105,11 @@ impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Error::NotFound { id } => write!(f, "job {id} was not found"),
+            Error::NotInApplyQueue { id, stage } => write!(
+                f,
+                "job {id} is in {}, so the apply queue cannot move it that way",
+                stage.as_str()
+            ),
             Error::Refused { id, refusal } => write!(f, "job {id}: {refusal}"),
             Error::InvalidJob(invalid) => write!(f, "{invalid}"),
             Error::StoredState { id, problem } => {

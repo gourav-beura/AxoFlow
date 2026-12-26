@@ -149,6 +149,7 @@ export async function createApp({ samples = false } = {}) {
   const live = await renderer.load("/src/components/liveResource.ts");
   const { draft } = await renderer.load("/src/features/profile/draft.ts");
   const { answersDraft } = await renderer.load("/src/features/profile/answersDraft.ts");
+  const { forgetPresses } = await renderer.load("/src/features/home/applyQueue.ts");
   const React = await import("react");
   // react-dom reads the window when it loads, so a window is installed before it is imported.
   const restore = dom.installGlobals(dom.createFakeWindow(fakeClock()));
@@ -161,6 +162,7 @@ export async function createApp({ samples = false } = {}) {
       live.forgetCachedPages();
       draft.reset();
       answersDraft.reset();
+      forgetPresses();
       const clock = fakeClock();
       const window = dom.createFakeWindow(clock);
       dom.installGlobals(window);

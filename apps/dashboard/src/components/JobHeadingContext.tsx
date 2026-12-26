@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect } from "react";
 export type JobReport = {
   readonly heading: string;
   readonly stage: string;
+  readonly applyQueue: string;
   readonly outcome: string | null;
   readonly activity: string | null;
   readonly paused: boolean;

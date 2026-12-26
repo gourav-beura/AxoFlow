@@ -8,6 +8,7 @@
       "location": null,
       "remote": null,
       "score": null,
+      "applyQueue": "not_offered",
       "scoreState": "waiting",
       "match": null,
       "paused": false,
@@ -31,6 +32,7 @@
       "location": "Remote, Europe",
       "remote": true,
       "score": 4.6,
+      "applyQueue": "can_add",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -66,6 +68,7 @@
       "location": "Leeds, UK",
       "remote": false,
       "score": 4.6,
+      "applyQueue": "queued",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -81,7 +84,7 @@
       },
       "paused": false,
       "guided": false,
-      "activity": "waiting for a brief",
+      "activity": null,
       "reason": null,
       "flags": [],
       "briefVersion": null,
@@ -100,6 +103,7 @@
       "location": "Remote, UK",
       "remote": true,
       "score": 4,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -134,6 +138,7 @@
       "location": "Hybrid, London",
       "remote": false,
       "score": 5,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -168,6 +173,7 @@
       "location": "Remote, Europe",
       "remote": true,
       "score": 2,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -205,6 +211,7 @@
       "location": null,
       "remote": null,
       "score": 4,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -239,6 +246,7 @@
       "location": null,
       "remote": null,
       "score": 4,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -273,6 +281,7 @@
       "location": null,
       "remote": null,
       "score": 4,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -307,6 +316,7 @@
       "location": null,
       "remote": null,
       "score": 3,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -341,6 +351,7 @@
       "location": "Remote",
       "remote": true,
       "score": 5,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -375,6 +386,7 @@
       "location": "Remote, Nordics",
       "remote": true,
       "score": 4,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -409,6 +421,7 @@
       "location": "Remote, UK",
       "remote": true,
       "score": 5,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -443,6 +456,7 @@
       "location": null,
       "remote": null,
       "score": 4,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -480,6 +494,7 @@
       "location": null,
       "remote": null,
       "score": 4,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -514,6 +529,7 @@
       "location": "On site, Lisbon",
       "remote": false,
       "score": 2,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -548,6 +564,7 @@
       "location": null,
       "remote": null,
       "score": 3,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -582,6 +599,7 @@
       "location": "Berlin, Germany",
       "remote": false,
       "score": 5,
+      "applyQueue": "not_offered",
       "scoreState": "scored",
       "match": {
         "fits": [

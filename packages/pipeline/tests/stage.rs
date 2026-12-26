@@ -68,6 +68,7 @@ pub fn all_steps() -> Vec<Step> {
     vec![
         Step::Stopped(Rule::Location),
         Step::Shortlist,
+        Step::TakeBack,
         Step::DraftWritten,
         Step::ReviewPassed,
         Step::ReviewFindings,
@@ -105,6 +106,7 @@ fn table() -> Vec<(Stage, Step, Stage)> {
         (Stage::Found, Step::Skip, Stage::Skipped),
         (Stage::Found, Step::Save, Stage::Saved),
         (Stage::Found, Step::Fail, Stage::Failed),
+        (Stage::Shortlisted, Step::TakeBack, Stage::Found),
         (Stage::Shortlisted, Step::DraftWritten, Stage::Drafted),
         (Stage::Shortlisted, Step::PostingClosed, Stage::Skipped),
         (Stage::Shortlisted, Step::NeedsYou, Stage::NeedsYou),
@@ -374,6 +376,7 @@ fn the_moves_that_are_yours_are_refused_for_a_station() {
         (fixture(Stage::Found), Step::Save),
         (fixture(Stage::Saved), Step::BringBack),
         (fixture(Stage::Skipped), Step::Restore),
+        (fixture(Stage::Shortlisted), Step::TakeBack),
     ];
     for (state, step) in cases {
         let by_station = decide(&state, &Action::new(step, station(), "x"), T0);
@@ -556,4 +559,57 @@ fn ac15_the_core_and_the_api_name_the_same_15_stages() {
     let core: Vec<&str> = Stage::ALL.iter().map(|stage| stage.as_str()).collect();
     assert_eq!(names.len(), 15);
     assert_eq!(core, names);
+}
+
+/// Apply queue AC5: only you, from `shortlisted`, take a job back, and every other pair leaves the state as it was.
+#[test]
+fn take_back_is_yours_and_only_from_shortlisted() {
+    for stage in Stage::ALL {
+        for by in [you(), station()] {
+            let state = fixture(stage);
+            let before = state.clone();
+            let yours = matches!(by, Actor::You);
+            let result = decide(&state, &Action::new(Step::TakeBack, by, "x"), T0);
+            match result {
+                Ok(change) => {
+                    assert!(yours && stage == Stage::Shortlisted, "{stage:?}");
+                    assert_eq!(change.to(), Stage::Found);
+                    assert_eq!(change.action_name(), "take_back");
+                }
+                Err(refusal) if yours => assert_eq!(
+                    refusal,
+                    Refusal::NotFrom {
+                        step: Step::TakeBack,
+                        stage
+                    }
+                ),
+                Err(refusal) => assert_eq!(
+                    refusal,
+                    Refusal::NotYou {
+                        step: Step::TakeBack
+                    }
+                ),
+            }
+            assert_eq!(state, before);
+        }
+    }
+}
+
+/// Apply queue AC3: none of the moves towards a submit is allowed for a queued job.
+#[test]
+fn a_shortlisted_job_cannot_be_approved_filled_or_submitted() {
+    let state = fixture(Stage::Shortlisted);
+    for step in [
+        Step::Approve,
+        Step::StartSubmitting,
+        Step::FilledInDryRun,
+        Step::YouSubmitted,
+    ] {
+        for by in [you(), station()] {
+            assert!(
+                decide(&state, &Action::new(step, by, "x"), T0).is_err(),
+                "{step:?}"
+            );
+        }
+    }
 }

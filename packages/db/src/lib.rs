@@ -1,6 +1,6 @@
 //! The Postgres adapter: stores jobs and the history of their stages, the accounts and their sessions, and each
 //! account's profile and application answers, the postings and what each pull of the company boards keeps, and the
-//! match scores with what each day has committed to them. The stage rules are in `axoflow_pipeline`; this
+//! match scores with what each day has committed to them. It makes your two apply-queue moves. The stage rules are in `axoflow_pipeline`; this
 //! crate asks them for each move and writes the result, the history row and the time in one transaction.
 //!
 //! The schema is in `migrations/`, embedded with `sqlx::migrate!`. The adapter's own code reads no environment variable.
@@ -10,6 +10,7 @@
 
 mod account;
 mod answers;
+mod apply_queue;
 mod board;
 mod claim;
 mod error;

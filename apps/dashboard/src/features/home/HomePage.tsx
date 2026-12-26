@@ -8,6 +8,7 @@ import { FailureMessage, FORBIDDEN_MESSAGE, loadStatusText, usePageStatus } from
 import { useMood } from "../../components/MoodContext.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
+import { useApplyQueue } from "./applyQueue.ts";
 import { HomeView } from "./HomeView.tsx";
 import { ScoringStatus } from "./ScoringStatus.tsx";
 
@@ -53,14 +54,18 @@ type StateProps = {
   readonly onUpdated: () => void;
 };
 
+const NO_JOBS: readonly Job[] = [];
+
 function HomeStateView({ state, retry, onUpdated }: StateProps) {
   usePageStatus(loadStatusText(state));
   useMood(state.status === "loading" ? "recall" : undefined);
+  const { jobs, queue } = useApplyQueue(state.status === "ready" ? state.value.jobs : NO_JOBS, onUpdated);
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
         <HomeView
-          jobs={state.value.jobs}
+          jobs={jobs}
+          queue={queue}
           pull={state.value.pull}
           scoringLine={state.value.scoring === undefined ? null : <ScoringStatus
               scoring={state.value.scoring}

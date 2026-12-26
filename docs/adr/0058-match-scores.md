@@ -39,3 +39,7 @@ The user decided the model (`claude-sonnet-5-6`), the limit (1 US dollar a day),
 - A restored backup forgets what was spent since it was made. The spend limit of the key's Console workspace is the second guard.
 - Job postings and part of a candidate's profile leave the machine for Anthropic.
 - Resume reading is not counted in the limit.
+
+## Later
+
+[ADR-0060](0060-apply-queue.md) scores a queued job as it does a found one.

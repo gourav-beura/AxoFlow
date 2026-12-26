@@ -7,6 +7,7 @@
 pub mod access;
 mod accounts;
 pub mod answers;
+mod apply_queue;
 pub mod commands;
 pub mod dashboard;
 pub mod files;

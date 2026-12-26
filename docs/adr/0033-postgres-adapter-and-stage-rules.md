@@ -24,7 +24,8 @@ A move marked "you" is yours. A station that asks for one is refused with `NotYo
 | Action | Who | Allowed from | Result |
 |---|---|---|---|
 | Stopped by a rule | station | `found` | `skipped`; `needs_you` if you sent the link |
-| Shortlist | station | `found` | `shortlisted` |
+| Shortlist | station, or you ([ADR-0060](0060-apply-queue.md)) | `found` | `shortlisted` |
+| Take back | you | `shortlisted` | `found` |
 | Draft written | station | `shortlisted` | `drafted` |
 | Review passed | station | `drafted` | `awaiting_approval` |
 | Review findings | station | `drafted` | `shortlisted`; on the third round in a row, `needs_you` |

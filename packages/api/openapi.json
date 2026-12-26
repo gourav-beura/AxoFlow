@@ -219,6 +219,90 @@
         }
       }
     },
+    "/api/jobs/{id}/queue": {
+      "post": {
+        "operationId": "queueJob",
+        "summary": "Add a found job to your apply queue.",
+        "description": "Moves a job the search found from found to shortlisted. It stays held: no station works on it, and nothing is filled in or submitted. 409 wrong_stage for any other job (ADR-0060). Send `{}`.",
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The job as it is after. It is the same job, and nothing was written, when it was already so.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "queued": { "externalValue": "samples/job-queued.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/take-back": {
+      "post": {
+        "operationId": "takeBackJob",
+        "summary": "Take a queued job back.",
+        "description": "Moves a queued job back to found. 409 wrong_stage for a job that is neither queued nor found. Send `{}`.",
+        "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The job as it is after. It is the same job, and nothing was written, when it was already so.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Job" },
+                "examples": {
+                  "takenBack": { "externalValue": "samples/job-taken-back.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
     "/api/jobs/{id}/skip": {
       "post": {
         "operationId": "skipJob",
@@ -950,6 +1034,7 @@
           "scoreState",
           "match",
           "stage",
+          "applyQueue",
           "paused",
           "guided",
           "activity",
@@ -973,6 +1058,7 @@
           "scoreState": { "type": "string", "enum": ["none", "waiting", "scored", "failed"], "description": "`scored` when it has a score, which may be out of date; `waiting` when it will be scored; `failed` when it couldn't be scored; `none` when it is not scored, such as a job with no description, or with no saved profile or scoring off on the server." },
           "match": { "anyOf": [{ "$ref": "#/components/schemas/JobMatch" }, { "type": "null" }], "description": "Why the job has its score. Null without a score." },
           "stage": { "$ref": "#/components/schemas/Stage" },
+          "applyQueue": { "type": "string", "enum": ["not_offered", "can_add", "queued", "queued_unlisted"], "description": "Where the job stands with your apply queue (ADR-0060). `can_add`: a job the search found, which you can queue; `queued`: you queued it, and nothing is being applied yet; `queued_unlisted`: queued, but the last search no longer listed it as a match; `not_offered`: any other job." },
           "paused": { "type": "boolean", "description": "A flag, not a stage." },
           "guided": { "type": "boolean", "description": "True when you fill the form yourself." },
           "activity": { "type": ["string", "null"], "description": "The short line on the card." },

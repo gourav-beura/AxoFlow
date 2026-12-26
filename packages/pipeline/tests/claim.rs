@@ -9,10 +9,10 @@
 )]
 
 use axoflow_pipeline::claim::{
-    Expiry, Queue, StartRefusal, claim_survives, may_pause, may_start_submitting, on_expiry,
-    queue_of,
+    ApplyQueue, Expiry, Queue, QueueMove, QueueRequest, StartRefusal, apply_queue, claim_survives,
+    may_pause, may_start_submitting, on_expiry, queue_move, queue_of,
 };
-use axoflow_pipeline::stage::Stage;
+use axoflow_pipeline::stage::{Stage, Step};
 
 #[test]
 fn each_queue_hands_out_its_stages_and_waiting_code_is_not_handed_out() {
@@ -122,4 +122,58 @@ fn a_claim_survives_only_a_move_into_a_submit_stage() {
     assert!(!claim_survives(Stage::AwaitingApproval));
     assert!(!claim_survives(Stage::Submitted));
     assert!(!claim_survives(Stage::NeedsYou));
+}
+
+#[test]
+fn only_a_held_found_job_can_be_added_and_only_a_held_shortlisted_job_is_queued() {
+    for stage in Stage::ALL {
+        for (held, listed) in [(true, true), (true, false), (false, true), (false, false)] {
+            let expected = match (stage, held, listed) {
+                (Stage::Found, true, true) => ApplyQueue::CanAdd,
+                (Stage::Shortlisted, true, true) => ApplyQueue::Queued,
+                (Stage::Shortlisted, true, false) => ApplyQueue::QueuedUnlisted,
+                _ => ApplyQueue::NotOffered,
+            };
+            assert_eq!(
+                apply_queue(stage, held, listed),
+                expected,
+                "{stage:?} held {held} listed {listed}"
+            );
+        }
+    }
+    assert_eq!(ApplyQueue::NotOffered.as_str(), "not_offered");
+    assert_eq!(ApplyQueue::CanAdd.as_str(), "can_add");
+    assert_eq!(ApplyQueue::Queued.as_str(), "queued");
+    assert_eq!(ApplyQueue::QueuedUnlisted.as_str(), "queued_unlisted");
+}
+
+#[test]
+fn a_press_makes_one_move_does_nothing_when_done_and_is_refused_otherwise() {
+    use QueueRequest::{Add, TakeBack};
+    let shortlist = QueueMove::Make(Step::Shortlist);
+    let take_back = QueueMove::Make(Step::TakeBack);
+    let done = QueueMove::AlreadyDone;
+    let refused = QueueMove::Refused;
+    let cases = [
+        (Add, Stage::Found, true, true, shortlist),
+        (Add, Stage::Found, true, false, refused),
+        (Add, Stage::Found, false, true, refused),
+        (Add, Stage::Shortlisted, true, true, done),
+        (Add, Stage::Shortlisted, true, false, done),
+        (Add, Stage::Shortlisted, false, true, refused),
+        (Add, Stage::Skipped, true, true, refused),
+        (TakeBack, Stage::Shortlisted, true, true, take_back),
+        (TakeBack, Stage::Shortlisted, true, false, take_back),
+        (TakeBack, Stage::Shortlisted, false, true, refused),
+        (TakeBack, Stage::Found, true, true, done),
+        (TakeBack, Stage::Found, true, false, done),
+        (TakeBack, Stage::Drafted, true, true, refused),
+    ];
+    for (request, stage, held, listed, expected) in cases {
+        assert_eq!(
+            queue_move(request, stage, held, listed),
+            expected,
+            "{request:?} {stage:?} held {held} listed {listed}"
+        );
+    }
 }

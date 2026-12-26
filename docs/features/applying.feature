@@ -125,3 +125,19 @@ Feature: Applying
     When its lease runs out
     Then the job waits for me, marked as maybe submitted
     And no loop takes it again on its own
+
+  Scenario: Queueing a found job
+    Given a job the search found
+    When I press Apply on its card
+    Then it is shortlisted and says "Queued" and "Not applied yet"
+    And no station works on it
+
+  Scenario: Taking a queued job back
+    Given a job is queued
+    When I press Take back
+    Then it is found again
+
+  Scenario: A queued job whose posting is gone
+    Given a job is queued
+    When a search no longer lists it
+    Then it stays in the list and says that the last search didn't list it

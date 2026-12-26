@@ -47,6 +47,13 @@ The application answers ([ADR-0046](../../docs/adr/0046-application-answers.md))
 - `GET /api/answers` returns `{"answers": [Entry]}`. An entry is `{question, country, reply, savedAt}`, and `reply` is `{"state": "answered", "values": [...]}` or `{"state": "declined"}`. A question with no entry was never answered. The questions, their options and the countries are the `AnswerQuestion` and `CountryCode` schemas.
 - `POST /api/answers` takes `{"changes": [{question, country, from, to}]}` and returns the same shape as the GET. `from` is the reply you loaded and `to` the new one; `null` is no entry. All changes are saved or none. 409 `answers_changed` means a stored reply is neither.
 
+The apply queue ([ADR-0060](../../docs/adr/0060-apply-queue.md)):
+
+- `POST /api/jobs/{id}/queue` takes `{}`, moves a found job that the search found to `shortlisted`, and returns the `Job`. Nothing is applied: the job stays held, so no station works on it.
+- `POST /api/jobs/{id}/take-back` takes `{}`, moves a queued job back to `found`, and returns the `Job`.
+- Both are writes like the others. Asking for the state the job is already in answers 200 and writes nothing. 409 `wrong_stage` for any other state, and 404 for an unknown ID or another account's job. The body is at most 1 KiB.
+- Each `Job` says where it stands in `applyQueue`: `can_add`, `queued`, `queued_unlisted` (queued, but the last search no longer listed it as a match) or `not_offered`. A queued job stays in the list while it is queued, and does not count towards the 300 found jobs.
+
 Reports ([ADR-0057](../../docs/adr/0057-reporting-through-the-backend.md)):
 
 - `POST /api/reports` takes `{kind: "page", page}` or `{kind: "error", page, name, frames}` and answers 204, also when reporting is off. `page` is `home`, `jobs`, `job`, `profile` or `other`. A frame is `{file, line, position}`, the file a script's name with no folder; at most 10, the throwing one first. It takes no message or address. The body may be up to 8 KiB.

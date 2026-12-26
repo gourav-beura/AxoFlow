@@ -12,7 +12,7 @@ mod support;
 
 use axoflow_db::{BoardResult, BoardSave, LeftOut, Owner, SavedCounts, SeenPosting, Store};
 use axoflow_pipeline::answers::{Change, Reply};
-use axoflow_pipeline::claim::Queue;
+use axoflow_pipeline::claim::{Queue, QueueRequest};
 use axoflow_pipeline::stage::{Stage, Step};
 use support::{account, act, fresh, new_job, owner, posting, server_pool, station};
 
@@ -968,4 +968,27 @@ async fn a_read_without_a_description_keeps_the_saved_one() {
     )
     .await;
     assert_eq!(stored().await.as_deref(), Some("Build more."));
+}
+
+/// Apply queue AC10: a pull that no longer finds a queued job, or no longer matches it, leaves it queued and in the
+/// list, held and not listed, and moves no stage.
+#[tokio::test]
+async fn a_pull_delists_a_queued_job_without_moving_it_and_it_stays_in_the_list() {
+    let (store, _options) = fresh("ingest queued").await;
+    let ada = candidate(&store).await;
+    read(&store, BoardResult::Read, &[&ada], vec![seen(A, &[&ada])]).await;
+    let id = store.list_jobs(ada.account_id).await.unwrap().jobs[0]
+        .job
+        .id;
+    store
+        .apply_queue_move(&ada, id, QueueRequest::Add)
+        .await
+        .unwrap();
+
+    read(&store, BoardResult::Read, &[&ada], Vec::new()).await;
+
+    let jobs = store.list_jobs(ada.account_id).await.unwrap().jobs;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].job.state.stage(), Stage::Shortlisted);
+    assert!(jobs[0].held && !jobs[0].listed);
 }

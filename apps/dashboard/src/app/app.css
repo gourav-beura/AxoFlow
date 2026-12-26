@@ -2380,6 +2380,10 @@ textarea.inp {
   margin: 0;
   padding: 10px 14px 0;
 }
+/* With no "Show all" under it, the line is the last thing in the card. */
+.filling .refused:last-child {
+  padding-bottom: 10px;
+}
 .switch {
   display: flex;
   align-items: center;

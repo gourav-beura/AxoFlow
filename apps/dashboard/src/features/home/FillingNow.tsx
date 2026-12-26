@@ -100,7 +100,7 @@ export function FillingList({
                   type="button"
                   className="btn sec"
                   data-stop={row.jobId}
-                  aria-label={`Stop filling ${name}`}
+                  aria-label={pressed ? `Stopping ${name}` : `Stop filling ${name}`}
                   aria-disabled={pressed}
                   onClick={() => { if (!pressed) onStop(row); }}
                 >
@@ -182,6 +182,7 @@ export function ApplyNote({ jobs }: { readonly jobs: readonly Job[] }) {
       window.clearTimeout(again);
     };
   }, [watched, fills, sample, asked]);
-  if (!fills) return null;
+  // With no job left that could be added, a press of Apply would type nothing.
+  if (!fills || sample === undefined) return null;
   return <p className="small apply-note">{APPLY_NOTE}</p>;
 }

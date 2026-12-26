@@ -52,9 +52,10 @@ test("Stop in Filling now shows at once, says when it failed, and leaves focus o
   const stop = () => page.button("Stop filling co1, Engineer");
   await page.act(() => { stop().focus(); });
   await page.click(stop());
-  assert.equal(stop().textContent, "Stopping");
-  assert.equal(stop().getAttribute("aria-disabled"), "true");
-  await page.click(stop());
+  const stopping = () => page.button("Stopping co1, Engineer");
+  assert.equal(stopping().textContent, "Stopping");
+  assert.equal(stopping().getAttribute("aria-disabled"), "true");
+  await page.click(stopping());
   assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/control")).length, 1, "one press, one request");
   await page.answer("/api/jobs/1/fill/control", 500);
   assert.equal(stop().textContent, "Stop");
@@ -94,6 +95,25 @@ test("the line beside Apply is asked for again after a failed read, and of anoth
   assert.equal(note(), true);
   await page.unmount();
   list.stop();
+});
+
+test("the line beside Apply goes when no Greenhouse job can be added any more", async () => {
+  const list = watch([]);
+  const page = await home();
+  const note = () => /The employer.s page may see what is typed/.test(text(page));
+  await page.answer("/api/jobs/71/fill", 200, { offer: "not_applied", host: null, session: null });
+  assert.equal(note(), true);
+  await page.tick(30_000);
+  const added = [job("71"), job("72")].map((one) => ({ ...one, applyQueue: "started" }));
+  await page.answer("/api/jobs", 200, { ...jobsSample, jobs: [...added, { ...job("73"), platform: "lever" }] });
+  assert.equal(note(), false);
+  await page.unmount();
+  list.stop();
+});
+
+test("the failed-stop line keeps its space when it is the last thing in the card", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.filling \.refused:last-child \{[^}]*padding-bottom: 10px/);
 });
 
 const fill = (state, reason = null, offer = "can_start") => ({
@@ -169,6 +189,43 @@ test("the alerts switch is the app's own switch", async () => {
   });
   assert.match(html, /<button type="button" class="sw" role="switch" aria-checked="true"/);
   assert.doesNotMatch(html, /type="checkbox"/);
+});
+
+test("the title still says that a form needs you when the rest has finished", async () => {
+  const { FillsWatch } = await app.renderer.load("/src/components/fillsWatch.tsx");
+  const { createRoot } = await import("react-dom/client");
+  const clock = fakeClock();
+  const window = createFakeWindow(clock);
+  window.setTimeout = (run, ms) => clock.setTimeout(run, ms);
+  window.document.hasFocus = () => false;
+  window.document.title = "Home";
+  installGlobals(window);
+  const observer = globalThis.MutationObserver;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  let rows = [row("1", "filling"), row("2", "filling")];
+  const load = async () => ({ ok: true, value: { fills: rows } });
+  const container = window.document.createElement("div");
+  const root = createRoot(container);
+  const act = (run) => app.React.act(async () => { run(); await flush(); await flush(); });
+  const router = await app.renderer.load("react-router");
+  try {
+    await act(() => {
+      root.render(app.React.createElement(router.MemoryRouter, null, app.React.createElement(FillsWatch, { load })));
+    });
+    // Both come from one read: one form now needs the person, and the other has ended.
+    rows = [row("1", "needs_you"), row("2", "done")];
+    await act(() => { clock.advance(2_000); });
+    assert.equal(window.document.title, "Needs you · Home");
+    // Once none needs them, the title may say that it has finished.
+    rows = [row("1", "filling"), row("2", "done")];
+    await act(() => { fills.kickFills(); });
+    rows = [row("1", "done"), row("2", "done")];
+    await act(() => { clock.advance(2_000); });
+    assert.equal(window.document.title, "Finished · Home");
+  } finally {
+    await app.React.act(async () => { root.unmount(); });
+    globalThis.MutationObserver = observer;
+  }
 });
 
 test("the needs-you notification opens the Live tab of a job page that is already open", async () => {

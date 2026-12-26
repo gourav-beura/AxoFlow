@@ -1362,7 +1362,14 @@ test("setup stops when Tailscale already forwards TCP on the port, funnels it, o
   });
 });
 
-test("setup stops when a program listens on the tailnet port on an address other than 127.0.0.1", async () => {
+// Some machines have no IPv6 at all (a cloud build VM, for one). Only that error skips the test below.
+const noIpv6 = await new Promise((resolve) => {
+  const probe = net.createServer();
+  probe.once("error", (error) => resolve(["EAFNOSUPPORT", "EADDRNOTAVAIL"].includes(error.code)));
+  probe.listen({ port: 0, host: "::1" }, () => probe.close(() => resolve(false)));
+});
+
+test("setup stops when a program listens on the tailnet port on an address other than 127.0.0.1", { skip: noIpv6 && "this machine has no IPv6" }, async () => {
   await withRoot(async (root) => {
     const { env, tailnet } = await freeSetup(root);
     const blocker = net.createServer();

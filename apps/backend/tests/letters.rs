@@ -774,7 +774,10 @@ async fn ac16_letters_are_written_in_release_order_each_from_its_own_account() {
     let addr = serve(setup.store.clone()).await;
     for (path, body) in [
         (format!("/api/jobs/{later}"), None),
-        (format!("/api/jobs/{later}/send-back"), Some(json!({}))),
+        (
+            format!("/api/jobs/{later}/send-back"),
+            Some(json!({"comment": ""})),
+        ),
         (format!("/api/jobs/{later}/take-back"), Some(json!({}))),
         (format!("/api/jobs/{later}/queue"), Some(json!({}))),
     ] {

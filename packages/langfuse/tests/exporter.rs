@@ -513,13 +513,13 @@ async fn no_line_error_or_debug_output_holds_the_email_or_the_session_id() {
 /// AC15: a call that no sign-in made has its user and no session attribute, not even a placeholder.
 #[tokio::test]
 async fn a_call_with_no_sign_in_sends_the_user_and_no_session() {
-    let (url, requests) = listen(Reply::Answer(200, "{}"));
+    let (addr, received) = listen(vec![Reply::Answer(200, "{}")]).await;
     let mut trace = signed_in();
     if let Some(account) = &mut trace.account {
         account.session_id = None;
     }
-    langfuse(&url).deliver(&trace).await.unwrap();
-    let sent = requests.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(sent.body.contains("langfuse.user.id"));
-    assert!(!sent.body.contains("langfuse.session.id"));
+    langfuse(addr).deliver(&trace).await.unwrap();
+    let received = received.lock().unwrap();
+    assert!(received[0].body.contains("langfuse.user.id"));
+    assert!(!received[0].body.contains("langfuse.session.id"));
 }

@@ -4,7 +4,9 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-25
 
+**Match scoring**
 - The remote check's test Postgres keeps its data in memory, capped at 2 GB. Each test makes a database, and enough of them killed the server: every later test then failed with `UnexpectedEof` while migrating. `fresh()` now drops the databases that earlier test programs left.
+
 **Reporting**
 - Umami drops a sender its `isbot` check takes for a bot, and answers 200 `{"beep":"boop"}`. `AxoFlow` alone is one; the `User-Agent` in `packages/reporting/src/umami.rs` is not.
 - The image sets `AXOFLOW_RELEASE` to the commit. Setting it in Compose to the image's name would leave traces with no release, which take a full commit only.

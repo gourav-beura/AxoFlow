@@ -165,10 +165,10 @@ function BriefSection({ brief, job }: { readonly brief: Brief; readonly job: Job
 function applicationTabs(
   { job, posting, brief, replies, history, proof }: Application,
   sample: boolean,
-  presses: LetterPresses,
+  presses: LetterPresses | undefined,
 ): readonly Tab[] {
   const tabs: Tab[] = [];
-  if (job.writing !== null) {
+  if (job.writing !== null && presses !== undefined) {
     tabs.push({ id: "brief", label: "Brief", content: <LetterSection job={job} brief={brief} presses={presses} /> });
   } else if (brief !== null) {
     tabs.push({ id: "brief", label: job.guided ? "Answer sheet" : "Brief", content: <BriefSection brief={brief} job={job} /> });
@@ -272,20 +272,24 @@ function applicationTabs(
 
 const NO_RELOAD = (): void => undefined;
 
+// The page of a job from the API, which can write its letter. The sample site sends nothing, so it has no presses.
+function LiveBody({ application, reload }: { readonly application: Application; readonly reload: () => void }) {
+  const presses = useLetterPresses(application.job.id, reload);
+  return <ApplicationBody application={application} sample={false} presses={presses} />;
+}
+
 export function ApplicationBody({
   application,
   sample,
-  reload = NO_RELOAD,
+  presses,
 }: {
   readonly application: Application;
   readonly sample: boolean;
-  // Reads the job again after a press.
-  readonly reload?: (() => void) | undefined;
+  readonly presses?: LetterPresses | undefined;
 }) {
   const { posting } = application;
-  const presses = useLetterPresses(application.job.id, reload);
   // The answer to a press stands while the page's own copy is older.
-  const answered = presses.done?.job;
+  const answered = presses?.done?.job;
   const job =
     answered !== undefined && Date.parse(answered.updatedAt) > Date.parse(application.job.updatedAt)
       ? answered
@@ -412,7 +416,7 @@ export function ApplicationStateView({
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
-        <ApplicationBody application={state.value} sample={false} reload={reload} />
+        <LiveBody key={state.value.job.id} application={state.value} reload={reload ?? NO_RELOAD} />
       ) : (
         <div className="pad stack">
           {state.status === "failed" ? (

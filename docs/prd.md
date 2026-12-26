@@ -51,7 +51,7 @@ The numbers here are estimates until measured.
 
 - **R10** Build a brief with a value for every form field, from the profile and answer bank only.
 - **R11** Ask you about anything unknown, once, and reuse the answer.
-- **R12** Check each brief for unsupported claims and review it on a second provider.
+- **R12** Check each brief for unsupported claims and review it on a second model ([ADR-0061](adr/0061-writer-and-reviewer.md)).
 - **R13** Keep at least a day's target of briefs waiting before the daily run.
 - **R14** In approve mode, offer a review queue. You choose a batch of 10, 15 or 20, can hold some back, and approve the rest together. Flagged briefs (a question for you, a new answer, a review finding, or a score below 4.0) are listed separately and approved one by one.
 - **R15** Let you edit an answer yourself. The edit is fact-checked, saved to the answer bank for reuse, and that application does not count as approved without edits.

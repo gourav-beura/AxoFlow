@@ -16,3 +16,4 @@ The Claude API adapter (`layer = "adapter"`): the bytes of a PDF résumé in, th
 - A new field of the answer that can hold a contact detail is added to the replaced ones in `src/trace.rs`, with a test.
 - Read no environment variable here. The key comes from the app's `src/settings.rs`.
 - Before you change the request, check the model, the parameters and the stop reasons against the Claude docs.
+- `src/letter.rs` and `src/review.rs` make the Writer and Reviewer calls ([ADR-0061](../../docs/adr/0061-writer-and-reviewer.md)): one try, no fallbacks. When you change an instruction, raise its version constant. `ClaudeLetters::at` is for tests that run a stand-in service.

@@ -21,6 +21,7 @@ Keeping the job held means the queue needs no database change and cannot start w
 
 ## Consequences
 
-- The apply worker must decide how held, queued jobs are released.
+- [ADR-0061](0061-writer-and-reviewer.md) releases a queued job to the Writer and Reviewer, and changes decisions 1, 2 and 4: Apply now starts a letter, and Take back works from every step.
+- The apply worker must decide how held jobs reach it.
 - A queued job's `reason` stays why it matched. Its history records each press.
 - A card is no longer one link: its coloured top is the link, and the footer beside it holds the actions.

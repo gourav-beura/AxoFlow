@@ -19,3 +19,4 @@ Postgres schema, migrations and seed data.
 - Postgres 18 is the only tested version ([ADR-0033](../../docs/adr/0033-postgres-adapter-and-stage-rules.md)).
 - `seed/job-boards.csv` is the starting company list (see [job sources](../../docs/job-sources.md)).
 - A posting is in `postings`, once; a job in `jobs` is one account's progress on it, and every job read takes the account ID. `ingest.rs` holds what a pull keeps. A read with no description keeps the saved one. A pulled job is `held`: the queues and `board` leave it out. Migration 0007 moves data, so test a change to the schema from the previous version with rows in it.
+- `letters.rs` and `writing.rs` hold the letter tables (migration 0009, [ADR-0061](../../docs/adr/0061-writer-and-reviewer.md)). A call is reserved against the day's limit before it is made, and a `CHECK` backs it. No pickup takes a held job unless it is released and in `shortlisted` or `drafted`.

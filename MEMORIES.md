@@ -4,6 +4,13 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-26
 
+**Letters**
+- The Reviewer reads redacted text, so a sentence that redaction would change is failed in code and never sent; a verdict on changed text would pass words nobody read.
+- The dashboard's fake DOM (`test/fakeDom.mjs`) reads compound selectors only, with no descendant selectors. A failing `assert.equal` on two of its elements takes about a minute to print, so compare them with `assert.ok`.
+- `check:rust` stops at the first failing test binary. To see every guard test fail at once, run it with `--no-fail-fast`.
+
+## 2026-12-26
+
 **Letters and remote checks**
 - `npm run check:remote` checks only committed work, and its task exit code can be the wrapper's. Read the `exit N` line the command writes to its log.
 - `cargo test` stops at the first failing test binary. To see every failure in one remote run, add `--no-fail-fast` to `check:rust` in a temporary commit and drop it after.

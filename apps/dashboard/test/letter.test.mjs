@@ -361,7 +361,8 @@ test("a reload that removes the focused button keeps the focus in the letter", a
   await view.act(() => { view.button("Take back").focus(); });
   await view.tick(5_000);
   await view.answer(URL, 200, page("waiting_approval", { minute: 2 }));
-  assert.equal(view.doc.activeElement, head(view));
+  // Not assert.equal: printing two fake DOM elements that differ takes about a minute.
+  assert.ok(view.doc.activeElement === head(view));
 });
 
 test("Copy is announced, and a blocked letter shows an icon and the way to the profile", async () => {

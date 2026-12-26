@@ -1,7 +1,7 @@
 // AC1 to AC3 and AC6: what the dashboard asks for, and which answers it shows. The fetch is a fake.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getApplication, getJobs, getResume } from "../src/api/client.ts";
+import { getApplication, getJobs, getResume, newSession } from "../src/api/client.ts";
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
 
@@ -122,4 +122,103 @@ test("the résumé is asked for with no ID, and only a PDF answer is taken", asy
   }
   const offline = await getResume({ signal, fetch: fakeFetch(new Error("offline")).fetch });
   assert.deepEqual(offline, { ok: false, failure: "failed" });
+});
+
+// The list and its tag, kept in memory for the named account (ADR-0059).
+function tagged(tag, body = jobsSample) {
+  return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json", ETag: tag } });
+}
+
+const unchanged = () => new Response(null, { status: 304 });
+const tagSent = (request) => request.init.headers["If-None-Match"];
+
+// Answers each request with the next of `answers`.
+function inTurn(...answers) {
+  return fakeFetch(() => {
+    const next = answers.shift();
+    if (next instanceof Error) throw next;
+    return next;
+  });
+}
+
+test("the list's tag is sent back, and a 304 gives the same checked list as a success", async (t) => {
+  t.after(() => newSession());
+  newSession("ada@example.com");
+  const { fetch, requests } = inTurn(tagged('W/"a1"'), unchanged(), unchanged());
+  const first = await getJobs({ signal, fetch });
+  assert.equal(tagSent(requests[0]), undefined);
+  const second = await getJobs({ signal, fetch });
+  assert.equal(tagSent(requests[1]), 'W/"a1"');
+  assert.equal(requests[1].init.cache, "no-store");
+  assert.ok(requests[1].init.headers["AxoFlow-Account"]);
+  assert.deepEqual(second, first);
+  assert.equal(second.value, first.value);
+  assert.equal((await getJobs({ signal, fetch })).value, first.value);
+});
+
+test("with no named account no tag is sent or kept, and a 304 to a request with no tag is a failed load", async (t) => {
+  t.after(() => newSession());
+  newSession();
+  const { fetch, requests } = inTurn(tagged('W/"a1"'), unchanged(), unchanged());
+  await getJobs({ signal, fetch });
+  assert.deepEqual(await getJobs({ signal, fetch }), { ok: false, failure: "failed" });
+  assert.equal(tagSent(requests[1]), undefined);
+  newSession("ada@example.com");
+  assert.deepEqual(await getJobs({ signal, fetch }), { ok: false, failure: "failed" });
+});
+
+test("a sign-in, a logout or another account forgets the list and its tag", async (t) => {
+  t.after(() => newSession());
+  for (const next of ["ada@example.com", "grace@example.com", undefined]) {
+    newSession("ada@example.com");
+    const { fetch, requests } = inTurn(tagged('W/"a1"'), tagged('W/"a2"'));
+    await getJobs({ signal, fetch });
+    newSession(next);
+    await getJobs({ signal, fetch });
+    assert.equal(tagSent(requests[1]), undefined, String(next));
+  }
+});
+
+test("an answer to a request sent before a sign-in is not kept", async (t) => {
+  t.after(() => newSession());
+  newSession("ada@example.com");
+  let answer;
+  const late = getJobs({ signal, fetch: () => new Promise((resolve) => { answer = resolve; }) });
+  newSession("grace@example.com");
+  answer(tagged('W/"a1"'));
+  await late;
+  const { fetch, requests } = inTurn(tagged('W/"b1"'));
+  await getJobs({ signal, fetch });
+  assert.equal(tagSent(requests[0]), undefined);
+});
+
+test("a 304 returns the list whose tag its request sent, not the one held by then", async (t) => {
+  t.after(() => newSession());
+  newSession("ada@example.com");
+  const first = await getJobs({ signal, fetch: inTurn(tagged('W/"a1"')).fetch });
+  let answer;
+  const slow = getJobs({ signal, fetch: () => new Promise((resolve) => { answer = resolve; }) });
+  await getJobs({ signal, fetch: inTurn(tagged('W/"a2"', { jobs: [], pull: PULL, scoring: SCORING })).fetch });
+  answer(unchanged());
+  assert.equal((await slow).value, first.value);
+});
+
+test("a bad answer fails as before and nothing from it is kept", async (t) => {
+  t.after(() => newSession());
+  newSession("ada@example.com");
+  const first = await getJobs({ signal, fetch: inTurn(tagged('W/"a1"')).fetch });
+  const bad = [
+    [new Response("", { status: 401, headers: { ETag: 'W/"bad"' } }), "failed"],
+    [new Response("", { status: 403, headers: { ETag: 'W/"bad"' } }), "forbidden"],
+    [new Response("", { status: 500, headers: { ETag: 'W/"bad"' } }), "failed"],
+    [new TypeError("offline"), "failed"],
+    [tagged('W/"bad"', { jobs: "no" }), "failed"],
+  ];
+  for (const [answer, failure] of bad) {
+    const { fetch, requests } = inTurn(answer, unchanged());
+    assert.deepEqual(await getJobs({ signal, fetch }), { ok: false, failure });
+    const after = await getJobs({ signal, fetch });
+    assert.equal(tagSent(requests[1]), 'W/"a1"');
+    assert.equal(after.value, first.value);
+  }
 });

@@ -6,6 +6,8 @@ Note: [ADR-0047](0047-accounts.md) puts a session in front of these requests: a 
 
 Note: [ADR-0050](0050-job-dev-redirects-to-the-dev-app.md) retires the `/job-dev/` sample site. The sample build setting is for `/jobs/` and local use.
 
+Note: [ADR-0059](0059-faster-job-list.md) compresses `GET /api/jobs`, and a reload of an unchanged list is answered 304 with the list the page holds.
+
 ## Context
 
 Every dashboard build showed the invented samples in [packages/api/samples](../../packages/api/samples), so the tailnet dashboard at port 8446 showed made-up jobs next to the real API ([ADR-0041](0041-dashboard-address-and-login.md)). The `/job-dev/` and `/jobs/` sites have no API and must keep the samples ([ADR-0039](0039-both-sites-react-dashboard.md)). The board and the job page had no loading, error or refresh state, because the samples were read when the module loaded.

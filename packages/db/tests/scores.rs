@@ -502,3 +502,52 @@ async fn the_conditional_update_adds_nothing_that_would_pass_the_limit() {
     assert_eq!(add(100_000_000).await.unwrap().rows_affected(), 1);
     assert_eq!(days(&pool).await[0].1, 500_000_000);
 }
+
+/// ADR-0059: the board's read computes a mark only for text it has not marked, and gives the mark the database computes.
+#[tokio::test]
+async fn the_boards_read_computes_a_mark_once_for_each_text() {
+    let (store, options) = fresh("scores marks").await;
+    let me = owner(&store).await.account_id;
+    let pool = server_pool(options).await;
+    for name in ["a", "b", "c"] {
+        pulled(&store, &pool, name).await;
+    }
+    // White space of several kinds, and a posting with no title and no company.
+    sqlx::query(
+        "UPDATE postings SET description = E'  Rust\\t\\t and\\r\\n\\n Kafka\\u00a0\\u2003team  ' \
+         WHERE url LIKE '%score-b'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE postings SET title = NULL, company = NULL WHERE url LIKE '%score-c'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let marks = async |descriptions: bool| {
+        store
+            .score_jobs(me, None, descriptions)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|job| (job.job_id, job.posting_mark))
+            .collect::<std::collections::BTreeMap<i64, String>>()
+    };
+    let in_full = marks(true).await;
+    assert_eq!(store.posting_marks_computed(), 0);
+    assert_eq!(marks(false).await, in_full);
+    assert_eq!(store.posting_marks_computed(), 3);
+    assert_eq!(marks(false).await, in_full);
+    assert_eq!(store.posting_marks_computed(), 3, "nothing changed");
+
+    sqlx::query("UPDATE postings SET description = 'Work on compilers' WHERE url LIKE '%score-a'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let changed = marks(false).await;
+    assert_eq!(store.posting_marks_computed(), 4, "one text changed");
+    assert_ne!(changed, in_full);
+    assert_eq!(changed, marks(true).await);
+
+    assert!(!Store::score_jobs_statement(false).contains("regexp_replace"));
+}

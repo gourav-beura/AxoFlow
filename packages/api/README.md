@@ -32,6 +32,7 @@ Accounts ([ADR-0047](../../docs/adr/0047-accounts.md)). A `Session` is `{email}`
 Each account reads its own jobs. Another account's job ID is 404, the same as an unknown one.
 
 - `GET /api/jobs` returns `{"jobs": [Job], "pull": Pull, "scoring": Scoring}`. Jobs you added come first, newest update first, then the jobs AxoFlow found, newest posting first. It holds at most 300 found jobs, and `pull.notShown` counts the rest. It does not page. `pull` says whether this server searches, whether you have saved job titles, whether a search began with the answers you have now (`searched`), the search that runs, the last one that finished, the next time, and how many jobs with your titles the rules left out ([ADR-0051](../../docs/adr/0051-job-ingest.md)).
+  The list is gzip compressed for a request that takes gzip. Its answer has a weak `ETag`; a request with that value in `If-None-Match` gets 304 with no body while the list is the same. A `Server-Timing` header says how long each server step took ([ADR-0059](../../docs/adr/0059-faster-job-list.md)).
 - `GET /api/jobs/{id}` returns one `Application`. `id` is the decimal text the board gives, such as `"12"`. Any other text (`j_001`, `0`, `007`, a number beyond 64 bits) is 404.
 
 The profile ([ADR-0044](../../docs/adr/0044-resume-reading-and-profile.md)):

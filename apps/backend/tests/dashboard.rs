@@ -22,6 +22,7 @@ use axoflow_backend::access::Access;
 use axoflow_backend::dashboard::router;
 use axoflow_backend::files::Files;
 use axoflow_backend::server::{DashboardEndpoint, run_all};
+use axoflow_backend::session::hash_secret;
 use axoflow_backend::settings::{Config, ConfigError, Dashboard, check_stand_in, valid_login};
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_backend::tracing::Tracer;
@@ -44,6 +45,8 @@ struct Answer {
     status: u16,
     headers: String,
     body: String,
+    /// The body as it arrived, without the framing of a chunked answer.
+    bytes: Vec<u8>,
 }
 
 impl Answer {
@@ -81,7 +84,13 @@ async fn raw(addr: SocketAddr, method: &str, path: &str, headers: &[(&str, &str)
             .position(|window| window == b"\r\n\r\n")
             .unwrap();
         let head = String::from_utf8_lossy(&bytes[..split]).to_string();
-        let body = String::from_utf8_lossy(&bytes[split + 4..]).to_string();
+        let mut body = bytes[split + 4..].to_vec();
+        if head
+            .to_ascii_lowercase()
+            .contains("transfer-encoding: chunked")
+        {
+            body = dechunk(&body);
+        }
         let status = head
             .split_whitespace()
             .nth(1)
@@ -95,11 +104,54 @@ async fn raw(addr: SocketAddr, method: &str, path: &str, headers: &[(&str, &str)
                 .map(str::to_ascii_lowercase)
                 .collect::<Vec<_>>()
                 .join("\n"),
-            body,
+            body: String::from_utf8_lossy(&body).to_string(),
+            bytes: body,
         }
     })
     .await
     .unwrap()
+}
+
+/// The bytes of a chunked body.
+fn dechunk(mut rest: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    loop {
+        let end = rest.windows(2).position(|pair| pair == b"\r\n").unwrap();
+        let line = std::str::from_utf8(&rest[..end]).unwrap();
+        let size = usize::from_str_radix(line.trim(), 16).unwrap();
+        if size == 0 {
+            return body;
+        }
+        body.extend_from_slice(&rest[end + 2..end + 2 + size]);
+        rest = &rest[end + 2 + size + 2..];
+    }
+}
+
+/// Unpacks a gzip body with Node, so the tests need no gzip crate.
+fn gunzip(bytes: &[u8]) -> String {
+    let script = "const fs = require('node:fs'); \
+                  process.stdout.write(require('node:zlib').gunzipSync(fs.readFileSync(0)));";
+    let mut child = Command::new("node")
+        .args(["-e", script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("node unpacks the body");
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "the body is not gzip");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// The owner's request with more headers.
+async fn as_owner_with(addr: SocketAddr, path: &str, extra: &[(&str, &str)]) -> Answer {
+    let mut headers = vec![
+        ("Tailscale-User-Login", LOGIN),
+        ("Cookie", SESSION_COOKIE),
+        SESSION_ACCOUNT,
+    ];
+    headers.extend_from_slice(extra);
+    raw(addr, "GET", path, &headers).await
 }
 
 /// A request with the owner's login, the owner's session and the dashboard's loopback host.
@@ -1127,8 +1179,11 @@ async fn the_list_says_where_the_pull_stands() {
     assert!(body["pull"]["nextAt"].as_str().unwrap().ends_with('Z'));
     assert_eq!(body["pull"]["notShown"], 0);
 
+    let held = answer.header("etag").unwrap().replacen("w/", "W/", 1);
     store.finish_pull(pull.id, now).await.unwrap();
-    let answer = as_owner(addr, "GET", "/api/jobs").await;
+    let answer = as_owner_with(addr, "/api/jobs", &[("If-None-Match", &held)]).await;
+    assert_eq!(answer.status, 200, "a pull changed");
+    assert_ne!(answer.header("etag").unwrap().replacen("w/", "W/", 1), held);
     validates("JobsResponse", &answer.body);
     let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
     assert!(body["pull"]["running"].is_null());
@@ -1357,4 +1412,282 @@ async fn each_person_sees_their_own_place_first() {
         adas["jobs"][0]["location"],
         "Belgrade · Berlin · Austin, TX"
     );
+}
+
+/// ADR-0059: the list is sent compressed to a request that takes gzip, and plain to any other.
+#[tokio::test]
+async fn the_list_is_sent_compressed_to_a_request_that_takes_gzip() {
+    let (store, _) = fresh("dashboard gzip").await;
+    for name in ["gzip-a", "gzip-b", "gzip-c"] {
+        store
+            .add(new_job(&format!("https://example.com/{name}")))
+            .await
+            .unwrap();
+    }
+    let addr = serve_dashboard(store, None, Vec::new()).await;
+
+    let plain = as_owner(addr, "GET", "/api/jobs").await;
+    assert_eq!(plain.header("content-encoding"), None);
+    validates("JobsResponse", &plain.body);
+    let identity = as_owner_with(addr, "/api/jobs", &[("Accept-Encoding", "identity")]).await;
+    assert_eq!(identity.header("content-encoding"), None);
+    assert_eq!(identity.body, plain.body);
+
+    let packed = as_owner_with(addr, "/api/jobs", &[("Accept-Encoding", "gzip")]).await;
+    assert_eq!(packed.status, 200);
+    assert_eq!(packed.header("content-encoding").as_deref(), Some("gzip"));
+    assert_eq!(packed.header("vary").as_deref(), Some("accept-encoding"));
+    assert!(packed.bytes.len() < plain.bytes.len());
+    assert_eq!(gunzip(&packed.bytes), plain.body);
+    assert_eq!(packed.header("etag"), plain.header("etag"));
+}
+
+/// ADR-0059: every other route stays uncompressed.
+#[tokio::test]
+async fn no_other_route_is_compressed() {
+    let (store, _) = fresh("dashboard no gzip").await;
+    let id = store
+        .add(new_job("https://example.com/no-gzip"))
+        .await
+        .unwrap()
+        .id;
+    let (root, _) = built_folder();
+    std::fs::write(
+        root.join("assets").join("app.js"),
+        "console.log(1);".repeat(50),
+    )
+    .unwrap();
+    let addr = serve_dashboard(store, Some(Files::open(&root).unwrap()), Vec::new()).await;
+
+    let job = format!("/api/jobs/{id}");
+    for (method, path) in [
+        ("GET", "/api/session"),
+        ("POST", "/api/session"),
+        ("GET", "/api/profile"),
+        ("GET", "/api/answers"),
+        ("GET", job.as_str()),
+        ("GET", "/assets/app.js"),
+    ] {
+        let answer = raw(
+            addr,
+            method,
+            path,
+            &[
+                ("Tailscale-User-Login", LOGIN),
+                ("Cookie", SESSION_COOKIE),
+                SESSION_ACCOUNT,
+                ("Accept-Encoding", "gzip"),
+                ("Content-Length", "0"),
+            ],
+        )
+        .await;
+        assert_eq!(
+            answer.header("content-encoding"),
+            None,
+            "{method} {path}: {}",
+            answer.status
+        );
+    }
+}
+
+/// ADR-0059: a list the page holds is not sent again.
+#[tokio::test]
+async fn an_unchanged_list_is_answered_304_with_no_body() {
+    let (store, _) = fresh("dashboard 304").await;
+    store
+        .add(new_job("https://example.com/unchanged"))
+        .await
+        .unwrap();
+    let addr = serve_dashboard(store, None, Vec::new()).await;
+    let first = as_owner(addr, "GET", "/api/jobs").await;
+    let tag = first.header("etag").unwrap();
+    assert!(tag.starts_with("w/\""), "{tag}");
+    // The header lines are read in lower case, and the tag's `W/` is not.
+    let tag = tag.replacen("w/", "W/", 1);
+
+    let listed = format!("\"other\", {tag}");
+    for given in [
+        vec![tag.as_str()],
+        vec![listed.as_str()],
+        vec!["\"other\"", &tag],
+    ] {
+        let mut extra = vec![("Accept-Encoding", "gzip")];
+        extra.extend(given.iter().map(|value| ("If-None-Match", *value)));
+        let answer = as_owner_with(addr, "/api/jobs", &extra).await;
+        assert_eq!(answer.status, 304, "{given:?}");
+        assert!(answer.bytes.is_empty());
+        assert_eq!(answer.header("content-encoding"), None);
+        assert_eq!(answer.header("etag"), first.header("etag"));
+        assert_eq!(answer.header("cache-control").as_deref(), Some("no-store"));
+        assert_eq!(
+            answer.header("x-content-type-options").as_deref(),
+            Some("nosniff")
+        );
+        assert!(answer.header("server-timing").is_some());
+    }
+    for given in ["*", "W/\"", "\"unknown\"", ""] {
+        let answer = as_owner_with(addr, "/api/jobs", &[("If-None-Match", given)]).await;
+        assert_eq!(answer.status, 200, "{given}");
+        assert_eq!(
+            answer.body, first.body,
+            "the same state gives the same bytes"
+        );
+    }
+}
+
+/// ADR-0059: a change to what the body shows sends the whole list, with a new tag.
+#[tokio::test]
+async fn a_changed_list_is_sent_in_full() {
+    let (store, _) = fresh("dashboard changed").await;
+    let me = sign_in(&store).await;
+    let app = router(
+        store.clone(),
+        None,
+        access_for(Vec::new()),
+        None::<ClaudeReader>,
+        None,
+        false,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let mut held = as_owner(addr, "GET", "/api/jobs")
+        .await
+        .header("etag")
+        .unwrap()
+        .replacen("w/", "W/", 1);
+    let changed = async |what: &str, held: &mut String| {
+        let answer = as_owner_with(addr, "/api/jobs", &[("If-None-Match", held.as_str())]).await;
+        assert_eq!(answer.status, 200, "{what}");
+        validates("JobsResponse", &answer.body);
+        let tag = answer.header("etag").unwrap().replacen("w/", "W/", 1);
+        assert_ne!(tag, *held, "{what}");
+        *held = tag;
+    };
+
+    let mut new = new_job("https://example.com/changed");
+    new.posting.location = Some("Austin, TX · Toronto".to_string());
+    let id = store.add(new).await.unwrap().id;
+    changed("a job is added", &mut held).await;
+    store
+        .act(id, &act(Step::Shortlist, station("scout")))
+        .await
+        .unwrap();
+    changed("a stage", &mut held).await;
+    store.set_job_paused(id, true).await.unwrap();
+    changed("a pause", &mut held).await;
+    let wanted = Change {
+        question: "target_locations".to_string(),
+        country: None,
+        from: None,
+        to: Some(Reply::Answered {
+            values: vec!["Toronto".to_string()],
+        }),
+    };
+    store.save_answers(&me, vec![wanted]).await.unwrap();
+    changed("a wanted place", &mut held).await;
+}
+
+/// ADR-0059: the tag is of one account's list, and a refused request gets none.
+#[tokio::test]
+async fn one_account_never_gets_anothers_list() {
+    let (store, _) = fresh("dashboard two accounts").await;
+    let addr = serve_dashboard(store.clone(), None, Vec::new()).await;
+    let token = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+    support::db::account(&store, "other@example.com", hash_secret(token)).await;
+    let cookie = format!("__Host-axoflow_session={token}");
+    let other = [
+        ("Tailscale-User-Login", LOGIN),
+        ("Cookie", cookie.as_str()),
+        ("AxoFlow-Account", "b3RoZXJAZXhhbXBsZS5jb20"),
+    ];
+
+    let first = as_owner(addr, "GET", "/api/jobs").await;
+    let tag = first.header("etag").unwrap().replacen("w/", "W/", 1);
+    let mut headers = other.to_vec();
+    headers.push(("If-None-Match", &tag));
+    let theirs = raw(addr, "GET", "/api/jobs", &headers).await;
+    assert_eq!(theirs.status, 200);
+    assert_eq!(theirs.body, first.body, "both lists are empty");
+    assert_ne!(theirs.header("etag"), first.header("etag"));
+
+    store.end_session(hash_secret(token)).await.unwrap();
+    let ended = headers.clone();
+    let no_session = [
+        ("Tailscale-User-Login", LOGIN),
+        ("If-None-Match", tag.as_str()),
+    ];
+    let wrong_account = [
+        ("Tailscale-User-Login", LOGIN),
+        ("Cookie", SESSION_COOKIE),
+        ("AxoFlow-Account", "b3RoZXJAZXhhbXBsZS5jb20"),
+        ("If-None-Match", tag.as_str()),
+    ];
+    let no_login = [
+        ("Cookie", SESSION_COOKIE),
+        SESSION_ACCOUNT,
+        ("If-None-Match", tag.as_str()),
+    ];
+    let wrong_host = [
+        ("Host", "elsewhere.example"),
+        ("Tailscale-User-Login", LOGIN),
+        ("Cookie", SESSION_COOKIE),
+        SESSION_ACCOUNT,
+        ("If-None-Match", tag.as_str()),
+    ];
+    for (headers, status) in [
+        (&ended[..], 401),
+        (&no_session[..], 401),
+        (&wrong_account[..], 401),
+        (&no_login[..], 403),
+        (&wrong_host[..], 403),
+    ] {
+        let answer = raw(addr, "GET", "/api/jobs", headers).await;
+        assert_eq!(answer.status, status, "{headers:?}");
+        assert_eq!(answer.header("etag"), None);
+        assert_eq!(answer.header("server-timing"), None);
+    }
+}
+
+/// ADR-0059: each list answer names the server's steps and how long they took, and an error answer does not.
+#[tokio::test]
+async fn the_list_says_where_the_time_went() {
+    let (store, options) = fresh("dashboard timing").await;
+    let addr = serve_dashboard(store, None, Vec::new()).await;
+    let answer = as_owner(addr, "GET", "/api/jobs").await;
+    let header = answer.header("server-timing").unwrap();
+    let names: Vec<&str> = header
+        .split(", ")
+        .map(|step| {
+            let (name, taken) = step.split_once(";dur=").unwrap();
+            assert!(taken.parse::<f64>().unwrap() >= 0.0, "{step}");
+            name
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "list",
+            "places",
+            "pull",
+            "candidate",
+            "titles",
+            "scores",
+            "summary",
+            "json",
+            "total"
+        ]
+    );
+
+    let pool = server_pool(options).await;
+    sqlx::query("ALTER TABLE pulls RENAME TO pulls_away")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let failed = as_owner(addr, "GET", "/api/jobs").await;
+    assert_eq!(failed.status, 500);
+    assert_eq!(failed.header("server-timing"), None);
+    assert_eq!(failed.header("etag"), None);
 }

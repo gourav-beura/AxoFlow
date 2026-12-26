@@ -28,6 +28,13 @@ export function guard(captcha: readonly string[]): void {
     },
     true,
   );
+  // A WebSocket opened inside a worker passes neither the request check nor the one that closes the page's sockets, so
+  // the page gets a worker that runs nothing. A CAPTCHA frame keeps the real one.
+  class Idle extends EventTarget {
+    postMessage(): void {}
+    terminate(): void {}
+  }
+  Object.defineProperty(window, "Worker", { value: Idle, writable: false, configurable: false });
   const nothing = { value: () => undefined, writable: false, configurable: false };
   Object.defineProperty(HTMLFormElement.prototype, "submit", nothing);
   Object.defineProperty(HTMLFormElement.prototype, "requestSubmit", nothing);
@@ -162,6 +169,27 @@ export function frameShows(element: Element, size: { width: number; height: numb
   const width = Math.min(left + box.width, Math.max(page.scrollWidth, window.innerWidth)) - Math.max(left, 0);
   const height = Math.min(top + box.height, Math.max(page.scrollHeight, window.innerHeight)) - Math.max(top, 0);
   return Math.max(width, 0) * Math.max(height, 0) >= (box.width * box.height) / 2;
+}
+
+/** Whether a frame's element lies over the whole window. */
+export function frameCovers(element: Element): boolean {
+  const box = element.getBoundingClientRect();
+  return box.width >= window.innerWidth * 0.9 && box.height >= window.innerHeight * 0.9;
+}
+
+/** Whether a frame's page shows nothing: no words, no control, no picture and no colour. It only reads. */
+export function frameEmpty(): boolean {
+  const clear = (colour: string) => colour === "transparent" || /^rgba\(.*,\s*0\)$/.test(colour);
+  const own = new Set(["img", "svg", "canvas", "video", "iframe", "input", "button", "textarea", "select"]);
+  return [document.documentElement, ...document.querySelectorAll("body, body *")].every((element) => {
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return true;
+    if (!clear(style.backgroundColor) || style.backgroundImage !== "none") return false;
+    if (box.width < 2 || box.height < 2) return true;
+    if (own.has(element.localName) || style.boxShadow !== "none" || parseFloat(style.borderTopWidth) > 0) return false;
+    return ![...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "");
+  });
 }
 
 /** Whether a CAPTCHA's response field holds something. Only that is read, never the value. */

@@ -6,9 +6,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { launch } from "./browser.ts";
 import type { Launched, Screen } from "./browser.ts";
-import { isCaptchaUrl, parse, requestAllowed } from "./hosts.ts";
+import { isCaptchaUrl, listed, parse, requestAllowed } from "./hosts.ts";
 import type { Hosts } from "./hosts.ts";
-import { frameShows, guard, readForm, shownFrames, solved } from "./page.ts";
+import { frameCovers, frameEmpty, frameShows, guard, readForm, shownFrames, solved } from "./page.ts";
 import type { Action, Field, Frame as Picture, Plan, Reason, Report, State, Value } from "./types.ts";
 
 export interface Timings {
@@ -63,6 +63,9 @@ async function within<T>(limit: number, work: Promise<T>): Promise<T> {
   }
 }
 
+/** The statuses a check is served with. Such a page is shown to the person rather than loaded again. */
+const REFUSED = [403, 429];
+
 const digits = (text: string) => text.replace(/\D/g, "");
 
 /** Whether what the box holds is the value. A phone is compared by its digits, because the page may format it. */
@@ -104,6 +107,8 @@ export class Fill {
   private typing = false;
   private scripts = 0;
   private turnedAway = 0;
+  /** Whether the page asked a known check host for anything. */
+  private checkAsked = false;
   private readonly ignored = new Set<Frame>();
 
   private picture: Picture | null = null;
@@ -207,6 +212,7 @@ export class Fill {
     const { hosts } = this.setup;
     try {
       if (!requestAllowed(hosts, request.method(), url)) {
+        if (listed(parse(url)?.hostname ?? "", hosts.checks)) this.checkAsked = true;
         if (request.isNavigationRequest()) this.turnedAway += 1;
         await route.abort("blockedbyclient");
         return;
@@ -243,7 +249,9 @@ export class Fill {
       const before = this.turnedAway;
       try {
         const response = await page.goto(this.url, { waitUntil: "load", timeout: Math.max(1, deadline - Date.now()) });
-        opened = response === null || response.status() < 400;
+        const status = response?.status() ?? 200;
+        // A refusal is most often a check, whatever else it shows. Another error page counts only when a check is on it.
+        opened = status < 400 || REFUSED.includes(status) || (await this.blocked());
       } catch {
         if (this.isOver()) return;
         if (this.turnedAway > before) {
@@ -319,9 +327,9 @@ export class Fill {
       } else if (form.isForm) {
         this.move("opening");
       } else {
-        const check = frames.some(
-          (src) => src !== "" && src !== "about:blank" && !requestAllowed(this.setup.hosts, "GET", src),
-        );
+        const check =
+          this.checkAsked ||
+          frames.some((src) => src !== "" && src !== "about:blank" && !requestAllowed(this.setup.hosts, "GET", src));
         this.needs(check ? "check_blocked" : "unknown_page");
       }
     } catch {
@@ -373,7 +381,10 @@ export class Fill {
       element = await frame.frameElement();
       const src = isCaptchaUrl(this.setup.hosts, frame.url()) ? frame.url() : ((await element.getAttribute("src")) ?? "");
       if (!isCaptchaUrl(this.setup.hosts, src) || src.includes("size=invisible")) return false;
-      return await (element as ElementHandle<Element>).evaluate(frameShows, CAPTCHA_SIZE);
+      const seen = element as ElementHandle<Element>;
+      if (!(await seen.evaluate(frameShows, CAPTCHA_SIZE))) return false;
+      // An empty layer over the whole page is not a CAPTCHA that anyone can see.
+      return !((await seen.evaluate(frameCovers)) && (await frame.evaluate(frameEmpty)));
     } catch {
       // The frame is gone.
       return false;

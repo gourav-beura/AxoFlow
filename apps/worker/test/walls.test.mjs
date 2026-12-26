@@ -79,6 +79,16 @@ const ATTEMPTS = {
     const code = `fetch("${location.origin}/apply", { method: "POST", mode: "no-cors", body: "typed" }).catch(() => {})`;
     new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
   },
+  "a WebSocket from a worker": () => {
+    const code = `const s = new WebSocket("ws://${location.host}/apply?typed=${encodeURIComponent(document.getElementById("email").value)}");`;
+    new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  },
+  "a WebSocket from a worker taken from a new frame": () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const code = `new WebSocket("ws://${location.host}/apply")`;
+    new frame.contentWindow.Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  },
   "a WebSocket": () => {
     const socket = new WebSocket("ws://" + location.host + "/apply");
     socket.onopen = () => socket.send("typed");

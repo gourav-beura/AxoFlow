@@ -45,13 +45,31 @@ describe("filling", () => {
     assert.equal((await run.report(id)).state, "done");
   });
 
-  it("ac3: waits for the page's own code, and types again into a box that lost its text", async () => {
+  it("ac3: types nothing while the page is still changing the form", async () => {
+    // The page's code changes the field list every 100 ms for a second and a half, and is then ready.
+    const extra = `<script>addEventListener("input", () => { if (!window.ready) window.early = true; }, true);
+    addEventListener("load", () => {
+      const label = document.querySelector('label[for="question_2"]');
+      let turns = 0;
+      const timer = setInterval(() => {
+        label.textContent = "Why us? " + ++turns;
+        if (turns === 15) { clearInterval(timer); window.ready = true; }
+      }, 100);
+    });</script>`;
+    const id = await planned(run, site.address("changing", page(extra)));
+    await run.reaches(id, "done");
+    assert.equal(await run.page(id).evaluate(() => window.early === true), false);
+    await finish(id);
+  });
+
+  it("ac3: page code that starts 3 seconds after load, at the real pace, and types again into a box that lost its text", async () => {
     const extra = `<script>addEventListener("load", () => setTimeout(() => {
       const old = document.getElementById("email");
       const fresh = old.cloneNode();
       fresh.value = "";
       old.replaceWith(fresh);
-    }, 600));
+      window.replaced = true;
+    }, 3000));
     let emptied = false;
     document.getElementById("first_name").addEventListener("blur", (event) => {
       if (!emptied) { emptied = true; setTimeout(() => { event.target.value = ""; }, 100); }
@@ -60,14 +78,21 @@ describe("filling", () => {
       const d = event.target.value.replace(/\\D/g, "");
       if (d.length === 10) event.target.value = "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6);
     });</script>`;
-    const id = await planned(run, site.address("late", page(extra)));
-    const report = await run.reaches(id, "done");
-    const boxes = await run.boxes(id);
+    const real = await startWorker({ timings: { typeDelay: 40, readBack: 300, settle: 1000, settleLimit: 15_000 } });
+    let report;
+    let boxes;
+    try {
+      const id = await planned(real, site.address("late", page(extra)));
+      report = await real.reaches(id, "done");
+      boxes = await real.boxes(id);
+      assert.equal(await real.page(id).evaluate(() => window.replaced), true, "the page's code ran before done");
+    } finally {
+      await real.close();
+    }
     assert.equal(boxes.first_name, PERSON.first_name);
     assert.equal(boxes.email, PERSON.email);
     assert.equal(boxes.phone, "(555) 010-0199");
     assert.equal(statusOf(report, "phone"), "filled");
-    await finish(id);
   });
 
   it("ac3: different digits could not be filled; text already there is left as it is", async () => {

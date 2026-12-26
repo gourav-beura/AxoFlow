@@ -17,6 +17,7 @@ export const HOSTS = {
   allowed: ["form.test", "captcha.test"],
   captcha: ["captcha.test"],
   post: [{ host: "captcha.test", path: "/recaptcha/" }],
+  checks: ["*.captcha-delivery.test"],
   map: { "form.test": "127.0.0.1", "captcha.test": "127.0.0.1" },
 };
 
@@ -66,6 +67,8 @@ export async function fixtures() {
     for await (const part of request) parts.push(part);
     const url = new URL(request.url, `http://${request.headers.host}`);
     requests.push({ method: request.method, url: url.href, body: Buffer.concat(parts).toString() });
+    // A full-page layer with nothing in it.
+    if (url.pathname === "/challenge" && url.searchParams.has("empty")) return void response.end("<!doctype html><title></title>");
     if (url.pathname === "/challenge") return void response.end(CHALLENGE);
     if (url.pathname === "/embed/job_board") return void response.end("<!doctype html><title>Jobs</title>Open roles");
     const entry = pages.get(url.searchParams.get("for"));
@@ -79,6 +82,11 @@ export async function fixtures() {
       return void response.end(served);
     }
     response.writeHead(served.status, served.headers).end(served.body ?? "");
+  });
+  // A WebSocket that reaches the server is recorded like any other request, and refused.
+  server.on("upgrade", (request, socket) => {
+    requests.push({ method: "UPGRADE", url: `http://${request.headers.host}${request.url}`, body: "" });
+    socket.destroy();
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const { port } = server.address();

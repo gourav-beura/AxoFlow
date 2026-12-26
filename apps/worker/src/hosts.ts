@@ -10,6 +10,8 @@ export interface Hosts {
   readonly allowed: readonly string[];
   /** Hosts whose frames are CAPTCHAs. */
   readonly captcha: readonly string[];
+  /** Hosts that serve a check. Known only to recognise one: none of them is allowed. */
+  readonly checks: readonly string[];
   /** The only addresses a request that is not GET, HEAD or OPTIONS may go to. */
   readonly post: readonly { readonly host: string; readonly path: string }[];
   /** Names that a test points at its own server. Empty in production. */
@@ -37,6 +39,7 @@ export const REAL_HOSTS: Hosts = {
     ...CAPTCHA,
   ],
   captcha: CAPTCHA,
+  checks: ["*.arkoselabs.com", "*.funcaptcha.com", "*.captcha-delivery.com", "*.px-cloud.net"],
   post: [
     { host: "www.google.com", path: "/recaptcha/" },
     { host: "www.recaptcha.net", path: "/recaptcha/" },

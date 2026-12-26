@@ -53,6 +53,22 @@ describe("a CAPTCHA", () => {
     await stop(id);
   });
 
+  it("ac7: a full-page CAPTCHA with something in it stops the typing", async () => {
+    const covering = (port) =>
+      `<div style="position:fixed;inset:0">${captchaFrame(port, "width:100%;height:100%")}</div>`;
+    const id = await planned(run, site.address("covering", (port) => page(covering(port))));
+    await run.reaches(id, "needs_you", "captcha");
+    await stop(id);
+  });
+
+  it("ac7: a full-page layer that is empty and see-through stops nothing", async () => {
+    const empty = (port) =>
+      `<div style="position:fixed;inset:0;pointer-events:none">${captchaFrame(port, "width:100%;height:100%", "?empty")}</div>`;
+    const id = await planned(run, site.address("empty-layer", (port) => page(empty(port))));
+    await run.reaches(id, "done");
+    await stop(id);
+  });
+
   it("ac7: a badge, a hidden frame, one outside the page and a transparent layer stop nothing", async () => {
     const harmless = (port) =>
       captchaFrame(port, "", "?size=invisible") +
@@ -81,6 +97,30 @@ describe("a page that is not the form", () => {
     }, "the second reading");
     assert.equal(report.fields[0].domId, "email");
     await stop(id);
+  });
+
+  it("ac8: a check served with 403 or 429 stays open for the person, and is not loaded again", async () => {
+    const asked = (name) => site.requests.filter((request) => request.url.includes(`for=${name}&`)).length;
+    const served = (status, body) => ({ status, headers: { "Content-Type": "text/html; charset=utf-8" }, body });
+    const cases = [
+      ["refused-captcha", (port) => served(403, `<!doctype html><title>Check</title>${captchaFrame(port)}`), "captcha"],
+      ["refused-503", (port) => served(503, `<!doctype html><title>Check</title>${captchaFrame(port)}`), "captcha"],
+      [
+        "refused-frame",
+        served(429, '<!doctype html><title>Check</title><iframe src="http://client.arkoselabs.test/x" style="width:400px;height:200px"></iframe>'),
+        "check_blocked",
+      ],
+      // The check is a script from a known check host, which is turned away, so no frame appears.
+      ["refused-script", served(403, '<!doctype html><title>Check</title><script src="http://ct.captcha-delivery.test/c.js"></script>'), "check_blocked"],
+      ["refused-plain", served(403, "<!doctype html><title>No</title><p>Access denied"), "unknown_page"],
+    ];
+    for (const [name, body, reason] of cases) {
+      const id = await run.start(site.address(name, body));
+      await run.reaches(id, "needs_you", reason);
+      assert.equal(asked(name), 1, name);
+      assert.equal((await run.call("GET", `/fills/${id}/frame?after=0`)).status, 200, name);
+      await stop(id);
+    }
   });
 
   it("ac8: a check from a host off the list is check_blocked, as a frame or a redirect", async () => {

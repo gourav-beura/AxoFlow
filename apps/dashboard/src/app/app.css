@@ -1034,6 +1034,12 @@ a.btn {
   flex: 1 1 200px;
   width: auto;
 }
+/* The mockup keeps the field and its button on one row on a phone, so the hint is set small enough to fit there. */
+@media (max-width: 899px) {
+  .inp.comment::placeholder {
+    font-size: 13px;
+  }
+}
 .note.ok {
   background: var(--green-bg);
   border-color: transparent;

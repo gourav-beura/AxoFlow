@@ -491,6 +491,7 @@ impl Setup {
         let owner = support::db::account(&self.store, email, [token; 32]).await;
         let details = Details {
             name: Some("Grace Hopper".to_string()),
+            email: Some("grace@example.com".to_string()),
             summary: Some(summary.to_string()),
             skills: vec!["Rust".to_string()],
             ..Details::default()
@@ -939,6 +940,7 @@ async fn ac15_the_letter_says_when_the_profile_or_the_posting_changed_since() {
 
     let details = Details {
         name: Some("Ada Byron".to_string()),
+        email: Some("ada@example.com".to_string()),
         summary: Some("Builds engines.".to_string()),
         skills: vec!["Rust".to_string()],
         ..Details::default()

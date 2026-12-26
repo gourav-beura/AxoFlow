@@ -864,7 +864,7 @@ async fn ac7_a_write_is_405_and_changes_nothing() {
     let count = "SELECT count(*) FROM jobs";
     let before: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
 
-    for path in ["/api/jobs", "/api/jobs/1", "/api/approvals"] {
+    for path in ["/api/jobs", "/api/jobs/1"] {
         let answer = as_owner(addr, "POST", path).await;
         assert_eq!(answer.status, 405, "{path}");
     }

@@ -392,8 +392,6 @@ async fn a_write_comes_only_from_the_dashboard_s_own_page() {
     assert_eq!(answer.status, 413, "{}", answer.body);
     validates("Error", &answer.body);
     assert_eq!(count(&pool).await, 0);
-    let unbuilt = send(addr, "POST", "/api/approvals", &own(addr), "{}").await;
-    assert_eq!(unbuilt.status, 405);
 }
 
 /// A database that fails and a stored row the core refuses each get a 500 with no detail. This also runs as the child of

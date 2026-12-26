@@ -10,6 +10,7 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -499,33 +500,26 @@ async fn serve_reports_each_kind_of_failure_and_sets_no_hook_when_reporting_is_o
                 .join()
                 .is_err()
         );
-        let mut seen = tokio::task::spawn_blocking(move || {
-            (0..4)
-                .map(|_| {
-                    let event = event(&next(&got_error));
-                    assert_eq!(event["release"], "0123abc");
-                    let transaction = event["transaction"].as_str().unwrap();
-                    // A panic is told by its place.
-                    match transaction {
-                        "panic" => {
-                            format!("panic at {}", event["fingerprint"][2].as_str().unwrap())
-                        }
-                        _ => transaction.to_string(),
-                    }
-                })
-                .collect::<Vec<_>>()
+        let seen = tokio::task::spawn_blocking(move || {
+            let mut seen = BTreeSet::new();
+            while seen.len() < 4 {
+                let event = event(&next(&got_error));
+                assert_eq!(event["release"], "0123abc");
+                let transaction = event["transaction"].as_str().unwrap();
+                // The hook is the whole process's, so a panic another test expects arrives too. This test's own is
+                // the one in this file.
+                let place = event["fingerprint"][2].as_str().unwrap();
+                if transaction != "panic" || place.starts_with(file!()) {
+                    seen.insert(transaction.to_string());
+                }
+            }
+            seen.into_iter().collect::<Vec<_>>()
         })
         .await
         .unwrap();
-        seen.sort();
         assert_eq!(
             seen,
-            [
-                "GET /api/jobs/{id} 500",
-                "job_pull",
-                "lease_sweep",
-                "panic at x"
-            ]
+            ["GET /api/jobs/{id} 500", "job_pull", "lease_sweep", "panic"]
         );
         stop.send(()).unwrap();
     };

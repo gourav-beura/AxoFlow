@@ -12,7 +12,9 @@
 mod support;
 
 use axoflow_db::{COMMIT_TO_DAY, NewScoreRequest, Reserved, ScoreResult, Store};
+use axoflow_pipeline::claim::QueueRequest;
 use axoflow_pipeline::scoring::{Checked, Concern, DAILY_LIMIT_NANO, RequestOutcome};
+use axoflow_pipeline::stage::Stage;
 use sqlx::postgres::PgPool;
 use support::{fresh, new_job, owner, server_pool};
 
@@ -559,4 +561,42 @@ async fn the_boards_read_computes_a_mark_once_for_each_text() {
     assert_eq!(changed, marks(true).await);
 
     assert!(!Store::score_jobs_statement(false).contains("regexp_replace"));
+}
+
+/// A queued job is scored as a found one is: one with no score is reserved and sent, one with a score keeps it, and
+/// both stay queued (docs/adr/0060-apply-queue.md).
+#[tokio::test]
+async fn ac15_queued_jobs_are_sent_and_keep_their_scores_and_stay_queued() {
+    let (store, options) = fresh("scores queued").await;
+    let who = owner(&store).await;
+    let me = who.account_id;
+    let pool = server_pool(options).await;
+    let scored = pulled(&store, &pool, "scored").await;
+    let unscored = pulled(&store, &pool, "unscored").await;
+    let (batch, ids) = reserve(&store, &[request(scored, 40_000_000)], None).await;
+    assert!(store.score_batch_sent(batch, "msgbatch_1").await.unwrap());
+    let done = [result(ids[0], Some(1_000), RequestOutcome::Scored)];
+    store.settle_scores(batch, &done).await.unwrap().unwrap();
+    for job in [scored, unscored] {
+        store
+            .apply_queue_move(&who, job, QueueRequest::Add)
+            .await
+            .unwrap();
+    }
+
+    let facts = &store.score_jobs(me, Some(unscored), true).await.unwrap()[0];
+    assert!(facts.eligible && facts.score.is_none());
+    let (batch, ids) = reserve(&store, &[request(unscored, 40_000_000)], None).await;
+    assert!(store.score_batch_sent(batch, "msgbatch_2").await.unwrap());
+    let done = [result(ids[0], Some(1_000), RequestOutcome::Scored)];
+    store.settle_scores(batch, &done).await.unwrap().unwrap();
+
+    for job in [scored, unscored] {
+        let facts = &store.score_jobs(me, Some(job), false).await.unwrap()[0];
+        assert!(facts.score.is_some());
+        assert_eq!(
+            store.job(job).await.unwrap().state.stage(),
+            Stage::Shortlisted
+        );
+    }
 }

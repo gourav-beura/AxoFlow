@@ -234,6 +234,24 @@ async fn ac8_another_account_and_an_ended_session_write_nothing() {
     let (store, pool, me) = setup("queue accounts").await;
     let id = pulled(&store, &pool, "a").await;
     let other = account(&store, "other@example.com", [2; 32]).await;
+    // The other account's own job for the same posting, as a pull for it would leave it.
+    let theirs: i64 = sqlx::query_scalar(
+        "INSERT INTO jobs (posting_id, account_id, reason, stage, guided, sent_by_you, maybe_submitted, \
+         review_rounds, approved, entered_at_ms) SELECT posting_id, $2, 'found by the feed', 'found', false, false, \
+         false, 0, false, 1000 FROM jobs WHERE id = $1 RETURNING id",
+    )
+    .bind(id)
+    .bind(other.account_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    flags(&pool, theirs, true, true).await;
+    press(&store, &me, id, QueueRequest::Add).await.unwrap();
+    assert_eq!(store.job(theirs).await.unwrap().state.stage(), Stage::Found);
+    assert!(history(&store, &other, theirs).await.is_empty());
+    press(&store, &me, id, QueueRequest::TakeBack)
+        .await
+        .unwrap();
     for request in [QueueRequest::Add, QueueRequest::TakeBack] {
         assert!(matches!(
             press(&store, &other, id, request).await,
@@ -289,10 +307,10 @@ async fn ac11_queued_jobs_are_outside_the_limit_and_keep_their_place() {
     ids.reverse();
     let full = store.list_jobs(me.account_id).await.unwrap();
     assert_eq!(full.not_shown, 2);
-    // The oldest and the newest, so one is past the limit's end and one at its start.
-    let (newest, second) = (ids[0], ids[1]);
-    press(&store, &me, newest, QueueRequest::Add).await.unwrap();
-    press(&store, &me, second, QueueRequest::Add).await.unwrap();
+    // Neither is the newest, so a list that put queued jobs first would differ. The oldest is past the limit.
+    let (middle, oldest) = (ids[ids.len() / 2], ids[ids.len() - 1]);
+    press(&store, &me, middle, QueueRequest::Add).await.unwrap();
+    press(&store, &me, oldest, QueueRequest::Add).await.unwrap();
     let listing = store.list_jobs(me.account_id).await.unwrap();
     assert_eq!(listing.not_shown, 0);
     assert_eq!(shown(&store, &me).await, ids);

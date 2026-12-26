@@ -37,7 +37,7 @@ export function ApplyActions({
           aria-disabled={sending !== undefined}
           onKeyDown={(event) => {
             // A key held down must not press Take back once Apply has turned into it.
-            if (event.repeat) event.preventDefault();
+            if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
           }}
           onClick={(event) => {
             // Nor may the second click of a double click.

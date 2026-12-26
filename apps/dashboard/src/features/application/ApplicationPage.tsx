@@ -269,17 +269,21 @@ export function ApplicationBody({
 }) {
   const { job, posting } = application;
   return (
-    <JobTabs
-      key={job.id}
-      tabs={applicationTabs(application, sample)}
-      notice={isQueued(job) ? (
-        <p className="note">
-          Queued. AxoFlow can&apos;t fill in or submit applications yet, so nothing is being applied. You can take it back
-          on Home.
-        </p>
+    <>
+      {isQueued(job) ? (
+        <div className="pad queued-note">
+          <p className="note">
+            Queued. AxoFlow can&apos;t fill in or submit applications yet, so nothing is being applied. You can take it
+            back on Home.
+          </p>
+        </div>
       ) : null}
-      side={<Details fields={jobFields(job, posting.salary, posting.postedAt)} />}
-    />
+      <JobTabs
+        key={job.id}
+        tabs={applicationTabs(application, sample)}
+        side={<Details fields={jobFields(job, posting.salary, posting.postedAt)} />}
+      />
+    </>
   );
 }
 

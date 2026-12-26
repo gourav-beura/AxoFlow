@@ -1,6 +1,7 @@
 // The apply queue on the screens (ADR-0060): the card's Apply and Take back, a press that fails, two answers out of
 // order, and what Home, the board and the job page say about a queued job. Every job here is invented.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
 import { createApp } from "./render.mjs";
@@ -210,13 +211,142 @@ test("taking back a job that is no longer listed removes it, and the focus goes 
   await page.unmount();
 });
 
-test("leaving Home during a press keeps the move, and says nothing on another page", async () => {
+// The hidden words are positioned absolutely. Unless the scroller is their containing block, it does not clip them and
+// they lengthen the whole document past the tab bar.
+test("the page's scroller holds what is positioned inside it", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(/\n#content \{([^}]*)\}/.exec(css)[1], /position: relative;/);
+});
+
+test("leaving Home during a press keeps the move", async () => {
+  const page = await open([job("1")]);
+  await page.click(apply(page, "1"));
+  await page.go("Jobs");
+  assert.equal(sent(page, "/api/jobs/1/queue")[0].init.signal.aborted, false);
+  await page.answer("/api/jobs/1/queue", 200, queued("1"));
+  await page.go("Home");
+  assert.ok(takeBack(page, "1"));
+  await page.unmount();
+});
+
+test("a press that fails while another page is open says nothing there or later", async () => {
   const page = await open([job("1")]);
   await page.click(apply(page, "1"));
   await page.go("Jobs");
   await page.answer("/api/jobs/1/queue", 500, { code: "internal", message: "no" });
   assert.equal(toast(page), null);
+  await page.go("Home");
+  assert.equal(toast(page), null);
   await page.unmount();
+});
+
+test("Home opened again during a press says that it failed, and reads the list again", async () => {
+  const page = await open([job("1")]);
+  await page.click(apply(page, "1"));
+  await page.go("Jobs");
+  await page.go("Home");
+  assert.equal(page.button("Adding to Backend Engineer at co1").textContent, "Adding");
+  // The lists asked for so far are answered, so that the one read after the failure can be told apart.
+  while (page.requests.some((request) => request.url === "/api/jobs" && !request.done)) {
+    await page.answer("/api/jobs", 200, list([job("1")]));
+  }
+  await page.answer("/api/jobs/1/queue", 500, { code: "internal", message: "no" });
+  assert.match(toast(page).textContent, /Couldn't queue co1\. Try again\./);
+  assert.ok(page.requests.some((request) => request.url === "/api/jobs" && !request.done));
+  await page.unmount();
+});
+
+test("two presses that fail are both named until dismissed or the next press", async () => {
+  const page = await open([job("1"), job("2")]);
+  await page.click(apply(page, "1"));
+  await page.click(apply(page, "2"));
+  await page.answer("/api/jobs/1/queue", 500, { code: "internal", message: "no" });
+  await page.answer("/api/jobs/2/queue", 500, { code: "internal", message: "no" });
+  assert.match(toast(page).textContent, /Couldn't queue co1\..*Couldn't queue co2\./);
+  await page.click(apply(page, "1"));
+  assert.equal(toast(page), null);
+  await page.unmount();
+});
+
+test("a second job queued before the first answered is announced too", async () => {
+  const page = await open([job("1"), job("2")]);
+  await page.click(apply(page, "1"));
+  await page.click(apply(page, "2"));
+  await page.answer("/api/jobs/1/queue", 200, queued("1"));
+  const first = page.doc.body.querySelector("[data-said]").querySelector("span");
+  await page.answer("/api/jobs/2/queue", 200, queued("2"));
+  const second = page.doc.body.querySelector("[data-said]").querySelector("span");
+  assert.equal(said(page), "Queued. Nothing is being applied yet.");
+  // A new node is what a live region announces when the words are the same.
+  assert.notEqual(second, first);
+  await page.unmount();
+});
+
+test("forgetting the account's pages forgets the presses, one in the air too", async () => {
+  const live = await app.renderer.load("/src/components/liveResource.ts");
+  const page = await open([job("1"), job("2")]);
+  await page.click(apply(page, "1"));
+  await page.answer("/api/jobs/1/queue", 200, queued("1"));
+  await page.click(apply(page, "2"));
+  await page.act(() => { live.forgetCachedPages(); });
+  assert.equal(apply(page, "1").textContent, "Apply");
+  assert.equal(apply(page, "2").getAttribute("aria-disabled"), "false");
+  await page.answer("/api/jobs/2/queue", 200, queued("2"));
+  assert.equal(apply(page, "2").textContent, "Apply");
+  await page.unmount();
+});
+
+test("only a held Enter or Space is cancelled on a card's button", async () => {
+  const page = await open([job("1")]);
+  const cancelled = (key, repeat) => {
+    let prevented = false;
+    page.props(apply(page, "1")).onKeyDown({ key, repeat, preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
+  for (const key of ["Enter", " "]) assert.equal(cancelled(key, true), true);
+  for (const key of ["Tab", "ArrowDown", "PageDown"]) assert.equal(cancelled(key, true), false);
+  assert.equal(cancelled("Enter", false), false);
+  await page.unmount();
+});
+
+test("Dismiss from the keyboard brings the job into view; a pointer does not move the page", async () => {
+  for (const [detail, expected] of [[0, [undefined]], [1, [{ preventScroll: true }]]]) {
+    const page = await open([job("1")]);
+    await page.click(apply(page, "1"));
+    await page.answer("/api/jobs/1/queue", 500, { code: "internal", message: "no" });
+    const link = page.doc.body.querySelector('a[data-job="1"]');
+    const focus = link.focus.bind(link);
+    const asked = [];
+    link.focus = (options) => { asked.push(options); focus(options); };
+    const dismiss = page.button("Dismiss");
+    dismiss.focus();
+    await page.act(() => { page.props(dismiss).onClick({ detail }); });
+    assert.equal(page.doc.activeElement, link);
+    assert.deepEqual(asked, expected);
+    await page.unmount();
+  }
+});
+
+test("pressing Apply moves no card, under either sort", async () => {
+  const jobs = [
+    job("1", { foundAt: new Date(2026, 11, 22, 12).toISOString() }),
+    job("2", { foundAt: new Date(2026, 11, 21, 12).toISOString() }),
+    job("3"),
+  ];
+  for (const url of ["/", "/?sort=new"]) {
+    const page = await open(jobs, url);
+    const before = cards(page);
+    assert.equal(before.length, 3);
+    const last = before.at(-1);
+    await page.click(apply(page, last));
+    const moved = queued(last, { foundAt: jobs.find((item) => item.id === last).foundAt });
+    await page.answer(`/api/jobs/${last}/queue`, 200, moved);
+    assert.deepEqual(cards(page), before);
+    await page.answer("/api/jobs", 200, list(jobs.map((item) => (item.id === last ? moved : item))));
+    assert.ok(takeBack(page, last));
+    assert.deepEqual(cards(page), before);
+    await page.unmount();
+  }
 });
 
 test("a job that is not held has its status and no button", async () => {

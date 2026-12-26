@@ -18,9 +18,18 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 // The last loaded value for each page, so a return to the page shows it at once. Kept for the tab's life only.
 const cache = new Map<string, { readonly value: unknown; readonly loadedAt: number }>();
 
-// Empties the cache. The tests call it so each one starts a page with no cached list.
+// What else a page holds of an account.
+const forgetters = new Set<() => void>();
+
+export function onForgetCachedPages(forget: () => void): void {
+  forgetters.add(forget);
+}
+
+// Empties the cache, and what pages registered beside it: on logout or another account. The tests call it so each one
+// starts a page with no cached list.
 export function forgetCachedPages(): void {
   cache.clear();
+  for (const forget of forgetters) forget();
 }
 
 // The state a page starts in: its cached list when there is one, otherwise loading.

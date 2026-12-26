@@ -4,23 +4,13 @@ export type Tab = { readonly id: string; readonly label: string; readonly conten
 
 // The job's sections, one shown at a time. The others stay in the page, hidden. A refresh keeps the choice, or goes back
 // to the first section when the chosen one is gone.
-export function JobTabs({
-  tabs,
-  side,
-  notice,
-}: {
-  readonly tabs: readonly Tab[];
-  readonly side: ReactNode;
-  // What the person should know before any section, above the tabs.
-  readonly notice?: ReactNode;
-}) {
+export function JobTabs({ tabs, side }: { readonly tabs: readonly Tab[]; readonly side: ReactNode }) {
   const [chosen, setChosen] = useState<string>();
   const found = tabs.some((tab) => tab.id === chosen);
   if (chosen !== undefined && !found) setChosen(undefined);
   const shown = found ? chosen : tabs[0]?.id;
   return (
     <div className="pad stack">
-      {notice}
       <div>
         <div className="seg" role="group" aria-label="Job sections">
           {tabs.map((tab) => (

@@ -224,9 +224,21 @@ export function HomeView({
           not loaded. Search, filters and sorting cover the {listed.length} loaded jobs only.
         </p>
       ) : null}
-      {queue === undefined ? null : <p className="sr" data-said aria-live="polite">{queue.said}</p>}
-      {queue?.failure === undefined ? null : (
-        <Toast text={queue.failure.text} job={queue.failure.jobId} onDismiss={queue.dismiss} />
+      {queue === undefined ? null : (
+        <p className="sr" data-said aria-live="polite">
+          {queue.said.text === "" ? null : <span key={queue.said.turn}>{queue.said.text}</span>}
+        </p>
+      )}
+      {queue === undefined ? null : (
+        <Toast
+          messages={queue.failures}
+          onDismiss={(job, keyboard) => {
+            // Focused here, without `preventScroll`, so the card comes into view. Otherwise the rule above gives it the
+            // focus and the page does not move.
+            if (keyboard) home.current?.querySelector<HTMLElement>(`a[data-job="${job}"]`)?.focus();
+            queue.dismiss();
+          }}
+        />
       )}
     </div>
   );

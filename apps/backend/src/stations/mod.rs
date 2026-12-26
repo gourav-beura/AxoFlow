@@ -79,8 +79,13 @@ pub trait Stations: Clone + Send + Sync + 'static {
     }
 
     /// Whether these stations can write a letter now. A loop takes a pulled job only when they can.
-    fn writes_letters(&self) -> bool {
-        false
+    fn writes_letters(&self) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+
+    /// The pulled jobs a loop leaves out for now, because they could not be worked.
+    fn set_aside(&self) -> Vec<i64> {
+        Vec::new()
     }
 }
 
@@ -135,11 +140,30 @@ impl<S: Stations> Stations for Live<S> {
             Stage::Drafted => reviewer::review(&self.letters, job, claim).await,
             _ => Ok(Reply::Deferred("not_in_a_queue")),
         };
-        Ok(reply.unwrap_or_else(|error| self.letters.store_failed(&error)))
+        let reply = reply.unwrap_or_else(|error| self.letters.store_failed(&error));
+        // Such a job would be first again at the next look.
+        if matches!(reply, Reply::Deferred("no_profile" | "store_failed")) {
+            self.letters
+                .writing
+                .put_aside(job.id, now_ms() + WRITING_PAUSE_MS);
+        }
+        Ok(reply)
     }
 
-    fn writes_letters(&self) -> bool {
-        self.letters.claude.is_some() && self.letters.writing.paused_until(now_ms()).is_none()
+    async fn writes_letters(&self) -> bool {
+        self.letters.claude.is_some()
+            && self.letters.writing.paused_until(now_ms()).is_none()
+            // A day with no room left writes nothing more, so no job is claimed only to be given back.
+            && self
+                .letters
+                .store
+                .writing_day(None)
+                .await
+                .is_ok_and(|day| !day.is_full)
+    }
+
+    fn set_aside(&self) -> Vec<i64> {
+        self.letters.writing.aside(now_ms())
     }
 }
 
@@ -262,13 +286,7 @@ impl Letters {
         let Some(ceiling) = call.ceiling else {
             return Ok(Err(Reply::Deferred("writing_unavailable")));
         };
-        let Some(id) = self
-            .store
-            .reserve_writing(call.job_id, call.claim, call.station, ceiling, None)
-            .await?
-        else {
-            return Ok(Err(Reply::Deferred("limit_reached")));
-        };
+        // Read before the money is reserved, so a failure here spends nothing.
         let account = self
             .store
             .account_email(call.account_id)
@@ -277,6 +295,13 @@ impl Letters {
                 user_id: email,
                 session_id: None,
             });
+        let Some(id) = self
+            .store
+            .reserve_writing(call.job_id, call.claim, call.station, ceiling, None)
+            .await?
+        else {
+            return Ok(Err(Reply::Deferred("limit_reached")));
+        };
         let store = self.store.clone();
         let tracer = self.tracer.clone();
         let job_id = call.job_id;

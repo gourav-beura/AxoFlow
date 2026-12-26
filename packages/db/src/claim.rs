@@ -56,7 +56,8 @@ pub enum Pickup {
     Nothing { skipped: Vec<i64> },
 }
 
-/// Pickup order: jobs you sent first, then the longest in their stage, then the lowest ID. Rows locked by another
+/// Pickup order: jobs you sent first, then the longest waiting, then the lowest ID. A pulled job has waited since you
+/// released it, and any other since it entered its stage. Rows locked by another
 /// transaction are skipped, and the IDs in `$2` are left out. A held job is taken only when `$3` is true, you released
 /// it, its letter is being written or checked, and there is a description and a saved profile to write from; when `$4`
 /// is true, only a held job is taken. Among
@@ -67,7 +68,7 @@ const PICK_NEXT: &str = "SELECT j.id FROM jobs j JOIN job_work w ON w.job_id = j
     AND (w.held OR NOT $4) AND (NOT w.held OR ($3 AND w.released_for_writing AND j.stage IN ('shortlisted', 'drafted') \
     AND coalesce(p.description ~ '\\S', FALSE) AND EXISTS (SELECT 1 FROM profile pr WHERE pr.account_id = j.account_id))) \
     ORDER BY j.sent_by_you DESC, (w.held AND j.stage = 'drafted') DESC, (w.held AND j.review_rounds > 0) DESC, \
-    j.entered_at_ms ASC, j.id ASC LIMIT 1 FOR UPDATE OF w, j SKIP LOCKED";
+    coalesce(w.released_for_writing_at_ms, j.entered_at_ms) ASC, j.id ASC LIMIT 1 FOR UPDATE OF w, j SKIP LOCKED";
 
 /// One job and its work row, locked without waiting. None when another transaction holds them.
 const LOCK_JOB_BY_ID: &str = "SELECT j.id FROM jobs j JOIN job_work w ON w.job_id = j.id WHERE j.id = $1 \
@@ -110,17 +111,29 @@ impl Store {
     /// Hands the next job in `queue` to `holder` under a new claim. Expired leases are processed first. A job that the
     /// rules do not accept is skipped and listed, so it does not block the queue.
     pub async fn claim_next(&self, queue: Queue, holder: &str) -> Result<Pickup, Error> {
-        self.pick_next(queue, holder, true, false).await
+        self.pick_next(queue, holder, true, false, &[]).await
+    }
+
+    /// As `claim_next`, leaving out the jobs in `skip`.
+    pub async fn claim_next_skipping(
+        &self,
+        queue: Queue,
+        holder: &str,
+        skip: &[i64],
+    ) -> Result<Pickup, Error> {
+        self.pick_next(queue, holder, true, false, skip).await
     }
 
     /// As `claim_next`, but never a pulled job: for a loop that cannot write a letter now.
     pub async fn claim_next_not_pulled(&self, queue: Queue, holder: &str) -> Result<Pickup, Error> {
-        self.pick_next(queue, holder, false, false).await
+        self.pick_next(queue, holder, false, false, &[]).await
     }
 
-    /// The next pulled job whose letter is to be written or checked, for the writing task.
-    pub async fn claim_next_letter(&self, holder: &str) -> Result<Pickup, Error> {
-        self.pick_next(Queue::Prepare, holder, true, true).await
+    /// The next pulled job whose letter is to be written or checked, for the writing task. The jobs in `skip` are
+    /// left out.
+    pub async fn claim_next_letter(&self, holder: &str, skip: &[i64]) -> Result<Pickup, Error> {
+        self.pick_next(Queue::Prepare, holder, true, true, skip)
+            .await
     }
 
     async fn pick_next(
@@ -129,6 +142,7 @@ impl Store {
         holder: &str,
         pulled: bool,
         only_pulled: bool,
+        skip: &[i64],
     ) -> Result<Pickup, Error> {
         check_holder(holder)?;
         let mut skipped = self.expire_leases().await?;
@@ -144,7 +158,7 @@ impl Store {
             let mut tx = self.pool.begin().await?;
             let candidate: Option<i64> = sqlx::query_scalar(PICK_NEXT)
                 .bind(stages.clone())
-                .bind(skipped.clone())
+                .bind([skip, skipped.as_slice()].concat())
                 .bind(pulled)
                 .bind(only_pulled)
                 .fetch_optional(&mut *tx)

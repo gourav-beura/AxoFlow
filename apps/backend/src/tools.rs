@@ -202,8 +202,10 @@ impl<S: Stations> Tools<S> {
             Queue::Apply => self.apply_gate().await,
             Queue::Prepare => {
                 // A pulled job is taken only when its letter can be written now.
-                let picked = if self.stations.writes_letters() {
-                    self.store.claim_next(queue, HOLDER).await
+                let picked = if self.stations.writes_letters().await {
+                    self.store
+                        .claim_next_skipping(queue, HOLDER, &self.stations.set_aside())
+                        .await
                 } else {
                     self.store.claim_next_not_pulled(queue, HOLDER).await
                 };
@@ -235,7 +237,7 @@ impl<S: Stations> Tools<S> {
             Some(Queue::Apply) => self.apply_job_gate(id).await,
             // A released job waits while no letter can be written. Any other held job is refused by the claim.
             Some(Queue::Prepare)
-                if !self.stations.writes_letters()
+                if !self.stations.writes_letters().await
                     && self.store.job_work(id).await.map_err(store_error)?.released =>
             {
                 Ok(nothing("writing_unavailable"))

@@ -1,8 +1,10 @@
--- Cover letters and the daily writing limit (docs/adr/0061-writer-and-reviewer.md). One new column, false for every job
--- already stored, and three new tables. No existing value changes.
+-- Cover letters and the daily writing limit (docs/adr/0061-writer-and-reviewer.md). Two new columns, false and null for
+-- every job already stored, and three new tables. No existing value changes.
 
 -- True while you asked for this pulled job's letter: the Writer and Reviewer may take it although it is held.
 ALTER TABLE job_work ADD COLUMN released_for_writing BOOLEAN NOT NULL DEFAULT false;
+-- When it was released, in epoch milliseconds: letters are written in that order.
+ALTER TABLE job_work ADD COLUMN released_for_writing_at_ms BIGINT;
 
 -- One version of a job's letter.
 CREATE TABLE letters (

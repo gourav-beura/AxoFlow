@@ -1,6 +1,7 @@
 //! Letter writing (docs/adr/0061-writer-and-reviewer.md): the task that writes and checks released letters while the
 //! server runs, one job at a time, and what the job pages say about it. It runs when the server has an API key.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,11 +19,14 @@ use crate::stations::{Stations, mark, posting_of};
 /// How often the task looks for a letter to write or check.
 pub const CHECK_EVERY: Duration = Duration::from_secs(5);
 
-/// Whether this server writes letters, and until when writing waits after Claude failed. A restart forgets the wait.
+/// Whether this server writes letters, until when writing waits after Claude failed, and the jobs that are set aside
+/// because they cannot be worked. A restart forgets both waits.
 #[derive(Debug, Clone, Default)]
 pub struct Writing {
     on: bool,
     paused_until: Arc<Mutex<Option<i64>>>,
+    /// The end of each set-aside job's wait, by job.
+    aside: Arc<Mutex<HashMap<i64, i64>>>,
 }
 
 impl Writing {
@@ -30,6 +34,7 @@ impl Writing {
         Writing {
             on,
             paused_until: Arc::default(),
+            aside: Arc::default(),
         }
     }
 
@@ -43,6 +48,22 @@ impl Writing {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .filter(|&until| until > now_ms)
+    }
+
+    /// Leaves a job out of the next pickups, so that one that cannot be worked does not stand in the way of the
+    /// others or report the same failure at every look.
+    pub(crate) fn put_aside(&self, job_id: i64, until_ms: i64) {
+        self.aside
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(job_id, until_ms);
+    }
+
+    /// The jobs that are set aside now.
+    pub(crate) fn aside(&self, now_ms: i64) -> Vec<i64> {
+        let mut aside = self.aside.lock().unwrap_or_else(PoisonError::into_inner);
+        aside.retain(|_, until| *until > now_ms);
+        aside.keys().copied().collect()
     }
 
     pub(crate) fn pause_until(&self, until_ms: i64) {
@@ -61,7 +82,7 @@ pub(crate) fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Looks for letters every `every` until the server stops. A stop lets the call under way finish.
+/// Looks for letters every `every` until the server stops. A stop lets the call under way finish, and starts no other.
 pub async fn run<S: Stations>(
     store: Store,
     stations: S,
@@ -69,7 +90,7 @@ pub async fn run<S: Stations>(
     mut stop: watch::Receiver<bool>,
 ) {
     while !*stop.borrow() {
-        if let Err(error) = tick(&store, &stations).await {
+        if let Err(error) = tick(&store, &stations, &stop).await {
             eprintln!("writing: the look for work failed: {error}");
         }
         tokio::select! {
@@ -83,15 +104,32 @@ pub async fn run<S: Stations>(
     }
 }
 
-/// Writes and checks the released letters, one at a time, until none is left or one cannot move now.
-pub async fn tick<S: Stations>(store: &Store, stations: &S) -> Result<(), Error> {
-    while stations.writes_letters() {
-        let Pickup::Claimed { claim, .. } = store.claim_next_letter(HOLDER).await? else {
+/// Writes and checks the released letters, one at a time, until none is left, writing cannot go on or the server
+/// stops. A job that cannot move now is left for a later look, and the others are still worked.
+pub async fn tick<S: Stations>(
+    store: &Store,
+    stations: &S,
+    stop: &watch::Receiver<bool>,
+) -> Result<(), Error> {
+    // The jobs that did not move in this look.
+    let mut waiting = Vec::new();
+    while !*stop.borrow() && stations.writes_letters().await {
+        let mut skip = stations.set_aside();
+        skip.extend(&waiting);
+        let Pickup::Claimed { claim, .. } = store.claim_next_letter(HOLDER, &skip).await? else {
             break;
         };
-        match run_claim(store, stations, *claim, STATION_LIMIT).await? {
-            RunOutcome::Moved(_) => {}
-            RunOutcome::ClaimLost | RunOutcome::Deferred(_) => break,
+        let id = claim.job.id;
+        match run_claim(store, stations, *claim, STATION_LIMIT).await {
+            Ok(RunOutcome::Moved(_)) => {}
+            // These stop every job, not this one.
+            Ok(RunOutcome::Deferred("writing_unavailable" | "limit_reached")) => break,
+            Ok(RunOutcome::ClaimLost | RunOutcome::Deferred(_)) => waiting.push(id),
+            // The claim stays, so the lease runs out and counts against the job.
+            Err(error) => {
+                eprintln!("writing: job {id}: its result was not stored: {error}");
+                waiting.push(id);
+            }
         }
     }
     Ok(())

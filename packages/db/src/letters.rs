@@ -325,7 +325,11 @@ pub(crate) async fn release(
     id: i64,
     released: bool,
 ) -> Result<(), Error> {
-    sqlx::query("UPDATE job_work SET released_for_writing = $2 WHERE job_id = $1")
+    // The time of the release is its place in the order of writing.
+    sqlx::query(
+        "UPDATE job_work SET released_for_writing = $2, released_for_writing_at_ms = CASE WHEN $2 THEN \
+         (extract(epoch FROM clock_timestamp()) * 1000)::bigint END WHERE job_id = $1",
+    )
         .bind(id)
         .bind(released)
         .execute(&mut **tx)

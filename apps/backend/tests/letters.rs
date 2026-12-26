@@ -22,7 +22,7 @@ use axoflow_backend::access::Access;
 use axoflow_backend::dashboard::router;
 use axoflow_backend::settings::Dashboard;
 use axoflow_backend::stations::stand_in::StandIns;
-use axoflow_backend::stations::{Letters, Live};
+use axoflow_backend::stations::{Letters, Live, Stations};
 use axoflow_backend::tracing::Tracer;
 use axoflow_backend::writing::{Writing, tick};
 use axoflow_db::{Owner, Store};
@@ -34,11 +34,12 @@ use axoflow_resume::{ClaudeLetters, ClaudeReader};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use support::{SESSION_ACCOUNT, SESSION_COOKIE, fresh, new_job, server_pool, sign_in};
+use tokio::sync::watch;
 
 const LOGIN: &str = "dev@example.com";
 
 /// A model service that gives the set answers in order, and keeps each request's body. A request past the last answer
-/// gets a 500.
+/// gets a 500. An answer with status 0 closes the connection with no answer.
 #[derive(Clone)]
 struct Model {
     address: SocketAddr,
@@ -47,6 +48,11 @@ struct Model {
 
 impl Model {
     fn answering(answers: Vec<(u16, String)>) -> Model {
+        Model::hooked(answers, || {})
+    }
+
+    /// As `answering`, and runs `on_request` when a request has arrived, before it is answered.
+    fn hooked(answers: Vec<(u16, String)>, on_request: impl Fn() + Send + 'static) -> Model {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -56,7 +62,11 @@ impl Model {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 kept.lock().unwrap().push(read_body(&mut stream));
+                on_request();
                 let (status, body) = answers.next().unwrap_or((500, "{}".to_string()));
+                if status == 0 {
+                    continue;
+                }
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -122,6 +132,11 @@ fn supported() -> (u16, String) {
     )
 }
 
+/// The stop signal of a server that runs on.
+fn running() -> watch::Receiver<bool> {
+    watch::channel(false).1
+}
+
 struct Setup {
     store: Store,
     pool: PgPool,
@@ -181,9 +196,13 @@ impl Setup {
     }
 
     async fn work(&self, model: &Model, writing: &Writing) {
-        tick(&self.store, &self.stations(Some(model), writing))
-            .await
-            .unwrap();
+        tick(
+            &self.store,
+            &self.stations(Some(model), writing),
+            &running(),
+        )
+        .await
+        .unwrap();
     }
 
     async fn stage(&self, id: i64) -> Stage {
@@ -322,9 +341,8 @@ async fn ac14_without_a_key_nothing_is_taken() {
     let setup = Setup::new("letters no key").await;
     let id = setup.applied("no-key").await;
 
-    tick(&setup.store, &setup.stations(None, &Writing::new(false)))
-        .await
-        .unwrap();
+    let stations = setup.stations(None, &Writing::new(false));
+    tick(&setup.store, &stations, &running()).await.unwrap();
 
     assert_eq!(setup.stage(id).await, Stage::Shortlisted);
     assert!(!setup.store.job_work(id).await.unwrap().claimed);
@@ -457,4 +475,287 @@ async fn ac8_ac9_you_approve_the_version_you_read_and_ask_again() {
     validates("Job", &body);
     assert_eq!(read(&body)["writing"]["state"], "writing");
     assert_eq!(setup.stage(id).await, Stage::Shortlisted);
+}
+
+impl Setup {
+    /// Another account with its own session and saved profile.
+    async fn other(&self, email: &str, token: u8, summary: &str) -> Owner {
+        let owner = support::db::account(&self.store, email, [token; 32]).await;
+        let details = Details {
+            summary: Some(summary.to_string()),
+            skills: vec!["Rust".to_string()],
+            ..Details::default()
+        };
+        self.store
+            .save_profile(&owner, None, None, details)
+            .await
+            .unwrap();
+        owner
+    }
+
+    /// A pulled job of an account, with its own description, and then that account's Apply.
+    async fn applied_by(&self, owner: &Owner, name: &str) -> i64 {
+        let mut new = new_job(&format!("https://example.com/backend-letter-{name}"));
+        new.posting.description = Some(format!("Posting of {name}: we build in Rust."));
+        let id = self.store.add(new).await.unwrap().id;
+        sqlx::query("UPDATE jobs SET account_id = $2 WHERE id = $1")
+            .bind(id)
+            .bind(owner.account_id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE job_work SET held = true, listed = true WHERE job_id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        self.store
+            .apply_queue_move(owner, id, QueueRequest::Add)
+            .await
+            .unwrap();
+        id
+    }
+
+    async fn number(&self, sql: &str) -> i64 {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string()))
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// The claims ever taken on a job, and its expiries.
+    async fn claims(&self, id: i64) -> (i64, i32) {
+        sqlx::query_as("SELECT claim_number, expiries FROM job_work WHERE job_id = $1")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn run_sql(&self, sql: &str) {
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_stop_lets_the_call_under_way_finish_and_starts_no_other() {
+    let setup = Setup::new("letters stop").await;
+    let first = setup.applied("stop-one").await;
+    let second = setup.applied("stop-two").await;
+    let (stop, stopped) = watch::channel(false);
+    let model = Model::hooked(vec![written("Rust")], move || {
+        stop.send(true).ok();
+    });
+    let stations = setup.stations(Some(&model), &Writing::new(true));
+
+    tick(&setup.store, &stations, &stopped).await.unwrap();
+
+    assert_eq!(model.models(), ["claude-sonnet-5-6"], "no Reviewer call");
+    assert_eq!(setup.stage(first).await, Stage::Drafted);
+    assert_eq!(setup.claims(second).await, (0, 0));
+}
+
+#[tokio::test]
+async fn ac14_a_job_with_an_unreadable_letter_does_not_block_the_next_one() {
+    let setup = Setup::new("letters unreadable").await;
+    let stuck = setup.applied("unreadable").await;
+    let next = setup.applied("readable").await;
+    setup
+        .run_sql(&format!(
+            "INSERT INTO letters (job_id, version, sentences, greeting, profile_mark, posting_mark, writer_version, \
+             writer_model, written_at_ms) VALUES ({stuck}, 1, '\"not a list\"'::jsonb, '', '', '', 1, '', \
+             (extract(epoch FROM clock_timestamp()) * 1000)::bigint + 60000)"
+        ))
+        .await;
+    let model = Model::answering(vec![written("Rust"), supported()]);
+    let writing = Writing::new(true);
+
+    setup.work(&model, &writing).await;
+
+    assert_eq!(setup.stage(next).await, Stage::AwaitingApproval);
+    assert_eq!(setup.stage(stuck).await, Stage::Shortlisted);
+    let taken = setup.claims(stuck).await;
+    // It is set aside, so the next look does not claim it, fail on it and report it again.
+    setup.work(&model, &writing).await;
+    assert_eq!(setup.claims(stuck).await, taken);
+}
+
+#[tokio::test]
+async fn ac14_an_account_whose_profile_cannot_be_read_does_not_block_another() {
+    let setup = Setup::new("letters bad profile").await;
+    let stuck = setup.applied("bad-profile").await;
+    let other = setup.other("other@example.com", 7, "Writes Rust.").await;
+    let next = setup.applied_by(&other, "good-profile").await;
+    setup
+        .run_sql(&format!(
+            "UPDATE profile SET details = '{{\"skills\": 5}}'::jsonb WHERE account_id = {}",
+            setup.me.account_id
+        ))
+        .await;
+    let model = Model::answering(vec![written("Rust"), supported()]);
+
+    setup.work(&model, &Writing::new(true)).await;
+
+    assert_eq!(setup.stage(next).await, Stage::AwaitingApproval);
+    assert_eq!(setup.stage(stuck).await, Stage::Shortlisted);
+    assert_eq!(model.models().len(), 2);
+}
+
+/// Today's writing money with no room for any call.
+const FULL_DAY: &str = "INSERT INTO writing_days (day, committed_nano) SELECT \
+    (clock_timestamp() AT TIME ZONE time_zone)::date, 2999999999 FROM settings WHERE id = 1";
+
+#[tokio::test]
+async fn ac11_at_the_limit_no_call_is_made_and_the_job_is_not_claimed_again() {
+    let setup = Setup::new("letters limit").await;
+    let id = setup.applied("limit").await;
+    setup.run_sql(FULL_DAY).await;
+    let model = Model::answering(vec![written("Rust")]);
+    let writing = Writing::new(true);
+
+    setup.work(&model, &writing).await;
+
+    assert!(model.models().is_empty());
+    assert_eq!(setup.stage(id).await, Stage::Shortlisted);
+    assert!(!setup.store.job_work(id).await.unwrap().claimed);
+    assert_eq!(setup.claims(id).await, (1, 0), "given back, with no expiry");
+    assert!(
+        !setup
+            .stations(Some(&model), &writing)
+            .writes_letters()
+            .await
+    );
+    setup.work(&model, &writing).await;
+    assert_eq!(setup.claims(id).await.0, 1, "a full day claims nothing");
+
+    let addr = serve(setup.store.clone()).await;
+    let (status, body) = send(addr, &format!("/api/jobs/{id}"), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(read(&body)["job"]["writing"]["blocked"], "limit_reached");
+}
+
+#[tokio::test]
+async fn ac12_a_call_with_no_answer_keeps_its_money_and_pauses_writing() {
+    let setup = Setup::new("letters unclear").await;
+    let id = setup.applied("unclear").await;
+    let model = Model::answering(vec![(0, String::new()), written("Rust")]);
+    let writing = Writing::new(true);
+
+    setup.work(&model, &writing).await;
+    setup.work(&model, &writing).await;
+
+    assert_eq!(model.models().len(), 1, "writing waits");
+    assert_eq!(setup.stage(id).await, Stage::Shortlisted);
+    assert!(!setup.store.job_work(id).await.unwrap().claimed);
+    let kept = setup
+        .number(
+            "SELECT reserved_nano FROM writing_calls WHERE outcome = 'unclear' AND spent_nano IS NULL",
+        )
+        .await;
+    assert!(kept > 0);
+    assert_eq!(setup.committed().await, kept);
+}
+
+#[tokio::test]
+async fn ac10_an_answer_that_arrives_after_take_back_is_paid_for_and_not_stored() {
+    let setup = Setup::new("letters late").await;
+    let id = setup.applied("late").await;
+    let (arrived, arrives) = std::sync::mpsc::channel();
+    let (go, goes) = std::sync::mpsc::channel::<()>();
+    let model = Model::hooked(vec![written("Rust")], move || {
+        arrived.send(()).unwrap();
+        goes.recv().unwrap();
+    });
+    let stations = setup.stations(Some(&model), &Writing::new(true));
+    let store = setup.store.clone();
+    let work = tokio::spawn(async move { tick(&store, &stations, &running()).await });
+    tokio::task::spawn_blocking(move || arrives.recv_timeout(Duration::from_secs(20)))
+        .await
+        .unwrap()
+        .unwrap();
+
+    setup
+        .store
+        .apply_queue_move(&setup.me, id, QueueRequest::TakeBack)
+        .await
+        .unwrap();
+    go.send(()).unwrap();
+    work.await.unwrap().unwrap();
+
+    assert_eq!(setup.stage(id).await, Stage::Found);
+    assert!(setup.store.letter(id).await.unwrap().is_none());
+    let spent = setup
+        .number("SELECT spent_nano FROM writing_calls WHERE outcome = 'ok'")
+        .await;
+    assert!(spent > 0);
+    assert_eq!(setup.committed().await, spent);
+}
+
+#[tokio::test]
+async fn ac16_letters_are_written_in_release_order_each_from_its_own_account() {
+    let setup = Setup::new("letters order").await;
+    let other = setup
+        .other("other@example.com", 7, "Summary of the second account.")
+        .await;
+    let earlier = setup.applied("entered-first").await;
+    let later = setup.applied_by(&other, "released-first").await;
+    // Both as a job queued before letters were written: held, shortlisted and not released.
+    setup
+        .run_sql(
+            "UPDATE job_work SET released_for_writing = false, released_for_writing_at_ms = NULL",
+        )
+        .await;
+    for (owner, id) in [(&other, later), (&setup.me, earlier)] {
+        setup
+            .store
+            .apply_queue_move(owner, id, QueueRequest::Add)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let model = Model::answering(vec![
+        written("Rust"),
+        supported(),
+        written("Rust"),
+        supported(),
+    ]);
+
+    setup.work(&model, &Writing::new(true)).await;
+
+    let asked: Vec<String> = model
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|body| body["messages"].to_string())
+        .collect();
+    assert_eq!(asked.len(), 4);
+    for (request, own, not_own) in [
+        (
+            0,
+            "Summary of the second account.",
+            "Builds services in Rust.",
+        ),
+        (
+            1,
+            "Summary of the second account.",
+            "Builds services in Rust.",
+        ),
+        (
+            2,
+            "Builds services in Rust.",
+            "Summary of the second account.",
+        ),
+        (
+            3,
+            "Builds services in Rust.",
+            "Summary of the second account.",
+        ),
+    ] {
+        assert!(asked[request].contains(own), "request {request}");
+        assert!(!asked[request].contains(not_own), "request {request}");
+    }
 }

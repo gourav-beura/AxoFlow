@@ -1,0 +1,53 @@
+# ADR-0062: Apply fills the employer's form in plain Chromium, and nothing can submit it
+
+Status: Accepted (2026-12-26)
+
+## Context
+
+[ADR-0061](0061-writer-and-reviewer.md) made Apply write a letter and nothing else. The person wants to press Apply on several jobs and watch the forms fill themselves, without typing. Nothing may be submitted before they have reviewed it, and no job here does that review yet.
+
+## Decision
+
+1. **Apply starts the fill.** Pressing Apply on a supported Greenhouse job types the saved contact details (first and last name, email, phone, LinkedIn, GitHub and website) into the employer's form. There is no second button. A name that is not exactly two words is left for the person, and so is every menu, file and written question.
+2. **Up to 5 forms at once.** More wait their turn. Each has its own browser process, profile folder, virtual screen and state.
+3. **Plain Chromium, not CloakBrowser** (supersedes [ADR-0003](0003-cloakbrowser.md)): `playwright-core` 1.66.1 (Apache-2.0) with the Chromium that belongs to it, and Debian's `xvfb`. No key, and nothing is done to hide automation.
+4. **The browsers run on cephi-server**, in `apps/worker`, one container beside the backend with at most 6 processors and 8 GB (changes [ADR-0025](0025-two-hosts-grpc-nginx.md) and [ADR-0037](0037-tools-server-and-grpc.md)). The backend calls it over HTTP and JSON on `127.0.0.1:8161`, with a bearer token. The worker never calls the backend, and is told values without knowing whose they are.
+5. **You submit, in batches, after reviewing.** That is a later job. Nothing here submits.
+6. **Fills, results and pictures are in the backend's memory only**, for at most 24 hours. There is no database change, the job's stage does not move, and no Claude call is made.
+
+## Nothing can be submitted
+
+All of these are on from before the page opens until the browser closes, and no setting turns them off:
+
+1. The worker has no code that clicks a button or presses Enter. A test reads the source for it.
+2. Every request other than `GET`, `HEAD` and `OPTIONS` is aborted, except to the CAPTCHA providers. Service workers are blocked and WebSockets are closed.
+3. After the form is read, every navigation of the page and of its frames is aborted, except a CAPTCHA frame's to a CAPTCHA host. New windows are closed.
+4. In the page and its frames, `submit` events are stopped and `form.submit` and `form.requestSubmit` do nothing.
+5. WebRTC is off.
+
+One limit stays: the page's own script can put typed text into an ordinary `GET` to a listed host. That cannot be told from normal loading, so Home says beside Apply that the employer's page may see what is typed.
+
+## The two walls
+
+- **In the browser:** only the listed Greenhouse, font and CAPTCHA hosts resolve (`--host-resolver-rules`), and a request to an IP address is aborted. The lists are code, and no environment variable widens them.
+- **Outside it:** `deploy/worker-firewall.sh` drops everything the worker's container network starts towards private, link-local and tailnet addresses and towards the server itself. The person installs it once with `sudo`.
+
+The worker checks both at start and every 10 minutes. When either is missing it refuses to fill, and the dashboard says filling is not set up.
+
+## CAPTCHAs
+
+A visible, unsolved CAPTCHA stops only that form and tells the person. The worker never clicks, types in, reloads or removes anything in a CAPTCHA frame, and reads only whether the response field is filled. Solving it from the dashboard comes with take-over, in a later job.
+
+## The browser's sandbox is off
+
+Chromium's own sandbox needs user namespaces, which the container does not allow with every capability dropped, `no-new-privileges` and Docker's default system call filter. So the container is the only wall around the page: a non-root user, a read-only root, no added capabilities, no secret but the worker's own token, and the network wall above.
+
+## Why
+
+A contact-details fill is the smallest step that shows several real forms being worked at once, with nothing that can be sent. Plain Chromium needs no key and no licence, and allows the parallel browsers that the free CloakBrowser key did not.
+
+## Consequences
+
+- Sites that refuse automated browsers will refuse this one. The person then applies in their own browser. Expect more of this when submitting is built.
+- A backend or worker restart loses the open pages. Nothing starts again by itself.
+- Not verified when this was written: no real employer's form was opened by the build (the form address was checked by hand on 2026-12-26 for two employers, with no personal data); the firewall script has not been run on cephi-server; memory and processor use of five browsers on real pages is not measured; and the CAPTCHA rules are tested on fixture pages only.

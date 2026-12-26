@@ -9,6 +9,7 @@ import { useMood } from "../../components/MoodContext.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { HomeView } from "./HomeView.tsx";
+import { ScoringStatus } from "./ScoringStatus.tsx";
 
 // The sample site searches for nothing, so it has no search state.
 type HomeData = { readonly jobs: readonly Job[]; readonly pull?: Pull; readonly scoring?: Scoring };
@@ -38,7 +39,11 @@ function HomeStateView({ state, retry }: { readonly state: LoadState<HomeData, F
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
-        <HomeView jobs={state.value.jobs} pull={state.value.pull} scoring={state.value.scoring} onUpdated={retry} />
+        <HomeView
+          jobs={state.value.jobs}
+          pull={state.value.pull}
+          scoringLine={state.value.scoring === undefined ? null : <ScoringStatus scoring={state.value.scoring} onUpdated={retry} />}
+        />
       ) : (
         <div className="pad stack">
           {state.status === "failed" ? (

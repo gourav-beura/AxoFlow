@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavigationType, useLocation, useNavigationType, useSearchParams } from "react-router";
-import type { Job, Pull, Scoring } from "../../api/types.ts";
+import type { Job, Pull } from "../../api/types.ts";
 import { Axolotl } from "../../components/Axolotl.tsx";
 import { matchesSearch } from "../../components/hiddenFilter.ts";
 import {
@@ -21,7 +21,6 @@ import { SpotlightCard } from "../../components/react-bits/SpotlightCard.tsx";
 import { Filters, SearchField } from "./Filters.tsx";
 import { JobGrid } from "./JobGrid.tsx";
 import { JobTable } from "./JobTable.tsx";
-import { ScoringStatus } from "./ScoringStatus.tsx";
 
 // Where Home was last left. In memory only.
 let left: { readonly query: string; readonly top: number } | undefined;
@@ -109,13 +108,12 @@ function Count({
 export function HomeView({
   jobs,
   pull,
-  scoring,
-  onUpdated = () => undefined,
+  scoringLine,
 }: {
   readonly jobs: readonly Job[];
   readonly pull?: Pull | undefined;
-  readonly scoring?: Scoring | undefined;
-  readonly onUpdated?: () => void;
+  // Passed in by the live page, so a sample build holds no code that sends.
+  readonly scoringLine?: ReactNode;
 }) {
   const [params, setParams] = useSearchParams();
   const search = params.toString();
@@ -168,7 +166,7 @@ export function HomeView({
       {some ? <Filters filters={filters} sources={sources} onChange={change} /> : null}
       {some ? <Count matching={matching.length} total={listed.length} filtered={isFiltered(filters)} sort={filters.sort} /> : null}
       {status}
-      {scoring === undefined ? null : <ScoringStatus scoring={scoring} onUpdated={onUpdated} />}
+      {scoringLine}
       {!some ? (
         <SpotlightCard className="card cardp home-empty">
           <Axolotl size={72} />

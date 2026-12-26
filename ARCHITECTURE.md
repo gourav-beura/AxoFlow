@@ -151,7 +151,7 @@ Greenhouse's public job API lists each job's questions (checked 2026-12-21), so 
 
 The agent stations are plain Rust on the Claude API, each with its own model, effort, instruction and answer schema in code ([ADR-0061](docs/adr/0061-writer-and-reviewer.md)). The Writer is Sonnet 5.6 and the Reviewer Opus 5.6. The app and the Hermes `step` tool run the same station function.
 
-Use an API key for stations that only read and answer. Use a CLI where a station must act, with its tools restricted. The adapter holds the keys; Hermes never sees them. If a call fails or returns a malformed verdict, the adapter tries the fallback once, then marks the job `failed`.
+Use an API key for stations that only read and answer. Use a CLI where a station must act, with its tools restricted. The adapter holds the keys; Hermes never sees them. No station has a fallback model. A pulled job is never marked `failed`: when Claude does not answer or refuses the call, the claim is given back, the job keeps its stage and writing pauses for 10 minutes, and an answer that cannot be used is tried once more before the job moves to `needs_you` ([ADR-0061](docs/adr/0061-writer-and-reviewer.md)).
 
 ## Tools Hermes gets
 

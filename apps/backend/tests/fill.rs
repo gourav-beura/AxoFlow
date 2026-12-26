@@ -58,6 +58,14 @@ struct Fake {
     started: usize,
     down: bool,
     walls: bool,
+    /// Reports are not answered.
+    mute: bool,
+    /// Requests to end a fill are not carried out.
+    deaf: bool,
+    /// A fill is started, and the answer that names it is lost.
+    loses_starts: bool,
+    /// The list of open fills is not answered.
+    list_down: bool,
 }
 
 impl Fake {
@@ -149,7 +157,7 @@ async fn health(State(worker): State<StandIn>, headers: HeaderMap) -> Response {
 
 async fn list(State(worker): State<StandIn>) -> Response {
     let fake = worker.lock();
-    if fake.down {
+    if fake.down || fake.list_down {
         return refused(StatusCode::INTERNAL_SERVER_ERROR, "internal");
     }
     let ids: Vec<&str> = fake.live().map(|fill| fill.id.as_str()).collect();
@@ -175,6 +183,9 @@ async fn start(State(worker): State<StandIn>, body: Bytes) -> Response {
         plan: None,
         ended: None,
     });
+    if fake.loses_starts {
+        return refused(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+    }
     answer(StatusCode::CREATED, json!({ "id": id }))
 }
 
@@ -191,11 +202,17 @@ fn on(worker: &StandIn, id: &str, change: impl FnOnce(&mut FakeFill) -> Response
 }
 
 async fn read(State(worker): State<StandIn>, Path(id): Path<String>) -> Response {
+    if worker.lock().mute {
+        return refused(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+    }
     on(&worker, &id, |fill| answer(StatusCode::OK, report(fill)))
 }
 
 async fn end(State(worker): State<StandIn>, Path(id): Path<String>, body: Bytes) -> Response {
     let body: Value = serde_json::from_slice(&body).unwrap();
+    if worker.lock().deaf {
+        return refused(StatusCode::INTERNAL_SERVER_ERROR, "internal");
+    }
     on(&worker, &id, |fill| {
         fill.ended
             .get_or_insert_with(|| body["reason"].as_str().unwrap().to_string());
@@ -376,12 +393,30 @@ impl Answer {
 }
 
 async fn send(addr: SocketAddr, method: &str, path: &str, body: &str) -> Answer {
+    send_as(
+        (SESSION_COOKIE, SESSION_ACCOUNT.1),
+        addr,
+        method,
+        path,
+        body,
+    )
+    .await
+}
+
+/// A request with the session cookie and the account header given.
+async fn send_as(
+    (cookie, account): (&str, &str),
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Answer {
     let mut request = format!("{method} {path} HTTP/1.1\r\n");
     for (name, value) in [
         ("Host", addr.to_string()),
         ("Tailscale-User-Login", LOGIN.to_string()),
-        ("Cookie", SESSION_COOKIE.to_string()),
-        (SESSION_ACCOUNT.0, SESSION_ACCOUNT.1.to_string()),
+        ("Cookie", cookie.to_string()),
+        (SESSION_ACCOUNT.0, account.to_string()),
         ("Origin", format!("http://{addr}")),
         ("Content-Type", "application/json".to_string()),
     ] {
@@ -678,6 +713,184 @@ async fn ac4_only_a_job_that_can_be_filled_is_filled() {
         fill_of(&app, job).await["offer"] == "not_set_up"
     })
     .await;
+}
+
+#[tokio::test]
+async fn ac4_another_account_and_a_full_list_are_not_offered_a_fill() {
+    let app = app("fill accounts").await;
+    let again = async |who: (&str, &str), id: i64| {
+        let answer = send_as(who, app.addr, "POST", &format!("/api/jobs/{id}/fill"), "{}").await;
+        (answer.status, answer.json()["code"].clone())
+    };
+    let me = (SESSION_COOKIE, SESSION_ACCOUNT.1);
+    let refused = (409, json!("fill_not_offered"));
+
+    // Another account's job: it is theirs to read, not mine, and theirs is not filled.
+    let token = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+    let cookie = format!("__Host-axoflow_session={token}");
+    let second = app
+        .store
+        .create_account(
+            "second@example.com",
+            support::db::NO_PASSWORD,
+            false,
+            axoflow_backend::session::hash_secret(token),
+        )
+        .await
+        .unwrap();
+    assert!(!second.first);
+    let them = (cookie.as_str(), "c2Vjb25kQGV4YW1wbGUuY29t");
+    let theirs = pulled(&app, "4101").await;
+    sqlx::query("UPDATE jobs SET account_id = $1 WHERE id = $2")
+        .bind(second.account_id)
+        .bind(theirs)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let path = format!("/api/jobs/{theirs}/fill");
+    assert_eq!(get_path(&app, &path).await.status, 404);
+    assert_eq!(
+        get_path(&app, &format!("{path}/frame?after=0"))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(again(me, theirs).await.0, 404);
+    let answer = send_as(them, app.addr, "GET", &path, "").await;
+    assert_eq!(answer.json()["offer"], "not_yours", "{}", answer.body);
+    assert_eq!(again(them, theirs).await, refused);
+    let queued = send_as(
+        them,
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{theirs}/queue"),
+        "{}",
+    )
+    .await;
+    assert_eq!(queued.status, 200, "Apply still works: {}", queued.body);
+
+    // 100 jobs already wait, behind the five that are open.
+    for n in 0..105 {
+        let id = pulled(&app, &format!("42{n:03}")).await;
+        assert_eq!(press(&app, id, "queue").await.status, 200);
+    }
+    until("five open", async || app.worker.lock().live().count() == 5).await;
+    let last = pulled(&app, "4300").await;
+    assert_eq!(
+        press(&app, last, "queue").await.status,
+        200,
+        "Apply still works"
+    );
+    assert_eq!(fill_of(&app, last).await["offer"], "full");
+    assert_eq!(again(me, last).await, refused);
+    assert_eq!(fill_of(&app, last).await["session"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_worker_that_stops_answering_is_told_to_end_the_fill() {
+    let app = app("fill silent").await;
+    let id = filling_job(&app, "2001").await;
+    app.worker.lock().mute = true;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    app.clock.advance(31);
+    reaches(&app, id, "ended", Some("restarted")).await;
+    until("the browser to close", async || {
+        app.worker.of("2001").unwrap().ended.is_some()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_end_that_the_worker_did_not_take_is_sent_again() {
+    let app = app("fill deaf").await;
+    let id = filling_job(&app, "2002").await;
+    app.worker.lock().deaf = true;
+    assert_eq!(wanted(&app, id, "stop").await.status, 200);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(app.worker.of("2002").unwrap().ended.is_none());
+    app.worker.lock().deaf = false;
+    until("the browser to close", async || {
+        app.worker.of("2002").unwrap().ended.is_some()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_start_whose_answer_was_lost_leaves_no_browser_open() {
+    let app = app("fill lost start").await;
+    app.worker.lock().loses_starts = true;
+    let id = pulled(&app, "2003").await;
+    press(&app, id, "queue").await;
+    reaches(&app, id, "ended", Some("browser_unavailable")).await;
+    until("the browser to close", async || {
+        app.worker.of("2003").unwrap().ended.is_some()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_late_clean_up_ends_no_fill_that_this_backend_started() {
+    let app = app("fill late clean up").await;
+    // The worker does not list its fills yet when a new one starts.
+    let (worker, client) = stand_in_worker().await;
+    worker.lock().list_down = true;
+    let filling = Filling::start(app.store.clone(), client, quick(), app.clock.clock());
+    let other = serve(app.store.clone(), Some(filling)).await;
+    let id = pulled(&app, "2004").await;
+    let queued = send(other, "POST", &format!("/api/jobs/{id}/queue"), "{}").await;
+    assert_eq!(queued.status, 200);
+    until("the start", async || worker.of("2004").is_some()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    worker.lock().list_down = false;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(worker.of("2004").unwrap().ended, None);
+}
+
+#[tokio::test]
+async fn a_waiting_job_is_not_said_to_be_taken_back_when_it_was_not() {
+    let timing = Timing {
+        spacing: Duration::from_secs(2),
+        ..quick()
+    };
+    let app = app_with("fill not taken back", timing).await;
+    let row = async |id: i64| {
+        fills(&app)
+            .await
+            .into_iter()
+            .find(|row| row["jobId"] == id.to_string())
+            .unwrap()
+    };
+    let change = async |sql: &'static str| {
+        sqlx::query(sql).execute(&app.pool).await.unwrap();
+    };
+    let first = pulled(&app, "3001").await;
+    press(&app, first, "queue").await;
+    until("the first", async || app.worker.of("3001").is_some()).await;
+
+    // The job cannot be read when its turn comes: it keeps waiting.
+    let unread = pulled(&app, "3002").await;
+    press(&app, unread, "queue").await;
+    change("ALTER TABLE postings RENAME COLUMN board TO board_away").await;
+    app.clock.advance(2);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    change("ALTER TABLE postings RENAME COLUMN board_away TO board").await;
+    assert_eq!(row(unread).await["state"], "waiting");
+    app.clock.advance(2);
+    until("the second", async || app.worker.of("3002").is_some()).await;
+
+    // The board stopped listing it while it waited: the posting is gone.
+    let gone = pulled(&app, "3003").await;
+    press(&app, gone, "queue").await;
+    sqlx::query(
+        "UPDATE postings SET board = NULL WHERE id = (SELECT posting_id FROM jobs WHERE id = $1)",
+    )
+    .bind(gone)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    app.clock.advance(2);
+    until("closed", async || row(gone).await["state"] == "ended").await;
+    assert_eq!(row(gone).await["reason"], "closed");
 }
 
 #[tokio::test]

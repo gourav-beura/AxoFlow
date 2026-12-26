@@ -69,7 +69,7 @@ impl PostingMarks {
 /// An account's pulled jobs with everything stored about their scores, newest posting first, as the board lists them.
 const SCORE_JOBS: &str = "SELECT j.id, p.title, p.company, p.location, p.salary_min, p.salary_max, \
     p.salary_currency, {DESCRIPTION} AS description, {MARK} AS posting_mark, {KEY} AS content_key, \
-    (w.listed AND j.stage = 'found' AND {HAS_TEXT}) AS eligible, {HAS_TEXT} AS has_description, \
+    (w.listed AND j.stage IN ('found', 'shortlisted') AND {HAS_TEXT}) AS eligible, {HAS_TEXT} AS has_description, \
     l.id AS last_id, l.outcome AS last_outcome, l.refresh AS last_refresh, l.candidate_mark AS last_candidate_mark, \
     l.posting_mark AS last_posting_mark, \
     (SELECT count(*) FROM score_requests r WHERE r.job_id = j.id AND r.outcome = 'not_run' \
@@ -149,7 +149,7 @@ pub struct ScoreJob {
     pub description: Option<String>,
     pub has_description: bool,
     pub posting_mark: String,
-    /// Its board lists it, it is found and it has a description.
+    /// Its board lists it, it is found or queued and it has a description.
     pub eligible: bool,
     pub last: Option<StoredRequest>,
     /// The requests that did not run with the marks of the latest one.

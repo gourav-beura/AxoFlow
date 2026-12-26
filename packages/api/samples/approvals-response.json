@@ -11,6 +11,7 @@
         "location": "Hybrid, London",
         "remote": false,
         "score": 5,
+        "applyQueue": "not_offered",
         "scoreState": "scored",
         "match": {
           "fits": [

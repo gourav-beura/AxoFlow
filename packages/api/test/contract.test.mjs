@@ -317,3 +317,15 @@ test("an error report with a message or a frame with a folder fails", () =>
     writeJson(file, { ...report, frames: [{ file: "a/b.js", line: 1, position: 1 }] });
     assertFails(await checkPackage(dir), "request-report-error.json");
   }));
+
+// Apply queue: every job says where it stands, and no other word is allowed.
+test("a job with no applyQueue, or an unknown one, fails", () =>
+  withCopy(async (dir) => {
+    const file = path.join(dir, "samples", "job-queued.json");
+    const job = readJson(file);
+    delete job.applyQueue;
+    writeJson(file, job);
+    assertFails(await checkPackage(dir), "job-queued.json");
+    writeJson(file, { ...job, applyQueue: "applying" });
+    assertFails(await checkPackage(dir), "job-queued.json");
+  }));

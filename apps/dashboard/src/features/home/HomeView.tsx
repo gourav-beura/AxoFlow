@@ -13,11 +13,13 @@ import {
   STEP,
   type HomeFilters,
 } from "../../components/homeFilter.ts";
-import { isListed } from "../../components/jobStatus.ts";
+import { isListed, isQueued } from "../../components/jobStatus.ts";
 import { focusLeft, focusPageHeading } from "../../components/LoadStatus.tsx";
 import { FOUND_SOURCE, PullStatus } from "../../components/PullStatus.tsx";
 import { Counter } from "../../components/react-bits/Counter.tsx";
 import { SpotlightCard } from "../../components/react-bits/SpotlightCard.tsx";
+import { Toast } from "../../components/Toast.tsx";
+import type { ApplyQueue } from "./applyQueue.ts";
 import { Filters, SearchField } from "./Filters.tsx";
 import { JobGrid } from "./JobGrid.tsx";
 import { JobTable } from "./JobTable.tsx";
@@ -48,7 +50,7 @@ function useKeptPlace(query: string): void {
   }, [back, opened]);
 }
 
-// One rule for a focus on Home that a render removes, whatever had it: a job's link that is listed again takes it
+// One rule for a focus on Home that a render removes, whatever had it (a job's link or one of its buttons): a job's link that is listed again takes it
 // back, and otherwise the page heading does. It does not leave the focus on the page body.
 function useKeptFocus() {
   const home = useRef<HTMLDivElement>(null);
@@ -71,7 +73,7 @@ function useKeptFocus() {
     onFocus: (event: { readonly target: EventTarget }) => {
       if (!(event.target instanceof Element)) return;
       inside.current = true;
-      job.current = event.target.closest("a[data-job]")?.getAttribute("data-job") ?? undefined;
+      job.current = event.target.closest("[data-job]")?.getAttribute("data-job") ?? undefined;
     },
     onBlur: (event: { readonly target: EventTarget; readonly relatedTarget: EventTarget | null }) => {
       if (focusLeft(event)) inside.current = false;
@@ -109,11 +111,14 @@ export function HomeView({
   jobs,
   pull,
   scoringLine,
+  queue,
 }: {
   readonly jobs: readonly Job[];
   readonly pull?: Pull | undefined;
   // Passed in by the live page, so a sample build holds no code that sends.
   readonly scoringLine?: ReactNode;
+  // Apply and Take back, passed in by the live page for the same reason.
+  readonly queue?: ApplyQueue | undefined;
 }) {
   const [params, setParams] = useSearchParams();
   const search = params.toString();
@@ -133,6 +138,7 @@ export function HomeView({
     setParams(homeQuery(merged), { replace: true });
   };
 
+  const queued = jobs.filter(isQueued).length;
   const found = jobs.filter(isListed);
   // "Best match" orders the loaded jobs from the API's own order; "Newest" groups them by the day they were found.
   const listed = filters.sort === "new" ? newestFirst(found) : bestFirst(found);
@@ -155,7 +161,7 @@ export function HomeView({
   });
   const { home, onFocus, onBlur } = useKeptFocus();
 
-  const status = pull === undefined ? null : <PullStatus pull={pull} matches={jobs.some((job) => job.source === FOUND_SOURCE)} />;
+  const status = pull === undefined ? null : <PullStatus pull={pull} matches={jobs.some((job) => job.source === FOUND_SOURCE && !isQueued(job))} />;
 
   const some = listed.length > 0;
   // Each part keeps its place among the others when the last job goes or the first arrives, so the search status is
@@ -167,6 +173,12 @@ export function HomeView({
       {some ? <Count matching={matching.length} total={listed.length} filtered={isFiltered(filters)} sort={filters.sort} /> : null}
       {status}
       {scoringLine}
+      {queued > 0 ? (
+        <p className="small queue-line">
+          <Counter value={queued} /> {queued === 1 ? "job" : "jobs"} queued. AxoFlow can&apos;t fill in or submit
+          applications yet, so nothing is being applied.
+        </p>
+      ) : null}
       {!some ? (
         <SpotlightCard className="card cardp home-empty">
           <Axolotl size={72} />
@@ -190,7 +202,7 @@ export function HomeView({
       ) : filters.view === "list" ? (
         <JobTable jobs={shown} filters={filters} added={added} />
       ) : (
-        <JobGrid jobs={shown} filters={filters} added={added} />
+        <JobGrid jobs={shown} filters={filters} added={added} queue={queue} />
       )}
       {some && rest > 0 ? (
         <div>
@@ -212,6 +224,22 @@ export function HomeView({
           not loaded. Search, filters and sorting cover the {listed.length} loaded jobs only.
         </p>
       ) : null}
+      {queue === undefined ? null : (
+        <p className="sr" data-said aria-live="polite">
+          {queue.said.text === "" ? null : <span key={queue.said.turn}>{queue.said.text}</span>}
+        </p>
+      )}
+      {queue === undefined ? null : (
+        <Toast
+          messages={queue.failures}
+          onDismiss={(job, keyboard) => {
+            // Focused here, without `preventScroll`, so the card comes into view. Otherwise the rule above gives it the
+            // focus and the page does not move.
+            if (keyboard) home.current?.querySelector<HTMLElement>(`a[data-job="${job}"]`)?.focus();
+            queue.dismiss();
+          }}
+        />
+      )}
     </div>
   );
 }

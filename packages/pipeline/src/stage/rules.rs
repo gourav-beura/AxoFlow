@@ -175,6 +175,7 @@ fn transition(state: &JobState, step: Step, now: i64) -> Result<JobState, Refusa
                 .with_stopped_by(Some(rule)))
         }
         Step::Shortlist => simple(state, step, &[Stage::Found], Stage::Shortlisted, now),
+        Step::TakeBack => simple(state, step, &[Stage::Shortlisted], Stage::Found, now),
         Step::DraftWritten => simple(state, step, &[Stage::Shortlisted], Stage::Drafted, now),
         Step::ReviewPassed => {
             allowed(state, step, &[Stage::Drafted])?;

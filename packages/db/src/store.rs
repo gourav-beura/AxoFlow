@@ -396,8 +396,19 @@ pub(crate) async fn update_job(
     id: i64,
     change: &Change,
 ) -> Result<(), Error> {
+    update_job_keeping(tx, id, change, change.reason()).await
+}
+
+/// As `update_job`, with the reason the job's row keeps. The apply queue's moves leave the match reason as it is, and
+/// their own words go to the history only.
+pub(crate) async fn update_job_keeping(
+    tx: &mut Transaction<'_, Postgres>,
+    id: i64,
+    change: &Change,
+    reason: &str,
+) -> Result<(), Error> {
     let query = sqlx::query(UPDATE_STAGE).bind(id);
-    let query = bind_state(query, change.state(), change.reason());
+    let query = bind_state(query, change.state(), reason);
     query.execute(&mut **tx).await?;
     Ok(())
 }

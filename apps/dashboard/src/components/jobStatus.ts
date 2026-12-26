@@ -31,6 +31,8 @@ const STAGES: { readonly [stage: string]: Look } = {
   failed: ["Failed", "red", "x"],
 };
 
+const QUEUED: Look = ["Queued", "blue", "clock"];
+
 // What a submitted or confirmed job shows once the employer has answered.
 const OUTCOMES: { readonly [outcome: string]: Look } = {
   callback: ["Callback", "orange", "mail"],
@@ -39,13 +41,20 @@ const OUTCOMES: { readonly [outcome: string]: Look } = {
   rejected: ["Rejected", "red", "mail"],
 };
 
+// A job you added to the apply queue: shortlisted, and held, so nothing works on it. The API says which. A shortlisted
+// job that is not held stays "Shortlisted".
+export function isQueued(job: { readonly applyQueue?: string | undefined }): boolean {
+  return job.applyQueue === "queued" || job.applyQueue === "queued_unlisted";
+}
+
 export function jobStatus(job: {
   readonly stage: string;
   readonly outcome: string | null;
   readonly activity: string | null;
+  readonly applyQueue?: string | undefined;
 }): JobStatus {
   const answered = job.stage === "submitted" || job.stage === "confirmed" ? OUTCOMES[job.outcome ?? "pending"] : undefined;
-  const look = answered ?? STAGES[job.stage];
+  const look = isQueued(job) ? QUEUED : (answered ?? STAGES[job.stage]);
   if (look === undefined) throw new Error(`unknown stage: ${job.stage}`);
   const [label, tone, icon] = look;
   return job.activity === null || job.activity === ""

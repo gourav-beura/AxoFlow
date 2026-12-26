@@ -4,7 +4,7 @@ import type { Job } from "../../api/types.ts";
 import { StatusChip } from "../../components/Chip.tsx";
 import { CompanyMark } from "../../components/CompanyMark.tsx";
 import { homeJobHref, type HomeFilters } from "../../components/homeFilter.ts";
-import { isQueued, jobStatus } from "../../components/jobStatus.ts";
+import { inApplyQueue, jobStatus } from "../../components/jobStatus.ts";
 import { ScoreRing } from "../../components/ScoreRing.tsx";
 import { jobText } from "./jobText.ts";
 
@@ -62,7 +62,7 @@ export function JobTable({
                 </td>
                 <td>
                   <StatusChip status={jobStatus(job)} />
-                  {isQueued(job) ? <span className="small tbl-note">Not applied yet</span> : null}
+                  {inApplyQueue(job) ? <span className="small tbl-note">Not applied yet</span> : null}
                 </td>
                 <td className="small when">{found}</td>
               </tr>

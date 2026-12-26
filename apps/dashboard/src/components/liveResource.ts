@@ -13,6 +13,8 @@ import {
 // Reload every 30 seconds while the tab is visible, and give up on a request after 10 seconds, so one that never
 // answers cannot hold up the next tick.
 export const REFRESH_INTERVAL_MS = 30_000;
+// While a shown letter is being written or checked.
+export const WRITING_INTERVAL_MS = 5_000;
 export const REQUEST_TIMEOUT_MS = 10_000;
 
 // The last loaded value for each page, so a return to the page shows it at once. Kept for the tab's life only.
@@ -49,6 +51,7 @@ export type LiveResourceOptions<T, F extends string> = {
   readonly cacheKey: string;
   readonly load: (signal: AbortSignal) => Promise<Attempt<T, F>>;
   readonly failed: F;
+  readonly pace?: ((value: T) => number) | undefined;
   readonly clock: Clock;
   readonly visibility: Visibility;
   readonly onChange: (state: LoadState<T, F>) => void;
@@ -61,6 +64,7 @@ export function startLiveResource<T, F extends string>(options: LiveResourceOpti
     failed: options.failed,
     intervalMs: REFRESH_INTERVAL_MS,
     timeoutMs: REQUEST_TIMEOUT_MS,
+    ...(options.pace === undefined ? {} : { pace: options.pace }),
     clock: options.clock,
     visibility: options.visibility,
     ...(hit === undefined

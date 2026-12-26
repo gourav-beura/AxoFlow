@@ -5,7 +5,8 @@
 //! sweep and the pickups use `SKIP LOCKED`, so they never wait.
 
 use axoflow_pipeline::claim::{
-    Expiry, Queue, StartRefusal, claim_survives, may_pause, may_start_submitting, on_expiry,
+    Expiry, Queue, StartRefusal, claim_survives, may_claim, may_pause, may_start_submitting,
+    on_expiry,
 };
 use axoflow_pipeline::stage::{Action, Actor, Refusal, Stage, Step, decide};
 use sqlx::{Postgres, Row, Transaction};
@@ -35,6 +36,10 @@ pub struct Claim {
 pub struct JobWork {
     pub paused: bool,
     pub claimed: bool,
+    /// A pulled job, which only the Writer and Reviewer may work.
+    pub held: bool,
+    /// You pressed Apply, and its letter is not approved yet.
+    pub released: bool,
 }
 
 /// What a pickup from a queue found. `skipped` lists the stored jobs the rules would not accept: they do not block the
@@ -51,11 +56,30 @@ pub enum Pickup {
     Nothing { skipped: Vec<i64> },
 }
 
-/// Pickup order: jobs you sent first, then the longest in their stage, then the lowest ID. Rows locked by another
-/// transaction are skipped, and the IDs in `$2` are left out.
-const PICK_NEXT: &str = "SELECT j.id FROM jobs j JOIN job_work w ON w.job_id = j.id \
-    WHERE j.stage = ANY($1) AND NOT w.paused AND NOT w.held AND w.claimed_by IS NULL AND NOT (j.id = ANY($2)) \
-    ORDER BY j.sent_by_you DESC, j.entered_at_ms ASC, j.id ASC LIMIT 1 FOR UPDATE OF w, j SKIP LOCKED";
+/// The pickup order of jobs `j` with their work rows `w`, which the board lists them in too.
+macro_rules! pickup_order {
+    () => {
+        "ORDER BY j.sent_by_you DESC, (w.held AND j.stage = 'drafted') DESC, \
+         (w.held AND j.review_rounds > 0) DESC, coalesce(w.released_for_writing_at_ms, j.entered_at_ms) ASC, j.id ASC"
+    };
+}
+pub(crate) use pickup_order;
+
+/// Pickup order: jobs you sent first, then the longest waiting, then the lowest ID. A pulled job has waited since you
+/// released it, and any other since it entered its stage. Rows locked by another
+/// transaction are skipped, and the IDs in `$2` are left out. A held job is taken only when `$3` is true, you released
+/// it, its letter is being written or checked, and there is a description and a saved profile to write from; when `$4`
+/// is true, only a held job is taken. Among
+/// pulled jobs, a letter under way goes first.
+const PICK_NEXT: &str = concat!(
+    "SELECT j.id FROM jobs j JOIN job_work w ON w.job_id = j.id \
+    JOIN postings p ON p.id = j.posting_id \
+    WHERE j.stage = ANY($1) AND NOT w.paused AND w.claimed_by IS NULL AND NOT (j.id = ANY($2)) \
+    AND (w.held OR NOT $4) AND (NOT w.held OR ($3 AND w.released_for_writing AND j.stage IN ('shortlisted', 'drafted') \
+    AND coalesce(p.description ~ '\\S', FALSE) AND EXISTS (SELECT 1 FROM profile pr WHERE pr.account_id = j.account_id))) ",
+    pickup_order!(),
+    " LIMIT 1 FOR UPDATE OF w, j SKIP LOCKED"
+);
 
 /// One job and its work row, locked without waiting. None when another transaction holds them.
 const LOCK_JOB_BY_ID: &str = "SELECT j.id FROM jobs j JOIN job_work w ON w.job_id = j.id WHERE j.id = $1 \
@@ -98,6 +122,39 @@ impl Store {
     /// Hands the next job in `queue` to `holder` under a new claim. Expired leases are processed first. A job that the
     /// rules do not accept is skipped and listed, so it does not block the queue.
     pub async fn claim_next(&self, queue: Queue, holder: &str) -> Result<Pickup, Error> {
+        self.pick_next(queue, holder, true, false, &[]).await
+    }
+
+    /// As `claim_next`, leaving out the jobs in `skip`.
+    pub async fn claim_next_skipping(
+        &self,
+        queue: Queue,
+        holder: &str,
+        skip: &[i64],
+    ) -> Result<Pickup, Error> {
+        self.pick_next(queue, holder, true, false, skip).await
+    }
+
+    /// As `claim_next`, but never a pulled job: for a loop that cannot write a letter now.
+    pub async fn claim_next_not_pulled(&self, queue: Queue, holder: &str) -> Result<Pickup, Error> {
+        self.pick_next(queue, holder, false, false, &[]).await
+    }
+
+    /// The next pulled job whose letter is to be written or checked, for the writing task. The jobs in `skip` are
+    /// left out.
+    pub async fn claim_next_letter(&self, holder: &str, skip: &[i64]) -> Result<Pickup, Error> {
+        self.pick_next(Queue::Prepare, holder, true, true, skip)
+            .await
+    }
+
+    async fn pick_next(
+        &self,
+        queue: Queue,
+        holder: &str,
+        pulled: bool,
+        only_pulled: bool,
+        skip: &[i64],
+    ) -> Result<Pickup, Error> {
         check_holder(holder)?;
         let mut skipped = self.expire_leases().await?;
         if self.settings().await?.pause_all {
@@ -112,7 +169,9 @@ impl Store {
             let mut tx = self.pool.begin().await?;
             let candidate: Option<i64> = sqlx::query_scalar(PICK_NEXT)
                 .bind(stages.clone())
-                .bind(skipped.clone())
+                .bind([skip, skipped.as_slice()].concat())
+                .bind(pulled)
+                .bind(only_pulled)
                 .fetch_optional(&mut *tx)
                 .await?;
             let Some(id) = candidate else {
@@ -162,12 +221,16 @@ impl Store {
         }
         let job = read_job(&mut tx, id).await?;
         let stage = job.state.stage();
-        let held: bool = sqlx::query_scalar("SELECT held FROM job_work WHERE job_id = $1")
+        let work = sqlx::query("SELECT held, released_for_writing FROM job_work WHERE job_id = $1")
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
-        // A held job is in no queue yet.
-        if held || axoflow_pipeline::claim::queue_of(stage).is_none() {
+        // A held job that was not released is in no queue.
+        if !may_claim(
+            stage,
+            work.try_get("held")?,
+            work.try_get("released_for_writing")?,
+        ) {
             return Err(Error::NotInQueue { id, stage });
         }
         let (paused, claimed) = work_flags(&mut tx, id).await?;
@@ -311,7 +374,8 @@ impl Store {
     /// The paused flag and whether a claim is held, for one job. Read without a lock.
     pub async fn job_work(&self, id: i64) -> Result<JobWork, Error> {
         let row = sqlx::query(
-            "SELECT paused, claimed_by IS NOT NULL AS claimed FROM job_work WHERE job_id = $1",
+            "SELECT paused, held, released_for_writing, claimed_by IS NOT NULL AS claimed \
+             FROM job_work WHERE job_id = $1",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -320,6 +384,8 @@ impl Store {
         Ok(JobWork {
             paused: row.try_get("paused")?,
             claimed: row.try_get("claimed")?,
+            held: row.try_get("held")?,
+            released: row.try_get("released_for_writing")?,
         })
     }
 
@@ -414,7 +480,7 @@ fn station_only(id: i64, action: &Action) -> Result<(), Error> {
 }
 
 /// Locks a job's row and reads it. The lock order is the job, then its work row.
-async fn lock_job(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<Job, Error> {
+pub(crate) async fn lock_job(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<Job, Error> {
     let row = sqlx::query(SELECT_JOB_FOR_UPDATE)
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -424,7 +490,7 @@ async fn lock_job(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<Job, Er
 }
 
 /// Checks that `number` is the claim the job holds now, under the work row's lock. Returns the paused flag.
-async fn check_claim(
+pub(crate) async fn check_claim(
     tx: &mut Transaction<'_, Postgres>,
     id: i64,
     number: i64,

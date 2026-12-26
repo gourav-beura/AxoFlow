@@ -74,7 +74,11 @@ async function send(job: Job, move: QueueMove): Promise<void> {
       const text = failureText(job, move, outcome.failure === "changed");
       failures = [...failures, { jobId: job.id, text }];
     } else if (move === "queue") {
-      said = { text: "Queued. Nothing is being applied yet.", turn: said.turn + 1 };
+      const writes = outcome.value.writing !== null && outcome.value.writing.blocked !== "no_key";
+      const text = writes
+        ? "Queued. AxoFlow is writing a letter. Nothing is sent."
+        : "Queued. Nothing is being applied yet.";
+      said = { text, turn: said.turn + 1 };
     }
   }
   update({ busy, answered, failures, said });

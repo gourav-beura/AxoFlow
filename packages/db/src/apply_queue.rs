@@ -1,6 +1,8 @@
 //! Your two apply-queue moves (docs/adr/0060-apply-queue.md): one transaction checks the session, locks the account's
 //! job and then its work row, asks the core what the press does, and writes the stage and one history row. Neither move
-//! changes `held` or `listed`, so no station ever works on a queued job, and the job keeps its match reason.
+//! changes `held` or `listed`, and the job keeps its match reason. Adding a job releases it for its letter, and taking it
+//! back ends that (docs/adr/0061-writer-and-reviewer.md). A job queued before letters were written is released with no
+//! history row.
 
 use axoflow_pipeline::claim::{QueueMove, QueueRequest, queue_move};
 use axoflow_pipeline::stage::{Action, Actor, Step, decide};
@@ -8,6 +10,7 @@ use sqlx::Row;
 
 use crate::account::{Owner, require_session};
 use crate::error::Error;
+use crate::letters::{forget_approval, release};
 use crate::row::job_from_row;
 use crate::store::{
     SELECT_JOB_FOR_UPDATE, Store, db_now, end_claim, insert_history, update_job_keeping,
@@ -42,32 +45,44 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
         let job = job_from_row(&row)?;
-        let work = sqlx::query("SELECT held, listed FROM job_work WHERE job_id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
+        let work = sqlx::query(
+            "SELECT held, listed, released_for_writing FROM job_work WHERE job_id = $1 FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
         let stage = job.state.stage();
         let step = match queue_move(
             request,
             stage,
             work.try_get("held")?,
             work.try_get("listed")?,
+            work.try_get("released_for_writing")?,
         ) {
             QueueMove::Make(step) => step,
+            QueueMove::Release => {
+                release(&mut tx, id, true).await?;
+                tx.commit().await?;
+                return Ok(());
+            }
             QueueMove::AlreadyDone => return Ok(()),
             QueueMove::Refused => return Err(Error::NotInApplyQueue { id, stage }),
         };
-        let words = if step == Step::TakeBack {
-            TAKEN_BACK
+        let (words, released) = if step == Step::TakeBack {
+            (TAKEN_BACK, false)
         } else {
-            ADDED
+            (ADDED, true)
         };
         let now = db_now(&mut tx).await?;
         let change = decide(&job.state, &Action::new(step, Actor::You, words), now)
             .map_err(|refusal| Error::Refused { id, refusal })?;
         update_job_keeping(&mut tx, id, &change, &job.reason).await?;
         insert_history(&mut tx, id, &change).await?;
-        // Your accepted action ends any claim. A held job has none that a queue gave.
+        release(&mut tx, id, released).await?;
+        if !released {
+            forget_approval(&mut tx, id).await?;
+        }
+        // Your accepted action ends any claim.
         end_claim(&mut tx, id, true).await?;
         tx.commit().await?;
         Ok(())

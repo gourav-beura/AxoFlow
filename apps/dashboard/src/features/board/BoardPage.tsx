@@ -21,7 +21,7 @@ import {
   loadStatusText,
   usePageStatus,
 } from "../../components/LoadStatus.tsx";
-import { isQueued, isSubmitting } from "../../components/jobStatus.ts";
+import { inApplyQueue, isSubmitting } from "../../components/jobStatus.ts";
 import { useMood } from "../../components/MoodContext.tsx";
 import { FOUND_SOURCE, PullStatus } from "../../components/PullStatus.tsx";
 import { Counter } from "../../components/react-bits/Counter.tsx";
@@ -118,7 +118,7 @@ export function BoardView({
   // Found jobs past the most the list holds. They count, and are not shown.
   const notShown = pull?.notShown ?? 0;
   // A queued job is no match of the latest search, and is not one of the found jobs the list limits.
-  const found = jobs.filter((job) => job.source === FOUND_SOURCE && !isQueued(job)).length;
+  const found = jobs.filter((job) => job.source === FOUND_SOURCE && !inApplyQueue(job)).length;
   const showHidden = includeHidden(searchParams.toString());
   const query = searchText(searchParams.toString());
   const searching = query.trim() !== "";
@@ -226,6 +226,7 @@ export function BoardView({
                     paused={job.paused}
                     guided={job.guided}
                     applyQueue={job.applyQueue}
+                    writing={job.writing}
                     found={
                       column === "Found"
                         ? { location: job.location, remote: job.remote === true, foundAt: job.foundAt }

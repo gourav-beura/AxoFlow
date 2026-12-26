@@ -51,7 +51,7 @@ const job = (id, more = {}) => ({
 const queued = (id, more = {}) =>
   job(id, { stage: "shortlisted", applyQueue: "queued", updatedAt: "2026-12-21T12:00:00.000Z", ...more });
 
-const list = (jobs) => ({ jobs, pull: PULL, scoring: SCORING });
+const list = (jobs) => ({ jobs, pull: PULL, scoring: SCORING, writing: { on: true } });
 
 async function open(jobs, url = "/", from = app) {
   const page = await from.mount(url);

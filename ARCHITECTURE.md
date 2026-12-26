@@ -134,7 +134,7 @@ One posting per opening, keyed on its link and on platform, company and requisit
 | Form reader | Code | The job's form | Every question, and which are required |
 | Writer | Agent | Posting, questions, profile, answer bank, review findings | Brief: a value for every field, and what is unknown |
 | Fact check | Code | Brief, profile | Claims the profile does not support |
-| Reviewer | Agent, on a different provider from the Writer | Brief, posting, profile | `PASS`, or `CHANGES` with findings |
+| Reviewer | Agent, on a different Claude model from the Writer ([ADR-0061](docs/adr/0061-writer-and-reviewer.md)) | Brief, posting, profile | `PASS`, or `CHANGES` with findings |
 | Filler | Code; an agent for unfamiliar forms | Approved brief, the page | Outcome and screenshots |
 | Gate | Code, with a screenshot check | Filled form, brief | Submit or refuse |
 | Code lookup | Code | Recent mail from the platform | The code, nothing else |
@@ -149,19 +149,9 @@ Greenhouse's public job API lists each job's questions (checked 2026-12-21), so 
 
 ## Providers
 
-Each agent station is mapped to a provider in one config file. Models are not chosen yet.
+The agent stations are plain Rust on the Claude API, each with its own model, effort, instruction and answer schema in code ([ADR-0061](docs/adr/0061-writer-and-reviewer.md)). The Writer is Sonnet 5.6 and the Reviewer Opus 5.6. The app and the Hermes `step` tool run the same station function.
 
-```yaml
-scout:    { via: api, provider: A, model: small }
-writer:   { via: api, provider: A, model: strong, fallback: B }
-reviewer: { via: api, provider: B, model: strong }
-tracker:  { via: api, provider: A, model: small }
-reader:   { via: api, provider: A, model: small }
-outreach: { via: api, provider: A, model: strong }
-filler:   { via: cli, provider: C }   # unfamiliar forms only
-```
-
-Use an API key for stations that only read and answer. Use a CLI where a station must act, with its tools restricted. The adapter holds the keys; Hermes never sees them. If a call fails or returns a malformed verdict, the adapter tries the fallback once, then marks the job `failed`.
+Use an API key for stations that only read and answer. Use a CLI where a station must act, with its tools restricted. The adapter holds the keys; Hermes never sees them. No station has a fallback model. A pulled job is never marked `failed`: when Claude does not answer or refuses the call, the claim is given back, the job keeps its stage and writing pauses for 10 minutes, and an answer that cannot be used is tried once more before the job moves to `needs_you` ([ADR-0061](docs/adr/0061-writer-and-reviewer.md)).
 
 ## Tools Hermes gets
 
@@ -224,7 +214,7 @@ Below the saved profile, the page holds your application answers: the questions 
 
 Home, the board and the job page read `GET /api/jobs` and `GET /api/jobs/{id}`, and reload every 30 seconds while the tab is visible. The list is compressed, and an unchanged one is not sent again ([ADR-0059](docs/adr/0059-faster-job-list.md)). The Tailscale prod site at `/jobs/` has no API and shows labelled sample data ([ADR-0042](docs/adr/0042-dashboard-reads-the-api.md), [ADR-0050](docs/adr/0050-job-dev-redirects-to-the-dev-app.md)).
 
-The first page is Home, at `/`: every job found, best match first or newest first, as cards or a list, with search and filters by source, location and remote ([ADR-0054](docs/adr/0054-home-opens-first.md)). A backend task scores the found jobs against the candidate's profile with Claude in batches, within 1 US dollar a day that the database enforces, and the score only orders and explains ([ADR-0058](docs/adr/0058-match-scores.md)). Apply on a found job's card moves it to `shortlisted` and keeps it held: it is queued, and nothing is applied until an apply worker exists ([ADR-0060](docs/adr/0060-apply-queue.md)). A side panel for details comes later. The Jobs page, at `/jobs`, is a Kanban board where a card moves as its stage changes.
+The first page is Home, at `/`: every job found, best match first or newest first, as cards or a list, with search and filters by source, location and remote ([ADR-0054](docs/adr/0054-home-opens-first.md)). A backend task scores the found jobs against the candidate's profile with Claude in batches, within 1 US dollar a day that the database enforces, and the score only orders and explains ([ADR-0058](docs/adr/0058-match-scores.md)). Apply on a found job's card moves it to `shortlisted`, keeps it held and releases it to the Writer and Reviewer; you read the cover letter on the job page and approve it, and nothing is filled in or sent until an apply worker exists ([ADR-0060](docs/adr/0060-apply-queue.md), [ADR-0061](docs/adr/0061-writer-and-reviewer.md)). A side panel for details comes later. The Jobs page, at `/jobs`, is a Kanban board where a card moves as its stage changes.
 
 | Column | Stages |
 |---|---|

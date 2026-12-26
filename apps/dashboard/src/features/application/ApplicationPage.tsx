@@ -8,9 +8,10 @@ import { Chip } from "../../components/Chip.tsx";
 import { FieldList, type Field } from "../../components/FieldList.tsx";
 import { jobHeading } from "../../components/jobHeading.ts";
 import { useReportJobHeading, type JobReport } from "../../components/JobHeadingContext.tsx";
-import { isQueued, isSubmitting } from "../../components/jobStatus.ts";
+import { isBeingWritten, isQueued, isSubmitting } from "../../components/jobStatus.ts";
+import { REFRESH_INTERVAL_MS, WRITING_INTERVAL_MS } from "../../components/liveResource.ts";
 import { percent, reasons } from "../../components/matchText.ts";
-import { useMood } from "../../components/MoodContext.tsx";
+import { useMood, type Mood } from "../../components/MoodContext.tsx";
 import { PlainText } from "../../components/PlainText.tsx";
 import { KeepFocus } from "../../components/KeepFocus.tsx";
 import {
@@ -23,6 +24,9 @@ import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { jobFields, text, when } from "./jobFields.ts";
 import { JobTabs, type Tab } from "./JobTabs.tsx";
+import { LetterSection } from "./Letter.tsx";
+import { useLetterPresses, type LetterPresses } from "./letterPresses.ts";
+import { Progress } from "./Progress.tsx";
 
 const FLAGS: { readonly [flag in Flag]: string } = {
   question: "A question for you",
@@ -158,9 +162,16 @@ function BriefSection({ brief, job }: { readonly brief: Brief; readonly job: Job
   );
 }
 
-function applicationTabs({ job, posting, brief, replies, history, proof }: Application, sample: boolean): readonly Tab[] {
+function applicationTabs(
+  { job, posting, brief, replies, history, proof }: Application,
+  sample: boolean,
+  presses: LetterPresses | undefined,
+): readonly Tab[] {
   const tabs: Tab[] = [];
-  if (brief !== null) {
+  // A job taken back, here or elsewhere, has no writing. After a press the section stays, so that it says so.
+  if (presses !== undefined && (job.writing !== null || presses.tried)) {
+    tabs.push({ id: "brief", label: "Brief", content: <LetterSection job={job} brief={brief} presses={presses} /> });
+  } else if (brief !== null) {
     tabs.push({ id: "brief", label: job.guided ? "Answer sheet" : "Brief", content: <BriefSection brief={brief} job={job} /> });
   }
   tabs.push({
@@ -260,17 +271,26 @@ function applicationTabs({ job, posting, brief, replies, history, proof }: Appli
   return tabs;
 }
 
+// The answer to a press stands while the page's own copy is older.
+function latest(job: Job, answered: Job | undefined): Job {
+  return answered !== undefined && Date.parse(answered.updatedAt) > Date.parse(job.updatedAt) ? answered : job;
+}
+
 export function ApplicationBody({
   application,
   sample,
+  presses,
 }: {
   readonly application: Application;
   readonly sample: boolean;
+  readonly presses?: LetterPresses | undefined;
 }) {
-  const { job, posting } = application;
+  const { posting } = application;
+  const job = latest(application.job, presses?.done?.job);
+  const shown = { ...application, job };
   return (
     <>
-      {isQueued(job) ? (
+      {isQueued(job) && job.writing === null ? (
         <div className="pad queued-note">
           <p className="note">
             Queued. AxoFlow can&apos;t fill in or submit applications yet, so nothing is being applied. You can take it
@@ -280,8 +300,13 @@ export function ApplicationBody({
       ) : null}
       <JobTabs
         key={job.id}
-        tabs={applicationTabs(application, sample)}
-        side={<Details fields={jobFields(job, posting.salary, posting.postedAt)} />}
+        tabs={applicationTabs(shown, sample, presses)}
+        side={
+          <>
+            {job.writing !== null ? <Progress writing={job.writing} brief={application.brief} /> : null}
+            <Details fields={jobFields(job, posting.salary, posting.postedAt)} />
+          </>
+        }
       />
     </>
   );
@@ -293,6 +318,7 @@ function reportOf(job: Job, postingUrl?: string): JobReport {
     heading: jobHeading(job),
     stage: job.stage,
     applyQueue: job.applyQueue,
+    writing: job.writing,
     outcome: job.outcome,
     activity: job.activity,
     paused: job.paused,
@@ -303,8 +329,16 @@ function reportOf(job: Job, postingUrl?: string): JobReport {
 
 function useJob(job: Job | undefined, postingUrl?: string): void {
   useReportJobHeading(job === undefined ? undefined : reportOf(job, postingUrl));
-  useMood(job !== undefined && isSubmitting(job) ? "work" : undefined);
+  useMood(job === undefined ? undefined : moodFor(job));
 }
+
+function moodFor(job: Job): Mood | undefined {
+  if (isSubmitting(job) || isBeingWritten(job)) return "work";
+  return job.writing?.state === "waiting_approval" ? "talk" : undefined;
+}
+
+const paceOf = (application: Application): number =>
+  isBeingWritten(application.job) ? WRITING_INTERVAL_MS : REFRESH_INTERVAL_MS;
 
 function SampleApplication({ id }: { readonly id: string | undefined }) {
   const view = id === undefined || id === "" ? undefined : applicationView(id);
@@ -348,14 +382,17 @@ function SampleContent({
 
 // The job for the id in the address. The page is keyed by the id, so one job's data never shows under another address.
 function LiveApplication({ id }: { readonly id: string }) {
-  const { state, retry } = useLiveResource<Application, Failure>({
+  const { state, retry, reload } = useLiveResource<Application, Failure>({
     cacheKey: `application:${id}`,
     load: (signal) => getApplication(id, { signal }),
     failed: "failed",
+    pace: paceOf,
   });
   const ready = state.status === "ready" ? state.value : undefined;
-  useJob(ready?.job, ready?.posting.url);
-  return <ApplicationStateView state={state} retry={retry} />;
+  // Held here, so that the toolbar and the mascot follow a press as the page does.
+  const presses = useLetterPresses(id, reload);
+  useJob(ready === undefined ? undefined : latest(ready.job, presses.done?.job), ready?.posting.url);
+  return <ApplicationStateView state={state} retry={retry} presses={presses} />;
 }
 
 // The job page's loading, failed and loaded states. Loading and the refresh line are reported to the shell's status
@@ -363,16 +400,19 @@ function LiveApplication({ id }: { readonly id: string }) {
 export function ApplicationStateView({
   state,
   retry,
+  presses,
 }: {
   readonly state: LoadState<Application, Failure>;
   readonly retry: () => void;
+  // The sample site sends nothing, so it has none.
+  readonly presses?: LetterPresses | undefined;
 }) {
   usePageStatus(loadStatusText(state));
   useMood(state.status === "loading" ? "recall" : undefined);
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
-        <ApplicationBody application={state.value} sample={false} />
+        <ApplicationBody key={state.value.job.id} application={state.value} sample={false} presses={presses} />
       ) : (
         <div className="pad stack">
           {state.status === "failed" ? (

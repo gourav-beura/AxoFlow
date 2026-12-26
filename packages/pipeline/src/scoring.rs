@@ -549,14 +549,14 @@ pub fn check_answer(
 }
 
 /// In lower case, with each run of white space as one space.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let lower = text.to_lowercase();
     let words: Vec<&str> = lower.split_whitespace().collect();
     words.join(" ")
 }
 
 /// Whether the phrase stands in the text on whole words. Both are `plain`.
-fn stands(phrase: &str, text: &str) -> bool {
+pub(crate) fn stands(phrase: &str, text: &str) -> bool {
     let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
     let (starts, ends) = (word(phrase.chars().next()), word(phrase.chars().last()));
     let mut from = 0;
@@ -579,7 +579,7 @@ fn stands(phrase: &str, text: &str) -> bool {
 }
 
 /// A link or an address, which no phrase may hold.
-fn holds_link(phrase: &str) -> bool {
+pub(crate) fn holds_link(phrase: &str) -> bool {
     let lower = phrase.to_lowercase();
     lower.contains('@')
         || lower.contains('\u{ff20}')

@@ -113,6 +113,12 @@ fn table() -> Vec<(Stage, Step, Stage)> {
         (Stage::Shortlisted, Step::Skip, Stage::Skipped),
         (Stage::Shortlisted, Step::Save, Stage::Saved),
         (Stage::Shortlisted, Step::Fail, Stage::Failed),
+        (Stage::Drafted, Step::TakeBack, Stage::Found),
+        (Stage::AwaitingApproval, Step::TakeBack, Stage::Found),
+        (Stage::Ready, Step::TakeBack, Stage::Found),
+        (Stage::NeedsYou, Step::TakeBack, Stage::Found),
+        (Stage::Ready, Step::SendBack, Stage::Shortlisted),
+        (Stage::NeedsYou, Step::SendBack, Stage::Shortlisted),
         (Stage::Drafted, Step::ReviewPassed, Stage::AwaitingApproval),
         (Stage::Drafted, Step::ReviewFindings, Stage::Shortlisted),
         (Stage::Drafted, Step::NeedsYou, Stage::NeedsYou),
@@ -561,9 +567,9 @@ fn ac15_the_core_and_the_api_name_the_same_15_stages() {
     assert_eq!(core, names);
 }
 
-/// Apply queue AC5: only you, from `shortlisted`, take a job back, and every other pair leaves the state as it was.
+/// Only you take a job back, from any step of its letter, and every other pair leaves the state as it was.
 #[test]
-fn take_back_is_yours_and_only_from_shortlisted() {
+fn take_back_is_yours_and_only_from_a_job_whose_letter_is_under_way() {
     for stage in Stage::ALL {
         for by in [you(), station()] {
             let state = fixture(stage);
@@ -572,7 +578,15 @@ fn take_back_is_yours_and_only_from_shortlisted() {
             let result = decide(&state, &Action::new(Step::TakeBack, by, "x"), T0);
             match result {
                 Ok(change) => {
-                    assert!(yours && stage == Stage::Shortlisted, "{stage:?}");
+                    let under_way = matches!(
+                        stage,
+                        Stage::Shortlisted
+                            | Stage::Drafted
+                            | Stage::AwaitingApproval
+                            | Stage::Ready
+                            | Stage::NeedsYou
+                    );
+                    assert!(yours && under_way, "{stage:?}");
                     assert_eq!(change.to(), Stage::Found);
                     assert_eq!(change.action_name(), "take_back");
                 }
@@ -611,5 +625,53 @@ fn a_shortlisted_job_cannot_be_approved_filled_or_submitted() {
                 "{step:?}"
             );
         }
+    }
+}
+
+#[test]
+fn take_back_and_send_back_clear_the_approval_and_the_rounds() {
+    let mut approved = stored(Stage::Ready);
+    approved.approved = true;
+    let approved = JobState::restore(approved).expect("a ready job can be approved");
+    let back = go(&approved, Step::TakeBack, you(), T0);
+    assert_eq!(
+        (back.stage(), back.approved(), back.review_rounds()),
+        (Stage::Found, false, 0)
+    );
+    let again = go(&approved, Step::SendBack, you(), T0);
+    assert_eq!(
+        (again.stage(), again.approved(), again.review_rounds()),
+        (Stage::Shortlisted, false, 0)
+    );
+    let mut failed_twice = stored(Stage::Drafted);
+    failed_twice.review_rounds = 2;
+    let third = go(
+        &JobState::restore(failed_twice).expect("valid"),
+        Step::ReviewFindings,
+        station(),
+        T0,
+    );
+    assert_eq!(third.stage(), Stage::NeedsYou);
+    assert_eq!(
+        go(&third, Step::SendBack, you(), T0).stage(),
+        Stage::Shortlisted
+    );
+}
+
+#[test]
+fn a_job_that_needs_you_for_another_reason_cannot_be_asked_again_and_one_maybe_sent_stays() {
+    let mut other = stored(Stage::NeedsYou);
+    other.left_for_needs_you = Some(Stage::Found);
+    let other = JobState::restore(other).expect("valid");
+    assert!(decide(&other, &Action::new(Step::SendBack, you(), "x"), T0).is_err());
+    let mut maybe = stored(Stage::NeedsYou);
+    maybe.left_for_needs_you = Some(Stage::Submitting);
+    maybe.maybe_submitted = true;
+    let maybe = JobState::restore(maybe).expect("valid");
+    for step in [Step::SendBack, Step::TakeBack] {
+        assert_eq!(
+            decide(&maybe, &Action::new(step, you(), "x"), T0),
+            Err(Refusal::MaybeSubmitted { step }),
+        );
     }
 }

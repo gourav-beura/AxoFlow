@@ -7,6 +7,7 @@ import { parseAgainstSchema } from "./schema.ts";
 import type {
   AnswersResponse,
   Application,
+  ApprovalResponse,
   Job,
   JobsResponse,
   LoginRequest,
@@ -393,6 +394,20 @@ export function queueJob(id: string, options: RequestOptions): Promise<SaveOutco
 
 export function takeBackJob(id: string, options: RequestOptions): Promise<SaveOutcome<Job>> {
   return save<Job>(`/api/jobs/${encodeURIComponent(id)}/take-back`, {}, "Job", options);
+}
+
+// Approves the letter the user read, by its version. The answer says approved or why not.
+export function approveJob(
+  jobId: string,
+  briefVersion: number,
+  options: RequestOptions,
+): Promise<SaveOutcome<ApprovalResponse>> {
+  return save<ApprovalResponse>("/api/approvals", { approvals: [{ jobId, briefVersion }] }, "ApprovalResponse", options);
+}
+
+// Asks for the letter again, with a comment or none.
+export function sendBackJob(id: string, comment: string, options: RequestOptions): Promise<SaveOutcome<Job>> {
+  return save<Job>(`/api/jobs/${encodeURIComponent(id)}/send-back`, { comment }, "Job", options);
 }
 
 // A report that gets no answer ends.

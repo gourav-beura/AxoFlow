@@ -1,23 +1,37 @@
+import { Link } from "react-router";
 import type { Job } from "../../api/types.ts";
 import { StatusChip } from "../../components/Chip.tsx";
-import { isQueued, jobStatus } from "../../components/jobStatus.ts";
+import { inApplyQueue, jobStatus, waitsForReview } from "../../components/jobStatus.ts";
 import type { ApplyQueue } from "./applyQueue.ts";
 
-// The end of a card's footer: Apply for a job that can be added, the chip with Take back for a queued one, and the
-// status chip for any other. With no `queue`, which is a sample build, there is no button. The button stays the same
+// The end of a card's footer: Apply for a job that can be added, the chip with Take back for one you added, the chip
+// with Review when its letter waits for you, and the status chip for any other. With no `queue`, which is a sample build, there is no button. The button stays the same
 // element from Apply to Take back, so it keeps the focus.
 export function ApplyActions({
   job,
   name,
   title,
   queue,
+  to,
 }: {
   readonly job: Job;
   readonly name: string;
   readonly title: string;
   readonly queue: ApplyQueue | undefined;
+  // The job's page.
+  readonly to: string;
 }) {
-  const queued = isQueued(job);
+  if (waitsForReview(job)) {
+    return (
+      <span className="jc-acts">
+        <StatusChip status={jobStatus(job)} />
+        <Link className="btn pri apply" to={to} aria-label={`Review ${title} at ${name}`}>
+          Review
+        </Link>
+      </span>
+    );
+  }
+  const queued = inApplyQueue(job);
   if (!queued && (job.applyQueue !== "can_add" || queue === undefined)) return <StatusChip status={jobStatus(job)} />;
   const sending = queue?.busy.get(job.id);
   const move = sending ?? (queued ? "take-back" : "queue");

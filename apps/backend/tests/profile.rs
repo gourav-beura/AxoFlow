@@ -515,7 +515,7 @@ async fn a_write_must_come_from_the_dashboards_own_page_as_json() {
     let headers = [("Tailscale-User-Login", "not-a-login"), cookie, own_host];
     let answer = send(addr, "POST", "/api/profile/resume", &headers, &body).await;
     assert_eq!(answer.status, 403);
-    for path in ["/api/jobs", "/api/jobs/1", "/api/approvals"] {
+    for path in ["/api/jobs", "/api/jobs/1"] {
         assert_eq!(post(addr, path, &json!({})).await.status, 405, "{path}");
     }
     assert_eq!(fake.calls.load(Ordering::SeqCst), 0);

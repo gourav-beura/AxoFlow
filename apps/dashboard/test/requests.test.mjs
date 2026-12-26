@@ -60,15 +60,15 @@ test("a valid 200 answer is returned checked, and the board shows an empty list 
   const board = await getJobs({ signal, fetch: fakeFetch(() => json(200, jobsSample)).fetch });
   assert.equal(board.ok, true);
   assert.equal(board.value.jobs.length, jobsSample.jobs.length);
-  const empty = await getJobs({ signal, fetch: fakeFetch(() => json(200, { jobs: [], pull: PULL, scoring: SCORING })).fetch });
-  assert.deepEqual(empty, { ok: true, value: { jobs: [], pull: PULL, scoring: SCORING } });
+  const empty = await getJobs({ signal, fetch: fakeFetch(() => json(200, { jobs: [], pull: PULL, scoring: SCORING, writing: { on: true } })).fetch });
+  assert.deepEqual(empty, { ok: true, value: { jobs: [], pull: PULL, scoring: SCORING, writing: { on: true } } });
   const job = await getApplication("12", { signal, fetch: fakeFetch(() => json(200, applicationFound)).fetch });
   assert.equal(job.ok, true);
   assert.equal(job.value.job.id, applicationFound.job.id);
 });
 
 test("a 200 answer that breaks the contract counts as a failed load, and nothing from it is returned", async () => {
-  const extra = await getJobs({ signal, fetch: fakeFetch(() => json(200, { jobs: [], pull: PULL, scoring: SCORING, extra: true })).fetch });
+  const extra = await getJobs({ signal, fetch: fakeFetch(() => json(200, { jobs: [], pull: PULL, scoring: SCORING, writing: { on: true }, extra: true })).fetch });
   assert.deepEqual(extra, { ok: false, failure: "failed" });
   const badStage = await getJobs({
     signal,
@@ -198,7 +198,7 @@ test("a 304 returns the list whose tag its request sent, not the one held by the
   const first = await getJobs({ signal, fetch: inTurn(tagged('W/"a1"')).fetch });
   let answer;
   const slow = getJobs({ signal, fetch: () => new Promise((resolve) => { answer = resolve; }) });
-  await getJobs({ signal, fetch: inTurn(tagged('W/"a2"', { jobs: [], pull: PULL, scoring: SCORING })).fetch });
+  await getJobs({ signal, fetch: inTurn(tagged('W/"a2"', { jobs: [], pull: PULL, scoring: SCORING, writing: { on: true } })).fetch });
   answer(unchanged());
   assert.equal((await slow).value, first.value);
 });

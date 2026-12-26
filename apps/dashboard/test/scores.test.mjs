@@ -54,7 +54,7 @@ const JOBS = [job("a", 3.1), job("b", 4.6), job("c", 4.6), job("d", null), job("
 
 async function open(jobs = JOBS, url = "/", scoring = {}) {
   const page = await app.mount(url);
-  await page.answer("/api/jobs", 200, { jobs, pull: PULL, scoring: { ...IDLE, ...scoring } });
+  await page.answer("/api/jobs", 200, { jobs, pull: PULL, scoring: { ...IDLE, ...scoring }, writing: { on: true } });
   return page;
 }
 
@@ -167,7 +167,7 @@ test("Update queues the older scores, says when it failed, and keeps the focus o
   await page.click(button);
   await page.answer("/api/scores/refresh", 204);
   // The list is asked again at once.
-  await page.answer("/api/jobs", 200, { jobs: JOBS, pull: PULL, scoring: IDLE });
+  await page.answer("/api/jobs", 200, { jobs: JOBS, pull: PULL, scoring: IDLE, writing: { on: true } });
   assert.equal(page.button("Update 18 scores"), undefined);
   assert.equal(page.doc.activeElement, line(page));
   await page.unmount();
@@ -179,8 +179,8 @@ test("Update reads the list again when a timed reload was already running", asyn
   await page.click(page.button("Update 18 scores"));
   await page.answer("/api/scores/refresh", 204);
   // The reload that was sent before the press answers with what was true then, and is not the last word.
-  await page.answer("/api/jobs", 200, { jobs: JOBS, pull: PULL, scoring: { ...IDLE, stale: 18 } });
-  await page.answer("/api/jobs", 200, { jobs: JOBS, pull: PULL, scoring: IDLE });
+  await page.answer("/api/jobs", 200, { jobs: JOBS, pull: PULL, scoring: { ...IDLE, stale: 18 }, writing: { on: true } });
+  await page.answer("/api/jobs", 200, { jobs: JOBS, pull: PULL, scoring: IDLE, writing: { on: true } });
   assert.equal(page.button("Update 18 scores"), undefined);
   await page.unmount();
 });

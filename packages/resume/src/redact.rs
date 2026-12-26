@@ -1,6 +1,7 @@
 //! Removes contact values and possible ID numbers from texts, for what is recorded about a call (`trace`) and for what
 //! is sent to score a job (`score`). Removing too much is accepted; leaving a contact value or such a number in is not.
 
+use axoflow_pipeline::letter::is_term_pair;
 use axoflow_pipeline::profile::Details;
 use serde_json::Value;
 
@@ -48,6 +49,39 @@ impl Secrets {
     /// As `of`, without the city, region and country, which a person types as a preference in an answer.
     pub(crate) fn without_places(details: &Details) -> Secrets {
         Secrets::collect([details, details], false)
+    }
+
+    /// As `of`, for a letter the model wrote. A city, region or country that the posting names goes to the model with
+    /// the posting already, so it stays. Everything else is removed.
+    pub(crate) fn for_letter(details: &Details, posting: &str) -> Secrets {
+        let mut secrets = Secrets::of([details, details]);
+        let lowered = |text: &str| text.trim().chars().map(lower).collect::<Vec<char>>();
+        let posting = lowered(posting);
+        let address = &details.address;
+        let places: Vec<Vec<char>> = [&address.city, &address.region, &address.country]
+            .into_iter()
+            .flatten()
+            .map(|place| lowered(place))
+            .collect();
+        let name: Vec<Vec<char>> = details
+            .name
+            .iter()
+            .flat_map(|name| name.split(|c: char| !c.is_alphanumeric()))
+            .map(lowered)
+            .collect();
+        let part_of_word = |index: usize| posting.get(index).is_some_and(|c| c.is_alphanumeric());
+        let posted = |value: &[char]| {
+            !value.is_empty()
+                && posting.windows(value.len()).enumerate().any(|(at, found)| {
+                    found == value
+                        && !at.checked_sub(1).is_some_and(part_of_word)
+                        && !part_of_word(at + value.len())
+                })
+        };
+        secrets.values.retain(|secret| {
+            !(places.contains(&secret.text) && !name.contains(&secret.text) && posted(&secret.text))
+        });
+        secrets
     }
 
     fn collect(all: [&Details; 2], places: bool) -> Secrets {
@@ -352,7 +386,8 @@ fn is_date(stretch: &str, before: &str) -> bool {
         })
 }
 
-/// Replaces each word that holds `@`, `://` or `www.`, or is a domain name with a path.
+/// Replaces each word that holds `@`, `://` or `www.`, or is a domain name with a path. A pair of résumé terms that
+/// the letter's link check keeps, such as `ASP.NET/C#`, is none.
 fn links(text: &str) -> String {
     text.split_inclusive(char::is_whitespace)
         .map(|piece| {
@@ -370,12 +405,14 @@ fn is_link(word: &str) -> bool {
     const ENDINGS: [&str; 10] = [
         ".com", ".net", ".org", ".io", ".dev", ".me", ".app", ".co", ".ai", ".in",
     ];
+    let pair = is_term_pair(word);
     let word = word.to_lowercase();
     word.contains('@')
         || word.contains('\u{ff20}')
         || word.contains("://")
         || word.contains("www.")
-        || word
-            .split_once('/')
-            .is_some_and(|(host, _)| ENDINGS.iter().any(|ending| host.ends_with(ending)))
+        || (!pair
+            && word
+                .split_once('/')
+                .is_some_and(|(host, _)| ENDINGS.iter().any(|ending| host.ends_with(ending))))
 }

@@ -11,6 +11,13 @@ export type JobStatus = {
   readonly fromActivity: boolean;
 };
 
+// What the API says about a job's letter, as far as its status needs it.
+export type Writing = {
+  readonly state: "queued_before" | "writing" | "fact_check" | "reviewing" | "waiting_approval" | "approved" | "needs_you";
+  readonly round: number;
+  readonly blocked: string | null;
+};
+
 type Look = readonly [label: string, tone: ChipTone, icon: StatusIcon];
 
 const STAGES: { readonly [stage: string]: Look } = {
@@ -47,12 +54,63 @@ export function isQueued(job: { readonly applyQueue?: string | undefined }): boo
   return job.applyQueue === "queued" || job.applyQueue === "queued_unlisted";
 }
 
+// Where a job's letter stands, in the card's words (docs/adr/0061-writer-and-reviewer.md). A job queued before letters
+// were written stays "Queued". One that something stops says it waits, not that it is being written.
+function writingLook(writing: Writing): Look | undefined {
+  const blocked = writing.blocked !== null;
+  switch (writing.state) {
+    case "writing":
+      if (blocked) return ["Waiting to write", "gray", "clock"];
+      return writing.round > 1
+        ? [`Back with findings, round ${String(writing.round)}`, "orange", "alert"]
+        : ["Writing the letter", "blue", "dot"];
+    case "fact_check":
+      return blocked ? ["Waiting to check", "gray", "clock"] : ["Fact check", "blue", "dot"];
+    case "reviewing":
+      return ["Reviewer is checking", "blue", "dot"];
+    case "waiting_approval":
+      return STAGES.awaiting_approval;
+    case "approved":
+      return ["Approved. Nothing has been sent.", "green", "check"];
+    case "needs_you":
+      return STAGES.needs_you;
+    default:
+      return undefined;
+  }
+}
+
+// A letter that is being written or checked now, so the pages that show it reload sooner.
+export function isBeingWritten(job: { readonly writing?: Writing | null | undefined }): boolean {
+  const writing = job.writing ?? undefined;
+  return (
+    writing !== undefined &&
+    writing.blocked === null &&
+    (writing.state === "writing" || writing.state === "fact_check" || writing.state === "reviewing")
+  );
+}
+
+// A letter that waits for you to read it, or a job that needs you because of one.
+export function waitsForReview(job: { readonly writing?: Writing | null | undefined }): boolean {
+  return job.writing?.state === "waiting_approval" || job.writing?.state === "needs_you";
+}
+
+// A job you pressed Apply on, at any step: it can be taken back, and it is not one of the found matches.
+export function inApplyQueue(job: { readonly applyQueue?: string | undefined }): boolean {
+  return isQueued(job) || job.applyQueue === "started";
+}
+
 export function jobStatus(job: {
   readonly stage: string;
   readonly outcome: string | null;
   readonly activity: string | null;
   readonly applyQueue?: string | undefined;
+  readonly writing?: Writing | null | undefined;
 }): JobStatus {
+  const written = job.writing ? writingLook(job.writing) : undefined;
+  if (written !== undefined) {
+    const [label, tone, icon] = written;
+    return { label, tone, icon, fromActivity: false };
+  }
   const answered = job.stage === "submitted" || job.stage === "confirmed" ? OUTCOMES[job.outcome ?? "pending"] : undefined;
   const look = isQueued(job) ? QUEUED : (answered ?? STAGES[job.stage]);
   if (look === undefined) throw new Error(`unknown stage: ${job.stage}`);

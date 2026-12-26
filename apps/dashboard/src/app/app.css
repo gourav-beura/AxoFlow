@@ -937,11 +937,129 @@ a.btn {
   flex-direction: column;
   gap: 4px;
 }
-.steps > div {
+.steps {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.steps > li {
   display: flex;
   gap: 10px;
   align-items: flex-start;
   padding: 6px 0;
+}
+.steps > li.now {
+  font-weight: 600;
+}
+.steps > li.todo {
+  color: var(--sec);
+}
+.step-note {
+  display: block;
+  font-weight: 400;
+}
+.si {
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.si.done {
+  background: var(--green-bg);
+  color: var(--green-fg);
+}
+.si.now {
+  background: var(--accent);
+}
+.si.now i {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--on-accent);
+}
+.si.todo {
+  border: 1.5px solid var(--line2);
+}
+
+/* The job page's letter (Letter.tsx): the prototype's draft card and claims list. */
+.letter-part {
+  overflow-wrap: anywhere;
+}
+.letter-part p {
+  margin: 0;
+}
+.letter {
+  padding: 14px;
+  font-size: 14px;
+  line-height: 21px;
+}
+.letter-part .letter p + p {
+  margin-top: 12px;
+}
+.letter-foot {
+  padding: 0 14px 14px;
+}
+.claims,
+.finding-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.claims > li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 4px 0;
+}
+.claims svg {
+  flex: none;
+  margin-top: 3px;
+}
+.finding-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.finding-chips li {
+  min-width: 0;
+  max-width: 100%;
+}
+.working {
+  font-weight: 600;
+}
+.inp.comment {
+  flex: 1 1 200px;
+  width: auto;
+}
+/* The mockup keeps the field and its button on one row on a phone, so the hint is set small enough to fit there. */
+@media (max-width: 899px) {
+  .inp.comment::placeholder {
+    font-size: 13px;
+  }
+}
+.note.ok {
+  background: var(--green-bg);
+  border-color: transparent;
+  color: var(--green-fg);
+}
+.note svg {
+  flex: none;
+  margin-top: 1px;
+}
+.note .grow-text {
+  flex: 1;
+}
+/* As the mockup's note: on a narrow page the button goes under the words instead of squeezing them. */
+.letter-part .note {
+  flex-wrap: wrap;
+  margin: 0;
+}
+.letter-part .note .grow-text {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 .proof {
   width: 100%;
@@ -1892,6 +2010,15 @@ textarea.inp {
   }
   .kc.flash {
     animation: flash 1.4s ease-out;
+  }
+  .letter-part .flash {
+    animation: flash-on 1.4s ease-out;
+  }
+}
+/* Fades back to the card's own background. */
+@keyframes flash-on {
+  from {
+    background: var(--blue-bg);
   }
 }
 @keyframes fade {

@@ -49,9 +49,12 @@ The application answers ([ADR-0046](../../docs/adr/0046-application-answers.md))
 
 The apply queue ([ADR-0060](../../docs/adr/0060-apply-queue.md)):
 
-- `POST /api/jobs/{id}/queue` takes `{}`, moves a found job that the search found to `shortlisted`, and returns the `Job`. Nothing is applied: the job stays held, so no station works on it.
-- `POST /api/jobs/{id}/take-back` takes `{}`, moves a queued job back to `found`, and returns the `Job`.
-- Both are writes like the others. Asking for the state the job is already in answers 200 and writes nothing. 409 `wrong_stage` for any other state, and 404 for an unknown ID or another account's job. The body is at most 1 KiB.
+- `POST /api/jobs/{id}/queue` takes `{}`, moves a found job that the search found to `shortlisted`, and returns the `Job`. The job stays held and is released to the Writer and Reviewer ([ADR-0061](../../docs/adr/0061-writer-and-reviewer.md)). Nothing is applied.
+- `POST /api/jobs/{id}/take-back` takes `{}`, moves a job you added back to `found` from any step before it may have been submitted, and returns the `Job`.
+- Queue and take back are writes like the others. Asking for the state the job is already in answers 200 and writes nothing. 409 `wrong_stage` for any other state, and 404 for an unknown ID or another account's job. The body is at most 1 KiB.
+- `POST /api/approvals` takes 1 to 20 jobs, each with the letter version you read, and answers per job: `approved`, or `refused` with `not_found`, `brief_changed` or `wrong_stage`. Each job is approved or refused on its own, in order, so a job that fails does not undo or hide the others. An `approved` result has no `job` only when the job could not be shown afterwards.
+- `POST /api/jobs/{id}/send-back` takes `{"comment"}` (up to 1,000 characters, or empty) and asks for the letter again. It needs the job in `awaiting_approval`, `ready` or `needs_you`, and answers 409 `wrong_stage` otherwise. Its body is at most 8 KiB, and the body of an approval at most 4 KiB.
+- A `Job` says where its letter stands in `writing`, and an `Application` holds the letter in `brief.letter`. `applyQueue` is `started` while a letter is being written, waits, is approved or needs you.
 - Each `Job` says where it stands in `applyQueue`: `can_add`, `queued`, `queued_unlisted` (queued, but the last search no longer listed it as a match) or `not_offered`. A queued job stays in the list while it is queued, and does not count towards the 300 found jobs.
 
 Reports ([ADR-0057](../../docs/adr/0057-reporting-through-the-backend.md)):
@@ -62,7 +65,7 @@ The writes need `Content-Type: application/json` and an `Origin` that is the das
 
 Not built yet:
 
-- `POST /api/jobs`, the approvals, send-back, skip, save, pause and resume answer 405 with an empty body and change nothing.
+- `POST /api/jobs`, skip, save, pause and resume answer 405 with an empty body and change nothing.
 - `GET /api/events` (live events) answers 404 `not_found`.
 
 ## Match scores
@@ -81,9 +84,9 @@ A job AxoFlow found can have a match score ([ADR-0058](../../docs/adr/0058-match
 
 The database does not hold these yet, so they come back empty:
 
-- `activity`, `briefVersion`: null.
+- `activity`: null. `briefVersion` is null until a job has a letter.
 - `flags`, `replies`: `[]`.
-- `brief`, `proof`: null.
+- `brief` is null until a job has a letter. `proof`: null.
 - `history[].verdict`: null.
 
 `remote` is true when the stored location says remote, as a whole word, and null otherwise. `outcome` is `"pending"` for a submitted or confirmed job, and null otherwise. `reason` is set for skipped, failed and needs-you jobs, and for a found job that no station works on yet, where it says why the job matched. `source` reads `You sent a link` for a link you sent, and `company board` for a job AxoFlow found. A stored job the rules cannot read is left out of the list; asking for it by ID gives 500.

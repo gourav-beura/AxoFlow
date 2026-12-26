@@ -156,6 +156,11 @@ pub fn batch_cost_nanodollars(model: &str, tokens: Tokens) -> Option<u64> {
     price_of(model)?.batch().cost(tokens)
 }
 
+/// What these tokens cost outside a batch, in billionths of a dollar. None for a model that is not in the table.
+pub fn cost_nanodollars(model: &str, tokens: Tokens) -> Option<u64> {
+    price_of(model)?.cost(tokens)
+}
+
 /// The published prices. The cache write is the 5-minute one.
 fn price_of(model: &str) -> Option<Price> {
     Some(match model {

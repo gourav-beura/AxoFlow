@@ -54,6 +54,8 @@ A move marked "you" is yours. A station that asks for one is refused with `NotYo
 - **Maybe submitted** is set on entering `submitting` and stays set until you confirm the application was not sent. Skipping the job does not clear it.
 - **Overruled rules:** when a job a rule stopped goes back to `found`, by restore or put back, that rule is overruled. Stopping it again by that rule is refused.
 
+Since [ADR-0061](0061-writer-and-reviewer.md), `take_back` also leaves `drafted`, `awaiting_approval`, `ready` and `needs_you`, and `send_back` also leaves `ready`, and `needs_you` when the job left `shortlisted` or `drafted` for it. Neither touches a job that may have been submitted.
+
 ## Why
 
 AxoFlow has no database code and no stage rules, and the stages were only described. A move must be decided in one place, so the rules are in the core, which does no input or output ([ADR-0028](0028-core-without-std.md)). The adapter holds the storage and the transaction and does not decide anything ([ADR-0027](0027-engineering-rules.md)).

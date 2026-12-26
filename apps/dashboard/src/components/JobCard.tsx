@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { Link } from "react-router";
 import { Chip, StatusChip } from "./Chip.tsx";
 import { CompanyMark } from "./CompanyMark.tsx";
-import { isQueued, isSubmitting, jobStatus } from "./jobStatus.ts";
+import { inApplyQueue, isSubmitting, jobStatus, type Writing } from "./jobStatus.ts";
 import { StarBorder } from "./react-bits/StarBorder.tsx";
 
 // "Dec 24", in the reader's local time.
@@ -22,6 +22,7 @@ export function JobCard({
   paused,
   guided,
   applyQueue,
+  writing,
   moved = false,
   found,
 }: {
@@ -35,6 +36,7 @@ export function JobCard({
   readonly paused: boolean;
   readonly guided: boolean;
   readonly applyQueue?: string | undefined;
+  readonly writing?: Writing | null | undefined;
   // The card has just changed column, so it flashes once.
   readonly moved?: boolean;
   // Where the job is, whether it is remote and when it was found, on a card in Found.
@@ -42,7 +44,7 @@ export function JobCard({
     | { readonly location: string | null; readonly remote: boolean; readonly foundAt: string }
     | undefined;
 }) {
-  const status = jobStatus({ stage, outcome, activity, applyQueue });
+  const status = jobStatus({ stage, outcome, activity, applyQueue, writing });
   const live = isSubmitting({ stage, paused });
   const location = found?.location ?? null;
   // A location that starts with the word says it already.
@@ -73,7 +75,7 @@ export function JobCard({
       ) : null}
       <span className="stline">
         <StatusChip status={status} />
-        {isQueued({ applyQueue }) ? <span className="small">Not applied yet</span> : null}
+        {inApplyQueue({ applyQueue }) ? <span className="small">Not applied yet</span> : null}
         {found !== undefined ? <span className="found">Found {shortDate(found.foundAt)}</span> : null}
       </span>
     </Link>

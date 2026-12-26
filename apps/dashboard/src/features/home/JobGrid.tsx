@@ -49,7 +49,13 @@ export function JobGrid({
             <div className="jc-f">
               <CompanyMark name={text.name} />
               <b className="jc-co">{text.name}</b>
-              <ApplyActions job={job} name={text.name} title={text.title} queue={queue} />
+              <ApplyActions
+                job={job}
+                name={text.name}
+                title={text.title}
+                queue={queue}
+                to={homeJobHref(job.id, filters)}
+              />
               {job.applyQueue === "queued_unlisted" ? (
                 <p className="small jc-unlisted">
                   Your last search didn&apos;t list it. The posting may have closed, or your answers changed.

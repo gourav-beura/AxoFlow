@@ -864,7 +864,7 @@ async fn ac7_a_write_is_405_and_changes_nothing() {
     let count = "SELECT count(*) FROM jobs";
     let before: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
 
-    for path in ["/api/jobs", "/api/jobs/1", "/api/approvals"] {
+    for path in ["/api/jobs", "/api/jobs/1"] {
         let answer = as_owner(addr, "POST", path).await;
         assert_eq!(answer.status, 405, "{path}");
     }
@@ -1002,6 +1002,7 @@ async fn ac6_the_dashboard_and_the_tools_listener_stay_apart() {
         tracer: Tracer::off(),
         reporter: Reporter::off(),
         scoring: Default::default(),
+        writing: Default::default(),
     };
     let server = tokio::spawn(run_all(
         store,
@@ -1676,6 +1677,7 @@ async fn the_list_says_where_the_time_went() {
             "titles",
             "scores",
             "summary",
+            "writing",
             "json",
             "total"
         ]

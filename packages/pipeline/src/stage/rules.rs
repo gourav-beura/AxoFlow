@@ -175,7 +175,24 @@ fn transition(state: &JobState, step: Step, now: i64) -> Result<JobState, Refusa
                 .with_stopped_by(Some(rule)))
         }
         Step::Shortlist => simple(state, step, &[Stage::Found], Stage::Shortlisted, now),
-        Step::TakeBack => simple(state, step, &[Stage::Shortlisted], Stage::Found, now),
+        Step::TakeBack => {
+            allowed(
+                state,
+                step,
+                &[
+                    Stage::Shortlisted,
+                    Stage::Drafted,
+                    Stage::AwaitingApproval,
+                    Stage::Ready,
+                    Stage::NeedsYou,
+                ],
+            )?;
+            maybe_refused(state, step)?;
+            Ok(state
+                .enter(Stage::Found, state.stage(), now)
+                .with_review_rounds(0)
+                .cleared_approval())
+        }
         Step::DraftWritten => simple(state, step, &[Stage::Shortlisted], Stage::Drafted, now),
         Step::ReviewPassed => {
             allowed(state, step, &[Stage::Drafted])?;
@@ -206,9 +223,26 @@ fn transition(state: &JobState, step: Step, now: i64) -> Result<JobState, Refusa
             Ok(state.enter(to, Stage::AwaitingApproval, now))
         }
         Step::SendBack => {
-            allowed(state, step, &[Stage::AwaitingApproval])?;
+            allowed(
+                state,
+                step,
+                &[Stage::AwaitingApproval, Stage::Ready, Stage::NeedsYou],
+            )?;
+            maybe_refused(state, step)?;
+            // From needs you, only a job that stopped while its letter was written or reviewed.
+            if state.stage() == Stage::NeedsYou
+                && !matches!(
+                    state.left_for_needs_you(),
+                    Some(Stage::Shortlisted | Stage::Drafted)
+                )
+            {
+                return Err(Refusal::NotFrom {
+                    step,
+                    stage: state.stage(),
+                });
+            }
             Ok(state
-                .enter(Stage::Shortlisted, Stage::AwaitingApproval, now)
+                .enter(Stage::Shortlisted, state.stage(), now)
                 .with_review_rounds(0)
                 .cleared_approval())
         }

@@ -64,4 +64,6 @@ cargo run -p axoflow-backend -- cap 60
 
 Quote values that have spaces. `board` on the endpoint shows the result.
 
-`add` and `add-test-jobs` act for the first account. `board` and `step` see every account's jobs that are not held: the jobs AxoFlow finds are held, so Hermes does not see or move them yet ([ADR-0051](../docs/adr/0051-job-ingest.md)). Hermes needs no account. A forgotten dashboard password is reset with `reset-code <email>` ([deploy](../docs/deploy.md#a-forgotten-password)).
+With `ANTHROPIC_API_KEY` set, the backend also writes and reviews cover letters for the jobs you press Apply on, and `step` runs the same Writer and Reviewer on them ([ADR-0061](../docs/adr/0061-writer-and-reviewer.md)).
+
+`add` and `add-test-jobs` act for the first account. `board` and `step` see every account's jobs that are not held, and the held jobs you pressed Apply on while their letter is written or checked. The other jobs AxoFlow finds are held, so Hermes does not see or move them ([ADR-0051](../docs/adr/0051-job-ingest.md), [ADR-0061](../docs/adr/0061-writer-and-reviewer.md)). Hermes needs no account. A forgotten dashboard password is reset with `reset-code <email>` ([deploy](../docs/deploy.md#a-forgotten-password)).

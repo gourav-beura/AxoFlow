@@ -3,8 +3,8 @@
 //! error here, and the list leaves such a row out and names its ID, as the lease sweep does.
 //!
 //! A pulled job (one that is held) leaves the list while its board no longer shows it as a match, or while its account
-//! has no job titles saved. Its row stays. A job you queued (held and `shortlisted`) stays in the list whatever its
-//! board and your titles say, and does not count towards the limit.
+//! has no job titles saved. Its row stays. A job you pressed Apply on (held, from `shortlisted` to `ready` or
+//! `needs_you`) stays in the list whatever its board and your titles say, and does not count towards the limit.
 
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -23,6 +23,8 @@ const JOB_VIEW: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.c
     p.location, {DESCRIPTION} AS description, p.posted_at_ms, p.salary_min, p.salary_max, p.salary_currency, j.reason, \
     j.stage, j.guided, j.sent_by_you, j.left_for_needs_you, j.left_for_saved, j.left_for_skipped, j.maybe_submitted, \
     j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms, w.paused, w.held, w.listed, \
+    w.released_for_writing, w.claimed_by IS NOT NULL AND w.lease_until > clock_timestamp() AS claimed, \
+    coalesce(p.description ~ '\\S', FALSE) AS has_description, \
     floor(extract(epoch from j.found_at) * 1000)::bigint AS found_at_ms, \
     floor(extract(epoch from j.updated_at) * 1000)::bigint AS updated_at_ms, \
     CASE WHEN j.stage IN ('submitted', 'confirmed') THEN (SELECT h.at_ms FROM job_history h \
@@ -33,14 +35,16 @@ const JOB_VIEW: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.c
 const OWN_JOBS: &str =
     "WHERE j.account_id = $1 AND NOT w.held ORDER BY j.updated_at DESC, j.id DESC";
 
-/// What makes a pulled job that is not queued show: its account is the one asking, its board still shows it, and titles
-/// are saved. These count towards the limit.
-const PULLED_SHOWN: &str = "j.account_id = $1 AND w.held AND j.stage <> 'shortlisted' AND w.listed AND EXISTS \
+/// What makes a pulled job that is not under way show: its account is the one asking, its board still shows it, and
+/// titles are saved. These count towards the limit.
+const PULLED_SHOWN: &str = "j.account_id = $1 AND w.held \
+    AND j.stage NOT IN ('shortlisted', 'drafted', 'awaiting_approval', 'ready', 'needs_you') AND w.listed AND EXISTS \
     (SELECT 1 FROM application_answers a WHERE a.account_id = $1 AND a.question = 'target_titles' \
     AND a.state = 'answered')";
 
-/// A queued job, which always shows.
-const QUEUED: &str = "j.account_id = $1 AND w.held AND j.stage = 'shortlisted'";
+/// A job under way, which always shows.
+const UNDER_WAY: &str = "j.account_id = $1 AND w.held \
+    AND j.stage IN ('shortlisted', 'drafted', 'awaiting_approval', 'ready', 'needs_you')";
 
 /// The newest posting first. A posting with no date, or one dated in the future, sorts by when it was found: `LEAST`
 /// leaves out a NULL, so with no date it gives the time found.
@@ -61,6 +65,11 @@ pub struct JobView {
     pub held: bool,
     /// For a pulled job: its board's last search still showed it as a match.
     pub listed: bool,
+    /// The Writer and Reviewer may take this pulled job.
+    pub released: bool,
+    /// A station holds the job now.
+    pub claimed: bool,
+    pub has_description: bool,
     pub found_at_ms: i64,
     pub updated_at_ms: i64,
     /// The time of the latest history row that moved the job into `submitted`, for a job in `submitted` or `confirmed`.
@@ -107,7 +116,7 @@ impl Store {
             .await?;
         // One statement, so the queued jobs stand in the same order as the others and a queued job keeps its place.
         let pulled = format!(
-            "{} WHERE ({QUEUED}) OR j.id IN (SELECT j.id FROM jobs j JOIN postings p ON p.id = j.posting_id \
+            "{} WHERE ({UNDER_WAY}) OR j.id IN (SELECT j.id FROM jobs j JOIN postings p ON p.id = j.posting_id \
              JOIN job_work w ON w.job_id = j.id WHERE {PULLED_SHOWN} {PULLED_ORDER} LIMIT $2) {PULLED_ORDER}",
             job_view_sql(true)
         );
@@ -185,6 +194,9 @@ fn view_from_row(row: &PgRow) -> Result<JobView, Error> {
         paused: row.try_get("paused")?,
         held: row.try_get("held")?,
         listed: row.try_get("listed")?,
+        released: row.try_get("released_for_writing")?,
+        claimed: row.try_get::<Option<bool>, _>("claimed")?.unwrap_or(false),
+        has_description: row.try_get("has_description")?,
         found_at_ms: row.try_get("found_at_ms")?,
         updated_at_ms: row.try_get("updated_at_ms")?,
         submitted_at_ms: row.try_get("submitted_at_ms")?,

@@ -4,6 +4,19 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-26
 
+**Letters**
+- The Reviewer reads redacted text, so a sentence that redaction would change is failed in code and never sent; a verdict on changed text would pass words nobody read.
+- The dashboard's fake DOM (`test/fakeDom.mjs`) reads compound selectors only, with no descendant selectors. A failing `assert.equal` on two of its elements takes about a minute to print, so compare them with `assert.ok`.
+- `check:rust` stops at the first failing test binary. To see every guard test fail at once, run it with `--no-fail-fast`.
+
+## 2026-12-26
+
+**Letters and remote checks**
+- `npm run check:remote` checks only committed work, and its task exit code can be the wrapper's. Read the `exit N` line the command writes to its log.
+- `cargo test` stops at the first failing test binary. To see every failure in one remote run, add `--no-fail-fast` to `check:rust` in a temporary commit and drop it after.
+- The sample site build must hold no API write. A hook that imports the client, such as `useLetterPresses`, is used only by the live page's own component.
+- A headless Chrome started by a screenshot script can leave a helper process after its main process is killed. Look for its `--user-data-dir` in `ps`.
+
 **Dashboard layout**
 - `.sr` text is positioned absolutely, so the `#content` scroller has `position: relative`. Without it the hidden text of a card far down the list lengthens the document, and at 390px the page scrolls past the tab bar. The fake DOM has no layout, so measure it in a browser.
 

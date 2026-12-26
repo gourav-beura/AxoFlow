@@ -22,7 +22,7 @@ What each part needs to know how to do, and where that knowledge lives.
 | [Scout](../packages/pipeline/prompts/scout.md) | Station | Scout | Written |
 | Write like a person | Station | Writer, Outreach writer, Tracker | To write |
 | Answer form questions | Station | Writer | To write |
-| Review a brief | Station | Reviewer | To write |
+| Review a brief | Station | Reviewer | To write. Cover letters are reviewed by an instruction in `packages/resume` ([ADR-0061](adr/0061-writer-and-reviewer.md)) |
 | Read an unfamiliar form | Station | Page reader | To write |
 | Fill an unfamiliar form | Station | Filler agent | To write |
 

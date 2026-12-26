@@ -1,6 +1,7 @@
 //! The Postgres adapter: stores jobs and the history of their stages, the accounts and their sessions, and each
 //! account's profile and application answers, the postings and what each pull of the company boards keeps, and the
-//! match scores with what each day has committed to them. It makes your two apply-queue moves. The stage rules are in `axoflow_pipeline`; this
+//! match scores with what each day has committed to them. It makes your two apply-queue moves, stores the cover letters and keeps
+//! the daily writing limit. The stage rules are in `axoflow_pipeline`; this
 //! crate asks them for each move and writes the result, the history row and the time in one transaction.
 //!
 //! The schema is in `migrations/`, embedded with `sqlx::migrate!`. The adapter's own code reads no environment variable.
@@ -16,12 +17,14 @@ mod claim;
 mod error;
 mod ingest;
 mod job;
+mod letters;
 mod listing;
 mod profile;
 mod row;
 mod scores;
 mod settings;
 mod store;
+mod writing;
 
 pub use account::{Credentials, Owner};
 pub use answers::StoredAnswer;
@@ -33,6 +36,7 @@ pub use ingest::{
     StartedPull,
 };
 pub use job::{Job, Posting};
+pub use letters::{Letter, LetterRefusal, LetterReview, NewLetter};
 pub use listing::{HistoryRow, JobDetail, JobView, Listing, PULLED_LIMIT};
 pub use profile::{ResumeFile, ResumePlace, StoredFile, StoredProfile, StoredResume};
 pub use scores::{
@@ -41,3 +45,4 @@ pub use scores::{
 };
 pub use settings::Settings;
 pub use store::{MIGRATOR, NewJob, Store};
+pub use writing::{COMMIT_TO_WRITING_DAY, CallOutcome, WritingDay, WritingStation};

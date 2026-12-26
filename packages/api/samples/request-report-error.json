@@ -1,0 +1,6 @@
+{
+  "kind": "error",
+  "page": "job",
+  "name": "TypeError",
+  "frames": [{ "file": "index-B3xk9a2.js", "line": 12, "position": 3401 }]
+}

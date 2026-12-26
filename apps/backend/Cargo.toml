@@ -1,0 +1,45 @@
+[package]
+name = "axoflow-backend"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "The tools server: the MCP endpoint that agent loops call, the station runner, and the commands for the lease and the limits."
+
+# An app: it connects the core (axoflow-pipeline) and the adapters (axoflow-db, axoflow-resume,
+# axoflow-storage, axoflow-feeds, axoflow-langfuse, axoflow-reporting) and serves them.
+# Nothing else.
+# rmcp and axum have no default features; each one lists only what the endpoint uses.
+[dependencies]
+axoflow-db = { path = "../../packages/db" }
+axoflow-feeds = { path = "../../packages/feeds" }
+axoflow-langfuse = { path = "../../packages/langfuse" }
+axoflow-pipeline = { path = "../../packages/pipeline" }
+axoflow-reporting = { path = "../../packages/reporting" }
+axoflow-resume = { path = "../../packages/resume" }
+axoflow-storage = { path = "../../packages/storage" }
+# Password hashing: Argon2id, stored as a PHC string (docs/adr/0047-accounts.md).
+argon2 = "0.6"
+axum = { version = "0.8", default-features = false, features = ["http1", "matched-path", "tokio"] }
+base64 = "0.23"
+# The operating system's random bytes, for salts, session tokens and reset codes.
+getrandom = "0.4"
+rmcp = { version = "3.17", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+subtle = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "signal", "sync"] }
+# Gzip for the job list only (docs/adr/0059-faster-job-list.md).
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
+
+# The tests call the endpoint over HTTP and set up the database.
+[dev-dependencies]
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio = { version = "1", features = ["io-util"] }
+ureq = "3"
+
+[lints]
+workspace = true
+
+[package.metadata.axoflow]
+layer = "app"

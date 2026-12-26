@@ -1,0 +1,34 @@
+{
+  "company": "Pinecrest Cloud",
+  "title": "Staff Engineer",
+  "platform": "Ashby",
+  "source": "Ashby board",
+  "location": null,
+  "remote": null,
+  "score": 4,
+  "scoreState": "scored",
+  "match": {
+    "fits": [
+      "Python",
+      "Postgres"
+    ],
+    "gaps": [
+      "Kafka"
+    ],
+    "concern": "none",
+    "stale": false,
+    "at": "2026-12-21T06:00:00Z"
+  },
+  "paused": false,
+  "guided": false,
+  "activity": null,
+  "reason": null,
+  "flags": [],
+  "briefVersion": null,
+  "outcome": null,
+  "submittedAt": null,
+  "id": "j_015",
+  "stage": "saved",
+  "foundAt": "2026-12-14T12:45:00Z",
+  "updatedAt": "2026-12-18T09:00:00Z"
+}

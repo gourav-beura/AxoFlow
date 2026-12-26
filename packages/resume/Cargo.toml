@@ -1,0 +1,28 @@
+[package]
+name = "axoflow-resume"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Claude API adapter: reads a PDF résumé into the core's profile types, and scores jobs against a profile."
+
+# An adapter: it talks to the Claude API and nothing else. The core (axoflow-pipeline) is the only workspace crate it
+# depends on. `anthropic` is the official SDK; `schemars` derives the answer's schema.
+[dependencies]
+anthropic = { version = "0.5", features = ["schemars"] }
+axoflow-pipeline = { path = "../pipeline" }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+# The recorded answer is JSON with the contact details replaced.
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+
+# The SDK's mock client, so that the tests check the request without the network.
+[dev-dependencies]
+anthropic = { version = "0.5", features = ["test-util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
+
+[lints]
+workspace = true
+
+[package.metadata.axoflow]
+layer = "adapter"

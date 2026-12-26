@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="axo listen" viewBox="0 0 120 120" width="240" height="240" aria-hidden="true"><style>
+.axo{display:block;overflow:visible}
+.axo .g,.axo .head,.axo .eyes,.axo .mouth,.axo .open,.axo .dots circle{transform-box:view-box}
+.axo .g{animation:axo-sway 3.2s ease-in-out infinite}
+.axo .g.r{animation-name:axo-sway-r}
+.axo .g2{animation-delay:-.4s}.axo .g3{animation-delay:-.8s}
+.axo .head{animation:axo-float 3.6s ease-in-out infinite}
+.axo .eyes{transform-origin:60px 66px;animation:axo-blink 4.5s infinite}
+.axo .open,.axo .laptop,.axo .memory{display:none}
+.axo.listen .g{animation-duration:1.4s}
+.axo.listen .eyes ellipse{ry:8px}
+.axo .lap,.axo .hand,.axo .code path,.axo .card,.axo .head-in{transform-box:view-box}
+.axo.work .g{animation-duration:1.1s}
+.axo.work .laptop{display:block}
+.axo.work .lap{transform-origin:60px 118px;animation:axo-pop .45s cubic-bezier(.3,1.5,.6,1) both}
+.axo.work .hand{animation:axo-type .28s ease-in-out infinite}
+.axo.work .hand.h2{animation-delay:.14s}
+.axo.work .eyes{animation:axo-read 1.6s ease-in-out infinite}
+.axo.work .code path{animation:axo-code 1.5s linear infinite}
+.axo.work .code path:nth-child(2){animation-delay:.5s}.axo.work .code path:nth-child(3){animation-delay:1s}
+.axo.recall .memory{display:block}
+.axo.recall .card{transform-origin:60px 60px;animation:axo-orbit 3s linear infinite,axo-fade 3s ease-in-out infinite}
+.axo.recall .card.c2{animation-delay:-1s}.axo.recall .card.c3{animation-delay:-2s}
+.axo.recall .upright{transform-box:fill-box;transform-origin:center;animation:axo-unorbit 3s linear infinite}
+.axo.recall .c2 .upright{animation-delay:-1s}.axo.recall .c3 .upright{animation-delay:-2s}
+.axo.recall .head-in{transform-origin:60px 90px;animation:axo-tilt 3s ease-in-out infinite}
+.axo.recall .eyes{animation:axo-remember 3s ease-in-out infinite}
+.axo.talk .mouth{display:none}
+.axo.talk .open{display:block;transform-origin:60px 78px;animation:axo-talk .32s ease-in-out infinite}
+.axo.talk .g{animation-duration:1.1s}
+@keyframes axo-sway{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(6deg)}}
+@keyframes axo-sway-r{0%,100%{transform:rotate(5deg)}50%{transform:rotate(-6deg)}}
+@keyframes axo-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
+@keyframes axo-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
+@keyframes axo-talk{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}
+@keyframes axo-pop{0%{transform:translateY(22px) scale(.3);opacity:0}100%{transform:none;opacity:1}}
+@keyframes axo-type{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@keyframes axo-read{0%,100%{transform:translate(-3px,3px)}50%{transform:translate(3px,3px)}}
+@keyframes axo-code{0%{transform:translateY(6px);opacity:0}30%{opacity:1}100%{transform:translateY(-20px);opacity:0}}
+@keyframes axo-orbit{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+@keyframes axo-unorbit{from{transform:rotate(0)}to{transform:rotate(-360deg)}}
+@keyframes axo-fade{0%,100%{opacity:1}50%{opacity:.55}}
+@keyframes axo-tilt{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}
+@keyframes axo-remember{0%,100%{transform:translate(-3px,-4px)}50%{transform:translate(3px,-4px)}}
+@media (prefers-reduced-motion:reduce){.axo *{animation:none!important}}
+</style><g class="head"><g class="head-in">
+<g class="g g1" style="transform-origin:34px 54px"><path d="M25.8 46.2l1.0 -8.1M25.8 46.2l-8.1 1.4M22.9 43.4l0.9 -7.3M22.9 43.4l-7.3 1.2M19.9 40.6l0.8 -6.6M19.9 40.6l-6.5 1.1M17.0 37.8l0.7 -5.8M17.0 37.8l-5.7 1.0M14.0 35.0l0.6 -5.0M14.0 35.0l-4.9 0.8" stroke="#a98ae8" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M34 54L13 34" stroke="#7b55cf" stroke-width="7" stroke-linecap="round" fill="none"/></g><g class="g g2" style="transform-origin:30px 66px"><path d="M21.0 64.4l-3.7 -7.3M21.0 64.4l-6.0 5.6M17.8 63.9l-3.4 -6.6M17.8 63.9l-5.4 5.1M14.6 63.3l-3.0 -5.9M14.6 63.3l-4.8 4.5M11.4 62.8l-2.6 -5.2M11.4 62.8l-4.2 4.0M8.1 62.2l-2.3 -4.5M8.1 62.2l-3.6 3.4" stroke="#a98ae8" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M30 66L7 62" stroke="#7b55cf" stroke-width="7" stroke-linecap="round" fill="none"/></g><g class="g g3" style="transform-origin:34px 77px"><path d="M26.2 81.3l-7.5 -3.4M26.2 81.3l-1.1 8.1M23.4 82.8l-6.7 -3.0M23.4 82.8l-1.0 7.3M20.6 84.4l-6.0 -2.7M20.6 84.4l-0.9 6.5M17.8 85.9l-5.3 -2.4M17.8 85.9l-0.8 5.7M15.0 87.5l-4.6 -2.1M15.0 87.5l-0.7 5.0" stroke="#a98ae8" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M34 77L14 88" stroke="#7b55cf" stroke-width="7" stroke-linecap="round" fill="none"/></g>
+<g class="g r g1" style="transform-origin:86px 54px"><path d="M94.2 46.2l8.1 1.4M94.2 46.2l-1.0 -8.1M97.1 43.4l7.3 1.2M97.1 43.4l-0.9 -7.3M100.1 40.6l6.5 1.1M100.1 40.6l-0.8 -6.6M103.0 37.8l5.7 1.0M103.0 37.8l-0.7 -5.8M106.0 35.0l4.9 0.8M106.0 35.0l-0.6 -5.0" stroke="#a98ae8" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M86 54L107 34" stroke="#7b55cf" stroke-width="7" stroke-linecap="round" fill="none"/></g><g class="g r g2" style="transform-origin:90px 66px"><path d="M99.0 64.4l6.0 5.6M99.0 64.4l3.7 -7.3M102.2 63.9l5.4 5.1M102.2 63.9l3.4 -6.6M105.4 63.3l4.8 4.5M105.4 63.3l3.0 -5.9M108.6 62.8l4.2 4.0M108.6 62.8l2.6 -5.2M111.8 62.2l3.6 3.4M111.8 62.2l2.3 -4.5" stroke="#a98ae8" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M90 66L113 62" stroke="#7b55cf" stroke-width="7" stroke-linecap="round" fill="none"/></g><g class="g r g3" style="transform-origin:86px 77px"><path d="M93.8 81.3l1.1 8.1M93.8 81.3l7.5 -3.4M96.6 82.8l1.0 7.3M96.6 82.8l6.7 -3.0M99.4 84.4l0.9 6.5M99.4 84.4l6.0 -2.7M102.2 85.9l0.8 5.7M102.2 85.9l5.3 -2.4M105.0 87.5l0.7 5.0M105.0 87.5l4.6 -2.1" stroke="#a98ae8" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M86 77L106 88" stroke="#7b55cf" stroke-width="7" stroke-linecap="round" fill="none"/></g>
+<ellipse cx="60" cy="68" rx="36" ry="30" fill="#dfccfb"/>
+<g fill="#b79be9"><circle cx="50" cy="46" r="1.4"/><circle cx="57" cy="43" r="1.1"/><circle cx="66" cy="45" r="1.4"/><circle cx="72" cy="49" r="1"/></g>
+<g class="eyes"><g fill="#161234"><ellipse cx="45" cy="66" rx="6" ry="6.5"/><ellipse cx="75" cy="66" rx="6" ry="6.5"/></g><g fill="#fff"><circle cx="47" cy="63.5" r="2"/><circle cx="77" cy="63.5" r="2"/></g></g>
+<path class="mouth" d="M51 77q9 7 18 0" stroke="#2b2156" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+<ellipse class="open" cx="60" cy="80" rx="6" ry="5" fill="#2b2156"/>
+</g></g>
+<g class="laptop"><g class="code" stroke="#7b55cf" stroke-width="3" stroke-linecap="round" fill="none"><path d="M8 100h11"/><path d="M103 102h10"/><path d="M14 110h7"/></g><g class="lap"><rect x="33" y="87" width="54" height="27" rx="4" fill="#3b3470"/><path d="M60 94l2.2 5 5 2.2-5 2.2-2.2 5-2.2-5-5-2.2 5-2.2z" fill="#c9b3ff"/><rect x="24" y="112" width="72" height="7" rx="3.5" fill="#8f88b8"/></g><g fill="#dfccfb" stroke="#7b55cf" stroke-width="1.6"><ellipse class="hand h1" cx="28" cy="110" rx="7" ry="5"/><ellipse class="hand h2" cx="92" cy="110" rx="7" ry="5"/></g></g>
+<g class="memory"><g class="card c1"><g class="upright"><rect x="51" y="0" width="18" height="14" rx="3" fill="#fff" stroke="#7b55cf" stroke-width="2"/><path d="M55 5h10M55 9h7" stroke="#7b55cf" stroke-width="1.8" stroke-linecap="round"/></g></g><g class="card c2"><g class="upright"><rect x="51" y="0" width="18" height="14" rx="3" fill="#fff" stroke="#7b55cf" stroke-width="2"/><path d="M55 5h10M55 9h7" stroke="#7b55cf" stroke-width="1.8" stroke-linecap="round"/></g></g><g class="card c3"><g class="upright"><rect x="51" y="0" width="18" height="14" rx="3" fill="#fff" stroke="#7b55cf" stroke-width="2"/><path d="M55 5h10M55 9h7" stroke="#7b55cf" stroke-width="1.8" stroke-linecap="round"/></g></g></g></svg>

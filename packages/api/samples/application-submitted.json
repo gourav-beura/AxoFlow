@@ -1,0 +1,127 @@
+{
+  "job": {
+    "company": "Vantage Software",
+    "title": "Backend Engineer",
+    "platform": "Greenhouse",
+    "source": "Greenhouse feed",
+    "location": "Remote, UK",
+    "remote": true,
+    "score": 5,
+    "scoreState": "scored",
+    "match": {
+      "fits": [
+        "Python",
+        "Postgres"
+      ],
+      "gaps": [
+        "Kafka"
+      ],
+      "concern": "none",
+      "stale": false,
+      "at": "2026-12-21T06:00:00Z"
+    },
+    "paused": false,
+    "guided": false,
+    "activity": "reply: callback requested",
+    "reason": null,
+    "flags": [],
+    "briefVersion": 3,
+    "outcome": "callback",
+    "submittedAt": "2026-12-16T10:20:00Z",
+    "id": "j_013",
+    "stage": "submitted",
+    "foundAt": "2026-12-12T09:40:00Z",
+    "updatedAt": "2026-12-18T08:15:00Z"
+  },
+  "posting": {
+    "url": "https://boards.example.com/vantage-software/jobs/7716",
+    "description": "Vantage Software is hiring a backend engineer for its scheduling platform.",
+    "postedAt": "2026-12-09T00:00:00Z",
+    "salary": {
+      "min": 70000,
+      "max": 85000,
+      "currency": "GBP"
+    }
+  },
+  "brief": {
+    "version": 3,
+    "answers": [
+      {
+        "question": "Notice period",
+        "required": true,
+        "value": "Four weeks",
+        "source": "answer_bank",
+        "isNew": false
+      },
+      {
+        "question": "Years of experience with Go",
+        "required": true,
+        "value": "Three years",
+        "source": "profile",
+        "isNew": false
+      }
+    ],
+    "factCheck": {
+      "passed": true,
+      "unsupportedClaims": []
+    },
+    "review": {
+      "verdict": "PASS",
+      "findings": []
+    },
+    "resume": null
+  },
+  "replies": [
+    {
+      "id": "r_0101",
+      "senderName": "Priya Shah",
+      "senderAddress": "recruiter@example.com",
+      "subject": "Next steps for the Backend Engineer role",
+      "receivedAt": "2026-12-18T08:10:00Z",
+      "body": "Thanks for applying. We would like a 30 minute call next week. Please reply with a few times that suit you."
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-12T09:45:00Z",
+      "by": "Scout",
+      "text": "Found on the Greenhouse feed",
+      "verdict": null
+    },
+    {
+      "at": "2026-12-16T10:20:00Z",
+      "by": "Filler",
+      "text": "Submitted with a confirmation page",
+      "verdict": "PASS"
+    },
+    {
+      "at": "2026-12-18T08:15:00Z",
+      "by": "Tracker",
+      "text": "Reply read: callback requested",
+      "verdict": null
+    }
+  ],
+  "proof": {
+    "checkedAt": "2026-12-16T10:19:00Z",
+    "fields": [
+      {
+        "label": "Full name",
+        "approved": "Sam Rivera",
+        "readBack": "Sam Rivera",
+        "matches": true
+      },
+      {
+        "label": "Email",
+        "approved": "sam.rivera@example.com",
+        "readBack": "sam.rivera@example.com",
+        "matches": true
+      },
+      {
+        "label": "Notice period",
+        "approved": "Four weeks",
+        "readBack": "Four weeks",
+        "matches": true
+      }
+    ]
+  }
+}

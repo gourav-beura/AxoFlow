@@ -1,0 +1,34 @@
+{
+  "answers": [
+    {
+      "question": "sponsorship_now",
+      "country": "US",
+      "reply": {
+        "state": "answered",
+        "values": [
+          "no"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "relocate",
+      "country": null,
+      "reply": {
+        "state": "answered",
+        "values": [
+          "no"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "gender",
+      "country": "US",
+      "reply": {
+        "state": "declined"
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    }
+  ]
+}

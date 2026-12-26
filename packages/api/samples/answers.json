@@ -1,0 +1,176 @@
+{
+  "answers": [
+    {
+      "question": "work_authorized",
+      "country": "DE",
+      "reply": {
+        "state": "answered",
+        "values": [
+          "no"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "work_authorized",
+      "country": "US",
+      "reply": {
+        "state": "answered",
+        "values": [
+          "yes"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "work_permit",
+      "country": "US",
+      "reply": {
+        "state": "answered",
+        "values": [
+          "work_visa"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "sponsorship_now",
+      "country": "DE",
+      "reply": {
+        "state": "answered",
+        "values": [
+          "yes"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "sponsorship_now",
+      "country": "US",
+      "reply": {
+        "state": "answered",
+        "values": [
+          "no"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "sponsorship_future",
+      "country": "US",
+      "reply": {
+        "state": "answered",
+        "values": [
+          "yes"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "pay_expectation",
+      "country": "US",
+      "reply": {
+        "state": "answered",
+        "values": [
+          "USD 150,000 a year"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "work_arrangement",
+      "country": null,
+      "reply": {
+        "state": "answered",
+        "values": [
+          "hybrid",
+          "remote"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "employment_type",
+      "country": null,
+      "reply": {
+        "state": "answered",
+        "values": [
+          "full_time"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "relocate",
+      "country": null,
+      "reply": {
+        "state": "answered",
+        "values": [
+          "no"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "start_availability",
+      "country": null,
+      "reply": {
+        "state": "answered",
+        "values": [
+          "Two weeks after an offer"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "target_titles",
+      "country": null,
+      "reply": {
+        "state": "answered",
+        "values": [
+          "Software engineer",
+          "Backend engineer"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "excluded_companies",
+      "country": null,
+      "reply": {
+        "state": "answered",
+        "values": [
+          "Example Staffing Co"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "gender",
+      "country": "US",
+      "reply": {
+        "state": "declined"
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "race",
+      "country": "US",
+      "reply": {
+        "state": "declined"
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    },
+    {
+      "question": "veteran_status",
+      "country": "US",
+      "reply": {
+        "state": "answered",
+        "values": [
+          "no"
+        ]
+      },
+      "savedAt": "2026-12-20T09:30:00.000Z"
+    }
+  ]
+}

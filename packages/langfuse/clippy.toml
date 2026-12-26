@@ -1,0 +1,11 @@
+# Test exceptions only. The tests unwrap and panic to fail a test, which the shared lints would otherwise refuse.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+# The adapter takes its settings from the caller and reads no environment variable.
+disallowed-methods = [
+    { path = "std::env::var", reason = "the adapter takes its settings from the caller; the adapter reads no environment variable" },
+    { path = "std::env::var_os", reason = "the adapter takes its settings from the caller" },
+    { path = "std::env::vars", reason = "the adapter takes its settings from the caller" },
+    { path = "std::env::vars_os", reason = "the adapter takes its settings from the caller" },
+]

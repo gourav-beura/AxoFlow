@@ -1,0 +1,23 @@
+[package]
+name = "axoflow-db"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Postgres adapter: stores jobs and their stage history, and applies the core's stage rules in one transaction."
+
+# An adapter: it talks to Postgres and nothing else. The core (axoflow-pipeline) is the only workspace crate it depends on.
+# sqlx has no default features: no TLS, and no MySQL or SQLite. The migrate! macro needs `macros`.
+[dependencies]
+axoflow-pipeline = { path = "../pipeline" }
+serde_json = "1"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros"] }
+
+# The async tests run on Tokio. sqlx already brings Tokio in for the library.
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true
+
+[package.metadata.axoflow]
+layer = "adapter"

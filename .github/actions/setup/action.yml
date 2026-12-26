@@ -1,0 +1,30 @@
+name: Set up Node, Rust and npm dependencies
+description: The setup every check job in ci.yml shares.
+
+inputs:
+  rust-components:
+    description: Extra rustup components, separated by spaces.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7.2.0
+      with:
+        node-version: "22"
+        cache: npm
+    - name: Require Node 22.18 or later
+      shell: bash
+      run: |
+        node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if (major < 22 || (major === 22 && minor < 18)) { console.error(process.versions.node); process.exit(1); }'
+    - name: Install Rust
+      shell: bash
+      env:
+        COMPONENTS: ${{ inputs.rust-components }}
+      run: |
+        args=()
+        for component in $COMPONENTS; do args+=(--component "$component"); done
+        rustup toolchain install stable "${args[@]}"
+        rustup default stable
+    - run: npm ci
+      shell: bash

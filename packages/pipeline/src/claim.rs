@@ -1,0 +1,121 @@
+//! The lease rules: which stages each queue hands out, what an expired lease does, whether a start of submitting may
+//! go ahead, whether a job may be paused, and whether a claim survives a move. The adapter in `packages/db` keeps the
+//! claims and the clock; these functions take the counts and flags they need and read no clock.
+//! The design is in `docs/adr/0036-job-leases.md`.
+
+use crate::stage::Stage;
+
+/// A queue of work that a loop asks for. Each one hands out the stages below.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Queue {
+    /// Screening and drafting: `found`, `shortlisted` and `drafted`.
+    Prepare,
+    /// Filling and submitting: `ready`.
+    Apply,
+}
+
+impl Queue {
+    /// The queue's name, as the tools server takes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Queue::Prepare => "prepare",
+            Queue::Apply => "apply",
+        }
+    }
+
+    /// The queue with this name, or None.
+    pub fn from_name(name: &str) -> Option<Queue> {
+        match name {
+            "prepare" => Some(Queue::Prepare),
+            "apply" => Some(Queue::Apply),
+            _ => None,
+        }
+    }
+
+    /// The stages this queue hands out.
+    pub fn stages(self) -> &'static [Stage] {
+        match self {
+            Queue::Prepare => &[Stage::Found, Stage::Shortlisted, Stage::Drafted],
+            Queue::Apply => &[Stage::Ready],
+        }
+    }
+}
+
+/// The queue that hands out a stage, or None. `waiting_code` is not handed out: its worker still holds it, and if
+/// that worker dies the job goes to `needs_you`.
+pub fn queue_of(stage: Stage) -> Option<Queue> {
+    [Queue::Prepare, Queue::Apply]
+        .into_iter()
+        .find(|queue| queue.stages().contains(&stage))
+}
+
+/// The third expiry of one job sends it to `needs_you`.
+pub const EXPIRIES_BEFORE_YOU: u32 = 3;
+
+/// What an expired lease does to a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expiry {
+    /// The job is available to pick up again, in the same stage.
+    Available,
+    /// The job goes to `needs_you`. `maybe_submitted` is true when the lease ran out during a submit.
+    NeedsYou { maybe_submitted: bool },
+}
+
+/// What an expired lease does. `expiries` counts this expiry too, so the first expiry is 1. An expiry in `submitting`
+/// or `waiting_code` always goes to `needs_you`, marked maybe submitted.
+pub fn on_expiry(stage: Stage, expiries: u32) -> Expiry {
+    if matches!(stage, Stage::Submitting | Stage::WaitingCode) {
+        Expiry::NeedsYou {
+            maybe_submitted: true,
+        }
+    } else if expiries >= EXPIRIES_BEFORE_YOU {
+        Expiry::NeedsYou {
+            maybe_submitted: false,
+        }
+    } else {
+        Expiry::Available
+    }
+}
+
+/// Why a start of submitting is refused. The state does not change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartRefusal {
+    /// Pause all is on.
+    PausedAll,
+    /// This job is paused.
+    PausedJob,
+    /// Today's starts have reached the daily cap.
+    CapReached,
+}
+
+/// Whether a job may start submitting. `sent_today` counts the starts already made today, in the run's time zone. A
+/// cap that is zero, or lower than the count, is reached.
+pub fn may_start_submitting(
+    paused_all: bool,
+    paused_job: bool,
+    cap: i64,
+    sent_today: i64,
+) -> Result<(), StartRefusal> {
+    if paused_all {
+        return Err(StartRefusal::PausedAll);
+    }
+    if paused_job {
+        return Err(StartRefusal::PausedJob);
+    }
+    if sent_today >= cap {
+        return Err(StartRefusal::CapReached);
+    }
+    Ok(())
+}
+
+/// Whether a job in `stage` may be paused. A job that may be submitting cannot be paused.
+pub fn may_pause(stage: Stage) -> bool {
+    !matches!(stage, Stage::Submitting | Stage::WaitingCode)
+}
+
+/// Whether a claim survives a report that moves the job to `to`. A claim ends when a report moves the job out of the
+/// stage it was picked up in. The exception is `submitting` and `waiting_code`, where the same worker keeps the job
+/// because the browser tab must stay open.
+pub fn claim_survives(to: Stage) -> bool {
+    matches!(to, Stage::Submitting | Stage::WaitingCode)
+}

@@ -1,0 +1,2033 @@
+/* Figtree, served with the site (docs/adr/0048-figtree-font.md). One variable file holds every weight. */
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("./fonts/figtree-variable.woff2") format("woff2");
+}
+
+:root {
+  --bg: #f2f2f7;
+  --surface: #ffffff;
+  --sidebar: #ececf1;
+  --toolbar: #f7f7fa;
+  --col: #e8e8ed;
+  --line: #e0e0e6;
+  --line2: #c7c7cc;
+  --ink: #1d1d1f;
+  --sec: #636366;
+  --fill: #e5e5ea;
+  --seg: #e3e3e8;
+  --track: #dcdce2;
+  --accent: #6a45d1;
+  --accent-text: #5b36bd;
+  --on-accent: #ffffff;
+  --sel-bg: #e9e1fd;
+  --sel-fg: #43238f;
+  --blue-bg: #e6f0ff;
+  --blue-fg: #0062ce;
+  --orange-bg: #fff1de;
+  --orange-fg: #8a4b00;
+  --green-bg: #e3f6e8;
+  --green-fg: #1a6b34;
+  --red-bg: #fde8e6;
+  --red-fg: #b3261e;
+  --gray-bg: #ececf0;
+  --gray-fg: #4a4a4f;
+  --pur-bg: #efe8fd;
+  --pur-fg: #5b2fb0;
+  --dot-blue: #0071ec;
+  --dot-orange: #e08600;
+  --dot-green: #2eaa4f;
+  --dot-red: #d92d20;
+  --dot-gray: #8e8e93;
+  --note-bg: #e6f0ff;
+  --note-line: #b9d3fb;
+  --note-fg: #00366e;
+  --dk-bg: #1d1d1f;
+  --dk-fg: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.32);
+  --focus: rgba(106, 69, 209, 0.3);
+  --font: "Figtree", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+/* The system's theme, unless the toolbar button chose the other one (data-theme). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --sidebar: #161618;
+    --toolbar: #0c0c0e;
+    --col: #121214;
+    --line: #38383a;
+    --line2: #555559;
+    --ink: #f5f5f7;
+    --sec: #aeaeb2;
+    --fill: #2c2c2e;
+    --seg: #2c2c2e;
+    --track: #3a3a3c;
+    --accent: #7c5ce0;
+    --accent-text: #b7a2ff;
+    --on-accent: #ffffff;
+    --sel-bg: #2f2260;
+    --sel-fg: #e2d9ff;
+    --blue-bg: #0d2c52;
+    --blue-fg: #7cb8ff;
+    --orange-bg: #3d2706;
+    --orange-fg: #ffb454;
+    --green-bg: #0f3320;
+    --green-fg: #6bd68c;
+    --red-bg: #45120f;
+    --red-fg: #ff8f86;
+    --gray-bg: #2c2c2e;
+    --gray-fg: #d1d1d6;
+    --pur-bg: #2a1d4d;
+    --pur-fg: #c9b3ff;
+    --note-bg: #0d2c52;
+    --note-line: #1f4f88;
+    --note-fg: #cfe3ff;
+    --dk-bg: #2c2c2e;
+    --dk-fg: #ffffff;
+    --scrim: rgba(0, 0, 0, 0.6);
+    --focus: rgba(124, 92, 224, 0.45);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #000000;
+  --surface: #1c1c1e;
+  --sidebar: #161618;
+  --toolbar: #0c0c0e;
+  --col: #121214;
+  --line: #38383a;
+  --line2: #555559;
+  --ink: #f5f5f7;
+  --sec: #aeaeb2;
+  --fill: #2c2c2e;
+  --seg: #2c2c2e;
+  --track: #3a3a3c;
+  --accent: #7c5ce0;
+  --accent-text: #b7a2ff;
+  --on-accent: #ffffff;
+  --sel-bg: #2f2260;
+  --sel-fg: #e2d9ff;
+  --blue-bg: #0d2c52;
+  --blue-fg: #7cb8ff;
+  --orange-bg: #3d2706;
+  --orange-fg: #ffb454;
+  --green-bg: #0f3320;
+  --green-fg: #6bd68c;
+  --red-bg: #45120f;
+  --red-fg: #ff8f86;
+  --gray-bg: #2c2c2e;
+  --gray-fg: #d1d1d6;
+  --pur-bg: #2a1d4d;
+  --pur-fg: #c9b3ff;
+  --note-bg: #0d2c52;
+  --note-line: #1f4f88;
+  --note-fg: #cfe3ff;
+  --dk-bg: #2c2c2e;
+  --dk-fg: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.6);
+  --focus: rgba(124, 92, 224, 0.45);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 13px/18px var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+button,
+a.btn,
+a.nav,
+a.kc {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+button,
+a.btn {
+  border: 0;
+  background: none;
+  padding: 0;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+b,
+strong,
+h1,
+h2 {
+  font-weight: 600;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+a {
+  color: var(--accent-text);
+}
+
+#app {
+  display: flex;
+  height: 100%;
+  min-height: 560px;
+}
+[hidden] {
+  display: none !important;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#side {
+  flex: 0 0 216px;
+  background: color-mix(in srgb, var(--sidebar) 88%, transparent);
+  backdrop-filter: blur(20px) saturate(180%);
+  border-right: 1px solid var(--line);
+  padding: 16px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 10px 4px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.navg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.navh {
+  padding: 14px 8px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sec);
+}
+svg {
+  flex: none;
+}
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  width: 100%;
+  text-align: left;
+}
+.nav:hover {
+  background: var(--fill);
+}
+.nav.on {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+  font-weight: 600;
+}
+.nav:active,
+.btn:active,
+.ibtn:active,
+.seg button:active,
+.kc:active,
+.jc:active,
+.fsel:active,
+.star-border:active,
+.sw:active,
+#tabbar a:active {
+  transform: scale(0.97);
+}
+/* A card being submitted is pressed together with the light around it. */
+.star-border .kc:active {
+  transform: none;
+}
+
+#main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+#toolbar {
+  flex: none;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--line);
+  /* Above the page, so that the account panel is not under it. */
+  position: relative;
+  z-index: 10;
+  background: color-mix(in srgb, var(--toolbar) 82%, transparent);
+  backdrop-filter: blur(16px) saturate(180%);
+}
+.ttl {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The heading takes the focus when the route changes, so it is read out. Nothing can be done on it, so it has no ring. */
+.ttl:focus,
+.ttl:focus-visible,
+.account-name:focus,
+.account-name:focus-visible {
+  outline: none;
+}
+#content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+#toolbar .grow {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ibtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--ink);
+  flex: none;
+  cursor: pointer;
+}
+/* A larger place to press than the button's face. */
+.ibtn::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 220px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--sec);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: 0;
+  font: inherit;
+  color: var(--ink);
+}
+.search input::placeholder {
+  color: var(--sec);
+}
+.search:focus-within {
+  box-shadow: 0 0 0 3px var(--focus);
+}
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--seg);
+  flex-wrap: wrap;
+  row-gap: 20px;
+}
+.seg button {
+  position: relative;
+  height: 24px;
+  padding: 0 14px;
+  border-radius: 6px;
+}
+/* A 44px place to press around the 24px face. Wrapped rows stand far enough apart that two places never overlap. */
+.seg button::after {
+  content: "";
+  position: absolute;
+  inset: -10px 0;
+}
+.seg button[aria-pressed="true"] {
+  background: var(--surface);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+.route {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.btn.ghost {
+  color: var(--accent-text);
+  padding: 0 8px;
+}
+a.btn.sec,
+a.btn.pri {
+  padding: 0 12px;
+}
+a.btn {
+  font-weight: 600;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 20px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.chip .dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: currentColor;
+}
+.chip.blue .dot {
+  background: var(--dot-blue);
+}
+.chip.orange .dot {
+  background: var(--dot-orange);
+}
+.cap-first {
+  display: inline-block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cap-first::first-letter {
+  text-transform: uppercase;
+}
+.chip.blue {
+  background: var(--blue-bg);
+  color: var(--blue-fg);
+}
+.chip.orange {
+  background: var(--orange-bg);
+  color: var(--orange-fg);
+}
+.chip.green {
+  background: var(--green-bg);
+  color: var(--green-fg);
+}
+.chip.red {
+  background: var(--red-bg);
+  color: var(--red-fg);
+}
+.chip.gray {
+  background: var(--gray-bg);
+  color: var(--gray-fg);
+}
+.sw {
+  position: relative;
+  width: 42px;
+  height: 26px;
+  border-radius: 13px;
+  background: var(--track);
+  flex: none;
+}
+.sw::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.sw[aria-checked="true"] {
+  background: #34c759;
+}
+.sw[aria-checked="true"]::after {
+  transform: translateX(16px);
+}
+
+.pad {
+  padding: 16px 20px 20px;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.cardp {
+  padding: 14px;
+}
+.h {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sec);
+  letter-spacing: 0.01em;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.wrap {
+  flex-wrap: wrap;
+}
+.small {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sec);
+}
+/* The shell's status line stays in the page with no text, so a change of text is announced. Empty, it takes no space. */
+.status {
+  flex: none;
+  margin: 0;
+  padding: 16px 20px 0;
+}
+.think {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 20px 0;
+}
+.think .status {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0;
+  font-size: 13px;
+}
+.status:empty {
+  padding: 0;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--note-bg);
+  border: 1px solid var(--note-line);
+  color: var(--note-fg);
+  line-height: 20px;
+}
+.plain {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 20px;
+}
+.unanswered {
+  color: var(--orange-fg);
+  font-weight: 600;
+}
+
+.strip .sep,
+.strip .dim {
+  color: var(--sec);
+}
+/* The count of shown jobs stays in the page so it is announced. Empty, it takes no space. */
+.strip .dim:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.strip .sp {
+  margin-left: auto;
+}
+.sp {
+  margin-left: auto;
+}
+.strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 14px 20px 12px;
+}
+#bview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#cols {
+  flex: 1;
+  min-height: 340px;
+  display: grid;
+  grid-auto-flow: column;
+  /* Found is the first column. Its cards hold the status chip and "Found May 20" on one line, which takes 196px. */
+  grid-template-columns: minmax(196px, 1fr);
+  grid-auto-columns: minmax(172px, 1fr);
+  gap: 12px;
+  padding: 0 20px 20px;
+  overflow-x: auto;
+}
+.col {
+  background: var(--col);
+  border-radius: 12px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.colh {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+  font-weight: 600;
+}
+.colh span:last-child {
+  font-size: 12px;
+  color: var(--sec);
+}
+.cl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  flex: 1;
+  padding: 1px;
+}
+.empty {
+  padding: 14px 8px;
+  text-align: center;
+  color: var(--sec);
+  font-size: 12px;
+}
+.kc {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--st, var(--line));
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+}
+.kc:hover {
+  border-color: var(--line2);
+}
+.kc.live {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.kh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.av {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+.av.a0 {
+  background: var(--blue-bg);
+  color: var(--blue-fg);
+}
+.av.a1 {
+  background: var(--orange-bg);
+  color: var(--orange-fg);
+}
+.av.a2 {
+  background: var(--green-bg);
+  color: var(--green-fg);
+}
+.av.a3 {
+  background: var(--pur-bg);
+  color: var(--pur-fg);
+}
+.av.a4 {
+  background: var(--gray-bg);
+  color: var(--gray-fg);
+}
+.kn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.kn b {
+  font-weight: 600;
+  font-size: 13px;
+}
+.kc .r {
+  font-size: 12px;
+  color: var(--sec);
+  font-weight: 400;
+}
+.kc .m {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sec);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.kc .pl {
+  min-width: 0;
+}
+/* A long location is cut, and its whole text is the element's title. */
+.kc .loc {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kc .stline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.kc .found {
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sec);
+  font-weight: 400;
+}
+@keyframes flash {
+  from {
+    background: var(--blue-bg);
+  }
+  to {
+    background: var(--surface);
+  }
+}
+
+.jgrid {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+}
+.jmain {
+  flex: 1 1 520px;
+  min-width: 0;
+}
+
+/* The column fills the space beside Details, as the prototype's does. Running text keeps a readable line. */
+.jmain p {
+  max-width: 40rem;
+}
+.jmain p.card,
+.jmain p.note {
+  max-width: none;
+}
+.jmain > .stack + .stack {
+  margin-top: 0;
+}
+.jside {
+  flex: 0 0 330px;
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.chead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.chead .h {
+  font-size: 13px;
+  color: var(--ink);
+}
+.findings {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.jd {
+  font-size: 14px;
+  line-height: 21px;
+}
+.why {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.why p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+.why .h {
+  padding: 0 0 6px;
+}
+.jd .plain {
+  line-height: 21px;
+}
+.mail {
+  font-size: 14px;
+  line-height: 21px;
+}
+.subject {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.list > div:not(.sr) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+.list > div:last-child {
+  border-bottom: 0;
+}
+.hist .at {
+  flex: 0 0 120px;
+}
+.hist .what {
+  flex: 1;
+  min-width: 0;
+}
+.dl {
+  margin: 4px 0 0;
+}
+.dl dt {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--sec);
+}
+.dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+.dl > div:last-child {
+  border-bottom: 0;
+}
+.dl dt {
+  flex: none;
+}
+.dl dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.sheet .r {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 14px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+.sheet .r:last-child {
+  border-bottom: 0;
+}
+.sheet .q {
+  flex: 0 0 200px;
+  color: var(--sec);
+}
+.sheet .a {
+  flex: 1;
+  min-width: 0;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.rlist {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.steps > div {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 6px 0;
+}
+.proof {
+  width: 100%;
+  max-width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.proof th,
+.proof td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.proof thead th {
+  font-size: 12px;
+  color: var(--sec);
+}
+.proof th:last-child,
+.proof td:last-child {
+  width: 4.5rem;
+}
+
+#tabbar {
+  display: none;
+}
+
+/* Profile page. The form scrolls above its bar, so Save and Cancel stay in reach and cover no field. */
+.btn.pri {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.btn.sec {
+  background: var(--fill);
+}
+.btn:disabled,
+.btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+.btn[aria-disabled="true"]:active {
+  transform: none;
+  opacity: 0.5;
+}
+.profile {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pscroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.pscroll > * {
+  flex: none;
+  width: 100%;
+  max-width: 48rem;
+}
+.profile-read > * {
+  flex: none;
+}
+.two {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+}
+.two > div {
+  flex: 1 1 440px;
+  min-width: 0;
+}
+/* The saved profile. Where two columns fit, the answers sit under the left one, straight after Skills. The second
+   row takes the height the right column needs, so the first row stays as short as the left column. */
+.profile-cols {
+  container-type: inline-size;
+}
+.profile-cols > .two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (min-width: 892px) {
+  .profile-cols > .two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+  }
+  .profile-cols > .two > :nth-child(2) {
+    grid-area: 1 / 2 / span 2;
+  }
+  .profile-cols > .two > .profile-answers {
+    grid-area: 2 / 1;
+  }
+}
+.pbar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--toolbar);
+}
+.pbar-message {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.field.wide {
+  grid-column: 1 / -1;
+}
+.field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sec);
+}
+.inp {
+  font: inherit;
+  color: var(--ink);
+  height: 30px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line2);
+  background: var(--surface);
+}
+textarea.inp {
+  height: auto;
+  padding: 8px 10px;
+  line-height: 20px;
+  resize: vertical;
+}
+.inp.file {
+  height: auto;
+  padding: 6px 10px;
+}
+.profile .inp[readonly] {
+  color: var(--sec);
+}
+.inp[aria-invalid="true"] {
+  border-color: var(--dot-red);
+}
+.bad {
+  color: var(--red-fg);
+}
+.upload {
+  max-width: 40rem;
+  line-height: 20px;
+}
+.upload.over {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+.list > .values {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+.values > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+.values > div:last-child {
+  border-bottom: 0;
+}
+.values dt {
+  flex: none;
+}
+.values dd {
+  margin: 0;
+  min-width: 0;
+  text-align: right;
+}
+.values > .wide {
+  display: block;
+}
+.values > .wide dt {
+  font-size: 12px;
+  color: var(--sec);
+}
+.values > .wide dd {
+  margin-top: 4px;
+  text-align: left;
+}
+/* Application answers: titles, question groups and the rows of the saved view. */
+/* The page scrolls back to the section, and stops short of the toolbar: the ring on its button stays whole. */
+.answers-section {
+  scroll-margin-top: 16px;
+}
+.answers-title {
+  font-size: 15px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+.country {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  margin: 0;
+}
+.answers-group > h3 {
+  margin: 0;
+}
+/* A question is long, so it wraps beside its answer. */
+.answers-values > div:not(.wide) > dt {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.answers-values dd {
+  flex: 0 1 50%;
+  overflow-wrap: anywhere;
+}
+.aq {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.aq legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+}
+.opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  cursor: pointer;
+}
+.opt:active {
+  opacity: 0.6;
+}
+.opt input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.country-select {
+  flex: 0 1 280px;
+}
+.placeholder {
+  display: flex;
+  justify-content: center;
+}
+.placeholder .card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 420px;
+  padding: 24px;
+  text-align: center;
+  align-self: flex-start;
+}
+.upload > .axo {
+  align-self: center;
+}
+
+/* The date stays on one line beside its text. */
+@media (min-width: 900px) {
+  .hist .at {
+    flex-basis: 150px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .jside {
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 899px) {
+  #side {
+    display: none;
+  }
+  #app {
+    flex-direction: column;
+  }
+  #main {
+    height: auto;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .sep {
+    display: none;
+  }
+  #tabbar {
+    display: flex;
+    flex: none;
+    border-top: 1px solid var(--line);
+    background: color-mix(in srgb, var(--sidebar) 88%, transparent);
+    backdrop-filter: blur(16px) saturate(180%);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+  }
+  #tabbar a {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 44px;
+    font-size: 11px;
+    line-height: 13px;
+    color: var(--sec);
+    border-radius: 8px;
+    text-decoration: none;
+  }
+  #tabbar a.on {
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+  /* The theme button stays beside the title, and the search takes its own line below. The page puts it last, so the
+     keyboard follows what is seen. */
+  .search {
+    position: relative;
+    isolation: isolate;
+    width: 100%;
+    height: 28px;
+  }
+  /* A 44px place to press around the 28px field, with room so that it does not meet the buttons above. It lies behind
+     the input, which keeps its own presses: placing the caret and the clear button. */
+  .search::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+    z-index: -1;
+  }
+  .search input {
+    font-size: 16px;
+  }
+  .two > div {
+    flex-basis: 100%;
+  }
+  #toolbar {
+    row-gap: 16px;
+    padding: 8px 16px;
+  }
+  /* The tabs are 44px faces here, so that wrapped rows need no gap between them. */
+  .seg {
+    row-gap: 2px;
+  }
+  .seg button {
+    height: 44px;
+    padding: 0 8px;
+  }
+  .seg button::after {
+    inset: 0;
+  }
+  .pad {
+    padding: 12px 16px 16px;
+  }
+  .status {
+    padding: 12px 16px 0;
+  }
+  .think {
+    padding: 12px 16px 0;
+  }
+  .think .status {
+    padding: 0;
+  }
+  .inp,
+  .btn {
+    min-height: 44px;
+  }
+  /* The toolbar keeps the prototype's 28px controls, with a larger place to press. */
+  #toolbar .btn {
+    position: relative;
+    min-height: 28px;
+  }
+  #toolbar .btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+  .inp {
+    font-size: 16px;
+  }
+  .opt {
+    min-height: 44px;
+  }
+  .pbar {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .strip,
+  #cols {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .proof th,
+  .proof td {
+    padding: 8px 6px;
+  }
+}
+
+@media (max-width: 700px) {
+  .sheet .r {
+    flex-wrap: wrap;
+  }
+  .sheet .q {
+    flex: 1 1 100%;
+  }
+}
+
+/* Accounts: the screen of a browser with no session, and the account button's panel. */
+.account {
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  padding: 24px 16px;
+}
+/* The auto margin centres the column and, unlike centring the items, keeps its top in reach when it is too tall. */
+.account-column {
+  margin: auto;
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.account-name {
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+/* Retry, on the failed login check, under the centred message. */
+.account-column > [role="alert"] .row {
+  justify-content: center;
+}
+.account-card {
+  align-self: stretch;
+  text-align: left;
+}
+.account-card h1,
+.account-card p {
+  margin: 0;
+}
+.account-status:empty {
+  position: absolute;
+}
+.account-menu {
+  position: relative;
+  flex: none;
+}
+.account-panel {
+  position: absolute;
+  /* Above the narrow search field, which is positioned and comes later in the toolbar. */
+  z-index: 1;
+  right: 0;
+  top: calc(100% + 10px);
+  width: max-content;
+  min-width: 180px;
+  max-width: min(280px, calc(100vw - 32px));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.board-note {
+  margin: 0 20px 12px;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.board-note > div {
+  flex: 1 1 240px;
+}
+/* The search's one quiet line, under the counts. */
+.pull-line {
+  flex: none;
+  margin: -6px 20px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pull-line p {
+  margin: 0;
+}
+.colnote {
+  margin: 0;
+  padding: 8px;
+  text-align: center;
+}
+@media (max-width: 899px) {
+  .board-note,
+  .pull-line {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+}
+
+/* Home: sizes, spacing and type from the prototype's .hbar, .fsel, .jg, .jc and .tbl (design/prototype/style.css). */
+.home > * {
+  flex: none;
+}
+.home .pull-line,
+.home .board-note {
+  margin: 0;
+}
+.hbar .search.big {
+  width: auto;
+  height: 44px;
+  border-radius: 22px;
+  padding: 0 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.fsel {
+  height: 28px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.hloc {
+  width: 160px;
+  padding: 0 12px;
+  cursor: text;
+}
+.hloc::placeholder {
+  color: var(--sec);
+}
+.fsel[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+.jg {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 12px;
+}
+.jc {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 6px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.jc:hover {
+  border-color: var(--line2);
+}
+.jc-top {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 10px;
+}
+.jc-top.a0 {
+  background: var(--blue-bg);
+  color: var(--blue-fg);
+}
+.jc-top.a1 {
+  background: var(--orange-bg);
+  color: var(--orange-fg);
+}
+.jc-top.a2 {
+  background: var(--green-bg);
+  color: var(--green-fg);
+}
+.jc-top.a3 {
+  background: var(--pur-bg);
+  color: var(--pur-fg);
+}
+.jc-top.a4 {
+  background: var(--gray-bg);
+  color: var(--gray-fg);
+}
+.jc-h {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.jc-where {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jc-where .small {
+  color: inherit;
+}
+/* The chip would vanish into a gray card's top, so it sits on the surface colour. */
+.jc-h .chip.gray {
+  background: var(--surface);
+}
+.jc-place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+}
+.jc-unscored {
+  flex: none;
+  color: inherit;
+}
+/* Two lines at most, then cut. */
+.jc-why {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: inherit;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+/* The prototype's ring, grown from 30px so that "100%" fits inside: an arc of the accent over the track, with the number on the surface colour. */
+.ring {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) calc(var(--p, 0) * 1%), var(--track) 0);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.ring::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.ring > span {
+  position: relative;
+}
+.ring.card-ring {
+  width: 56px;
+  height: 56px;
+  font-size: 14px;
+}
+.ring.card-ring > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.ring small {
+  color: var(--sec);
+  font-size: 11px;
+  font-weight: 400;
+}
+.jc h2 {
+  margin: 6px 0 0;
+  font-size: 17px;
+  line-height: 22px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.jc .jc-d {
+  align-self: flex-start;
+  min-height: 28px;
+  margin-top: auto;
+  padding-left: 0;
+  color: inherit;
+}
+.jc .jc-d:active {
+  transform: none;
+}
+.jc-f {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 6px 4px;
+}
+.jc-co {
+  flex: 1 1 calc(100% - 44px);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jc-f > .chip {
+  margin-left: auto;
+}
+.jc-f .chip {
+  height: auto;
+  min-height: 20px;
+  padding: 2px 8px;
+  white-space: normal;
+  max-width: 100%;
+}
+.tw {
+  overflow-x: auto;
+}
+.tbl {
+  width: 100%;
+  min-width: 820px;
+  border-collapse: collapse;
+}
+.tbl th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sec);
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.tbl td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.tbl .when {
+  white-space: nowrap;
+}
+/* The app's chips may break anywhere, so the Status column is given the room a short status needs. */
+.tbl th:nth-child(5) {
+  width: 130px;
+}
+.tbl tbody tr:last-child td {
+  border-bottom: 0;
+}
+/* A press on a row opens its job (JobTable.tsx). iOS sends the click from a row only with a pointer cursor. */
+.trow {
+  cursor: pointer;
+}
+.trow:hover td {
+  background: var(--col);
+}
+.trow:active td {
+  background: var(--fill);
+}
+.lnk {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  max-width: 320px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.lnk .r {
+  font-size: 12px;
+  color: var(--sec);
+}
+.home-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.score-older {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+/* The button does not take the line's small gray text, which would make it look disabled. */
+.score-older .btn {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+}
+@media (max-width: 899px) {
+  .hbar .search.big::after {
+    display: none;
+  }
+  .fsel {
+    height: 44px;
+    border-radius: 22px;
+    padding: 0 14px;
+    font-size: 16px;
+  }
+  .home .seg button {
+    min-width: 44px;
+  }
+  .home .pull-line a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  /* The theme and account buttons each reach 8px past their faces, so their places do not overlap. */
+  #toolbar .grow {
+    gap: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .route,
+  .again {
+    animation: fade 180ms ease;
+  }
+  .sw::after {
+    transition: transform 180ms ease;
+  }
+  .sw {
+    transition: background 180ms ease;
+  }
+  .nav,
+  .btn,
+  .ibtn,
+  .seg button,
+  .kc,
+  .jc,
+  .fsel,
+  .star-border,
+  #tabbar a {
+    transition: transform 100ms ease-out;
+  }
+  .added {
+    animation: fade 180ms ease;
+  }
+  .kc.flash {
+    animation: flash 1.4s ease-out;
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .nav:active,
+  .btn:active,
+  .ibtn:active,
+  .seg button:active,
+  .kc:active,
+  .jc:active,
+  .fsel:active,
+  .sw:active,
+  #tabbar a:active {
+    transform: none;
+    opacity: 0.7;
+  }
+  .star-border:active {
+    transform: none;
+  }
+}
+
+[data-reduced-motion="reduce"] *,
+[data-reduced-motion="reduce"] *::before,
+[data-reduced-motion="reduce"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+[data-reduced-motion="reduce"] .nav:active,
+[data-reduced-motion="reduce"] .btn:active,
+[data-reduced-motion="reduce"] .kc:active,
+[data-reduced-motion="reduce"] .jc:active,
+[data-reduced-motion="reduce"] .fsel:active,
+[data-reduced-motion="reduce"] .ibtn:active,
+[data-reduced-motion="reduce"] .seg button:active,
+[data-reduced-motion="reduce"] #tabbar a:active,
+[data-reduced-motion="reduce"] .sw:active {
+  transform: none;
+  opacity: 0.7;
+}
+[data-reduced-motion="reduce"] .btn[aria-disabled="true"]:active {
+  opacity: 0.5;
+}
+[data-reduced-motion="reduce"] .star-border:active {
+  transform: none;
+}
+/* A text field is not a button: a press neither shrinks nor dims it. Three classes, to beat the rules above. */
+.fsel.hloc:active {
+  transform: none;
+  opacity: 1;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  #side,
+  #toolbar,
+  #tabbar {
+    background: var(--sidebar);
+    backdrop-filter: none;
+  }
+  #toolbar {
+    background: var(--toolbar);
+  }
+}
+
+/* Forced colours drop the shadow that marks the focused search field. */
+@media (forced-colors: active) {
+  .search:focus-within {
+    outline: 2px solid Highlight;
+  }
+}
+
+@media (prefers-contrast: more) {
+  #side,
+  #toolbar,
+  #tabbar,
+  .card,
+  .kc,
+  .fsel,
+  .search.big,
+  .inp,
+  .pbar {
+    border-color: var(--ink);
+  }
+  .search,
+  .seg,
+  .ibtn:not(:focus-visible) {
+    outline: 1px solid var(--ink);
+  }
+}
+
+/* The résumé preview (ResumePreview.tsx): a native dialog in the prototype's dialog box and scrim. No motion. */
+.preview {
+  width: min(840px, calc(100vw - 16px));
+  height: calc(100dvh - 32px);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border-radius: 18px;
+  color: inherit;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+}
+.preview[open] {
+  display: flex;
+  flex-direction: column;
+}
+.preview::backdrop {
+  background: var(--scrim);
+}
+.preview-bar {
+  flex: none;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+/* The page count sits under the title, so that the buttons stay on its line at 320px. */
+.preview-title {
+  flex: 1;
+}
+.preview-bar h2 {
+  white-space: nowrap;
+  font-size: 17px;
+  line-height: 22px;
+  letter-spacing: normal;
+  color: inherit;
+}
+/* A failed download's message takes a line of its own, under the buttons. */
+.preview-bar > .bad {
+  flex-basis: 100%;
+  order: 1;
+}
+.preview-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* The scroll bar's room is kept from the start, so that the pages are measured once. */
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  /* The margin is the room for the focus ring, which the dialog would cut off at its edges. */
+  margin: 4px;
+  padding: 8px;
+  border-radius: 13px;
+  /* The preview keeps the reader's place itself when the pages change size. */
+  overflow-anchor: none;
+}
+.preview-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* A page is white paper in both themes. --total-scale-factor is set as the page is drawn. */
+.preview-page {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: #fff;
+  /* Outside the box, so that the picture and the text have the whole size they were drawn at. */
+  outline: 1px solid var(--line);
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+.preview-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* PDF.js's text layer (pdfjs-dist web/pdf_viewer.css, Apache-2.0): invisible words over the picture, to be selected and
+   read aloud. */
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent {
+  display: contents;
+}
+.textLayer ::selection {
+  background: rgba(106, 69, 209, 0.3);
+}
+.textLayer[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.textLayer[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.textLayer[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
+}

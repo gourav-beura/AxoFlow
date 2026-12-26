@@ -1,0 +1,28 @@
+{
+  "results": [
+    {
+      "jobId": "j_006",
+      "result": "refused",
+      "error": {
+        "code": "flagged",
+        "message": "A flagged brief is approved on its own. Open it to approve it."
+      }
+    },
+    {
+      "jobId": "j_999",
+      "result": "refused",
+      "error": {
+        "code": "not_found",
+        "message": "No job has this id."
+      }
+    },
+    {
+      "jobId": "j_003",
+      "result": "refused",
+      "error": {
+        "code": "wrong_stage",
+        "message": "This job is not waiting for your approval."
+      }
+    }
+  ]
+}

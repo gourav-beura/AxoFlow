@@ -1,0 +1,66 @@
+# The core does no input or output (docs/engineering-rules.md). Clippy reads this file for this crate only.
+# The core is built without the standard library (`#![no_std]`, docs/adr/0028-core-without-std.md). This list is a
+# second check for calls that the standard library's absence does not stop, such as a method another crate adds.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+
+disallowed-methods = [
+    { path = "std::fs::read", reason = "the core does no input or output" },
+    { path = "std::fs::read_to_string", reason = "the core does no input or output" },
+    { path = "std::fs::write", reason = "the core does no input or output" },
+    { path = "std::fs::File::open", reason = "the core does no input or output" },
+    { path = "std::process::Command::new", reason = "the core does no input or output" },
+    { path = "std::net::TcpStream::connect", reason = "the core does no input or output" },
+    { path = "std::env::var", reason = "the core does no input or output" },
+    { path = "std::env::args", reason = "the core does no input or output" },
+    { path = "std::io::stdin", reason = "the core does no input or output" },
+    { path = "std::io::stdout", reason = "the core does no input or output" },
+    { path = "std::io::stderr", reason = "the core does no input or output" },
+    { path = "std::time::SystemTime::now", reason = "the core does no input or output; pass the time in" },
+    { path = "std::fs::File::create", reason = "the core does no input or output" },
+    { path = "std::fs::OpenOptions::new", reason = "the core does no input or output" },
+    { path = "std::fs::OpenOptions::open", reason = "the core does no input or output" },
+    { path = "std::fs::remove_file", reason = "the core does no input or output" },
+    { path = "std::fs::remove_dir_all", reason = "the core does no input or output" },
+    { path = "std::fs::create_dir_all", reason = "the core does no input or output" },
+    { path = "std::fs::copy", reason = "the core does no input or output" },
+    { path = "std::fs::read_dir", reason = "the core does no input or output" },
+    { path = "std::path::Path::exists", reason = "the core does no input or output" },
+    { path = "std::net::TcpListener::bind", reason = "the core does no input or output" },
+    { path = "std::net::UdpSocket::bind", reason = "the core does no input or output" },
+    { path = "std::net::UdpSocket::connect", reason = "the core does no input or output" },
+    { path = "std::env::vars", reason = "the core does no input or output" },
+    { path = "std::env::var_os", reason = "the core does no input or output" },
+    { path = "std::time::Instant::now", reason = "the core does no input or output" },
+    { path = "std::process::Command::spawn", reason = "the core does no input or output" },
+    { path = "std::process::exit", reason = "the core does no input or output" },
+    { path = "std::process::abort", reason = "the core does no input or output" },
+    { path = "std::fs::metadata", reason = "the core does no input or output" },
+    { path = "std::fs::rename", reason = "the core does no input or output" },
+    { path = "std::fs::create_dir", reason = "the core does no input or output" },
+    { path = "std::fs::remove_dir", reason = "the core does no input or output" },
+    { path = "std::fs::canonicalize", reason = "the core does no input or output" },
+    { path = "std::fs::File::create_new", reason = "the core does no input or output" },
+    { path = "std::path::Path::is_file", reason = "the core does no input or output" },
+    { path = "std::path::Path::is_dir", reason = "the core does no input or output" },
+    { path = "std::path::Path::read_dir", reason = "the core does no input or output" },
+    { path = "std::path::Path::metadata", reason = "the core does no input or output" },
+    { path = "std::net::TcpStream::connect_timeout", reason = "the core does no input or output" },
+    { path = "std::os::unix::net::UnixStream::connect", reason = "the core does no input or output" },
+    { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "the core does no input or output; a name lookup is a network call" },
+    { path = "std::env::args_os", reason = "the core does no input or output" },
+    { path = "std::env::vars_os", reason = "the core does no input or output" },
+    { path = "std::env::current_dir", reason = "the core does no input or output" },
+    { path = "std::env::current_exe", reason = "the core does no input or output" },
+    { path = "std::time::SystemTime::elapsed", reason = "the core does no input or output; pass the time in" },
+    { path = "url::Url::socket_addrs", reason = "the core does no input or output; a name lookup is a network call. Missing while url has no std feature; a later crate that turns it on is caught here", allow-invalid = true },
+]
+
+disallowed-macros = [
+    { path = "std::println", reason = "the core does no input or output" },
+    { path = "std::eprintln", reason = "the core does no input or output" },
+    { path = "std::print", reason = "the core does no input or output" },
+    { path = "std::eprint", reason = "the core does no input or output" },
+]

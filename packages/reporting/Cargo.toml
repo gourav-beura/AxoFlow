@@ -1,0 +1,20 @@
+[package]
+name = "axoflow-reporting"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Reporting adapter: sends errors to GlitchTip and page views to Umami."
+
+# An adapter: it talks to GlitchTip and Umami and nothing else, and depends on no workspace crate. No Sentry SDK and no
+# Umami script: each message is plain JSON that holds only the fields listed here (docs/adr/0057-reporting-through-the-backend.md).
+[dependencies]
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = "3.6"
+
+[lints]
+workspace = true
+
+[package.metadata.axoflow]
+layer = "adapter"

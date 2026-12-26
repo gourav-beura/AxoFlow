@@ -1,0 +1,11 @@
+# cargo-deny settings for `npm run advisories` (scripts/advisories.mjs). Only the advisory check runs from it.
+# An ignored advisory needs a reason, and the reviewer checks it. Do not ignore one to make the check pass
+# without reading it first.
+
+[advisories]
+version = 2
+# A yanked version in Cargo.lock fails the check.
+yanked = "deny"
+# An unmaintained crate fails the check when this repo depends on it directly.
+unmaintained = "workspace"
+ignore = []

@@ -1,0 +1,34 @@
+/* Adapted from React Bits ShinyText (MIT + Commons Clause), see LICENSE.md.
+   Without motion, or with more contrast or forced colours, the text is plain text in its own colour. */
+@media (prefers-reduced-motion: no-preference) {
+  .shiny-text {
+    background: linear-gradient(120deg, var(--sec) 40%, var(--ink) 50%, var(--sec) 60%) 0 0 / 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: shiny-text 2s linear infinite;
+  }
+}
+
+@keyframes shiny-text {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+[data-reduced-motion="reduce"] .shiny-text {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .shiny-text {
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    color: var(--ink);
+    animation: none;
+  }
+}

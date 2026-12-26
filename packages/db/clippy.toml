@@ -1,0 +1,9 @@
+# The adapter's code reads no environment variable. sqlx reads PG* variables for what a connection URL leaves out and
+# for session settings, so `Store::connect_options` checks the URL's shape, refuses PGOPTIONS, and sets the TLS mode and
+# the application name itself. The tests read AXOFLOW_TEST_DATABASE_URL in one place, tests/support/mod.rs.
+disallowed-methods = [
+    { path = "std::env::var", reason = "the adapter takes its connection from the caller; only tests/support reads AXOFLOW_TEST_DATABASE_URL" },
+    { path = "std::env::var_os", reason = "the adapter takes its connection from the caller; only tests/support reads AXOFLOW_TEST_DATABASE_URL" },
+    { path = "std::env::vars", reason = "the adapter takes its connection from the caller; only tests/support reads AXOFLOW_TEST_DATABASE_URL" },
+    { path = "std::env::vars_os", reason = "the adapter takes its connection from the caller; only tests/support reads AXOFLOW_TEST_DATABASE_URL" },
+]

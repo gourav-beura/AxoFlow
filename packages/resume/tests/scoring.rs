@@ -15,7 +15,9 @@ use anthropic::transport::mock::{InstantSleep, MockHttpClient};
 use axoflow_pipeline::answers::{Key, QUESTIONS, Reply, Scope, check_key};
 use axoflow_pipeline::model_call::Outcome;
 use axoflow_pipeline::profile::{Address, Details, Education, Experience, Project};
-use axoflow_pipeline::scoring::{Checked, Concern, PostingFacts, Reported, posting_block};
+use axoflow_pipeline::scoring::{
+    Checked, Concern, PART_LIMIT, PostingFacts, Reported, posting_block,
+};
 use axoflow_resume::{
     BatchError, BatchState, ClaudeScorer, SCORE_INSTRUCTION_VERSION, ScoreAnswer, ScoreRequest,
     candidate_block, custom_id, request_bytes, scored_call, scored_output, sent_candidate,
@@ -153,6 +155,52 @@ fn nothing_that_is_never_sent_is_in_the_candidate_block() {
     ] {
         assert!(block.contains(kept), "{kept} is sent: {block}");
     }
+}
+
+#[test]
+fn an_answer_keeps_the_places_the_person_asks_for_and_no_other_contact_value() {
+    let mut details = details();
+    details.address.city = some("Chicago");
+    details.address.region = some("IL");
+    details.address.country = some("United States");
+    let answers = [(
+        check_key("target_locations", None).unwrap(),
+        Reply::Answered {
+            values: vec![
+                "Chicago, IL".to_string(),
+                "United States".to_string(),
+                "Ada Byron, ada.byron@example.com, 512-555-0142".to_string(),
+                "12 Analytical Way 99999 https://adab.example.com".to_string(),
+            ],
+        },
+    )];
+    let candidate = sent_candidate(&details, answers.iter().map(|(k, r)| (k, r)));
+    let sent = &candidate.answers[0].answer;
+    assert_eq!(sent[..2], ["Chicago, IL", "United States"]);
+    let block = candidate_block(&candidate);
+    for never in [
+        "Ada Byron",
+        "ada.byron@example.com",
+        "555-0142",
+        "Analytical Way",
+        "99999",
+        "adab.example.com",
+    ] {
+        assert!(!block.contains(never), "{never} is never sent: {block}");
+    }
+}
+
+/// Replacing a value can lengthen a text, so the limit is applied to what is sent.
+#[test]
+fn the_profile_is_cut_after_contact_values_are_replaced() {
+    let mut long = details();
+    long.address.region = some("IL");
+    long.skills = (0..2_000).map(|n| format!("{n:05} IL IL IL")).collect();
+    let candidate = sent_candidate(&long, []);
+    let length = serde_json::to_string(&candidate.profile).unwrap().len();
+    assert!(candidate.profile_was_cut);
+    assert!(length <= PART_LIMIT, "{length}");
+    assert!(length > PART_LIMIT - 100, "{length}");
 }
 
 fn request(id: i64) -> ScoreRequest {
@@ -428,6 +476,7 @@ fn a_scored_job_is_recorded_with_sizes_and_the_checked_answer() {
     assert!(!output.contains("Ada Byron"), "{output}");
     let call = scored_call(
         42,
+        SCORE_INSTRUCTION_VERSION,
         1_234,
         567,
         "claude-sonnet-5-6".to_string(),
@@ -454,7 +503,16 @@ async fn the_instruction_and_its_version_are_held_together() {
     const RECORDED_VERSION: u32 = 1;
     const RECORDED_START: &str = "You score how well one job posting matches one candidate.";
     const RECORDED_END: &str = "nationality, disability or veteran status of anyone.";
-    let call = scored_call(1, 0, 0, "claude-sonnet-5-6".to_string(), None, None, None);
+    let call = scored_call(
+        1,
+        SCORE_INSTRUCTION_VERSION,
+        0,
+        0,
+        "claude-sonnet-5-6".to_string(),
+        None,
+        None,
+        None,
+    );
     let instruction = call.input.split("\n\nJob 1.").next().unwrap();
     assert!(instruction.starts_with(RECORDED_START) && instruction.ends_with(RECORDED_END));
     assert_eq!(

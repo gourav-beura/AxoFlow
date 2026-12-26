@@ -11,7 +11,7 @@
 
 mod support;
 
-use axoflow_db::{NewScoreRequest, Reserved, ScoreResult, Store};
+use axoflow_db::{COMMIT_TO_DAY, NewScoreRequest, Reserved, ScoreResult, Store};
 use axoflow_pipeline::scoring::{Checked, Concern, DAILY_LIMIT_NANO, RequestOutcome};
 use sqlx::postgres::PgPool;
 use support::{fresh, new_job, owner, server_pool};
@@ -440,11 +440,65 @@ async fn a_refresh_marks_only_the_accounts_own_jobs() {
             .refresh
     };
     store
-        .request_score_refresh(other.account_id, &[job])
+        .request_score_refresh(other.account_id, &[ids[0]])
         .await
         .unwrap();
     assert!(!refreshed().await);
-    store.request_score_refresh(me, &[job]).await.unwrap();
-    store.request_score_refresh(me, &[job]).await.unwrap();
+    store.request_score_refresh(me, &[ids[0]]).await.unwrap();
+    store.request_score_refresh(me, &[ids[0]]).await.unwrap();
     assert!(refreshed().await);
+}
+
+/// The button reads the requests and then marks them. A batch reserved, or settled, in between is not paid for again.
+#[tokio::test]
+async fn a_refresh_leaves_a_request_made_since_the_jobs_were_read() {
+    let (store, options) = fresh("scores refresh race").await;
+    let me = owner(&store).await.account_id;
+    let pool = server_pool(options).await;
+    let job = pulled(&store, &pool, "a").await;
+    let (batch, ids) = reserve(&store, &[request(job, 10_000_000)], None).await;
+    store.score_batch_sent(batch, "msgbatch_1").await.unwrap();
+    let done = [result(ids[0], Some(1_000), RequestOutcome::Failed)];
+    store.settle_scores(batch, &done).await.unwrap().unwrap();
+    let read = ids[0];
+
+    let mut again = request(job, 10_000_000);
+    again.last_request = Some(read);
+    let (batch, next) = reserve(&store, &[again], None).await;
+    let marked = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM score_requests WHERE refresh")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    // The one that was read is no longer the latest, and the latest has no result yet.
+    store.request_score_refresh(me, &[read]).await.unwrap();
+    store.request_score_refresh(me, &[next[0]]).await.unwrap();
+    assert_eq!(marked().await, 0);
+
+    store.score_batch_sent(batch, "msgbatch_2").await.unwrap();
+    let done = [result(next[0], Some(1_000), RequestOutcome::Scored)];
+    store.settle_scores(batch, &done).await.unwrap().unwrap();
+    store.request_score_refresh(me, &[read]).await.unwrap();
+    assert_eq!(marked().await, 0);
+}
+
+/// The statement itself refuses, at a limit below what the column's check would still take.
+#[tokio::test]
+async fn the_conditional_update_adds_nothing_that_would_pass_the_limit() {
+    let (store, options) = fresh("scores conditional").await;
+    let pool = server_pool(options).await;
+    set_today(&store, &pool, 400_000_000).await;
+    let day = days(&pool).await[0].0.clone();
+    let add = |amount: i64| {
+        sqlx::query(COMMIT_TO_DAY)
+            .bind(day.clone())
+            .bind(amount)
+            .bind(500_000_000_i64)
+            .execute(&pool)
+    };
+    assert_eq!(add(100_000_001).await.unwrap().rows_affected(), 0);
+    assert_eq!(days(&pool).await[0].1, 400_000_000);
+    assert_eq!(add(100_000_000).await.unwrap().rows_affected(), 1);
+    assert_eq!(days(&pool).await[0].1, 500_000_000);
 }

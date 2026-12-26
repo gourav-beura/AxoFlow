@@ -42,7 +42,11 @@ function HomeStateView({ state, retry }: { readonly state: LoadState<HomeData, F
         <HomeView
           jobs={state.value.jobs}
           pull={state.value.pull}
-          scoringLine={state.value.scoring === undefined ? null : <ScoringStatus scoring={state.value.scoring} onUpdated={retry} />}
+          scoringLine={state.value.scoring === undefined ? null : <ScoringStatus
+              scoring={state.value.scoring}
+              anyFailed={state.value.jobs.some((job) => job.scoreState === "failed")}
+              onUpdated={retry}
+            />}
         />
       ) : (
         <div className="pad stack">

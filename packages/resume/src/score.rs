@@ -19,7 +19,7 @@ use anthropic::{CallError, Client};
 use axoflow_pipeline::answers::{Key, Reply};
 use axoflow_pipeline::model_call::{Attempt, ModelCall, Outcome, Tokens};
 use axoflow_pipeline::profile::Details;
-use axoflow_pipeline::scoring::{Candidate, Checked, Reported, candidate};
+use axoflow_pipeline::scoring::{Candidate, Checked, Reported, allowed};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -87,14 +87,19 @@ impl ConcernName {
 }
 
 /// What may be sent about the candidate: the core's allow lists, then contact values that are repeated in a text are
-/// replaced, and a text that may hold an ID number is left out.
+/// replaced, and a text that may hold an ID number is left out, and the profile is cut to its limit last. An answer
+/// keeps the person's city, region and country: a place typed there, such as a target location, is what they ask for,
+/// and the score cannot be made without it.
 pub fn sent_candidate<'a>(
     details: &Details,
     answers: impl IntoIterator<Item = (&'a Key, &'a Reply)>,
 ) -> Candidate {
-    let secrets = Secrets::of([details, details]);
-    let mut candidate = candidate(details, answers);
-    candidate.change_texts(&|text| secrets.scrub_for_sending(text));
+    let profile = Secrets::of([details, details]);
+    let answer = Secrets::without_places(details);
+    let mut candidate = allowed(details, answers);
+    candidate.change_profile_texts(&|text| profile.scrub_for_sending(text));
+    candidate.change_answer_texts(&|text| answer.scrub_for_sending(text));
+    candidate.cut_to_limit();
     candidate
 }
 
@@ -365,9 +370,11 @@ pub fn scored_output(checked: &Checked, details: &Details) -> Option<String> {
 }
 
 /// The record of one job that the model scored in a batch. Its input is the instruction, the job's ID and the sizes of
-/// the two blocks, never their text.
+/// the two blocks, never their text. `version` is the instruction version the request was sent with: a batch of a
+/// previous build is recorded with its number, without the text this build holds.
 pub fn scored_call(
     job_id: i64,
+    version: u32,
     candidate_bytes: usize,
     posting_bytes: usize,
     model: String,
@@ -375,19 +382,24 @@ pub fn scored_call(
     output: Option<String>,
     failure: Option<&'static str>,
 ) -> ModelCall {
+    let instruction = if version == SCORE_INSTRUCTION_VERSION {
+        INSTRUCTION.to_string()
+    } else {
+        format!("Instruction version {version}, whose text this build does not hold.")
+    };
     ModelCall {
         task: TASK,
         asked_model: SCORE_MODEL.to_string(),
         served_model: Some(model.clone()),
         attempts: vec![Attempt { model, tokens }],
         input: format!(
-            "{INSTRUCTION}\n\nJob {job_id}. Candidate block: {candidate_bytes} bytes. Posting block: {posting_bytes} bytes."
+            "{instruction}\n\nJob {job_id}. Candidate block: {candidate_bytes} bytes. Posting block: {posting_bytes} bytes."
         ),
         output,
         outcome: failure.map_or(Outcome::Ok, Outcome::Error),
         batch: true,
         request_id: None,
-        instruction_version: Some(SCORE_INSTRUCTION_VERSION),
+        instruction_version: Some(version),
         tags: &["scoring"],
     }
 }

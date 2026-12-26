@@ -319,6 +319,48 @@ fn a_high_score_with_nothing_from_the_profile_is_no_answer() {
     assert_eq!(check_answer(unknown, Some(&block), &POSTING, false), None);
 }
 
+#[test]
+fn a_phrase_that_holds_a_link_is_dropped_and_a_dotted_skill_is_not() {
+    let links = [
+        "bit.ly/abc",
+        "see evil.xyz/apply",
+        "jobs.in/",
+        "evil.com.",
+        "(evil.com)",
+        "evil.com:8080",
+        "evil.com?x=1",
+        "evil.org#now",
+        "apply:evil.com",
+        "evil.xyz:443/a",
+    ];
+    let skills = [
+        "Node.js/React",
+        "Node.js",
+        "ASP.NET",
+        "CI/CD",
+        "U.S./Canada",
+        "version 2.5/3.0",
+    ];
+    let posting = links.iter().chain(&skills).copied().collect::<Vec<_>>();
+    for link in links {
+        let got = check_answer(reported(2.0, &[], &[link]), None, &posting, false).unwrap();
+        assert!(got.gaps.is_empty(), "{link}");
+    }
+    for skill in skills {
+        let got = check_answer(reported(2.0, &[], &[skill]), None, &posting, false).unwrap();
+        assert_eq!(got.gaps, [skill]);
+    }
+}
+
+#[test]
+fn a_phrase_with_no_letter_or_digit_is_no_fact_of_the_profile() {
+    let mut dashed = details();
+    dashed.summary = some("Builds engines -- and tests them.");
+    let block = candidate(&dashed, []);
+    let marks = || reported(4.0, &["--"], &[]);
+    assert_eq!(check_answer(marks(), Some(&block), &POSTING, false), None);
+}
+
 fn marks(candidate: &'static str) -> Marks<'static> {
     Marks {
         candidate,

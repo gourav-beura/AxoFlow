@@ -18,7 +18,7 @@ use axoflow_langfuse::Account;
 use axoflow_pipeline::model_call::{ModelCall, batch_cost_nanodollars};
 use axoflow_pipeline::profile::Details;
 use axoflow_pipeline::scoring::{
-    BATCH_MAX, Candidate, Facts, Marks, PostingFacts, RequestOutcome, Standing, Turn,
+    BATCH_MAX, Candidate, Facts, Marks, PostingFacts, RequestOutcome, Standing, Turn, allowed,
     ceiling_nanodollars, check_answer, posting_block, standing,
 };
 use axoflow_reporting::{Fault, Reporter};
@@ -114,7 +114,8 @@ impl Scoring {
     }
 }
 
-/// The digest that stands for the candidate block in the database, so no profile text is stored twice.
+/// The digest that stands for the candidate in the database, so no profile text is stored twice. It is taken before any
+/// text is replaced, so a change to a name, a contact detail or a link, which are not sent, changes nothing.
 fn mark(block: &str) -> String {
     Sha256::digest(block.as_bytes())
         .iter()
@@ -126,7 +127,9 @@ fn mark(block: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct AccountCandidate {
     pub details: Details,
-    pub candidate: Candidate,
+    /// What may be sent, before any text is replaced or cut: what an answer is checked against.
+    pub saved: Candidate,
+    /// The candidate block that is sent.
     pub block: String,
     pub mark: String,
 }
@@ -146,15 +149,13 @@ pub async fn candidate_of(
     };
     match read.await {
         Ok(Some((details, answers))) => {
-            let candidate = sent_candidate(
-                &details,
-                answers.iter().map(|answer| (&answer.key, &answer.reply)),
-            );
-            let block = candidate_block(&candidate);
-            let mark = mark(&block);
+            let replies = || answers.iter().map(|answer| (&answer.key, &answer.reply));
+            let block = candidate_block(&sent_candidate(&details, replies()));
+            let saved = allowed(&details, replies());
+            let mark = mark(&candidate_block(&saved));
             Ok(Some(AccountCandidate {
                 details,
-                candidate,
+                saved,
                 block,
                 mark,
             }))
@@ -404,7 +405,7 @@ impl<S: Scorer> Task<S> {
                         .into_iter()
                         .filter_map(|text| text.as_deref())
                         .collect();
-                    check_answer(reported, candidate.map(|c| &c.candidate), &posting, changed)
+                    check_answer(reported, candidate.map(|c| &c.saved), &posting, changed)
                 }
                 _ => None,
             };
@@ -427,6 +428,7 @@ impl<S: Scorer> Task<S> {
                 request.account_id,
                 scored_call(
                     request.job_id,
+                    request.instruction_version,
                     sizes.0,
                     sizes.1,
                     model,

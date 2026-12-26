@@ -1745,6 +1745,12 @@ textarea.inp {
   align-items: center;
   gap: 4px 8px;
 }
+/* The button does not take the line's small gray text, which would make it look disabled. */
+.score-older .btn {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+}
 @media (max-width: 899px) {
   .hbar .search.big::after {
     display: none;

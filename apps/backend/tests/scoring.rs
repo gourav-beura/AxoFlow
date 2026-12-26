@@ -21,7 +21,8 @@ use std::time::Duration;
 use axoflow_backend::access::Access;
 use axoflow_backend::dashboard::router;
 use axoflow_backend::scoring::{Scorer, Scoring, Task, run};
-use axoflow_backend::settings::{Dashboard, TracingSettings};
+use axoflow_backend::server::{finish_scoring, scorer_for};
+use axoflow_backend::settings::{Dashboard, ReportingSettings, TracingSettings};
 use axoflow_backend::tracing::Tracer;
 use axoflow_db::{Owner, Store};
 use axoflow_pipeline::answers::{Change, Reply};
@@ -32,10 +33,13 @@ use axoflow_reporting::Reporter;
 use axoflow_resume::{BatchError, BatchState, ClaudeReader, ScoreAnswer, ScoreLine, ScoreRequest};
 use serde_json::{Value, json};
 use sqlx::postgres::PgPool;
-use support::{SESSION_ACCOUNT, SESSION_COOKIE, fresh, server_pool, sign_in};
+use support::{
+    SESSION_ACCOUNT, SESSION_COOKIE, event, fresh, next, nothing_more, server_pool, sign_in,
+    stand_in,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 const LOGIN: &str = "dev@example.com";
 
@@ -50,6 +54,10 @@ struct Service {
     answer: Option<ScoreAnswer>,
     batches: Vec<Vec<ScoreRequest>>,
     checks: usize,
+    /// A create call does not answer until this is notified.
+    gate: Option<Arc<Notify>>,
+    /// The score of a request by a text of its candidate block, when not every request gets the same.
+    by_candidate: Vec<(&'static str, f64)>,
 }
 
 #[derive(Clone, Default)]
@@ -106,7 +114,13 @@ impl Scorer for Fake {
             .create
             .clone()
             .map_or_else(|| Ok(format!("msgbatch_{}", service.batches.len())), Err);
-        async move { result }
+        let gate = service.gate.clone();
+        async move {
+            if let Some(gate) = gate {
+                gate.notified().await;
+            }
+            result
+        }
     }
 
     fn state(&self, _: &str) -> impl Future<Output = Result<BatchState, BatchError>> + Send {
@@ -129,10 +143,14 @@ impl Scorer for Fake {
             .flatten()
             .map(|request| ScoreLine {
                 custom_id: request.custom_id.clone(),
-                answer: service
-                    .answer
-                    .clone()
-                    .unwrap_or_else(|| answered(4.6, &["Rust"])),
+                answer: service.answer.clone().unwrap_or_else(|| {
+                    let score = service
+                        .by_candidate
+                        .iter()
+                        .find(|(text, _)| request.candidate_block.contains(text))
+                        .map_or(4.6, |&(_, score)| score);
+                    answered(score, &["Rust"])
+                }),
             })
             .collect();
         async move { Ok(lines) }
@@ -407,7 +425,13 @@ async fn unscored_jobs_go_first_then_updates_and_accounts_take_turns() {
     let me = setup.me.account_id;
     let old = pulled(&setup, me, "mine-scored", 50).await;
     setup.score().await;
-    setup.store.request_score_refresh(me, &[old]).await.unwrap();
+    let scored = setup.store.score_jobs(me, Some(old), false).await.unwrap();
+    let last = scored[0].last.as_ref().unwrap().id;
+    setup
+        .store
+        .request_score_refresh(me, &[last])
+        .await
+        .unwrap();
     let newest = pulled(&setup, me, "mine-newest", 1).await;
     let older = pulled(&setup, me, "mine-older", 9).await;
     let theirs = pulled(&setup, other.account_id, "theirs", 5).await;
@@ -700,11 +724,8 @@ async fn collector() -> (SocketAddr, tokio::sync::oneshot::Receiver<String>) {
     (addr, received)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_scored_job_is_traced_with_its_account_and_no_session_or_profile_text() {
-    let setup = setup("scoring trace").await;
-    pulled(&setup, setup.me.account_id, "one", 1).await;
-    let (addr, received) = collector().await;
+/// A tracer that sends to a local stand-in for Langfuse.
+fn tracer_to(addr: SocketAddr) -> Tracer {
     let url = format!("http://{addr}/llmops");
     let settings = TracingSettings::from_lookup(&|name: &str| match name {
         "AXOFLOW_LANGFUSE_URL" => Some(url.clone()),
@@ -714,14 +735,33 @@ async fn a_scored_job_is_traced_with_its_account_and_no_session_or_profile_text(
     })
     .unwrap()
     .unwrap();
-    let tracer = Tracer::start(Some(&settings)).unwrap();
-    let task = setup.traced(tracer.clone());
+    Tracer::start(Some(&settings)).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scored_job_is_traced_with_its_account_and_no_session_or_profile_text() {
+    let setup = setup("scoring trace").await;
+    pulled(&setup, setup.me.account_id, "one", 1).await;
+    let (addr, received) = collector().await;
+    let task = setup.traced(tracer_to(addr));
     task.tick().await;
     task.tick().await;
     let request = tokio::time::timeout(Duration::from_secs(10), received)
         .await
         .expect("a trace arrives")
         .unwrap();
+    assert_eq!(attribute(&request, "langfuse.version"), "1");
+    let usage: Value =
+        serde_json::from_str(&attribute(&request, "langfuse.observation.usage_details")).unwrap();
+    assert_eq!(
+        usage,
+        json!({"input": 1_000, "output": 100, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 1_000})
+    );
+    // The batch price: half of a single call's.
+    assert_eq!(
+        attribute(&request, "langfuse.observation.cost_details"),
+        "{\"total\":0.002750000}"
+    );
     for part in ["score-job", "scoring", "owner@example.com", "Rust"] {
         assert!(request.contains(part), "{part}: {request}");
     }
@@ -733,6 +773,449 @@ async fn a_scored_job_is_traced_with_its_account_and_no_session_or_profile_text(
     ] {
         assert!(!request.contains(part), "{part}: {request}");
     }
+}
+
+/// The text of one attribute of the span in a trace request.
+fn attribute(request: &str, key: &str) -> String {
+    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    let body: Value = serde_json::from_str(body).unwrap();
+    body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|attribute| attribute["key"] == key)
+        .and_then(|attribute| attribute["value"]["stringValue"].as_str())
+        .unwrap_or_else(|| panic!("no {key}"))
+        .to_string()
+}
+
+/// A batch the previous build sent is recorded with its instruction version, and not with this build's text.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_of_a_previous_build_is_traced_with_its_own_version() {
+    let setup = setup("scoring old version").await;
+    pulled(&setup, setup.me.account_id, "one", 1).await;
+    let (addr, received) = collector().await;
+    let task = setup.traced(tracer_to(addr));
+    task.tick().await;
+    setup
+        .run_sql("UPDATE score_requests SET instruction_version = 7")
+        .await;
+    task.tick().await;
+    let request = tokio::time::timeout(Duration::from_secs(10), received)
+        .await
+        .expect("a trace arrives")
+        .unwrap();
+    assert_eq!(attribute(&request, "langfuse.version"), "7");
+    assert!(!request.contains("You score how well"), "{request}");
+}
+
+/// A signed-in account beside the first one: its owner and the headers its requests carry.
+async fn second(setup: &Setup) -> (Owner, [(&'static str, &'static str); 3]) {
+    let token = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+    let other = support::db::account(
+        &setup.store,
+        "other@example.com",
+        axoflow_backend::session::hash_secret(token),
+    )
+    .await;
+    let headers = [
+        ("Tailscale-User-Login", LOGIN),
+        (
+            "Cookie",
+            "__Host-axoflow_session=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+        ),
+        ("AxoFlow-Account", "b3RoZXJAZXhhbXBsZS5jb20"),
+    ];
+    (other, headers)
+}
+
+/// AC12: two accounts with the same posting.
+#[tokio::test(flavor = "multi_thread")]
+async fn accounts_with_one_posting_stay_apart() {
+    let setup = setup("scoring apart").await;
+    let (other, theirs_headers) = second(&setup).await;
+    save_answer(
+        &setup.store,
+        &setup.me,
+        "target_locations",
+        None,
+        "Alphaville",
+    )
+    .await;
+    save_profile(
+        &setup.store,
+        &setup.me,
+        "Builds Rust alpha tools.",
+        "+1 512 555 0142",
+    )
+    .await;
+    save_answer(&setup.store, &other, "target_titles", None, "Engineer").await;
+    save_answer(&setup.store, &other, "target_locations", None, "Bravotown").await;
+    save_profile(
+        &setup.store,
+        &other,
+        "Builds Rust bravo tools.",
+        "+1 512 555 0199",
+    )
+    .await;
+    let mine = pulled(&setup, setup.me.account_id, "shared", 1).await;
+    let theirs: i64 = sqlx::query_scalar(
+        "INSERT INTO jobs (posting_id, account_id, reason, stage, guided, sent_by_you, maybe_submitted, \
+         review_rounds, approved, entered_at_ms) SELECT posting_id, $2, reason, stage, guided, sent_by_you, \
+         maybe_submitted, review_rounds, approved, entered_at_ms FROM jobs WHERE id = $1 RETURNING id",
+    )
+    .bind(mine)
+    .bind(other.account_id)
+    .fetch_one(&setup.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE job_work SET held = TRUE, listed = TRUE WHERE job_id = $1")
+        .bind(theirs)
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    setup
+        .fake
+        .set(|s| s.by_candidate = vec![("alpha", 4.0), ("bravo", 3.0)]);
+    setup.tick().await;
+
+    let sent: Vec<(i64, i64)> = sqlx::query_as("SELECT id, job_id FROM score_requests ORDER BY id")
+        .fetch_all(&setup.pool)
+        .await
+        .unwrap();
+    let batch = &setup.fake.batches()[0];
+    assert_eq!((sent.len(), batch.len()), (2, 2));
+    for (id, job_id) in sent {
+        let request = batch
+            .iter()
+            .find(|r| r.custom_id == format!("score-{id}"))
+            .unwrap();
+        let (own, not) = if job_id == mine {
+            (["alpha", "Alphaville"], ["bravo", "Bravotown"])
+        } else {
+            (["bravo", "Bravotown"], ["alpha", "Alphaville"])
+        };
+        for text in own {
+            assert!(request.candidate_block.contains(text), "{job_id}: {text}");
+        }
+        for text in not {
+            assert!(!request.candidate_block.contains(text), "{job_id}: {text}");
+        }
+    }
+
+    setup.tick().await;
+    let addr = serve(&setup).await;
+    for (headers, own, not, score) in [
+        (OWNER_HEADERS, mine, theirs, 4.0),
+        (theirs_headers, theirs, mine, 3.0),
+    ] {
+        let (status, body) = http(addr, "GET", "/api/jobs", &headers, "").await;
+        assert_eq!(status, 200, "{body}");
+        let list: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(list["jobs"].as_array().unwrap().len(), 1);
+        assert_eq!(job(&list, own)["score"], score);
+        let (status, body) = http(addr, "GET", &format!("/api/jobs/{not}"), &headers, "").await;
+        assert_eq!(status, 404, "{body}");
+    }
+
+    // Both are out of date, and the button queues the caller's alone.
+    setup
+        .run_sql("UPDATE postings SET title = 'Senior Engineer'")
+        .await;
+    let origin = format!("http://{addr}");
+    let right = [
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    assert_eq!(refresh(addr, &right).await, 204);
+    let marked: Vec<i64> = sqlx::query_scalar("SELECT job_id FROM score_requests WHERE refresh")
+        .fetch_all(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(marked, [mine]);
+}
+
+/// AC8: with room for four requests, the order decides which are sent.
+#[tokio::test]
+async fn with_room_for_four_the_unscored_jobs_are_taken_before_an_update() {
+    let setup = setup("scoring four").await;
+    let (other, _) = second(&setup).await;
+    save_answer(&setup.store, &other, "target_titles", None, "Engineer").await;
+    save_profile(&setup.store, &other, "Writes Rust.", "+1 512 555 0199").await;
+    let me = setup.me.account_id;
+    let old = pulled(&setup, me, "mine-scored", 50).await;
+    setup.score().await;
+    let scored = setup.store.score_jobs(me, Some(old), false).await.unwrap();
+    let last = scored[0].last.as_ref().unwrap().id;
+    setup
+        .store
+        .request_score_refresh(me, &[last])
+        .await
+        .unwrap();
+    let newest = pulled(&setup, me, "mine-newest", 1).await;
+    let older = pulled(&setup, me, "mine-older", 9).await;
+    let theirs = pulled(&setup, other.account_id, "theirs-new", 5).await;
+    let theirs_older = pulled(&setup, other.account_id, "theirs-old", 20).await;
+    // The requests differ by a few bytes, so four and a half of one is room for four.
+    let ceiling: i64 = sqlx::query_scalar("SELECT max(reserved_nano) FROM score_requests")
+        .fetch_one(&setup.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE score_days SET committed_nano = 1000000000 - $1")
+        .bind(ceiling * 9 / 2)
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    setup.tick().await;
+    let sent: Vec<i64> = sqlx::query_scalar(
+        "SELECT job_id FROM score_requests WHERE batch_id = (SELECT max(id) FROM score_batches) ORDER BY id",
+    )
+    .fetch_all(&setup.pool)
+    .await
+    .unwrap();
+    assert_eq!(sent, [newest, theirs, older, theirs_older]);
+}
+
+/// AC9: what is not sent makes no score older, also when it stands in a text that is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_to_a_contact_detail_that_stands_in_a_sent_text_changes_nothing() {
+    let setup = setup("scoring contact").await;
+    save_answer(
+        &setup.store,
+        &setup.me,
+        "target_locations",
+        None,
+        "United States",
+    )
+    .await;
+    save_profile(
+        &setup.store,
+        &setup.me,
+        "Rust work in Chicago and the United States, by Grace.",
+        "+1 512 555 0142",
+    )
+    .await;
+    let id = pulled(&setup, setup.me.account_id, "one", 1).await;
+    setup.score().await;
+    let version = setup
+        .store
+        .profile(setup.me.account_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut details = version.details;
+    details.name = Some("Grace Hopper".into());
+    details.address.city = Some("Chicago".into());
+    details.address.country = Some("United States".into());
+    details.website = Some("https://grace.example.com".into());
+    setup
+        .store
+        .save_profile(&setup.me, Some(version.version), None, details)
+        .await
+        .unwrap();
+    let list = jobs(serve(&setup).await).await;
+    assert_eq!(job(&list, id)["match"]["stale"], false);
+    assert_eq!(list["scoring"]["stale"], 0);
+}
+
+/// A phrase counts when it stands in the saved profile: the mark of a removed value does not, and a skill that only
+/// stands in a text that was left out is not missing from the profile.
+#[tokio::test(flavor = "multi_thread")]
+async fn phrases_are_checked_against_the_saved_profile() {
+    for (name, fits) in [
+        ("scoring mark", "[removed]"),
+        ("scoring marked phrase", "Led a team in [removed]"),
+    ] {
+        let setup = setup(name).await;
+        let profile = setup
+            .store
+            .profile(setup.me.account_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut details = profile.details;
+        details.address.city = Some("Zyxville".into());
+        details.summary = Some("Led a team in Zyxville.".into());
+        setup
+            .store
+            .save_profile(&setup.me, Some(profile.version), None, details)
+            .await
+            .unwrap();
+        let id = pulled(&setup, setup.me.account_id, "one", 1).await;
+        setup.fake.set(|s| s.answer = Some(answered(4.6, &[fits])));
+        setup.score().await;
+        let list = jobs(serve(&setup).await).await;
+        assert_eq!(job(&list, id)["scoreState"], "failed", "{fits}");
+    }
+
+    let setup = setup("scoring left out").await;
+    save_profile(
+        &setup.store,
+        &setup.me,
+        "Ran Kafka for customer 123456789.",
+        "+1 512 555 0142",
+    )
+    .await;
+    let id = pulled(&setup, setup.me.account_id, "one", 1).await;
+    setup.score().await;
+    assert!(!setup.fake.batches()[0][0].candidate_block.contains("Kafka"));
+    let list = jobs(serve(&setup).await).await;
+    assert_eq!(job(&list, id)["match"]["gaps"], json!([]));
+}
+
+/// A profile the rules refuse leaves its account out, and the others are scored.
+#[tokio::test]
+async fn a_refused_profile_leaves_out_its_account_alone() {
+    let setup = setup("scoring refused row").await;
+    let (other, _) = second(&setup).await;
+    save_answer(&setup.store, &other, "target_titles", None, "Engineer").await;
+    save_profile(&setup.store, &other, "Writes Rust.", "+1 512 555 0199").await;
+    pulled(&setup, setup.me.account_id, "mine", 1).await;
+    let theirs = pulled(&setup, other.account_id, "theirs", 2).await;
+    sqlx::query("UPDATE profile SET details = '{\"skills\": 3}'::jsonb WHERE account_id = $1")
+        .bind(setup.me.account_id)
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    setup.tick().await;
+    let sent: Vec<i64> = sqlx::query_scalar("SELECT job_id FROM score_requests")
+        .fetch_all(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(sent, [theirs]);
+}
+
+/// A reporter that sends errors to a local stand-in for GlitchTip.
+fn reporter_to(addr: SocketAddr) -> Reporter {
+    let dsn = format!("http://abc123@{addr}/errors/2");
+    axoflow_backend::reports::start(&ReportingSettings::from_lookup(&|name: &str| {
+        (name == "GLITCHTIP_DSN").then(|| dsn.clone())
+    }))
+}
+
+/// AC15: one `job_scoring` event, with nothing of the call, the account or the job in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_key_and_a_database_failure_are_reported_with_no_detail() {
+    for broken_database in [false, true] {
+        let setup = setup(if broken_database {
+            "scoring report database"
+        } else {
+            "scoring report key"
+        })
+        .await;
+        pulled(&setup, setup.me.account_id, "secretjob", 1).await;
+        let (addr, received) = stand_in();
+        let task = Task {
+            reporter: reporter_to(addr),
+            ..setup.task()
+        };
+        if broken_database {
+            setup
+                .run_sql("ALTER TABLE score_batches RENAME TO score_batches_gone")
+                .await;
+        } else {
+            setup.fake.set(|s| {
+                s.check = Some(BatchError::Refused(Some("req_invented".to_string())));
+            });
+        }
+        task.tick().await;
+        let request = next(&received);
+        assert_eq!(event(&request)["transaction"], "job_scoring");
+        for absent in [
+            "req_invented",
+            "owner@example.com",
+            LOGIN,
+            "secretjob",
+            "Acme",
+            "example.com/",
+            "score_batches",
+            "Builds services",
+        ] {
+            assert!(!request.contains(absent), "{absent}: {request}");
+        }
+        nothing_more(&received);
+    }
+}
+
+#[test]
+fn scoring_is_on_only_with_a_key_and_the_pull() {
+    let key = Some("sk-ant-invented-never-real");
+    assert!(scorer_for(key, true).is_some());
+    assert!(scorer_for(key, false).is_none());
+    assert!(scorer_for(None, true).is_none());
+}
+
+/// A stop while a create call is under way lets it finish, and the batch is stored as sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_lets_the_create_call_under_way_finish() {
+    let setup = setup("scoring stop create").await;
+    pulled(&setup, setup.me.account_id, "one", 1).await;
+    let gate = Arc::new(Notify::new());
+    setup.fake.set(|s| s.gate = Some(Arc::clone(&gate)));
+    let (stop, stopped) = watch::channel(false);
+    let task = tokio::spawn(run(
+        setup.store.clone(),
+        setup.fake.clone(),
+        setup.scoring.clone(),
+        Tracer::off(),
+        Reporter::off(),
+        Duration::from_secs(3600),
+        stopped,
+    ));
+    for _ in 0..1000 {
+        if !setup.fake.batches().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(setup.fake.batches().len(), 1);
+    stop.send(true).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!task.is_finished(), "the call is left to finish");
+    gate.notify_one();
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("the task ends")
+        .unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM score_batches")
+        .fetch_one(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "sent");
+}
+
+/// The server waits for the task for what is left of the grace, and no longer.
+#[tokio::test]
+async fn the_server_gives_the_scoring_task_what_is_left_of_the_grace() {
+    let finished = Arc::new(Mutex::new(false));
+    let done = Arc::clone(&finished);
+    let task = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        *done.lock().unwrap() = true;
+    });
+    let now = Some(tokio::time::Instant::now());
+    finish_scoring(task, now, Duration::from_secs(10)).await;
+    assert!(
+        *finished.lock().unwrap(),
+        "a call within the grace finishes"
+    );
+
+    let task = tokio::spawn(std::future::pending::<()>());
+    let ended = task.abort_handle();
+    let long_ago = Some(tokio::time::Instant::now());
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        finish_scoring(task, long_ago, Duration::from_millis(50)),
+    )
+    .await
+    .expect("a call past the grace is not waited for");
+    for _ in 0..100 {
+        if ended.is_finished() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(ended.is_finished());
 }
 
 #[tokio::test]

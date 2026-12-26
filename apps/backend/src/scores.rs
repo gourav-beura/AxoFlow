@@ -91,8 +91,8 @@ pub(crate) async fn read(
         } = standing_of(&found, candidate.as_ref());
         scores.sent += u64::from(sending && found.eligible);
         scores.waiting += u64::from(send.is_some());
-        if queueable {
-            scores.queueable.push(found.job_id);
+        if queueable && let Some(last) = &found.last {
+            scores.queueable.push(last.id);
         }
         scores.jobs.insert(
             found.job_id,

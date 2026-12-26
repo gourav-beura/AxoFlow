@@ -160,7 +160,8 @@ test("Update queues the older scores, says when it failed, and keeps the focus o
   assert.equal(posts()[0].init.body, "{}");
 
   await page.answer("/api/scores/refresh", 500, { code: "internal", message: "no" });
-  assert.match(line(page).textContent, /Couldn’t update\. Try again\./);
+  // Announced, since the focus stays on the button.
+  assert.match(line(page).querySelector('[role="alert"]').textContent, /^Couldn’t update\. Try again\.$/);
   assert.equal(button.getAttribute("aria-disabled"), "false");
 
   await page.click(button);
@@ -170,6 +171,16 @@ test("Update queues the older scores, says when it failed, and keeps the focus o
   assert.equal(page.button("Update 18 scores"), undefined);
   assert.equal(page.doc.activeElement, line(page));
   await page.unmount();
+});
+
+test("the line does not call a job that couldn't be scored an older score", async () => {
+  const failed = job("f", null, { scoreState: "failed" });
+  for (const [stale, said] of [[1, "1 job has"], [3, "3 jobs have"]]) {
+    const page = await open([...JOBS, failed], "/", { stale });
+    assert.equal(line(page).querySelector(".score-older").querySelector("span").textContent, `${said} an older score or couldn’t be scored.`);
+    assert.doesNotMatch(line(page).textContent, /from before your profile/);
+    await page.unmount();
+  }
 });
 
 const APPLICATION = (more, description = "Build services.") => ({

@@ -103,12 +103,10 @@ where
     let dashboard_listener = tokio::net::TcpListener::bind(config.dashboard.addr)
         .await
         .map_err(|_| format!("could not listen on {}", config.dashboard.addr))?;
-    // Scoring needs both: a key to call with, and pulled jobs to score.
-    let scorer = config
-        .anthropic_api_key
-        .as_ref()
-        .filter(|_| config.pull_jobs)
-        .and_then(|key| ClaudeScorer::new(key.expose()));
+    let scorer = scorer_for(
+        config.anthropic_api_key.as_ref().map(|key| key.expose()),
+        config.pull_jobs,
+    );
     let scoring = Scoring::new(scorer.is_some());
     let (stop_scoring, scoring_stopped) = watch::channel(false);
     let scoring_task = scorer.map(|scorer| {
@@ -160,21 +158,33 @@ where
         SHUTDOWN_GRACE,
     )
     .await;
-    // A create call under way gets what is left of the grace. A batch that is not confirmed is counted as spent.
-    if let Some(mut task) = scoring_task {
+    if let Some(task) = scoring_task {
         let since = *signal_time.borrow_and_update();
-        let left = since.map_or(Duration::ZERO, |at| {
-            SHUTDOWN_GRACE.saturating_sub(at.elapsed())
-        });
-        if tokio::time::timeout(left, &mut task).await.is_err() {
-            task.abort();
-        }
+        finish_scoring(task, since, SHUTDOWN_GRACE).await;
     }
     // What the pull has not saved is read again after a restart.
     if let Some(pulling) = pulling {
         pulling.abort();
     }
     outcome
+}
+
+/// What scores jobs, when this server does: it needs a key to call with and the pull, which gives it jobs to score.
+pub fn scorer_for(api_key: Option<&str>, pull_jobs: bool) -> Option<ClaudeScorer> {
+    api_key.filter(|_| pull_jobs).and_then(ClaudeScorer::new)
+}
+
+/// Gives the scoring task what is left of the grace since the stop signal, so that a create call under way finishes,
+/// and then ends it. A batch that is not confirmed is counted as spent.
+pub async fn finish_scoring(
+    mut task: tokio::task::JoinHandle<()>,
+    signalled: Option<tokio::time::Instant>,
+    grace: Duration,
+) {
+    let left = signalled.map_or(Duration::ZERO, |at| grace.saturating_sub(at.elapsed()));
+    if tokio::time::timeout(left, &mut task).await.is_err() {
+        task.abort();
+    }
 }
 
 /// Runs the endpoint on `listener` and the lease sweep on `store` until `shutdown` completes, then lets running steps

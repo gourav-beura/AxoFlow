@@ -48,7 +48,27 @@ function Standing({ scoring }: { readonly scoring: Scoring }) {
   return null;
 }
 
-export function ScoringStatus({ scoring, onUpdated }: { readonly scoring: Scoring; readonly onUpdated: () => void }) {
+// What the update button is for. `stale` also counts jobs that failed and never had a score, so the sentence about
+// changed inputs is used only when the list holds none.
+function Older({ count, anyFailed }: { readonly count: number; readonly anyFailed: boolean }) {
+  if (anyFailed) {
+    return (
+      <span>
+        {jobs(count)} {count === 1 ? "has" : "have"} an older score or couldn&rsquo;t be scored.
+      </span>
+    );
+  }
+  return (
+    <span>
+      <Counter value={count} /> {count === 1 ? "score is" : "scores are"} from before your profile, answers or the posting
+      changed.
+    </span>
+  );
+}
+
+type Props = { readonly scoring: Scoring; readonly anyFailed: boolean; readonly onUpdated: () => void };
+
+export function ScoringStatus({ scoring, anyFailed, onUpdated }: Props) {
   const [send, setSend] = useState<"ready" | "sending" | "failed">("ready");
   // The line stays while it holds the focus, so the button can go without the focus falling to the page.
   const [held, setHeld] = useState(false);
@@ -92,10 +112,7 @@ export function ScoringStatus({ scoring, onUpdated }: { readonly scoring: Scorin
       <Standing scoring={scoring} />
       {older > 0 ? (
         <p className="score-older">
-          <span>
-            <Counter value={older} /> {older === 1 ? "score is" : "scores are"} from before your profile, answers or the
-            posting changed.
-          </span>
+          <Older count={older} anyFailed={anyFailed} />
           <button
             type="button"
             className="btn sec"
@@ -104,7 +121,7 @@ export function ScoringStatus({ scoring, onUpdated }: { readonly scoring: Scorin
           >
             Update {older} {older === 1 ? "score" : "scores"}
           </button>
-          {send === "failed" ? <span>Couldn&rsquo;t update. Try again.</span> : null}
+          {send === "failed" ? <span role="alert" className="bad">Couldn&rsquo;t update. Try again.</span> : null}
         </p>
       ) : scoring.state === "idle" ? (
         <p>Match scores are up to date.</p>

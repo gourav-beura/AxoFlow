@@ -35,8 +35,8 @@ pub use job::{Job, Posting};
 pub use listing::{HistoryRow, JobDetail, JobView, Listing, PULLED_LIMIT};
 pub use profile::{ResumeFile, ResumePlace, StoredFile, StoredProfile, StoredResume};
 pub use scores::{
-    NewScoreRequest, OpenBatch, OpenRequest, Reserved, ScoreDay, ScoreJob, ScoreResult, Settled,
-    StoredRequest, StoredScore,
+    COMMIT_TO_DAY, NewScoreRequest, OpenBatch, OpenRequest, Reserved, ScoreDay, ScoreJob,
+    ScoreResult, Settled, StoredRequest, StoredScore,
 };
 pub use settings::Settings;
 pub use store::{MIGRATOR, NewJob, Store};

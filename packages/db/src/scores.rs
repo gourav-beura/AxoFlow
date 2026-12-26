@@ -45,8 +45,9 @@ const DAY: &str = "SELECT (t.at AT TIME ZONE s.time_zone)::date::text AS day, \
     AT TIME ZONE s.time_zone) * 1000)::bigint AS next_ms \
     FROM settings s, (SELECT coalesce(to_timestamp($1::bigint / 1000.0), clock_timestamp()) AS at) t WHERE s.id = 1";
 
-/// The only statement that adds to a day.
-const COMMIT_TO_DAY: &str = "UPDATE score_days SET committed_nano = committed_nano + $2, is_full = FALSE \
+/// The only statement that adds to a day. It is public so that a test can run it with a limit below the column's check.
+#[doc(hidden)]
+pub const COMMIT_TO_DAY: &str = "UPDATE score_days SET committed_nano = committed_nano + $2, is_full = FALSE \
     WHERE day = $1::date AND committed_nano + $2 <= $3";
 
 /// The request a job had last.
@@ -542,15 +543,21 @@ impl Store {
         Ok(Some(Settled { over_reservation }))
     }
 
-    /// Marks these jobs of the account to be scored again, on their latest request. A job of another account is left.
-    pub async fn request_score_refresh(&self, account_id: i64, jobs: &[i64]) -> Result<(), Error> {
+    /// Marks these requests of the account's jobs to be scored again. The caller names the requests it read, so one
+    /// made since then is left: a request is marked only while it is its job's latest and has a result. A request of
+    /// another account's job is left.
+    pub async fn request_score_refresh(
+        &self,
+        account_id: i64,
+        requests: &[i64],
+    ) -> Result<(), Error> {
         sqlx::query(
-            "UPDATE score_requests SET refresh = TRUE WHERE id IN (\
-             SELECT max(r.id) FROM score_requests r JOIN jobs j ON j.id = r.job_id \
-             WHERE j.account_id = $1 AND j.id = ANY($2) GROUP BY r.job_id)",
+            "UPDATE score_requests q SET refresh = TRUE FROM jobs j WHERE q.id = ANY($2) AND j.id = q.job_id \
+             AND j.account_id = $1 AND q.outcome IS NOT NULL \
+             AND q.id = (SELECT max(r.id) FROM score_requests r WHERE r.job_id = q.job_id)",
         )
         .bind(account_id)
-        .bind(jobs.to_vec())
+        .bind(requests.to_vec())
         .execute(&self.pool)
         .await?;
         Ok(())

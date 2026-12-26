@@ -42,6 +42,15 @@ fn lower(character: char) -> char {
 
 impl Secrets {
     pub(crate) fn of(all: [&Details; 2]) -> Secrets {
+        Secrets::collect(all, true)
+    }
+
+    /// As `of`, without the city, region and country, which a person types as a preference in an answer.
+    pub(crate) fn without_places(details: &Details) -> Secrets {
+        Secrets::collect([details, details], false)
+    }
+
+    fn collect(all: [&Details; 2], places: bool) -> Secrets {
         let mut values = Vec::new();
         let mut add = |value: &str, whole: bool| {
             let text: Vec<char> = value.trim().chars().map(lower).collect();
@@ -54,17 +63,16 @@ impl Secrets {
         let mut phones = Vec::new();
         for details in all {
             let address = &details.address;
+            let place = [&address.city, &address.region, &address.country];
             for value in [
                 &details.name,
                 &details.email,
                 &details.phone,
                 &address.street,
-                &address.city,
-                &address.region,
                 &address.postal_code,
-                &address.country,
             ]
             .into_iter()
+            .chain(place.into_iter().filter(|_| places))
             .flatten()
             {
                 add(value, false);

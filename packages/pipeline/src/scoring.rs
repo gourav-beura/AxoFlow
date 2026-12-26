@@ -123,19 +123,16 @@ pub struct SentAnswer {
 }
 
 impl Candidate {
-    /// Passes every text through `change`. A text it returns nothing for is left out.
-    pub fn change_texts(&mut self, change: &dyn Fn(&str) -> Option<String>) {
+    /// Passes every text of the profile through `change`. A text it returns nothing for is left out.
+    pub fn change_profile_texts(&mut self, change: &dyn Fn(&str) -> Option<String>) {
         let one = |text: &mut Option<String>| *text = text.take().and_then(|text| change(&text));
-        let many = |texts: &mut Vec<String>| {
-            *texts = texts.iter().filter_map(|text| change(text)).collect()
-        };
         let profile = &mut self.profile;
         one(&mut profile.summary);
         for e in &mut profile.experience {
             [&mut e.company, &mut e.title, &mut e.start, &mut e.end]
                 .into_iter()
                 .for_each(one);
-            many(&mut e.highlights);
+            change_all(&mut e.highlights, change);
         }
         for e in &mut profile.education {
             [&mut e.school, &mut e.degree, &mut e.field]
@@ -144,15 +141,26 @@ impl Candidate {
         }
         for p in &mut profile.projects {
             one(&mut p.name);
-            many(&mut p.highlights);
+            change_all(&mut p.highlights, change);
         }
-        many(&mut profile.skills);
+        change_all(&mut profile.skills, change);
         for c in &mut profile.certifications {
             [&mut c.name, &mut c.issuer].into_iter().for_each(one);
         }
+    }
+
+    /// As `change_profile_texts`, for the texts of the answers.
+    pub fn change_answer_texts(&mut self, change: &dyn Fn(&str) -> Option<String>) {
         for answer in &mut self.answers {
-            many(&mut answer.answer);
+            change_all(&mut answer.answer, change);
         }
+    }
+
+    /// Cuts the profile to its limit, by whole entries, and says so. It is done last, on the texts that are sent.
+    pub fn cut_to_limit(&mut self) {
+        let (profile, cut) = cut(core::mem::take(&mut self.profile));
+        self.profile = profile;
+        self.profile_was_cut = cut;
     }
 
     /// Every text of the profile, one by one. A phrase the answer credits must stand in one of them.
@@ -194,8 +202,23 @@ impl Candidate {
     }
 }
 
-/// Builds what may be sent from a saved profile and the account's replies. Declined questions are not sent.
+fn change_all(texts: &mut Vec<String>, change: &dyn Fn(&str) -> Option<String>) {
+    *texts = texts.iter().filter_map(|text| change(text)).collect();
+}
+
+/// What may be sent from a saved profile and the account's replies, within the profile's limit.
 pub fn candidate<'a>(
+    details: &Details,
+    answers: impl IntoIterator<Item = (&'a Key, &'a Reply)>,
+) -> Candidate {
+    let mut candidate = allowed(details, answers);
+    candidate.cut_to_limit();
+    candidate
+}
+
+/// Everything of a saved profile and the account's replies that may be sent, before any text is replaced or cut.
+/// Declined questions are not sent. An answer is checked against this, and its mark says when the inputs changed.
+pub fn allowed<'a>(
     details: &Details,
     answers: impl IntoIterator<Item = (&'a Key, &'a Reply)>,
 ) -> Candidate {
@@ -211,11 +234,10 @@ pub fn candidate<'a>(
             Reply::Declined {} => None,
         })
         .collect();
-    let (profile, profile_was_cut) = sent_profile(details);
     Candidate {
-        profile,
+        profile: allowed_profile(details),
         answers,
-        profile_was_cut,
+        profile_was_cut: false,
     }
 }
 
@@ -239,9 +261,9 @@ fn add<T>(
     false
 }
 
-/// The allowed fields, entry by entry until the limit. Each struct is taken apart with every field named, so a field
-/// added to the profile does not compile here until someone decides whether it is sent.
-fn sent_profile(details: &Details) -> (SentProfile, bool) {
+/// The allowed fields. Each struct is taken apart with every field named, so a field added to the profile does not
+/// compile here until someone decides whether it is sent.
+fn allowed_profile(details: &Details) -> SentProfile {
     let Details {
         name: _,
         email: _,
@@ -257,8 +279,89 @@ fn sent_profile(details: &Details) -> (SentProfile, bool) {
         skills,
         certifications,
     } = details;
-    let mut profile = SentProfile {
+    let experience = experience
+        .iter()
+        .map(
+            |Experience {
+                 company,
+                 title,
+                 location: _,
+                 start,
+                 end,
+                 highlights,
+             }| SentExperience {
+                company: company.clone(),
+                title: title.clone(),
+                start: start.clone(),
+                end: end.clone(),
+                highlights: highlights.clone(),
+            },
+        )
+        .collect();
+    let education = education
+        .iter()
+        .map(
+            |Education {
+                 school,
+                 degree,
+                 field,
+                 start: _,
+                 end: _,
+             }| SentEducation {
+                school: school.clone(),
+                degree: degree.clone(),
+                field: field.clone(),
+            },
+        )
+        .collect();
+    let projects = projects
+        .iter()
+        .map(
+            |Project {
+                 name,
+                 link: _,
+                 highlights,
+             }| SentProject {
+                name: name.clone(),
+                highlights: highlights.clone(),
+            },
+        )
+        .collect();
+    let certifications = certifications
+        .iter()
+        .map(
+            |Certification {
+                 name,
+                 issuer,
+                 date: _,
+             }| SentCertification {
+                name: name.clone(),
+                issuer: issuer.clone(),
+            },
+        )
+        .collect();
+    SentProfile {
         summary: summary.clone(),
+        experience,
+        education,
+        projects,
+        skills: skills.clone(),
+        certifications,
+    }
+}
+
+/// The profile entry by entry until the limit, and whether anything was left out.
+fn cut(whole: SentProfile) -> (SentProfile, bool) {
+    let SentProfile {
+        summary,
+        experience,
+        education,
+        projects,
+        skills,
+        certifications,
+    } = whole;
+    let mut profile = SentProfile {
+        summary,
         ..SentProfile::default()
     };
     let mut cut = false;
@@ -266,28 +369,14 @@ fn sent_profile(details: &Details) -> (SentProfile, bool) {
         profile.summary = None;
         cut = true;
     }
-    for Experience {
-        company,
-        title,
-        location: _,
-        start,
-        end,
-        highlights,
-    } in experience
-    {
-        let entry = SentExperience {
-            company: company.clone(),
-            title: title.clone(),
-            start: start.clone(),
-            end: end.clone(),
-            highlights: Vec::new(),
-        };
+    for mut entry in experience {
+        let highlights = core::mem::take(&mut entry.highlights);
         if !add(&mut profile, &mut cut, |p| &mut p.experience, entry) {
             continue;
         }
         for highlight in highlights {
             if let Some(last) = profile.experience.last_mut() {
-                last.highlights.push(highlight.clone());
+                last.highlights.push(highlight);
             }
             if !fits_limit(&profile) {
                 if let Some(last) = profile.experience.last_mut() {
@@ -297,46 +386,16 @@ fn sent_profile(details: &Details) -> (SentProfile, bool) {
             }
         }
     }
-    for Education {
-        school,
-        degree,
-        field,
-        start: _,
-        end: _,
-    } in education
-    {
-        let entry = SentEducation {
-            school: school.clone(),
-            degree: degree.clone(),
-            field: field.clone(),
-        };
+    for entry in education {
         add(&mut profile, &mut cut, |p| &mut p.education, entry);
     }
-    for Project {
-        name,
-        link: _,
-        highlights,
-    } in projects
-    {
-        let entry = SentProject {
-            name: name.clone(),
-            highlights: highlights.clone(),
-        };
+    for entry in projects {
         add(&mut profile, &mut cut, |p| &mut p.projects, entry);
     }
     for skill in skills {
-        add(&mut profile, &mut cut, |p| &mut p.skills, skill.clone());
+        add(&mut profile, &mut cut, |p| &mut p.skills, skill);
     }
-    for Certification {
-        name,
-        issuer,
-        date: _,
-    } in certifications
-    {
-        let entry = SentCertification {
-            name: name.clone(),
-            issuer: issuer.clone(),
-        };
+    for entry in certifications {
         add(&mut profile, &mut cut, |p| &mut p.certifications, entry);
     }
     (profile, cut)
@@ -462,7 +521,8 @@ pub struct Checked {
     pub concern: Concern,
 }
 
-/// Checks an answer against what is stored when it is read. None when it cannot be used: a score out of range, an
+/// Checks an answer against what is stored when it is read: `candidate` is the saved profile as `allowed` gives it,
+/// with no text replaced or cut, so that the mark of a removed value is never a phrase of it. None when it cannot be used: a score out of range, an
 /// unknown concern, or a score of 3.0 or more with no phrase from the profile while the inputs are those that were sent.
 pub fn check_answer(
     reported: Reported,
@@ -535,16 +595,40 @@ fn holds_link(phrase: &str) -> bool {
         || lower.contains('\u{ff20}')
         || lower.contains("://")
         || lower.contains("www.")
-        || lower.split_whitespace().any(|word| {
-            let host = word.split('/').next().unwrap_or_default();
-            let has_path = host.len() < word.len();
-            let ends = |endings: &[&str]| endings.iter().any(|ending| host.ends_with(ending));
-            ends(&[".com", ".org"])
-                || (has_path && ends(&[".net", ".io", ".dev", ".me", ".app", ".co", ".ai"]))
-        })
+        || holds_host(&lower)
 }
 
-/// The first `max` phrases of 2 to 60 characters, with no link, that pass `found`, which gets the phrase `plain`.
+/// Whether a host name stands in a text in lower case: one that ends in `.com` or `.org`, whatever follows it, or any
+/// with a dot and a path, a query or a port. `.js` is no ending, so that `Node.js/React` stays a phrase.
+fn holds_host(lower: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-');
+    let mut rest = lower;
+    while let Some(start) = rest.find(part) {
+        let tail = rest.get(start..).unwrap_or_default();
+        let length = tail.find(|c| !part(c)).unwrap_or(tail.len());
+        let (run, after) = tail.split_at_checked(length).unwrap_or((tail, ""));
+        rest = after;
+        let Some((host, ending)) = run.trim_matches(['.', '-']).rsplit_once('.') else {
+            continue;
+        };
+        if host.is_empty() || ending.chars().count() < 2 || !ending.chars().all(char::is_alphabetic)
+        {
+            continue;
+        }
+        let mut next = after.chars();
+        let followed = match next.next() {
+            Some('/' | '?' | '#') => true,
+            Some(':') => next.next().is_some_and(|c| c.is_ascii_digit()),
+            _ => false,
+        };
+        if matches!(ending, "com" | "org") || (followed && ending != "js") {
+            return true;
+        }
+    }
+    false
+}
+
+/// The first `max` phrases of 2 to 60 characters, with a letter or digit and no link, that pass `found`, which gets the phrase `plain`.
 fn kept(phrases: Vec<String>, max: usize, found: impl Fn(&str) -> bool) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for phrase in phrases {
@@ -552,6 +636,7 @@ fn kept(phrases: Vec<String>, max: usize, found: impl Fn(&str) -> bool) -> Vec<S
         let phrase = words.join(" ");
         let length = phrase.chars().count();
         if (2..=60).contains(&length)
+            && phrase.chars().any(char::is_alphanumeric)
             && !holds_link(&phrase)
             && !phrase.chars().any(char::is_control)
             && !kept.contains(&phrase)

@@ -10,22 +10,29 @@
 
 mod support;
 
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axoflow_backend::access::Access;
+use axoflow_backend::pull::ReadFeed;
 use axoflow_backend::server::{
-    DashboardEndpoint, SHUTDOWN_GRACE, run, run_all, serve_with, shutdown_signal,
+    DashboardEndpoint, SHUTDOWN_GRACE, run, run_all, serve_reading, serve_with, shutdown_signal,
 };
-use axoflow_backend::settings::{Config, Dashboard};
+use axoflow_backend::settings::{Config, Dashboard, ReportingSettings};
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_backend::tracing::Tracer;
+use axoflow_feeds::FeedError;
+use axoflow_pipeline::Job;
 use axoflow_pipeline::stage::{Stage, Step};
 use axoflow_reporting::Reporter;
 use axoflow_resume::ClaudeReader;
 use serde_json::json;
 use support::{
-    Script, TOKEN, act, call, fresh, new_job, send_step_and_keep_socket, station, to_awaiting,
-    verdict, wait_until_claimed, you,
+    SESSION_ACCOUNT, SESSION_COOKIE, Script, TOKEN, act, call, event, fresh, new_job, next,
+    send_step_and_keep_socket, server_pool, sign_in, stand_in, station, to_awaiting, verdict,
+    wait_until_claimed, you,
 };
 use tokio::net::TcpListener;
 
@@ -402,4 +409,167 @@ async fn the_stop_signal_stops_both_listeners() {
             "{address} still listens"
         );
     }
+}
+
+type Hook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync>;
+
+fn address_of(hook: &Hook) -> *const u8 {
+    std::ptr::from_ref(&**hook).cast()
+}
+
+/// Reporting AC1, AC2 and AC3 on the server `serve` runs: with reporting off the panic hook is left as it was, and with
+/// it on a failing dashboard request, the lease sweep, the job pull and a panic each reach GlitchTip with the deployed
+/// commit. The hook belongs to the whole process, so both cases are in one test.
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_reports_each_kind_of_failure_and_sets_no_hook_when_reporting_is_off() {
+    let (store, options) = fresh("serve reporting").await;
+    sign_in(&store).await;
+
+    let before = std::panic::take_hook();
+    let marker: Hook = Box::new(move |info| before(info));
+    let marked = address_of(&marker);
+    std::panic::set_hook(marker);
+    serve_with(config(&options), StandIns, std::future::ready(()))
+        .await
+        .unwrap();
+    let after = std::panic::take_hook();
+    assert_eq!(address_of(&after), marked, "no hook is set");
+    std::panic::set_hook(after);
+
+    store.set_lease_timing(2, 1).await.unwrap();
+    let pool = server_pool(options.clone()).await;
+    for table in ["jobs", "job_work", "application_answers"] {
+        let rename = format!("ALTER TABLE {table} RENAME TO {table}_gone");
+        sqlx::query(sqlx::AssertSqlSafe(rename))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let (errors, got_error) = stand_in();
+    let dsn = format!("http://abc123@{errors}/errors/2");
+    let mut config = config(&options);
+    config.reporting = ReportingSettings::from_lookup(&|name: &str| match name {
+        "GLITCHTIP_DSN" => Some(dsn.clone()),
+        "AXOFLOW_RELEASE" => Some("0123abc".to_string()),
+        _ => None,
+    });
+    config.pull_jobs = true;
+    // A port that was free a moment ago, since `serve` does not say which one it took.
+    let address = listener().await.local_addr().unwrap();
+    config.dashboard.addr = address;
+    let never: ReadFeed = Arc::new(
+        |platform, board: &str, _now, _wants: &dyn Fn(&Job) -> bool| {
+            Err(FeedError::Timeout {
+                platform,
+                board: board.to_string(),
+            })
+        },
+    );
+    let (stop, stopping) = tokio::sync::oneshot::channel::<()>();
+    let server = serve_reading(config, StandIns, never, async move {
+        let _ = stopping.await;
+    });
+    let client = async move {
+        let mut waits = 0;
+        while tokio::net::TcpStream::connect(address).await.is_err() {
+            waits += 1;
+            assert!(waits < 500, "the dashboard did not start");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let status = tokio::task::spawn_blocking(move || {
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .build()
+                .into();
+            agent
+                .get(format!("http://{address}/api/jobs/12"))
+                .header("Tailscale-User-Login", "dev@example.com")
+                .header("Cookie", SESSION_COOKIE)
+                .header(SESSION_ACCOUNT.0, SESSION_ACCOUNT.1)
+                .call()
+                .unwrap()
+                .status()
+                .as_u16()
+        })
+        .await
+        .unwrap();
+        assert_eq!(status, 500);
+        assert!(
+            std::thread::spawn(|| panic!("ada@example.com"))
+                .join()
+                .is_err()
+        );
+        let mut seen = tokio::task::spawn_blocking(move || {
+            (0..4)
+                .map(|_| {
+                    let event = event(&next(&got_error));
+                    assert_eq!(event["release"], "0123abc");
+                    event["transaction"].as_str().unwrap().to_string()
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap();
+        seen.sort();
+        assert_eq!(
+            seen,
+            ["GET /api/jobs/{id} 500", "job_pull", "lease_sweep", "panic"]
+        );
+        stop.send(()).unwrap();
+    };
+    let (served, ()) = tokio::join!(server, client);
+    served.unwrap();
+    // Drops the hook that reports, for the tests after this one.
+    drop(std::panic::take_hook());
+}
+
+/// Reporting AC9: the program starts with a wrong setting, and says so on one line that does not hold the value.
+#[tokio::test]
+async fn serve_starts_with_a_wrong_reporting_setting_and_names_it_once() {
+    let (_store, options) = fresh("serve wrong setting").await;
+    let url = support::db::url_of(&options);
+    let mut server = Command::new(env!("CARGO_BIN_EXE_axoflow-backend"))
+        .arg("serve")
+        .env_clear()
+        .envs([
+            ("DATABASE_URL", url.as_str()),
+            ("AXOFLOW_TOOLS_ADDR", "127.0.0.1:0"),
+            ("AXOFLOW_TOOLS_TOKEN", TOKEN),
+            ("AXOFLOW_STATIONS", "stand-in"),
+            ("AXOFLOW_DASHBOARD_LOGIN", "dev@example.com"),
+            ("AXOFLOW_DASHBOARD_ADDR", "127.0.0.1:0"),
+            ("GLITCHTIP_DSN", "https://secretkey@host.example/0"),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = BufReader::new(server.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .any(|line| line.starts_with("tools server listening on "));
+    server.kill().unwrap();
+    server.wait().unwrap();
+    let mut said = String::new();
+    server
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+
+    assert!(started, "{said}");
+    let named: Vec<&str> = said
+        .lines()
+        .filter(|line| line.contains("GLITCHTIP_DSN"))
+        .collect();
+    assert_eq!(named.len(), 1, "{said}");
+    assert!(
+        named[0].starts_with("reporting: not set up: GLITCHTIP_DSN "),
+        "{said}"
+    );
+    assert!(
+        !said.contains("secretkey") && !said.contains("host.example"),
+        "{said}"
+    );
 }

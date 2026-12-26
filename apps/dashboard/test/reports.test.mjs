@@ -157,6 +157,45 @@ test("an error whose name or stack throws or is not text does not make the liste
   assert.deepEqual(reports(), [{ kind: "error", page: "home", name: "Other", frames: [] }]);
 });
 
+test("an error whose stack has no frame of our scripts is not sent", () => {
+  client.newSession(EMAIL);
+  const { reports } = recording();
+  const page = started("/");
+  page.throws(thrown(new Error("x"), "Error: x\n    at <anonymous>:1:1\n    at Array.map (<anonymous>)"));
+  page.throws(thrown(new TypeError("x"), `TypeError: x\n    at ${ORIGIN}/:5:1\n    at ${ORIGIN}/jobs/12?q=nurse:9:2`));
+  page.rejects(thrown(new RangeError("x"), "global code@[native code]\n@debugger eval code:1:1"));
+  assert.deepEqual(reports(), []);
+});
+
+test("a DOM exception is sent as DOMException, whatever its name", () => {
+  client.newSession(EMAIL);
+  const { reports } = recording();
+  const page = started("/");
+  const failed = new DOMException("x", "QuotaExceededError");
+  Object.defineProperty(failed, "stack", { value: `@${ORIGIN}/assets/a.js:2:3` });
+  page.rejects(failed);
+  assert.deepEqual(reports(), [
+    { kind: "error", page: "home", name: "DOMException", frames: [{ file: "a.js", line: 2, position: 3 }] },
+  ]);
+});
+
+test("the app starts the error listeners", async () => {
+  client.newSession(EMAIL);
+  const { reports } = recording();
+  const window = createFakeWindow(fakeClock());
+  window.location = { origin: ORIGIN, pathname: "/profile" };
+  const restore = installGlobals(window);
+  try {
+    // The fake page has no #root, so main stops where it would draw the app.
+    await assert.rejects(renderer.load("/src/app/main.tsx"), /missing #root/);
+    for (const type of ["error", "unhandledrejection"]) assert.equal(window.listeners.get(type)?.size, 1, type);
+    for (const listener of window.listeners.get("error")) listener({ error: thrown(new TypeError("x"), "") });
+  } finally {
+    restore();
+  }
+  assert.deepEqual(reports(), [{ kind: "error", page: "profile", name: "TypeError", frames: [] }]);
+});
+
 test("one page load sends at most 20 errors, and nothing without an account", () => {
   client.newSession();
   const { reports } = recording();
@@ -236,4 +275,33 @@ test("a view is counted when the page or the job changes, and typing and filteri
   await React.act(async () => { root.unmount(); });
   restore();
   assert.deepEqual(reports().map((report) => report.page), ["home", "job", "job", "home"]);
+});
+
+test("each page that is opened is counted, the ones named other too", async () => {
+  const window = createFakeWindow(fakeClock());
+  const restore = installGlobals(window);
+  const { createRoot } = await import("react-dom/client");
+  const router = await renderer.load("react-router");
+  const { PageViews } = await renderer.load("/src/app/PageViews.tsx");
+  client.newSession(EMAIL);
+  const { requests, reports } = recording();
+  let navigate;
+  const Probe = () => {
+    navigate = router.useNavigate();
+    return null;
+  };
+  const container = window.document.createElement("div");
+  window.document.body.appendChild(container);
+  const root = createRoot(container);
+  await React.act(async () => {
+    root.render(React.createElement(router.MemoryRouter, { initialEntries: ["/review"] },
+      React.createElement(PageViews), React.createElement(Probe)));
+  });
+  for (const to of ["/review?q=x", "/today", "/sources", "/activity", "/outreach", "/controls", "/controls/"]) {
+    await React.act(async () => { navigate(to); await flush(); });
+  }
+  await React.act(async () => { root.unmount(); });
+  restore();
+  assert.deepEqual(reports().map((report) => report.page), Array(6).fill("other"));
+  for (const { init } of requests) assert.deepEqual(JSON.parse(init.body), { kind: "page", page: "other" });
 });

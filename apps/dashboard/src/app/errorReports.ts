@@ -29,11 +29,9 @@ function textOf(read: () => unknown): string {
   }
 }
 
-// The places a stack names, the throwing one first: those of our own scripts, and whether it names any other.
-function placesOf(stack: string, origin: string): { readonly frames: readonly ReportFrame[]; readonly foreign: boolean } {
+// The places of our own scripts that a stack names, the throwing one first.
+function placesOf(stack: string, origin: string): readonly ReportFrame[] {
   const frames: ReportFrame[] = [];
-  let ours = false;
-  let others = false;
   for (const text of stack.split("\n")) {
     if (!/^\s*at\s|@/.test(text)) continue;
     const found = PLACE.exec(text);
@@ -45,17 +43,13 @@ function placesOf(stack: string, origin: string): { readonly frames: readonly Re
     } catch {
       continue;
     }
-    if (url.origin !== origin) {
-      others = true;
-      continue;
-    }
-    ours = true;
+    if (url.origin !== origin) continue;
     const file = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
     const frame = { file, line: Number(line), position: Number(position) };
     const placed = [frame.line, frame.position].every((number) => number >= 1 && number <= MAX_PLACE);
     if (SCRIPT.test(file) && placed && frames.length < MAX_FRAMES) frames.push(frame);
   }
-  return { frames, foreign: others && !ours };
+  return frames;
 }
 
 // Chrome starts a stack with `Name: message`. It is taken off before the places are read, so that an address inside a
@@ -67,12 +61,15 @@ function withoutHead(stack: string, message: string): string {
   return at < 0 || stack.slice(0, at).includes("\n") ? stack : stack.slice(at + head.length);
 }
 
-// What is sent of a thrown value, or undefined when it is not sent: an aborted request, or an error that only code of
-// another origin, such as a browser extension, is in.
+// What is sent of a thrown value, or undefined when it is not sent: an aborted request, or an error whose stack names
+// no script of ours, such as one from a browser extension.
 function errorOf(value: unknown, origin: string): { name: ErrorName; frames: readonly ReportFrame[] } | undefined {
   let isError = false;
+  let isDomException = false;
   try {
     isError = value instanceof Error;
+    // Its name says what went wrong, such as `NotFoundError`, and is never `DOMException`.
+    isDomException = value instanceof DOMException;
   } catch {
     // Something that cannot even be asked is not an Error.
   }
@@ -80,10 +77,11 @@ function errorOf(value: unknown, origin: string): { name: ErrorName; frames: rea
   const name = typeof value === "object" && value !== null ? textOf(() => thrown.name) : "";
   if (name === "AbortError") return undefined;
   if (!isError) return { name: "Other", frames: [] };
-  const stack = withoutHead(textOf(() => thrown.stack), textOf(() => thrown.message));
-  const { frames, foreign } = placesOf(stack, origin);
-  if (foreign) return undefined;
-  return { name: NAMES.find((known) => known === name) ?? "Other", frames };
+  // An error with no stack at all is sent, with no places.
+  const stack = textOf(() => thrown.stack);
+  const frames = placesOf(withoutHead(stack, textOf(() => thrown.message)), origin);
+  if (stack !== "" && frames.length === 0) return undefined;
+  return { name: isDomException ? "DOMException" : (NAMES.find((known) => known === name) ?? "Other"), frames };
 }
 
 // Listens for what nothing caught. It never calls preventDefault, so the console shows what it did before. `base` is the

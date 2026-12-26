@@ -8,8 +8,9 @@ import { pageName } from "./pageName.ts";
 export function PageViews() {
   const { pathname } = useLocation();
   const page = pageName(pathname);
-  // Which view this is. Only the job page tells one address from another, and only here: it is never sent.
-  const view = page === "job" ? pathname.replace(/\/+$/, "") : page;
+  // Which view this is. A job's page and the pages named `other` are told apart by their address, only here: it is never
+  // sent.
+  const view = page === "job" || page === "other" ? pathname.replace(/\/+$/, "") : page;
   const counted = useRef<string | undefined>(undefined);
 
   useEffect(() => {

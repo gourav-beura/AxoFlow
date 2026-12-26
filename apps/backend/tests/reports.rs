@@ -16,7 +16,6 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use axoflow_backend::access::Access;
@@ -31,65 +30,14 @@ use axoflow_pipeline::Job;
 use axoflow_reporting::Reporter;
 use axoflow_resume::ClaudeReader;
 use serde_json::{Value, json};
-use support::{SESSION_ACCOUNT, SESSION_COOKIE, fresh, server_pool, sign_in};
+use support::{
+    SESSION_ACCOUNT, SESSION_COOKIE, event, fresh, next, nothing_more, server_pool, sign_in,
+    stand_in,
+};
 
 const LOGIN: &str = "dev@example.com";
 const OWNER: &str = "owner@example.com";
 const WEBSITE: &str = "00000000-1111-2222-3333-444444444444";
-
-/// Listens on a free loopback port, hands each request's text to the test and answers 200.
-fn stand_in() -> (SocketAddr, Receiver<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (sent, received) = channel();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let _ = sent.send(read_request(&mut stream));
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-            );
-        }
-    });
-    (addr, received)
-}
-
-/// The request with its whole body.
-fn read_request(stream: &mut TcpStream) -> String {
-    let mut bytes = Vec::new();
-    loop {
-        let mut chunk = [0u8; 4096];
-        let read = stream.read(&mut chunk).unwrap();
-        bytes.extend_from_slice(&chunk[..read]);
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
-            head.lines()
-                .filter_map(|line| line.split_once(':'))
-                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                .is_some_and(|(_, length)| body.len() >= length.trim().parse().unwrap())
-        });
-        if whole || read == 0 {
-            return text;
-        }
-    }
-}
-
-fn next(received: &Receiver<String>) -> String {
-    received
-        .recv_timeout(Duration::from_secs(10))
-        .expect("a report arrives")
-}
-
-fn nothing_more(received: &Receiver<String>) {
-    assert!(received.recv_timeout(Duration::from_millis(300)).is_err());
-}
-
-/// The event inside a request: the envelope's third line.
-fn event(request: &str) -> Value {
-    let (_, body) = request.split_once("\r\n\r\n").unwrap();
-    serde_json::from_str(body.lines().nth(2).unwrap()).unwrap()
-}
 
 fn lookup(values: &[(&str, &str)]) -> ReportingSettings {
     ReportingSettings::from_lookup(&|name: &str| {

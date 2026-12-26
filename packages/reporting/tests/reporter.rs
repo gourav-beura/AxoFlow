@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axoflow_reporting::{
@@ -427,4 +427,149 @@ fn the_check_says_what_each_service_answered() {
         json!({ "source": "check" })
     );
     assert!(next(&got_view).contains(r#""url":"/check""#));
+}
+
+#[test]
+fn each_page_has_its_own_address_and_title() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (lines, _) = log();
+    let reporter = Reporter::start(None, Some(umami(addr)), None, lines);
+    for (page, url, title) in [
+        (Page::Home, "/", "Home"),
+        (Page::Jobs, "/jobs", "Jobs"),
+        (Page::Job, "/job", "Job"),
+        (Page::Profile, "/profile", "Profile"),
+        (Page::Other, "/other", "Other"),
+    ] {
+        reporter.page(page);
+        let request = next(&received);
+        let (_, body) = request.split_once("\r\n\r\n").unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(body).unwrap()["payload"],
+            json!({ "website": WEBSITE, "hostname": "axoflow", "url": url, "title": title })
+        );
+    }
+}
+
+/// A panic while an error is being reported runs the hook, which reports on the same thread. The clock runs at that
+/// point, so it stands in for the hook here.
+#[test]
+fn an_error_reported_while_one_is_being_reported_is_dropped() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (lines, _) = log();
+    let itself: Arc<OnceLock<Reporter>> = Arc::default();
+    let again = Arc::clone(&itself);
+    let reads = AtomicU64::new(0);
+    let reporter = Reporter::start_with_clock(
+        Some(dsn(addr)),
+        None,
+        None,
+        lines,
+        Arc::new(move || {
+            if reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                if let Some(reporter) = again.get() {
+                    reporter.error(Fault::JobPull);
+                }
+            }
+            Instant::now()
+        }),
+    );
+    assert!(itself.set(reporter.clone()).is_ok());
+    reporter.error(Fault::LeaseSweep);
+    assert_eq!(event(&next(&received))["transaction"], "lease_sweep");
+    nothing_more(&received);
+}
+
+/// The log line is written on the sender thread, so it stands in for a panic there.
+#[test]
+fn an_error_on_a_sender_thread_is_not_reported() {
+    let (addr, received) = stand_in(Answer::Status(500, ""));
+    let itself: Arc<OnceLock<Reporter>> = Arc::default();
+    let again = Arc::clone(&itself);
+    let (ran, logged) = channel();
+    let reporter = Reporter::start(
+        Some(dsn(addr)),
+        None,
+        None,
+        Arc::new(move |_: &str| {
+            if let Some(reporter) = again.get() {
+                reporter.error(Fault::JobPull);
+            }
+            let _ = ran.send(());
+        }),
+    );
+    assert!(itself.set(reporter.clone()).is_ok());
+    reporter.error(Fault::LeaseSweep);
+    next(&received);
+    logged
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the failure is logged");
+    nothing_more(&received);
+}
+
+fn panic_at(line: u32) -> Fault {
+    Fault::Panic {
+        file: "src/x.rs".to_string(),
+        line,
+    }
+}
+
+fn browser_at(line: u32) -> Fault {
+    Fault::Browser {
+        page: Page::Job,
+        name: ErrorName::Error,
+        frames: vec![Frame::new("a.js", line, 1).unwrap()],
+    }
+}
+
+/// A reporter for errors, with a clock the test moves, in seconds.
+fn timed(addr: SocketAddr) -> (Reporter, Arc<AtomicU64>) {
+    let (lines, _) = log();
+    let start = Instant::now();
+    let passed = Arc::new(AtomicU64::new(0));
+    let read = Arc::clone(&passed);
+    let reporter = Reporter::start_with_clock(
+        Some(dsn(addr)),
+        None,
+        None,
+        lines,
+        Arc::new(move || start + Duration::from_secs(read.load(Ordering::SeqCst))),
+    );
+    (reporter, passed)
+}
+
+#[test]
+fn a_full_memory_takes_no_new_error_until_old_ones_make_room() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (reporter, passed) = timed(addr);
+    // One at a time, so that the queue of 64 is never what drops one.
+    for line in 1..=256 {
+        reporter.error(panic_at(line));
+        next(&received);
+    }
+    reporter.error(panic_at(257));
+    nothing_more(&received);
+    passed.store(600, Ordering::SeqCst);
+    reporter.error(panic_at(257));
+    assert_eq!(
+        event(&next(&received))["fingerprint"][2],
+        json!("src/x.rs:257")
+    );
+}
+
+#[test]
+fn browser_errors_leave_room_for_the_backend_errors() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (reporter, passed) = timed(addr);
+    for line in 1..=128 {
+        reporter.error(browser_at(line));
+        next(&received);
+    }
+    reporter.error(browser_at(129));
+    nothing_more(&received);
+    reporter.error(Fault::LeaseSweep);
+    assert_eq!(event(&next(&received))["transaction"], "lease_sweep");
+    passed.store(600, Ordering::SeqCst);
+    reporter.error(browser_at(129));
+    assert_eq!(event(&next(&received))["transaction"], "job");
 }

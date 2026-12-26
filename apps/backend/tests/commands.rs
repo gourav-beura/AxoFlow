@@ -400,6 +400,50 @@ fn check_reporting_with_nothing_set_says_off_and_needs_no_database() {
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
 
+/// Reporting AC10: one line for each service with what it answered, and exit status 1 when a send failed.
+#[test]
+fn check_reporting_prints_sent_and_failed_and_exits_1_when_one_failed() {
+    let check = |errors: std::net::SocketAddr, views: std::net::SocketAddr| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_axoflow-backend"))
+            .arg("check-reporting")
+            .env_clear()
+            .envs([
+                ("GLITCHTIP_DSN", format!("http://abc123@{errors}/errors/2")),
+                ("UMAMI_URL", format!("http://{views}/analytics")),
+                (
+                    "UMAMI_WEBSITE_ID",
+                    "00000000-1111-2222-3333-444444444444".to_string(),
+                ),
+            ])
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        )
+    };
+    let (errors, _got_error) = support::stand_in();
+    let (views, _got_view) = support::stand_in();
+    assert_eq!(
+        check(errors, views),
+        (Some(0), "GlitchTip: sent\nUmami: sent\n".to_string())
+    );
+
+    // A port with no listener: the listener is dropped at once.
+    let refused = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let (bot, _got_bot) = support::stand_in_answering(r#"{"beep":"boop"}"#);
+    assert_eq!(
+        check(refused, bot),
+        (
+            Some(1),
+            "GlitchTip: failed: unreachable\nUmami: failed: ignored as a bot\n".to_string()
+        )
+    );
+}
+
 #[test]
 fn ac3_the_host_list_is_read_strictly_and_a_bad_entry_names_the_setting_only() {
     use axoflow_backend::settings::parse_hosts;

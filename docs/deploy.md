@@ -250,6 +250,7 @@ Changing the Postgres image to another major version is not an ordinary deploy: 
     - `AXOFLOW_STORAGE_ENDPOINT=http://127.0.0.1:8141` and `AXOFLOW_STORAGE_BUCKET=axoflow`
     - `AXOFLOW_STORAGE_ACCESS_KEY=` and `AXOFLOW_STORAGE_SECRET_KEY=`, with the values of `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` in `minio.env`
     - `ANTHROPIC_API_KEY=` a key, if résumés are read (see above)
+    - `GLITCHTIP_DSN=`, `UMAMI_URL=` and `UMAMI_WEBSITE_ID=`, if errors and page views are reported ([Error and usage reports](#error-and-usage-reports)). Without them reporting is off, with no message
   - Lost `minio.env` only: write it again, mode 600, with `MINIO_ROOT_USER=` and `MINIO_ROOT_PASSWORD=` set to the values of `AXOFLOW_STORAGE_ACCESS_KEY` and `AXOFLOW_STORAGE_SECRET_KEY` in `backend.env`. If both files are lost, choose new values and put them in both, then recreate the containers as above.
   - Lost `db.env`: set a new password as in the bullet above. The container's own socket connection needs no password, so `docker exec -it axoflow-db-dev psql -U axoflow -d postgres` works without one. Then write `db.env` and `DATABASE_URL` with the new value and recreate the containers.
 
@@ -427,6 +428,6 @@ The backend sends its failures, and the dashboard's errors and page views, to th
    ```
 
    Then make a backup (`./backend-backup.sh dev pre-change`) and recreate the backend container, with the commands under [Secrets](#secrets-and-how-to-replace-one).
-4. **Check.** Run `docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend check-reporting`. Both lines say `sent`. One test error appears in the GlitchTip project and one view of `/check` in Umami. A line that says `off` or `failed` names why, and a wrong setting is named without its value.
+4. **Check.** Run `docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend check-reporting`. Both lines say `sent`. One test error appears in the GlitchTip project and one view of `/check` in Umami. A line that says `failed` names why. A line that says `off` gives no reason: the setting is absent (check the spelling of its name), or it is wrong. A wrong setting is named on a separate line, without its value.
 
 To turn a service off, remove its lines and recreate the container. nginx, Tailscale, GlitchTip, Umami and their shared settings are not changed. While a service is down its reports are lost, and the backend logs one line.

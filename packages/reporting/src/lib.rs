@@ -26,6 +26,9 @@ pub const SEND_LIMIT: Duration = Duration::from_secs(5);
 pub const REPEAT_AFTER: Duration = Duration::from_secs(600);
 /// The most errors remembered.
 pub const MEMORY_LIMIT: usize = 256;
+/// The most of those that are browser errors. A signed-in browser can make up as many different errors as it likes, so
+/// the rest of the memory is kept for the backend's own.
+pub const BROWSER_LIMIT: usize = 128;
 /// The most of an answer that is read.
 const ANSWER_LIMIT: u64 = 64 * 1024;
 
@@ -234,6 +237,9 @@ pub(crate) struct Event {
     source: &'static str,
 }
 
+/// The `source` of an error in the browser.
+const BROWSER: &str = "dashboard";
+
 /// A route's pattern as it may be sent: a short path of the characters a pattern holds, else `other`.
 fn route_name(route: Option<&str>) -> &str {
     route
@@ -329,7 +335,7 @@ impl Event {
                     position: Some(frame.position),
                 }));
                 (
-                    "dashboard",
+                    BROWSER,
                     "javascript",
                     name.name(),
                     "An error in the dashboard.",
@@ -528,10 +534,20 @@ impl Reporter {
         let mut recent = inner.recent.lock().unwrap_or_else(PoisonError::into_inner);
         let fresh = |sent: &Instant| now.saturating_duration_since(*sent) < REPEAT_AFTER;
         let repeated = recent.get(&event.fingerprint).is_some_and(fresh);
-        if !repeated && recent.len() >= MEMORY_LIMIT {
+        let browser = matches!(fault, Fault::Browser { .. });
+        let full = |recent: &HashMap<[String; 3], Instant>| {
+            recent.len() >= MEMORY_LIMIT
+                || (browser
+                    && recent
+                        .keys()
+                        .filter(|[source, ..]| source == BROWSER)
+                        .count()
+                        >= BROWSER_LIMIT)
+        };
+        if !repeated && full(&recent) {
             recent.retain(|_, sent| fresh(sent));
         }
-        let room = recent.len() < MEMORY_LIMIT || recent.contains_key(&event.fingerprint);
+        let room = !full(&recent) || recent.contains_key(&event.fingerprint);
         if !repeated && room && stamp(&mut event, inner.release.as_deref()) {
             let fingerprint = event.fingerprint.clone();
             if queue.try_send(dsn.request(&event)).is_ok() {

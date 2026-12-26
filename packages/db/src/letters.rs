@@ -101,17 +101,25 @@ impl Store {
             .transpose()
     }
 
-    /// The account that owns a job, with its email, for the profile to write from and the trace. None for a job with
-    /// no owner.
-    pub async fn job_owner(&self, id: i64) -> Result<Option<(i64, String)>, Error> {
-        let row = sqlx::query(
-            "SELECT a.id, a.email FROM jobs j JOIN accounts a ON a.id = j.account_id WHERE j.id = $1",
+    /// The job a letter belongs to, as it is stored now.
+    pub async fn job_of_letter(&self, letter: i64) -> Result<Job, Error> {
+        let id: i64 = sqlx::query_scalar("SELECT job_id FROM letters WHERE id = $1")
+            .bind(letter)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or_else(stored_letter)?;
+        self.job(id).await
+    }
+
+    /// The account that owns a job, or None for a job with no owner.
+    pub async fn job_owner(&self, id: i64) -> Result<Option<i64>, Error> {
+        Ok(
+            sqlx::query_scalar::<_, Option<i64>>("SELECT account_id FROM jobs WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?
+                .flatten(),
         )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await?;
-        row.map(|row| Ok((row.try_get("id")?, row.try_get("email")?)))
-            .transpose()
     }
 
     /// Stores the Writer's letter as the next version and moves the job to `drafted`, both under the claim. What you
@@ -190,6 +198,18 @@ impl Store {
         .bind(now)
         .execute(&mut *tx)
         .await?;
+        end_claim(&mut tx, id, false).await?;
+        tx.commit().await?;
+        Ok(updated)
+    }
+
+    /// Moves a claimed job to `needs_you` because its letter cannot be written or checked. The job keeps its match
+    /// reason; why it stopped is in the history.
+    pub async fn report_stuck(&self, id: i64, number: i64, action: &Action) -> Result<Job, Error> {
+        let mut tx = self.pool.begin().await?;
+        let job = lock_job(&mut tx, id).await?;
+        check_claim(&mut tx, id, number).await?;
+        let updated = station_move(&mut tx, &job, action, Step::NeedsYou).await?;
         end_claim(&mut tx, id, false).await?;
         tx.commit().await?;
         Ok(updated)

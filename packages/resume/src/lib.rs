@@ -26,7 +26,7 @@ use axoflow_pipeline::profile::Details;
 pub use error::{Failure, ReadError};
 pub use letter::{
     CallEnd, CallFailure, ClaudeLetters, LETTER_CALL_LIMIT, LetterCall, WRITER_INSTRUCTION_VERSION,
-    WRITER_MODEL, WriterRequest, earlier_block, letter_profile, profile_block, recorded_findings,
+    WRITER_MODEL, WriterRequest, earlier_block, letter_candidate, profile_block, recorded_findings,
     recorded_letter, writer_bytes, writer_record,
 };
 pub use request::{MAX_TOKENS, MODEL};

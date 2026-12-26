@@ -10,7 +10,8 @@
 //! A pulled job carries its match score and the list says where scoring stands for the account (`scoring.rs`).
 //!
 //! A job is remote when its stored location says so. The fields the database does not hold yet are sent empty, as the
-//! contract allows: activity, flags, brief, replies and proof. The outcome of a submitted job is `pending`, because nothing can record another yet.
+//! contract allows: activity, flags, replies and proof. A pulled job's letter is its brief (`writing.rs`), and your
+//! approval and ask again are in `approvals.rs`. The outcome of a submitted job is `pending`, because nothing can record another yet.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -35,6 +36,7 @@ use crate::access::{Access, require_access};
 use crate::accounts;
 use crate::answers;
 use crate::apply_queue as queue_routes;
+use crate::approvals;
 use crate::files::{self, Files};
 use crate::list_answer::{self, Steps};
 use crate::profile;
@@ -44,6 +46,7 @@ use crate::resume::ResumeParser;
 use crate::scores::{self, AccountScores, JobScore};
 use crate::scoring::Scoring;
 use crate::session::require_session;
+use crate::writing::{self, Writing};
 
 /// The longest URL the contract allows, in characters.
 const MAX_URL_CHARS: usize = 2048;
@@ -77,6 +80,7 @@ pub fn router<P: ResumeParser>(
     let report_routes = reports::routes(Arc::clone(&access));
     let score_routes = scores::routes(store.clone(), Arc::clone(&access));
     let apply_routes = queue_routes::routes(store.clone(), Arc::clone(&access));
+    let approval_routes = approvals::routes(store.clone(), Arc::clone(&access));
     let sessions = store.clone();
     let state = Arc::new(Shared {
         store,
@@ -96,6 +100,7 @@ pub fn router<P: ResumeParser>(
         .merge(report_routes)
         .merge(score_routes)
         .merge(apply_routes)
+        .merge(approval_routes)
         // The last layer runs first: the Tailscale and `Host` check, and then the session.
         .layer(middleware::from_fn_with_state(sessions, require_session))
         .layer(middleware::from_fn_with_state(access, require_access))
@@ -105,12 +110,16 @@ async fn list_jobs(
     State(state): State<Arc<Shared>>,
     Extension(owner): Extension<Owner>,
     scoring: Option<Extension<Scoring>>,
+    writing: Option<Extension<Writing>>,
     headers: HeaderMap,
 ) -> Response {
     let mut steps = Steps::start();
     // A router that was given none scores nothing.
     let scoring = scoring
         .map(|Extension(scoring)| scoring)
+        .unwrap_or_default();
+    let writing = writing
+        .map(|Extension(writing)| writing)
         .unwrap_or_default();
     let read = async {
         let mut listing = state.store.list_jobs(owner.account_id).await?;
@@ -128,11 +137,13 @@ async fn list_jobs(
         }
         let summary = scores::summary(&state.store, &scoring, &scores).await?;
         steps.done("summary");
-        Ok::<_, axoflow_db::Error>((listing, status, scores, summary))
+        let now = writing::Now::read(&state.store, &writing, owner.account_id).await?;
+        steps.done("writing");
+        Ok::<_, axoflow_db::Error>((listing, status, scores, summary, now))
     };
     let found = read.await;
     match found {
-        Ok((listing, status, scores, summary)) => {
+        Ok((listing, status, scores, summary, now)) => {
             for id in &listing.unreadable {
                 eprintln!(
                     "dashboard: left stored job {id} off the list: its state is not one the rules accept"
@@ -141,13 +152,18 @@ async fn list_jobs(
             let jobs: Result<Vec<Value>, ()> = listing
                 .jobs
                 .iter()
-                .map(|view| job_json(view, scores.jobs.get(&view.job.id)))
+                .map(|view| job_json(view, scores.jobs.get(&view.job.id), &now, None, None))
                 .collect();
             let pull = pull_json(state.pull_jobs, &status, listing.not_shown);
             match (jobs, pull, summary.json()) {
                 (Ok(jobs), Ok(pull), Ok(scoring)) => {
-                    let body =
-                        json!({ "jobs": jobs, "pull": pull, "scoring": scoring }).to_string();
+                    let body = json!({
+                        "jobs": jobs,
+                        "pull": pull,
+                        "scoring": scoring,
+                        "writing": { "on": now.on },
+                    })
+                    .to_string();
                     let tag = list_answer::tag(owner.account_id, &body);
                     // The list was built either way: a 304 saves the download only.
                     let unchanged = list_answer::names(&headers, &tag);
@@ -199,6 +215,7 @@ async fn get_job(
     State(state): State<Arc<Shared>>,
     Extension(owner): Extension<Owner>,
     scoring: Option<Extension<Scoring>>,
+    writing: Option<Extension<Writing>>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
     // A rejected path (not UTF-8 once decoded) is one more ID that no job has, not axum's own 400.
@@ -206,17 +223,87 @@ async fn get_job(
         return not_found();
     };
     let on = scoring.is_some_and(|Extension(scoring)| scoring.is_on());
-    match read_job(&state.store, owner.account_id, id, on).await {
-        Ok(Some((detail, AccountScores { jobs, .. }))) => match application_json(&detail, &jobs) {
-            Ok(value) => json_response(StatusCode::OK, &value),
-            Err(()) => internal("the job"),
-        },
+    let writing = writing
+        .map(|Extension(writing)| writing)
+        .unwrap_or_default();
+    match application(&state.store, &writing, owner.account_id, id, on).await {
+        Ok(Some(Ok(value))) => json_response(StatusCode::OK, &value),
+        Ok(Some(Err(()))) => internal("the job"),
         Ok(None) => not_found(),
         Err(error) => {
             log_failure("the job", &error);
             internal("the job")
         }
     }
+}
+
+/// The job page of one of the account's jobs.
+async fn application(
+    store: &Store,
+    writing: &Writing,
+    account_id: i64,
+    id: i64,
+    scoring_on: bool,
+) -> Result<Option<Result<Value, ()>>, axoflow_db::Error> {
+    let Some((detail, scores)) = read_job(store, account_id, id, scoring_on).await? else {
+        return Ok(None);
+    };
+    let now = writing::Now::read(store, writing, account_id).await?;
+    // A letter is shown once it has sentences or was checked; a row that holds only what you asked is not one.
+    let letter = if detail.view.held {
+        store
+            .letter(id)
+            .await?
+            .filter(|letter| !letter.sentences.is_empty() || letter.passed.is_some())
+    } else {
+        None
+    };
+    let brief = match &letter {
+        Some(letter) => match writing::brief(store, account_id, letter).await? {
+            Ok(brief) => Some(brief),
+            Err(()) => return Ok(Some(Err(()))),
+        },
+        None => None,
+    };
+    let version = letter.map(|letter| letter.version);
+    Ok(Some(application_json(
+        &detail,
+        &scores.jobs,
+        &now,
+        version,
+        brief,
+    )))
+}
+
+/// One job as a write answers with it, or None when the account has no job with this ID.
+pub(crate) async fn job_answer(
+    store: &Store,
+    writing: &Writing,
+    account_id: i64,
+    id: i64,
+    scoring_on: bool,
+) -> Result<Option<Result<Value, ()>>, axoflow_db::Error> {
+    let Some((detail, scores)) = read_job(store, account_id, id, scoring_on).await? else {
+        return Ok(None);
+    };
+    let now = writing::Now::read(store, writing, account_id).await?;
+    let version = store
+        .letter(id)
+        .await?
+        .filter(|letter| !letter.sentences.is_empty())
+        .map(|letter| letter.version);
+    Ok(Some(job_json(
+        &detail.view,
+        scores.jobs.get(&id),
+        &now,
+        version,
+        problem_of(&detail),
+    )))
+}
+
+/// Why a job needs you: the words of its latest step.
+fn problem_of(detail: &JobDetail) -> Option<&str> {
+    detail.history.last().map(|row| row.reason.as_str())
 }
 
 /// One of the account's jobs as the job page reads it, with its places in the person's order and its score.
@@ -298,7 +385,13 @@ fn remote_shown(location: Option<&str>) -> Value {
 }
 
 /// One card on the board, as the contract describes a `Job`.
-pub(crate) fn job_json(view: &JobView, score: Option<&JobScore>) -> Result<Value, ()> {
+pub(crate) fn job_json(
+    view: &JobView,
+    score: Option<&JobScore>,
+    writing: &writing::Now,
+    brief_version: Option<i32>,
+    problem: Option<&str>,
+) -> Result<Value, ()> {
     let job = &view.job;
     let stage = job.state.stage();
     // A pulled job says why it matched.
@@ -326,13 +419,14 @@ pub(crate) fn job_json(view: &JobView, score: Option<&JobScore>) -> Result<Value
         "scoreState": score.map_or("none", |s| s.state.as_str()),
         "match": score.map_or(Ok(Value::Null), JobScore::json)?,
         "stage": stage.as_str(),
-        "applyQueue": apply_queue(stage, view.held, view.listed).as_str(),
+        "applyQueue": apply_queue(stage, view.held, view.listed, view.released).as_str(),
+        "writing": writing.job_json(view, problem)?,
         "paused": view.paused,
         "guided": job.state.guided(),
         "activity": null,
         "reason": reason,
         "flags": [],
-        "briefVersion": null,
+        "briefVersion": brief_version,
         "outcome": if submitted { json!("pending") } else { Value::Null },
         "foundAt": time(view.found_at_ms)?,
         "updatedAt": time(view.updated_at_ms)?,
@@ -340,13 +434,25 @@ pub(crate) fn job_json(view: &JobView, score: Option<&JobScore>) -> Result<Value
     }))
 }
 
-/// The job page: the job, its posting, its history, and the empty fields the database does not hold yet.
-fn application_json(detail: &JobDetail, scores: &HashMap<i64, JobScore>) -> Result<Value, ()> {
+/// The job page: the job, its posting, its letter, its history, and the empty fields the database does not hold yet.
+fn application_json(
+    detail: &JobDetail,
+    scores: &HashMap<i64, JobScore>,
+    writing: &writing::Now,
+    brief_version: Option<i32>,
+    brief: Option<Value>,
+) -> Result<Value, ()> {
     let history: Result<Vec<Value>, ()> = detail.history.iter().map(history_json).collect();
     Ok(json!({
-        "job": job_json(&detail.view, scores.get(&detail.view.job.id))?,
+        "job": job_json(
+            &detail.view,
+            scores.get(&detail.view.job.id),
+            writing,
+            brief_version,
+            problem_of(detail),
+        )?,
         "posting": posting_json(&detail.view.job.posting)?,
-        "brief": null,
+        "brief": brief,
         "replies": [],
         "history": history?,
         "proof": null,

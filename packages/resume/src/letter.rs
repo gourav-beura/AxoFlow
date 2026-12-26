@@ -14,7 +14,7 @@ use anthropic::{CallError, Client};
 use axoflow_pipeline::letter::{Sentence, WRITING_MAX_TOKENS};
 use axoflow_pipeline::model_call::{Attempt, ModelCall, Outcome, Tokens};
 use axoflow_pipeline::profile::Details;
-use axoflow_pipeline::scoring::SentProfile;
+use axoflow_pipeline::scoring::Candidate;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -62,15 +62,15 @@ struct WrittenSentence {
 }
 
 /// What may be sent about the candidate for a letter: the profile allow list of scoring, with contact values and
-/// possible ID numbers removed, cut to its limit. No application answer is part of it.
-pub fn letter_profile(details: &Details) -> SentProfile {
-    sent_candidate(details, []).profile
+/// possible ID numbers removed, cut to its limit. It holds no application answer.
+pub fn letter_candidate(details: &Details) -> Candidate {
+    sent_candidate(details, [])
 }
 
-/// The first block of the user message.
-pub fn profile_block(profile: &SentProfile) -> String {
+/// The first block of the user message: the profile alone.
+pub fn profile_block(candidate: &Candidate) -> String {
     // Texts only, which always serialize.
-    serde_json::to_string(profile).unwrap_or_default()
+    serde_json::to_string(&candidate.profile).unwrap_or_default()
 }
 
 /// The third block of a later round: the earlier letter, its findings and your comment, each with contact values and

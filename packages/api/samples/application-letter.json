@@ -1,0 +1,135 @@
+{
+  "job": {
+    "company": "Lumen Pay",
+    "title": "Platform Engineer",
+    "platform": "Greenhouse",
+    "source": "Greenhouse feed",
+    "location": "Hybrid, London",
+    "remote": false,
+    "score": 5,
+    "applyQueue": "started",
+    "writing": {
+      "state": "waiting_approval",
+      "round": 1,
+      "blocked": null,
+      "nextAt": null,
+      "timeZone": "America/Chicago",
+      "problem": null
+    },
+    "scoreState": "scored",
+    "match": {
+      "fits": [
+        "Python",
+        "Postgres"
+      ],
+      "gaps": [
+        "Kafka"
+      ],
+      "concern": "none",
+      "stale": false,
+      "at": "2026-12-21T06:00:00Z"
+    },
+    "paused": false,
+    "guided": false,
+    "activity": null,
+    "reason": "Matches your title and location",
+    "flags": [],
+    "briefVersion": 1,
+    "outcome": null,
+    "submittedAt": null,
+    "id": "j_005",
+    "stage": "awaiting_approval",
+    "foundAt": "2026-12-17T13:20:00Z",
+    "updatedAt": "2026-12-21T06:45:00Z"
+  },
+  "posting": {
+    "url": "https://boards.example.com/lumen-pay/jobs/1182",
+    "description": "Lumen Pay is hiring a platform engineer for its payments infrastructure team in London.",
+    "postedAt": "2026-12-15T00:00:00Z",
+    "salary": {
+      "min": 85000,
+      "max": 105000,
+      "currency": "GBP"
+    }
+  },
+  "brief": {
+    "version": 1,
+    "answers": [],
+    "factCheck": {
+      "passed": true,
+      "unsupportedClaims": []
+    },
+    "review": {
+      "verdict": "PASS",
+      "findings": []
+    },
+    "resume": null,
+    "letter": {
+      "greeting": "Dear Lumen Pay team,",
+      "sentences": [
+        {
+          "text": "I am applying for the Platform Engineer role on your payments infrastructure team.",
+          "evidence": [],
+          "startsParagraph": true
+        },
+        {
+          "text": "At Northwind I migrated 40 services to Kubernetes and ran the on-call rota for a payments team.",
+          "evidence": [
+            {
+              "phrase": "Migrated 40 services to Kubernetes",
+              "place": "Experience: Engineer, Northwind"
+            },
+            {
+              "phrase": "on-call rota for a payments team",
+              "place": "Experience: Engineer, Northwind"
+            }
+          ],
+          "startsParagraph": true
+        },
+        {
+          "text": "I also built the ingestion service in Rust.",
+          "evidence": [
+            {
+              "phrase": "Built the ingestion service in Rust",
+              "place": "Experience: Engineer, Northwind"
+            }
+          ],
+          "startsParagraph": false
+        },
+        {
+          "text": "I would like to talk about how that work fits your team.",
+          "evidence": [],
+          "startsParagraph": true
+        }
+      ],
+      "name": "Sam Example",
+      "comment": null,
+      "writtenAt": "2026-12-21T06:45:00Z",
+      "approvedAt": null,
+      "profileChanged": false,
+      "postingChanged": false
+    }
+  },
+  "replies": [],
+  "history": [
+    {
+      "at": "2026-12-19T09:58:00Z",
+      "by": "you",
+      "text": "You added it to the apply queue. Nothing is being applied yet.",
+      "verdict": null
+    },
+    {
+      "at": "2026-12-19T10:00:00Z",
+      "by": "Writer",
+      "text": "The Writer wrote the letter.",
+      "verdict": null
+    },
+    {
+      "at": "2026-12-21T06:45:00Z",
+      "by": "Reviewer",
+      "text": "The fact check and the Reviewer passed the letter.",
+      "verdict": null
+    }
+  ],
+  "proof": null
+}

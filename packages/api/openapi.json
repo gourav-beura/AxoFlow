@@ -127,6 +127,7 @@
                   "found": { "externalValue": "samples/application-found.json" },
                   "awaitingApproval": { "externalValue": "samples/application-awaiting-approval.json" },
                   "needsYou": { "externalValue": "samples/application-needs-you.json" },
+                  "letter": { "externalValue": "samples/application-letter.json" },
                   "withYou": { "externalValue": "samples/application-with-you.json" },
                   "submitted": { "externalValue": "samples/application-submitted.json" }
                 }
@@ -181,8 +182,8 @@
     "/api/jobs/{id}/send-back": {
       "post": {
         "operationId": "sendBackJob",
-        "summary": "Send a job back to be redrafted, with a comment.",
-        "description": "Sends the job back with your comment. The stage rules decide whether it can go back from its current stage.",
+        "summary": "Ask for a job's letter again, with a comment or none.",
+        "description": "Sends the letter back with your comment, clears its approval and releases the job for another letter. The stage rules decide whether it can go back from its current stage.",
         "parameters": [ { "$ref": "#/components/parameters/AccountOfWrite" },
           { "$ref": "#/components/parameters/JobId" }
         ],
@@ -1035,6 +1036,7 @@
           "match",
           "stage",
           "applyQueue",
+          "writing",
           "paused",
           "guided",
           "activity",
@@ -1058,7 +1060,8 @@
           "scoreState": { "type": "string", "enum": ["none", "waiting", "scored", "failed"], "description": "`scored` when it has a score, which may be out of date; `waiting` when it will be scored; `failed` when it couldn't be scored; `none` when it is not scored, such as a job with no description, or with no saved profile or scoring off on the server." },
           "match": { "anyOf": [{ "$ref": "#/components/schemas/JobMatch" }, { "type": "null" }], "description": "Why the job has its score. Null without a score." },
           "stage": { "$ref": "#/components/schemas/Stage" },
-          "applyQueue": { "type": "string", "enum": ["not_offered", "can_add", "queued", "queued_unlisted"], "description": "Where the job stands with your apply queue (ADR-0060). `can_add`: a job the search found, which you can queue; `queued`: you queued it, and nothing is being applied yet; `queued_unlisted`: queued, but the last search no longer listed it as a match; `not_offered`: any other job." },
+          "applyQueue": { "type": "string", "enum": ["not_offered", "can_add", "queued", "queued_unlisted", "started"], "description": "Where the job stands with your apply queue (ADR-0060, ADR-0061). `can_add`: a job the search found, which you can queue; `queued`: you queued it before letters were written; `queued_unlisted`: as `queued`, but the last search no longer listed it as a match; `started`: its letter is being written, waits for you, is approved or needs you, and you can take it back; `not_offered`: any other job." },
+          "writing": { "anyOf": [{ "$ref": "#/components/schemas/JobWriting" }, { "type": "null" }], "description": "Where a pulled job stands with its cover letter. Null for any other job." },
           "paused": { "type": "boolean", "description": "A flag, not a stage." },
           "guided": { "type": "boolean", "description": "True when you fill the form yourself." },
           "activity": { "type": ["string", "null"], "description": "The short line on the card." },
@@ -1074,6 +1077,66 @@
           "foundAt": { "$ref": "#/components/schemas/Time" },
           "updatedAt": { "$ref": "#/components/schemas/Time" },
           "submittedAt": { "anyOf": [{ "$ref": "#/components/schemas/Time" }, { "type": "null" }] }
+        }
+      },
+      "JobWriting": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["state", "round", "blocked", "nextAt", "timeZone", "problem"],
+        "properties": {
+          "state": { "type": "string", "enum": ["queued_before", "writing", "fact_check", "reviewing", "waiting_approval", "approved", "needs_you"] },
+          "round": { "type": "integer", "minimum": 1, "description": "Which try this is, from 1." },
+          "blocked": { "type": ["string", "null"], "enum": ["no_key", "no_profile", "no_description", "limit_reached", "unavailable", null], "description": "Why a letter that should be written or checked is not being worked now." },
+          "nextAt": { "anyOf": [{ "$ref": "#/components/schemas/Time" }, { "type": "null" }], "description": "When writing goes on, for `limit_reached` and `unavailable`." },
+          "timeZone": { "type": "string", "minLength": 1, "description": "The time zone of the daily limit." },
+          "problem": { "type": ["string", "null"], "description": "Why the job needs you, on the job page." }
+        }
+      },
+      "Letter": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["greeting", "sentences", "name", "comment", "writtenAt", "approvedAt", "profileChanged", "postingChanged"],
+        "description": "A cover letter (ADR-0061). The greeting and name are added by the server and are not checked.",
+        "properties": {
+          "greeting": { "type": "string" },
+          "sentences": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["text", "evidence", "startsParagraph"],
+              "properties": {
+                "text": { "type": "string" },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["phrase", "place"],
+                    "properties": {
+                      "phrase": { "type": "string" },
+                      "place": { "type": ["string", "null"], "description": "Where your profile holds the phrase. Null when it does not." }
+                    }
+                  }
+                },
+                "startsParagraph": { "type": "boolean" }
+              }
+            }
+          },
+          "name": { "type": ["string", "null"] },
+          "comment": { "type": ["string", "null"], "description": "What you asked for when you sent an earlier version back." },
+          "writtenAt": { "$ref": "#/components/schemas/Time" },
+          "approvedAt": { "anyOf": [{ "$ref": "#/components/schemas/Time" }, { "type": "null" }] },
+          "profileChanged": { "type": "boolean", "description": "Your profile changed after this letter was written." },
+          "postingChanged": { "type": "boolean", "description": "The posting changed after this letter was written." }
+        }
+      },
+      "Writing": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["on"],
+        "properties": {
+          "on": { "type": "boolean", "description": "False when the server writes no letters." }
         }
       },
       "JobMatch": {
@@ -1104,11 +1167,12 @@
       "JobsResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["jobs", "pull", "scoring"],
+        "required": ["jobs", "pull", "scoring", "writing"],
         "properties": {
           "jobs": { "type": "array", "items": { "$ref": "#/components/schemas/Job" } },
           "pull": { "$ref": "#/components/schemas/Pull" },
-          "scoring": { "$ref": "#/components/schemas/Scoring" }
+          "scoring": { "$ref": "#/components/schemas/Scoring" },
+          "writing": { "$ref": "#/components/schemas/Writing" }
         }
       },
       "Pull": {
@@ -1195,7 +1259,8 @@
           "answers": { "type": "array", "items": { "$ref": "#/components/schemas/Answer" } },
           "factCheck": { "anyOf": [{ "$ref": "#/components/schemas/FactCheck" }, { "type": "null" }] },
           "review": { "anyOf": [{ "$ref": "#/components/schemas/Review" }, { "type": "null" }] },
-          "resume": { "anyOf": [{ "$ref": "#/components/schemas/Resume" }, { "type": "null" }] }
+          "resume": { "anyOf": [{ "$ref": "#/components/schemas/Resume" }, { "type": "null" }] },
+          "letter": { "$ref": "#/components/schemas/Letter" }
         }
       },
       "Answer": {
@@ -1748,10 +1813,8 @@
         "properties": {
           "comment": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 2000,
-            "pattern": "\\S",
-            "description": "Not only spaces."
+            "maxLength": 1000,
+            "description": "What to change. Empty or only spaces asks for the letter again with no comment."
           }
         }
       },

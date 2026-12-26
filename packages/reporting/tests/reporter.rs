@@ -669,3 +669,17 @@ fn a_scoring_fault_is_one_fixed_kind() {
         "Match scoring failed."
     );
 }
+
+#[test]
+fn a_letter_writing_fault_is_one_fixed_kind() {
+    let (addr, received) = stand_in(Answer::Status(200, "{}"));
+    let (lines, _) = log();
+    let reporter = Reporter::start(Some(dsn(addr)), None, None, lines);
+    reporter.error(Fault::LetterWriting);
+    let event = event(&next(&received));
+    assert_eq!(event["transaction"], "letter_writing");
+    assert_eq!(
+        event["exception"]["values"][0]["value"],
+        "Writing a letter failed."
+    );
+}

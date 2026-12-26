@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axoflow_db::Store;
 use axoflow_reporting::{Fault, Reporter};
-use axoflow_resume::{ClaudeReader, ClaudeScorer};
+use axoflow_resume::{ClaudeLetters, ClaudeReader, ClaudeScorer};
 use axoflow_storage::Storage;
 use tokio::sync::watch;
 
@@ -21,10 +21,11 @@ use crate::resume::ResumeParser;
 use crate::runner::STATION_LIMIT;
 use crate::scoring::{self, Scoring};
 use crate::settings::Config;
-use crate::stations::Stations;
 use crate::stations::stand_in::StandIns;
+use crate::stations::{Letters, Live, Stations};
 use crate::tools::Tools;
 use crate::tracing::Tracer;
+use crate::writing::{self, Writing};
 
 /// How long running steps may finish after a stop signal.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
@@ -45,6 +46,8 @@ pub struct DashboardEndpoint<P = ClaudeReader> {
     pub reporter: Reporter,
     /// Whether this server scores jobs, and what the scoring task last found.
     pub scoring: Scoring,
+    /// Whether this server writes letters, and until when writing waits.
+    pub writing: Writing,
 }
 
 /// Runs the server with the stand-ins until a stop signal, with the grace above.
@@ -109,6 +112,29 @@ where
     );
     let scoring = Scoring::new(scorer.is_some());
     let (stop_scoring, scoring_stopped) = watch::channel(false);
+    let claude = config
+        .anthropic_api_key
+        .as_ref()
+        .and_then(|key| ClaudeLetters::new(key.expose()));
+    let writing = Writing::new(claude.is_some());
+    let stations = Live::new(
+        stations,
+        Letters {
+            store: store.clone(),
+            claude,
+            writing: writing.clone(),
+            tracer: tracer.clone(),
+            reporter: reporter.clone(),
+        },
+    );
+    let writing_task = writing.is_on().then(|| {
+        tokio::spawn(writing::run(
+            store.clone(),
+            stations.clone(),
+            writing::CHECK_EVERY,
+            scoring_stopped.clone(),
+        ))
+    });
     let scoring_task = scorer.map(|scorer| {
         tokio::spawn(scoring::run(
             store.clone(),
@@ -137,6 +163,7 @@ where
         tracer,
         reporter: reporter.clone(),
         scoring,
+        writing,
     };
     let pulling = config.pull_jobs.then(|| {
         tokio::spawn(pull::run(
@@ -160,6 +187,11 @@ where
     .await;
     if let Some(task) = scoring_task {
         let since = *signal_time.borrow_and_update();
+        finish_scoring(task, since, SHUTDOWN_GRACE).await;
+    }
+    // A call under way is finished within the same grace. One that is cut off keeps its reservation.
+    if let Some(task) = writing_task {
+        let since = *signal_time.borrow();
         finish_scoring(task, since, SHUTDOWN_GRACE).await;
     }
     // What the pull has not saved is read again after a restart.
@@ -276,7 +308,8 @@ where
                 endpoint.pull_jobs,
             )
             .layer(axum::Extension(endpoint.tracer.clone()))
-            .layer(axum::Extension(endpoint.scoring));
+            .layer(axum::Extension(endpoint.scoring))
+            .layer(axum::Extension(endpoint.writing));
             let app = reports::with_reporter(app, endpoint.reporter);
             tracer = endpoint.tracer;
             println!("dashboard listening on {dashboard_addr}");

@@ -1002,6 +1002,7 @@ async fn ac6_the_dashboard_and_the_tools_listener_stay_apart() {
         tracer: Tracer::off(),
         reporter: Reporter::off(),
         scoring: Default::default(),
+        writing: Default::default(),
     };
     let server = tokio::spawn(run_all(
         store,

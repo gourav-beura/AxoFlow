@@ -7,6 +7,7 @@
   "remote": true,
   "score": null,
   "applyQueue": "queued",
+  "writing": null,
   "scoreState": "waiting",
   "match": null,
   "paused": false,

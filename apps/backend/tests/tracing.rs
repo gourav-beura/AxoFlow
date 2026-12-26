@@ -563,6 +563,7 @@ async fn the_server_traces_a_reading_and_a_stop_waits_for_it_to_be_sent() {
         tracer: Tracer::start(Some(&settings(slow))).unwrap(),
         reporter: Reporter::off(),
         scoring: Default::default(),
+        writing: Default::default(),
     };
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(run_all(

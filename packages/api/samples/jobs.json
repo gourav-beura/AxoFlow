@@ -9,6 +9,7 @@
       "remote": null,
       "score": null,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "waiting",
       "match": null,
       "paused": false,
@@ -33,6 +34,7 @@
       "remote": true,
       "score": 4.6,
       "applyQueue": "can_add",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -69,6 +71,7 @@
       "remote": false,
       "score": 4.6,
       "applyQueue": "queued",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -104,6 +107,7 @@
       "remote": true,
       "score": 4,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -139,6 +143,7 @@
       "remote": false,
       "score": 5,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -174,6 +179,7 @@
       "remote": true,
       "score": 2,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -212,6 +218,7 @@
       "remote": null,
       "score": 4,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -247,6 +254,7 @@
       "remote": null,
       "score": 4,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -282,6 +290,7 @@
       "remote": null,
       "score": 4,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -317,6 +326,7 @@
       "remote": null,
       "score": 3,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -352,6 +362,7 @@
       "remote": true,
       "score": 5,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -387,6 +398,7 @@
       "remote": true,
       "score": 4,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -422,6 +434,7 @@
       "remote": true,
       "score": 5,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -457,6 +470,7 @@
       "remote": null,
       "score": 4,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -495,6 +509,7 @@
       "remote": null,
       "score": 4,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -530,6 +545,7 @@
       "remote": false,
       "score": 2,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -565,6 +581,7 @@
       "remote": null,
       "score": 3,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -600,6 +617,7 @@
       "remote": false,
       "score": 5,
       "applyQueue": "not_offered",
+      "writing": null,
       "scoreState": "scored",
       "match": {
         "fits": [
@@ -648,5 +666,8 @@
     "waiting": 2,
     "stale": 1,
     "nextAt": null
+  },
+  "writing": {
+    "on": true
   }
 }

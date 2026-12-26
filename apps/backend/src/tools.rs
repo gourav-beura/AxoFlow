@@ -42,7 +42,8 @@ pub struct StepParams {
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct StepReply {
     /// `moved`, `nothing_waiting`, `paused`, `cap_reached`, `already_claimed`, `not_in_a_queue`, `not_found`,
-    /// `claim_lost` or `no_apply_worker`.
+    /// `claim_lost` or `no_apply_worker`. A pulled job's letter can also give `no_profile`, `no_description`, `no_key`,
+    /// `no_letter`, `limit_reached`, `writing_unavailable`, `try_again` or `store_failed`, with the claim given back.
     pub result: String,
     pub job_id: Option<i64>,
     pub from_stage: Option<String>,
@@ -200,12 +201,13 @@ impl<S: Stations> Tools<S> {
         match queue {
             Queue::Apply => self.apply_gate().await,
             Queue::Prepare => {
-                match self
-                    .store
-                    .claim_next(queue, HOLDER)
-                    .await
-                    .map_err(store_error)?
-                {
+                // A pulled job is taken only when its letter can be written now.
+                let picked = if self.stations.writes_letters() {
+                    self.store.claim_next(queue, HOLDER).await
+                } else {
+                    self.store.claim_next_not_pulled(queue, HOLDER).await
+                };
+                match picked.map_err(store_error)? {
                     Pickup::Paused => Ok(nothing("paused")),
                     Pickup::Nothing { skipped } => {
                         note_skipped(&skipped);
@@ -231,6 +233,12 @@ impl<S: Stations> Tools<S> {
         match queue_of(job.state.stage()) {
             None => Ok(nothing("not_in_a_queue")),
             Some(Queue::Apply) => self.apply_job_gate(id).await,
+            Some(Queue::Prepare)
+                if !self.stations.writes_letters()
+                    && self.store.job_work(id).await.map_err(store_error)?.held =>
+            {
+                Ok(nothing("writing_unavailable"))
+            }
             Some(Queue::Prepare) => match self.store.claim_job(id, HOLDER).await {
                 Ok(claim) => self.run(claim).await,
                 Err(DbError::NotFound { .. }) => Ok(nothing("not_found")),
@@ -298,6 +306,7 @@ impl<S: Stations> Tools<S> {
                 reason: Some(clean(&moved.reason, MAX_REASON_RETURNED_CHARS)),
             }),
             RunOutcome::ClaimLost => Ok(nothing("claim_lost")),
+            RunOutcome::Deferred(why) => Ok(nothing(why)),
         }
     }
 }

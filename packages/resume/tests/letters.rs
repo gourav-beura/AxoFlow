@@ -17,7 +17,7 @@ use axoflow_pipeline::profile::{Address, Details, Education, Experience, Project
 use axoflow_pipeline::scoring::{PostingFacts, posting_block};
 use axoflow_resume::{
     CallFailure, ClaudeLetters, LetterCall, REVIEWER_INSTRUCTION_VERSION, ReviewRequest,
-    WRITER_INSTRUCTION_VERSION, WriterRequest, earlier_block, letter_block, letter_profile,
+    WRITER_INSTRUCTION_VERSION, WriterRequest, earlier_block, letter_block, letter_candidate,
     profile_block, review_bytes, review_record, writer_bytes, writer_record,
 };
 use serde_json::{Value, json};
@@ -106,7 +106,7 @@ fn posting() -> String {
 fn writer_request() -> WriterRequest {
     let details = details();
     WriterRequest {
-        profile_block: profile_block(&letter_profile(&details)),
+        profile_block: profile_block(&letter_candidate(&details)),
         posting_block: posting(),
         earlier_block: Some(earlier_block(
             &details,
@@ -128,7 +128,7 @@ fn sentence(text: &str) -> Sentence {
 fn review_request() -> ReviewRequest {
     let details = details();
     ReviewRequest {
-        profile_block: profile_block(&letter_profile(&details)),
+        profile_block: profile_block(&letter_candidate(&details)),
         posting_block: posting(),
         letter_block: letter_block(&details, &[sentence("I use Rust.")]),
     }

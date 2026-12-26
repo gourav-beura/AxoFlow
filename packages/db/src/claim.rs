@@ -56,12 +56,13 @@ pub enum Pickup {
 
 /// Pickup order: jobs you sent first, then the longest in their stage, then the lowest ID. Rows locked by another
 /// transaction are skipped, and the IDs in `$2` are left out. A held job is taken only when `$3` is true, you released
-/// it, its letter is being written or checked, and there is a description and a saved profile to write from. Among
+/// it, its letter is being written or checked, and there is a description and a saved profile to write from; when `$4`
+/// is true, only a held job is taken. Among
 /// pulled jobs, a letter under way goes first.
 const PICK_NEXT: &str = "SELECT j.id FROM jobs j JOIN job_work w ON w.job_id = j.id \
     JOIN postings p ON p.id = j.posting_id \
     WHERE j.stage = ANY($1) AND NOT w.paused AND w.claimed_by IS NULL AND NOT (j.id = ANY($2)) \
-    AND (NOT w.held OR ($3 AND w.released_for_writing AND j.stage IN ('shortlisted', 'drafted') \
+    AND (w.held OR NOT $4) AND (NOT w.held OR ($3 AND w.released_for_writing AND j.stage IN ('shortlisted', 'drafted') \
     AND coalesce(p.description ~ '\\S', FALSE) AND EXISTS (SELECT 1 FROM profile pr WHERE pr.account_id = j.account_id))) \
     ORDER BY j.sent_by_you DESC, (w.held AND j.stage = 'drafted') DESC, (w.held AND j.review_rounds > 0) DESC, \
     j.entered_at_ms ASC, j.id ASC LIMIT 1 FOR UPDATE OF w, j SKIP LOCKED";
@@ -107,15 +108,26 @@ impl Store {
     /// Hands the next job in `queue` to `holder` under a new claim. Expired leases are processed first. A job that the
     /// rules do not accept is skipped and listed, so it does not block the queue.
     pub async fn claim_next(&self, queue: Queue, holder: &str) -> Result<Pickup, Error> {
-        self.pick_next(queue, holder, true).await
+        self.pick_next(queue, holder, true, false).await
     }
 
     /// As `claim_next`, but never a pulled job: for a loop that cannot write a letter now.
     pub async fn claim_next_not_pulled(&self, queue: Queue, holder: &str) -> Result<Pickup, Error> {
-        self.pick_next(queue, holder, false).await
+        self.pick_next(queue, holder, false, false).await
     }
 
-    async fn pick_next(&self, queue: Queue, holder: &str, pulled: bool) -> Result<Pickup, Error> {
+    /// The next pulled job whose letter is to be written or checked, for the writing task.
+    pub async fn claim_next_letter(&self, holder: &str) -> Result<Pickup, Error> {
+        self.pick_next(Queue::Prepare, holder, true, true).await
+    }
+
+    async fn pick_next(
+        &self,
+        queue: Queue,
+        holder: &str,
+        pulled: bool,
+        only_pulled: bool,
+    ) -> Result<Pickup, Error> {
         check_holder(holder)?;
         let mut skipped = self.expire_leases().await?;
         if self.settings().await?.pause_all {
@@ -132,6 +144,7 @@ impl Store {
                 .bind(stages.clone())
                 .bind(skipped.clone())
                 .bind(pulled)
+                .bind(only_pulled)
                 .fetch_optional(&mut *tx)
                 .await?;
             let Some(id) = candidate else {

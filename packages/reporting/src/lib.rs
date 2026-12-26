@@ -208,6 +208,8 @@ pub enum Fault {
     JobPull,
     /// Match scoring could not go on: the database, the API, a lost batch or its results. No text.
     JobScoring,
+    /// Writing or checking a cover letter could not go on: the database or the API. No text.
+    LetterWriting,
     /// A panic: the source file and line, never its text.
     Panic { file: String, line: u32 },
     /// An error in the browser, the throwing frame first.
@@ -311,6 +313,14 @@ impl Event {
                 "Match scoring failed.",
                 "job_scoring".to_string(),
                 "job_scoring".to_string(),
+            ),
+            Fault::LetterWriting => (
+                "backend",
+                "rust",
+                "letter_writing",
+                "Writing a letter failed.",
+                "letter_writing".to_string(),
+                "letter_writing".to_string(),
             ),
             Fault::Panic { file, line } => {
                 let file = file_name(file).to_string();

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
-import { fillRows, subscribeFills, type FillRow } from "./fills.ts";
+import { fillRows, subscribeFills, type Watched } from "./fills.ts";
 
-export function useFillRows(): readonly FillRow[] | undefined {
+// The rows are as the loader given to the watcher answers them.
+export function useFillRows(): readonly Watched[] | undefined {
   return useSyncExternalStore(subscribeFills, fillRows, fillRows);
 }

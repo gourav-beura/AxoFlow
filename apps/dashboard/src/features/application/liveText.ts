@@ -100,10 +100,12 @@ const NOTES: { readonly [note in Note]: string } = {
   has_other_text: "the box has other text",
 };
 
-export function fieldText({ status, note }: FillField): string {
+// `over` says that the fill is done or ended: a status from its last report then no longer goes on.
+export function fieldText({ status, note }: FillField, over: boolean): string {
   if (status === "filled") return "Filled";
   if (status === "already_there") return "Already there";
   if (status === "could_not_fill") return "Couldn't fill";
+  if (over && (status === "typing" || status === "waiting")) return "Not filled";
   if (status === "typing") return "Typing";
   if (status === "waiting") return "Waiting";
   return note === null ? "Left for you" : `Left for you: ${NOTES[note]}`;

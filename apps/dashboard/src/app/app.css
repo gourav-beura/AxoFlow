@@ -2346,6 +2346,28 @@ textarea.inp {
   flex: 1 1 200px;
   min-width: 0;
 }
+/* On a narrow screen the name has the state under it, and Stop stays beside both. */
+@media (max-width: 599px) {
+  .filling li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .filling li > a,
+  .filling li > .fstate {
+    grid-column: 1;
+  }
+  .filling li > .btn {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}
+/* A link inside a sentence: the underline tells it apart from the words around it. */
+.textlink {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .filling li[data-state="needs_you"] .fstate {
   color: var(--orange-fg);
   font-weight: 600;

@@ -2,8 +2,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { controlFill, fillJob, getFill, type Failure } from "../../api/client.ts";
-import type { Fill, FillOffer, FillSession } from "../../api/types.ts";
+import type { Fill, FillOffer, FillRow, FillSession } from "../../api/types.ts";
 import { isRunning, kickFills } from "../../components/fills.ts";
+import { useKeptPress } from "../../components/fillsFocus.ts";
 import { useFillRows } from "../../components/fillsHooks.ts";
 import { Icon } from "../../components/Icon.tsx";
 import { ShinyText } from "../../components/react-bits/ShinyText.tsx";
@@ -113,7 +114,7 @@ const NO_FILL: { readonly [offer in FillOffer]: string } = {
 
 function PostingLink({ url }: { readonly url: string }) {
   return (
-    <a className="lnk" href={url} target="_blank" rel="noopener noreferrer">Open the posting</a>
+    <a className="textlink" href={url} target="_blank" rel="noopener noreferrer">Open the posting</a>
   );
 }
 
@@ -148,13 +149,13 @@ function PressButton({
 function NoFill({ offer, live, postingUrl }: { readonly offer: FillOffer; readonly live: LiveFill; readonly postingUrl: string }) {
   return (
     <section className="card cardp stack">
-      <h2 className="h">Live view</h2>
+      <h2 className="h" tabIndex={-1} data-focus-home>Live view</h2>
       <p>{live.sending === undefined ? NO_FILL[offer] : "Starting"}</p>
       {offer === "can_start" ? (
         <div className="row"><PressButton press="fill" label="Fill the form" primary live={live} /></div>
       ) : null}
       {offer === "not_supported" ? <p className="small"><PostingLink url={postingUrl} /></p> : null}
-      {offer === "no_profile" ? <p className="small"><Link className="lnk" to="/profile">Profile</Link></p> : null}
+      {offer === "no_profile" ? <p className="small"><Link className="textlink" to="/profile">Profile</Link></p> : null}
     </section>
   );
 }
@@ -172,7 +173,7 @@ function Fields({ session }: { readonly session: FillSession }) {
           // Two fields of a form can have one label. The list keeps the page's order.
           <li key={index} data-status={field.status}>
             <span>{field.label}</span>
-            <span className="small">{fieldText(field)}</span>
+            <span className="small">{fieldText(field, session.state === "done" || session.state === "ended")}</span>
           </li>
         ))}
       </ul>
@@ -195,7 +196,7 @@ function Session({
   readonly shown: boolean;
   readonly postingUrl: string;
 }) {
-  const position = useFillRows()?.find((row) => row.jobId === jobId)?.position ?? null;
+  const position = (useFillRows() as readonly FillRow[] | undefined)?.find((row) => row.jobId === jobId)?.position ?? null;
   const { state } = session;
   const over = state === "done" || state === "ended";
   const primary = primaryButton(session, fill.offer === "can_start");
@@ -206,7 +207,7 @@ function Session({
     <>
       <div className="row wrap liverow">
         {/* Says each state once: the fields and their count are outside it. */}
-        <p className="h" aria-live="polite">{moving ? <ShinyText text={words} /> : words}</p>
+        <p className="h" aria-live="polite" tabIndex={-1} data-focus-home>{moving ? <ShinyText text={words} /> : words}</p>
         {/* Stop is last, so it keeps its place while the button before it changes. */}
         <span className="sp row">
           {primary === undefined ? null : (
@@ -253,6 +254,8 @@ export function LiveTab({
   readonly postingUrl: string;
 }) {
   const { state } = live;
+  // A press can take its own button away. The focus then goes to the state line, just before the buttons.
+  const { ref: keptRef, onFocus, onBlur } = useKeptPress<HTMLDivElement>((root) => root.querySelector("[data-focus-home]"));
   if (state.status !== "ready") {
     return state.status === "loading" ? (
       <p className="card cardp small">Loading the live view</p>
@@ -265,8 +268,9 @@ export function LiveTab({
   }
   const fill = state.value;
   return (
-    <>
-      <div className="sr"><h2 className="h">Live view</h2></div>
+    <div className="stack" ref={keptRef} onFocus={onFocus} onBlur={onBlur}>
+      {/* With no fill, the card has the heading. */}
+      {fill.session === null ? null : <div className="sr"><h2 className="h">Live view</h2></div>}
       {fill.session === null ? (
         <NoFill offer={fill.offer} live={live} postingUrl={postingUrl} />
       ) : (
@@ -274,6 +278,6 @@ export function LiveTab({
       )}
       {live.failed ? <p role="alert" className="small">Couldn&rsquo;t do that. Try again.</p> : null}
       {state.refreshFailed ? <p className="small">Reconnecting</p> : null}
-    </>
+    </div>
   );
 }

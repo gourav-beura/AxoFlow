@@ -1,4 +1,4 @@
-import { useParams, useSearchParams } from "react-router";
+import { useLocation, useParams, useSearchParams } from "react-router";
 import { getApplication, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { applicationView, type ApplicationView } from "../../api/load.ts";
@@ -307,6 +307,8 @@ export function ApplicationBody({
   const filled = !sample && presses !== undefined && canBeFilled(job);
   const live = useFill(filled ? job.id : undefined);
   const asked = useSearchParams()[0].get("tab") === "live";
+  // Each visit to `?tab=live` asks again, so a notification opens the tab of a page that is already open.
+  const visit = useLocation().key;
   const sections = applicationTabs(shown, sample, presses);
   // Not applied, by the server's own account of it: no tab.
   const none = live.state.status === "ready" && live.state.value.offer === "not_applied" && live.state.value.session === null;
@@ -336,6 +338,7 @@ export function ApplicationBody({
         side={side}
         first={sections[0]?.id}
         open={filled ? opening(live, asked) : undefined}
+        ask={filled && asked ? { id: "live", key: visit } : undefined}
       />
     </>
   );

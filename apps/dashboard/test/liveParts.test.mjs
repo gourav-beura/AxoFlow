@@ -76,7 +76,43 @@ test("a job that needs you is told once, and the end of the last fill once", () 
   assert.deepEqual(kinds([row("1", "filling"), row("2", "waiting")], [row("1", "done"), row("2", "filling")]), []);
   assert.deepEqual(kinds([row("1", "filling"), row("2", "done")], [row("1", "done"), row("2", "done")]), ["finished"]);
   assert.deepEqual(kinds([row("1", "done")], [row("1", "done")]), []);
+  assert.deepEqual(kinds([row("1", "filling"), row("2", "needs_you")], [row("1", "done"), row("2", "needs_you")]), ["finished"],
+    "finished once nothing waits or runs, though one needs you");
   assert.deepEqual(kinds([row("1", "filling")], [row("1", "paused")]), [], "a paused fill is not over");
+  assert.deepEqual(kinds([row("1", "done"), row("2", "needs_you")], [row("1", "done"), row("2", "ended")]), ["finished"],
+    "the later end of a fill that needed you is told");
+});
+
+test("with the page hidden and a fill that needs you, the list is still read, slowly, so its end is told", async () => {
+  const clock = fakeClock();
+  const visibility = fakeVisibility(true);
+  let fills = [row("1", "filling"), row("2", "needs_you")];
+  let reads = 0;
+  const alerts = [];
+  const stop = watchFills({
+    load: async () => { reads += 1; return { ok: true, value: { fills } }; },
+    onAlert: (alert) => { alerts.push(alert.kind); },
+    visibility,
+    now: () => clock.now(),
+    ...timers(clock),
+  });
+  await flush();
+  visibility.set(false);
+  fills = [row("1", "done"), row("2", "needs_you")];
+  clock.advance(2000);
+  await flush();
+  assert.deepEqual(alerts, ["finished"]);
+  fills = [row("1", "done"), row("2", "filling")];
+  clock.advance(30_000);
+  await flush();
+  fills = [row("1", "done"), row("2", "done")];
+  clock.advance(2000);
+  await flush();
+  assert.deepEqual(alerts, ["finished", "finished"]);
+  clock.advance(120_000);
+  await flush();
+  assert.equal(reads, 4);
+  stop();
 });
 
 test("the list is read every 2 seconds while a fill runs, hidden page included, and not while hidden and idle", async () => {

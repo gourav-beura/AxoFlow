@@ -14,7 +14,7 @@ const row = (jobId, state, more = {}) => ({
 const list = (rows, choice = "off") => renderer.component(
   "/src/features/home/FillingNow.tsx",
   "FillingList",
-  { rows, choice, search: "", onChoose: () => {}, onStop: () => {} },
+  { rows, choice, search: "", stopping: new Set(), onChoose: () => {}, onStop: () => {} },
 );
 
 test("rows that need you come first, each with its state, a link to its Live tab, and Stop while open", async () => {

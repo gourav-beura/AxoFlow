@@ -46,15 +46,13 @@ fn stand_in_with(
     let (sent, received) = channel();
     std::thread::spawn(move || {
         let mut held = Vec::new();
-        let mut turn = 0;
-        for stream in listener.incoming() {
+        for (turn, stream) in listener.incoming().enumerate() {
             let mut stream = stream.unwrap();
             let _ = sent.send(read_request(&mut stream));
             if let Some(gate) = gate.take() {
                 let _ = gate.recv();
             }
             let answer = answers[turn.min(answers.len() - 1)];
-            turn += 1;
             match answer {
                 Answer::Never => held.push(stream),
                 Answer::Status(status, body) => {

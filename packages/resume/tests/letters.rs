@@ -187,6 +187,29 @@ fn check_request(mock: &MockHttpClient, model: &str, blocks: usize) -> Value {
     body
 }
 
+#[test]
+fn the_earlier_letter_keeps_each_sentence_at_the_number_the_findings_name() {
+    let block = earlier_block(
+        &details(),
+        &[
+            sentence("I use Rust."),
+            sentence("My reference is 481516234."),
+            sentence("I would like to talk."),
+        ],
+        &["Sentence 2: it holds a long number.".to_string()],
+        None,
+    );
+    let block: Value = serde_json::from_str(&block).unwrap();
+    assert_eq!(
+        block["earlierLetter"],
+        json!([
+            {"number": 1, "text": "I use Rust."},
+            {"number": 2, "text": null},
+            {"number": 3, "text": "I would like to talk."},
+        ])
+    );
+}
+
 #[tokio::test]
 async fn ac3_ac4_the_writer_sends_one_request_with_only_the_allowed_fields() {
     let mock = MockHttpClient::new();

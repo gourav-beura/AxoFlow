@@ -6,6 +6,7 @@ use axoflow_pipeline::claim::Queue;
 use axoflow_pipeline::stage::Stage;
 use sqlx::Row;
 
+use crate::claim::pickup_order;
 use crate::error::{Error, StoredProblem};
 use crate::settings::Settings;
 use crate::store::NOW_MS;
@@ -49,11 +50,14 @@ const QUEUE_COUNTS: &str = "SELECT count(*) FILTER (WHERE NOT w.paused AND w.cla
 const STAGE_COUNTS: &str = "SELECT j.stage, count(*) AS total FROM jobs j JOIN job_work w ON w.job_id = j.id \
     WHERE NOT w.held OR (w.released_for_writing AND j.stage IN ('shortlisted', 'drafted')) GROUP BY j.stage";
 
-const FIRST_WAITING: &str = "SELECT j.id, j.stage, p.platform, p.company, p.title, j.sent_by_you FROM jobs j \
+const FIRST_WAITING: &str = concat!(
+    "SELECT j.id, j.stage, p.platform, p.company, p.title, j.sent_by_you FROM jobs j \
     JOIN postings p ON p.id = j.posting_id JOIN job_work w ON w.job_id = j.id \
     WHERE j.stage = ANY($1) AND NOT w.paused AND w.claimed_by IS NULL \
-    AND (NOT w.held OR (w.released_for_writing AND j.stage IN ('shortlisted', 'drafted'))) \
-    ORDER BY j.sent_by_you DESC, j.entered_at_ms ASC, j.id ASC LIMIT $2";
+    AND (NOT w.held OR (w.released_for_writing AND j.stage IN ('shortlisted', 'drafted'))) ",
+    pickup_order!(),
+    " LIMIT $2"
+);
 
 impl Store {
     /// The board for `queue`.

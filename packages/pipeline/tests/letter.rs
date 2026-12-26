@@ -115,6 +115,92 @@ fn links_phones_and_hidden_characters_a_posting_can_steer_in_are_findings() {
 }
 
 #[test]
+fn any_character_that_does_not_show_is_a_finding_and_does_not_split_an_address() {
+    let link = "link, email address or phone number";
+    // Variation selectors, fillers, format and private use characters, and the blank Braille pattern.
+    for mark in [
+        '\u{fe00}',
+        '\u{fe0f}',
+        '\u{e0100}',
+        '\u{e01ef}',
+        '\u{180b}',
+        '\u{180d}',
+        '\u{180f}',
+        '\u{2064}',
+        '\u{fff9}',
+        '\u{1d173}',
+        '\u{e000}',
+        '\u{2800}',
+    ] {
+        let text = format!("Visit evil{mark}.com now.");
+        let found = code_findings(&[sentence(&text, &[])], &PROFILE, POSTING, None);
+        for expected in ["a character you cannot see", link] {
+            assert!(
+                found.iter().any(|finding| finding.contains(expected)),
+                "{text:?}: {found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_host_with_any_ending_is_a_link() {
+    for text in [
+        "Apply at careers.evil.com.au today.",
+        "See evil.us today.",
+        "See evil.fr today.",
+        "See evil.nl today.",
+        "See evil.cloud today.",
+        "See evil.link today.",
+        "See evil.work today.",
+        "See evil.museum today.",
+        "See evil.xn--p1ai today.",
+        "See b.sc.evil.example today.",
+        "See monday.com/apply today.",
+        "See Monday.com?ref=1 today.",
+        "See socket.io/docs today.",
+        "See ASP.NET/Apply/Now today.",
+        "See Socket.IO/Apply?id=1 today.",
+        "See evil.zz/C today.",
+    ] {
+        let found = code_findings(
+            &[sentence(text, &[])],
+            &PROFILE,
+            POSTING,
+            Some("Monday.com Ltd"),
+        );
+        assert!(
+            found
+                .iter()
+                .any(|finding| finding.contains("link, email address or phone number")),
+            "{text}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn ordinary_resume_wording_is_not_a_link() {
+    for text in [
+        "I hold a B.Sc/M.Sc in computing.",
+        "I hold a B.Sc. and an M.Sc., then a Ph.D.",
+        "I hold a B.Eng, an M.Tech and a B.Com.",
+        "I have written ASP.NET/C# services.",
+        "I have used Socket.IO/WebSockets.",
+        "I know Node.js and Node.js/React, e.g., for U.S. teams, i.e. remote ones.",
+        "I use Vue.js, D3.js and .NET daily.",
+        "Why Monday.com? Because of the work.",
+    ] {
+        let found = code_findings(
+            &[sentence(text, &[])],
+            &PROFILE,
+            POSTING,
+            Some("Monday.com Ltd"),
+        );
+        assert!(found.is_empty(), "{text}: {found:?}");
+    }
+}
+
+#[test]
 fn a_company_or_tool_whose_name_looks_like_a_host_is_not_a_link() {
     let profile = ["Booking.com", "ASP.NET"];
     for text in [

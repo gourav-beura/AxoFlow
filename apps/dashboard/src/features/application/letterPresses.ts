@@ -14,6 +14,8 @@ export type Done = {
 };
 
 export type LetterPresses = {
+  // True from the first press on. The page then keeps the letter section, which says what came of the press.
+  readonly tried: boolean;
   readonly sending: Press | undefined;
   readonly done: Done | undefined;
   // What went wrong with the last press, until it is dismissed or the next one.
@@ -50,12 +52,14 @@ export function useLetterPresses(jobId: string, reload: () => void): LetterPress
   const [sending, setSending] = useState<Press>();
   const [done, setDone] = useState<Done>();
   const [failure, setFailure] = useState<string>();
+  const [tried, setTried] = useState(false);
   // Held in a ref too: a second press can arrive before the page renders the first.
   const busy = useRef(false);
 
   const send = (press: Press, ask: (signal: AbortSignal) => Promise<Answer>): void => {
     if (busy.current) return;
     busy.current = true;
+    setTried(true);
     setSending(press);
     setFailure(undefined);
     void ask(new AbortController().signal).then((answer) => {
@@ -68,6 +72,7 @@ export function useLetterPresses(jobId: string, reload: () => void): LetterPress
   };
 
   return {
+    tried,
     sending,
     done,
     failure,

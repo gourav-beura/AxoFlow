@@ -909,7 +909,7 @@ async fn ac9_the_next_writer_request_holds_the_letter_its_findings_and_your_comm
     let after_findings = earlier(&model.asked.lock().unwrap()[2]);
     assert_eq!(
         after_findings["earlierLetter"],
-        json!(["I know Rust deeply."])
+        json!([{"number": 1, "text": "I know Rust deeply."}])
     );
     assert_eq!(
         after_findings["findings"],
@@ -930,7 +930,10 @@ async fn ac9_the_next_writer_request_holds_the_letter_its_findings_and_your_comm
     setup.work(&model, &writing).await;
 
     let after_asking = earlier(&model.asked.lock().unwrap()[4]);
-    assert_eq!(after_asking["earlierLetter"], json!(["I use Rust."]));
+    assert_eq!(
+        after_asking["earlierLetter"],
+        json!([{"number": 1, "text": "I use Rust."}])
+    );
     assert_eq!(
         after_asking["candidateRequest"],
         "Call me on [removed], and be brief."

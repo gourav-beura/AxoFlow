@@ -384,3 +384,49 @@ test("Copy is announced, and a blocked letter shows an icon and the way to the p
   assert.ok(note.querySelector("svg"));
   assert.equal(note.querySelector("a").getAttribute("href"), "/profile");
 });
+
+const taken = (applyQueue) => ({
+  ...applicationFound.job,
+  id: "j_040",
+  company: "Lumen Pay",
+  applyQueue,
+  updatedAt: "2026-12-21T07:05:00Z",
+  writing: null,
+});
+const toolbar = (view) => view.doc.getElementById("toolbar").textContent;
+
+test("a press on a job taken back elsewhere keeps the message that says why it did nothing", async () => {
+  const view = await open(page("waiting_approval"));
+  await view.click(view.button("Approve the letter"));
+  await view.answer("/api/approvals", 200, {
+    results: [{ jobId: "j_040", result: "refused", error: { code: "wrong_stage", message: "This job is not in a stage where you can do that." } }],
+  });
+  await view.answer(URL, 200, { ...applicationFound, job: taken("can_add"), brief: null });
+  assert.equal(toast(view).includes("This job is not in a stage where you can do that."), true);
+  assert.equal(head(view).textContent, "Taken back");
+  await view.click(view.button("Dismiss"));
+  assert.equal(toast(view), "");
+  assert.equal(head(view).textContent, "Taken back");
+});
+
+test("after Take back the toolbar and the mascot follow the answer, also when the reload fails", async () => {
+  const view = await open(page("waiting_approval"));
+  assert.equal(toolbar(view).includes("Waiting for your approval"), true);
+  await view.click(view.button("Take back"));
+  await view.answer(`${URL}/take-back`, 200, taken("can_add"));
+  assert.equal(toolbar(view).includes("Waiting for your approval"), false);
+  assert.notEqual(view.mood(), "talk");
+  await view.answer(URL, 500);
+  assert.equal(toolbar(view).includes("Waiting for your approval"), false);
+});
+
+test("a taken back job offers Apply on Home only when Home has Apply for it", async () => {
+  for (const [applyQueue, offered] of [["can_add", true], ["not_offered", false]]) {
+    const view = await open(page("waiting_approval"));
+    await view.click(view.button("Take back"));
+    await view.answer(`${URL}/take-back`, 200, taken(applyQueue));
+    assert.equal(content(view).includes("No letter is being written."), true);
+    assert.equal(content(view).includes("Apply on Home queues the job again."), offered);
+    await view.unmount();
+  }
+});

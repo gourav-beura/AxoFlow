@@ -168,8 +168,8 @@ function applicationTabs(
   presses: LetterPresses | undefined,
 ): readonly Tab[] {
   const tabs: Tab[] = [];
-  // A job you just took back has no writing, and keeps the section so that it says so.
-  if (presses !== undefined && (job.writing !== null || presses.done?.press === "take-back")) {
+  // A job taken back, here or elsewhere, has no writing. After a press the section stays, so that it says so.
+  if (presses !== undefined && (job.writing !== null || presses.tried)) {
     tabs.push({ id: "brief", label: "Brief", content: <LetterSection job={job} brief={brief} presses={presses} /> });
   } else if (brief !== null) {
     tabs.push({ id: "brief", label: job.guided ? "Answer sheet" : "Brief", content: <BriefSection brief={brief} job={job} /> });
@@ -271,12 +271,9 @@ function applicationTabs(
   return tabs;
 }
 
-const NO_RELOAD = (): void => undefined;
-
-// The page of a job from the API, which can write its letter. The sample site sends nothing, so it has no presses.
-function LiveBody({ application, reload }: { readonly application: Application; readonly reload: () => void }) {
-  const presses = useLetterPresses(application.job.id, reload);
-  return <ApplicationBody application={application} sample={false} presses={presses} />;
+// The answer to a press stands while the page's own copy is older.
+function latest(job: Job, answered: Job | undefined): Job {
+  return answered !== undefined && Date.parse(answered.updatedAt) > Date.parse(job.updatedAt) ? answered : job;
 }
 
 export function ApplicationBody({
@@ -289,12 +286,7 @@ export function ApplicationBody({
   readonly presses?: LetterPresses | undefined;
 }) {
   const { posting } = application;
-  // The answer to a press stands while the page's own copy is older.
-  const answered = presses?.done?.job;
-  const job =
-    answered !== undefined && Date.parse(answered.updatedAt) > Date.parse(application.job.updatedAt)
-      ? answered
-      : application.job;
+  const job = latest(application.job, presses?.done?.job);
   const shown = { ...application, job };
   return (
     <>
@@ -397,8 +389,10 @@ function LiveApplication({ id }: { readonly id: string }) {
     pace: paceOf,
   });
   const ready = state.status === "ready" ? state.value : undefined;
-  useJob(ready?.job, ready?.posting.url);
-  return <ApplicationStateView state={state} retry={retry} reload={reload} />;
+  // Held here, so that the toolbar and the mascot follow a press as the page does.
+  const presses = useLetterPresses(id, reload);
+  useJob(ready === undefined ? undefined : latest(ready.job, presses.done?.job), ready?.posting.url);
+  return <ApplicationStateView state={state} retry={retry} presses={presses} />;
 }
 
 // The job page's loading, failed and loaded states. Loading and the refresh line are reported to the shell's status
@@ -406,18 +400,19 @@ function LiveApplication({ id }: { readonly id: string }) {
 export function ApplicationStateView({
   state,
   retry,
-  reload,
+  presses,
 }: {
   readonly state: LoadState<Application, Failure>;
   readonly retry: () => void;
-  readonly reload?: () => void;
+  // The sample site sends nothing, so it has none.
+  readonly presses?: LetterPresses | undefined;
 }) {
   usePageStatus(loadStatusText(state));
   useMood(state.status === "loading" ? "recall" : undefined);
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
-        <LiveBody key={state.value.job.id} application={state.value} reload={reload ?? NO_RELOAD} />
+        <ApplicationBody key={state.value.job.id} application={state.value} sample={false} presses={presses} />
       ) : (
         <div className="pad stack">
           {state.status === "failed" ? (

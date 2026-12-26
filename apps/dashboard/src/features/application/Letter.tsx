@@ -330,12 +330,12 @@ function StateCards({
 }) {
   const writing = job.writing;
   const letter = brief?.letter;
-  // Only a job you just took back is shown with no writing.
+  // Only a job that was taken back is shown with no writing. Home offers Apply only for one its board still lists.
   if (writing === null) {
     return (
       <section className={flashed("card cardp stack", flash)}>
         <h2 className="h" tabIndex={-1} data-letter-head>Taken back</h2>
-        <p>No letter is being written. Apply on Home queues the job again.</p>
+        <p>No letter is being written.{job.applyQueue === "can_add" ? " Apply on Home queues the job again." : null}</p>
       </section>
     );
   }

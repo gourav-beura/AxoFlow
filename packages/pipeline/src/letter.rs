@@ -6,7 +6,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use spin::Lazy;
 
 use crate::model_call::{Tokens, cost_nanodollars};
 use crate::scoring::{OVERHEAD_TOKENS, SentProfile, plain, stands};
@@ -67,12 +69,9 @@ pub fn code_findings(
 ) -> Vec<String> {
     let profile: Vec<String> = profile.iter().map(|text| plain(text)).collect();
     let company = plain(company.unwrap_or_default());
-    // A name such as `Booking.com` or `Socket.IO` is no link when the profile or the company's name holds it.
-    let named = |host: &str| {
-        TECH_NAMES.contains(&host)
-            || stands(host, &company)
-            || profile.iter().any(|text| stands(host, text))
-    };
+    // A name such as `Booking.com` is no link when the profile or the company's name holds it.
+    let named =
+        |host: &str| stands(host, &company) || profile.iter().any(|text| stands(host, text));
     let posting_numbers = numbers(posting);
     let mut findings = Vec::new();
     let words: usize = sentences
@@ -151,44 +150,51 @@ fn numbers(text: &str) -> Vec<String> {
     found
 }
 
-/// A character that does not show, or that changes the order text shows in: a control, zero-width or bidirectional
-/// character. The text you read would not be the text you copy.
+/// What does not show, or changes the order text shows in: controls, format characters, line and paragraph separators,
+/// whatever Unicode says to leave out when it cannot be drawn (variation selectors and fillers are among these), private
+/// and unassigned code points, and the blank Braille pattern.
+static HIDDEN: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}\x{2800}]")
+        .expect("a fixed pattern in src/letter must compile")
+});
+
+/// A text holding one of these would not read as the text you copy.
 fn holds_hidden(text: &str) -> bool {
-    text.chars().any(|c| {
-        c.is_control()
-            || matches!(
-                c,
-                '\u{00ad}'
-                    | '\u{034f}'
-                    | '\u{061c}'
-                    | '\u{115f}'
-                    | '\u{1160}'
-                    | '\u{17b4}'
-                    | '\u{17b5}'
-                    | '\u{180e}'
-                    | '\u{200b}'..='\u{200f}'
-                    | '\u{2028}'..='\u{202e}'
-                    | '\u{2060}'..='\u{206f}'
-                    | '\u{3164}'
-                    | '\u{feff}'
-                    | '\u{ffa0}'
-                    | '\u{e0000}'..='\u{e007f}'
-            )
-    })
+    HIDDEN.is_match(text)
 }
 
-/// The endings that make a word with a dot a link, when nothing else follows it.
-const HOST_ENDINGS: [&str; 24] = [
-    "ai", "app", "biz", "ca", "careers", "co", "com", "de", "dev", "eu", "in", "info", "io",
-    "jobs", "ly", "me", "net", "online", "org", "sh", "site", "tech", "uk", "xyz",
+/// Endings of a word with a dot that are no host: `.js` is no domain, so that `Node.js/React` stays a phrase.
+const NOT_ENDINGS: [&str; 1] = ["js"];
+
+/// Degrees written with dots, which look like hosts.
+const DEGREES: [&str; 14] = [
+    "b.arch", "b.com", "b.des", "b.ed", "b.eng", "b.sc", "b.tech", "m.arch", "m.des", "m.ed",
+    "m.eng", "m.phil", "m.sc", "m.tech",
 ];
 
 /// Names of tools that look like a host.
 const TECH_NAMES: [&str; 4] = ["ado.net", "asp.net", "socket.io", "vb.net"];
 
-/// An address: one with `@`, a scheme or `www.`, a host with a path, query or port, or a bare host with a known ending
-/// that `named` does not know. `.js` is no ending, so that `Node.js/React` stays a phrase.
+/// Whether what follows a slash is a second term, as in `ASP.NET/C#`, and not the path of an address: it starts with a
+/// capital or is a known name, and goes on to no further path or query.
+fn is_term(rest: &str, known: impl Fn(&str) -> bool) -> bool {
+    let word = rest
+        .split(char::is_whitespace)
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'']);
+    !word.contains(['/', '?', '=', '&'])
+        && word
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_uppercase() || known(&word.to_lowercase()))
+}
+
+/// An address: one with `@`, a scheme or `www.`, or a word with a dot and an ending of two letters or more, whatever
+/// the ending. A degree, a tool or a name that `named` knows is no address, unless a path, query or port follows it.
 fn holds_link(text: &str, named: impl Fn(&str) -> bool) -> bool {
+    // A hidden character does not show, so it does not split an address.
+    let text = HIDDEN.replace_all(text, "");
     let lower = text.to_lowercase();
     if ["@", "\u{ff20}", "://", "www."]
         .iter()
@@ -196,28 +202,34 @@ fn holds_link(text: &str, named: impl Fn(&str) -> bool) -> bool {
     {
         return true;
     }
+    let known = |name: &str| DEGREES.contains(&name) || TECH_NAMES.contains(&name) || named(name);
     let part = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-');
-    let mut rest = lower.as_str();
+    let mut rest: &str = &text;
     while let Some(start) = rest.find(part) {
         let tail = rest.get(start..).unwrap_or_default();
         let length = tail.find(|c| !part(c)).unwrap_or(tail.len());
         let (run, after) = tail.split_at_checked(length).unwrap_or((tail, ""));
         rest = after;
-        let run = run.trim_matches(['.', '-']);
+        let run = run.trim_matches(['.', '-']).to_lowercase();
         let Some((host, ending)) = run.rsplit_once('.') else {
             continue;
         };
-        if host.is_empty() || ending.chars().count() < 2 || !ending.chars().all(char::is_alphabetic)
-        {
+        // An ending in another script is sent as `xn--` and more.
+        let is_ending = ending.starts_with("xn--")
+            || (ending.chars().count() >= 2 && ending.chars().all(char::is_alphabetic));
+        if host.is_empty() || !is_ending || NOT_ENDINGS.contains(&ending) {
             continue;
         }
+        let known_host = known(&run);
         let mut next = after.chars();
         let followed = match next.next() {
-            Some('/' | '?' | '#') => true,
+            Some('/') => !(known_host && is_term(next.as_str(), &known)),
+            // A question mark or `#` with nothing after it is punctuation.
+            Some('?' | '#') => next.next().is_some_and(char::is_alphanumeric),
             Some(':') => next.next().is_some_and(|c| c.is_ascii_digit()),
             _ => false,
         };
-        if (followed && ending != "js") || (HOST_ENDINGS.contains(&ending) && !named(run)) {
+        if followed || !known_host {
             return true;
         }
     }

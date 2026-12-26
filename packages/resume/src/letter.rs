@@ -75,7 +75,8 @@ pub fn profile_block(candidate: &Candidate) -> String {
 }
 
 /// The third block of a later round: the earlier letter, its findings and your comment, each with contact values and
-/// possible ID numbers removed.
+/// possible ID numbers removed. Each sentence has the number the findings name it by. One that cannot be sent keeps its
+/// place with no text.
 pub fn earlier_block(
     details: &Details,
     sentences: &[Sentence],
@@ -84,9 +85,12 @@ pub fn earlier_block(
 ) -> String {
     let secrets = Secrets::of([details, details]);
     let clean = |text: &str| secrets.scrub_for_sending(text);
-    let letter: Vec<String> = sentences
+    let letter: Vec<serde_json::Value> = sentences
         .iter()
-        .filter_map(|sentence| clean(&sentence.text))
+        .enumerate()
+        .map(|(index, sentence)| {
+            serde_json::json!({ "number": index + 1, "text": clean(&sentence.text) })
+        })
         .collect();
     let findings: Vec<String> = findings.iter().filter_map(|text| clean(text)).collect();
     let comment = comment.and_then(clean);

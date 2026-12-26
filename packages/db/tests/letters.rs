@@ -352,3 +352,47 @@ async fn ac17_a_job_under_way_stays_in_the_list_without_a_listing_or_titles() {
     assert!(listing.jobs[0].has_description);
     assert_eq!(listing.not_shown, 0);
 }
+
+#[tokio::test]
+async fn the_board_lists_released_jobs_in_the_order_they_are_picked_up() {
+    let (store, pool, me) = setup("letter board order").await;
+    save_profile_row(&pool, me.account_id).await;
+    let mut ids = Vec::new();
+    for name in ["a", "b", "c"] {
+        let id = pulled(&store, &pool, name).await;
+        apply(&store, &me, id).await;
+        ids.push(id);
+    }
+    let [a, b, c] = ids[..] else {
+        panic!("three jobs");
+    };
+    // `a` has a letter under way. `c` was released before `b`, though it entered its stage after it.
+    let claim = store.claim_job(a, "test").await.unwrap();
+    store
+        .report_letter(
+            a,
+            claim.number,
+            &letter("I use Rust."),
+            &act_with(Step::DraftWritten, station("Writer"), "written"),
+        )
+        .await
+        .unwrap();
+    for (id, at) in [(c, 1_i64), (b, 2), (a, 3)] {
+        sqlx::query("UPDATE job_work SET released_for_writing_at_ms = $2 WHERE job_id = $1")
+            .bind(id)
+            .bind(at)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let board = store.board(Queue::Prepare).await.unwrap();
+    let listed: Vec<i64> = board.first_waiting.iter().map(|job| job.id).collect();
+    assert_eq!(listed, [a, c, b]);
+    for id in listed {
+        let Pickup::Claimed { claim, .. } = store.claim_next(Queue::Prepare, "loop").await.unwrap()
+        else {
+            panic!("a released job waits");
+        };
+        assert_eq!(claim.job.id, id);
+    }
+}

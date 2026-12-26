@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use axoflow_backend::access::Access;
 use axoflow_backend::dashboard::router;
+use axoflow_backend::runner::run_claim;
 use axoflow_backend::settings::{Dashboard, TracingSettings};
 use axoflow_backend::stations::stand_in::StandIns;
 use axoflow_backend::stations::{Letters, Live, Stations};
@@ -768,6 +769,23 @@ async fn ac16_letters_are_written_in_release_order_each_from_its_own_account() {
         assert!(asked[request].contains(own), "request {request}");
         assert!(!asked[request].contains(not_own), "request {request}");
     }
+
+    // The first account's session can neither read nor change the other account's job.
+    let addr = serve(setup.store.clone()).await;
+    for (path, body) in [
+        (format!("/api/jobs/{later}"), None),
+        (format!("/api/jobs/{later}/send-back"), Some(json!({}))),
+        (format!("/api/jobs/{later}/take-back"), Some(json!({}))),
+        (format!("/api/jobs/{later}/queue"), Some(json!({}))),
+    ] {
+        let (status, answer) = send(addr, &path, body).await;
+        assert_eq!(status, 404, "{path}: {answer}");
+    }
+    let approvals = json!({"approvals": [{"jobId": later.to_string(), "briefVersion": 1}]});
+    let (status, answer) = send(addr, "/api/approvals", Some(approvals)).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(read(&answer)["results"][0]["error"]["code"], "not_found");
+    assert_eq!(setup.stage(later).await, Stage::AwaitingApproval);
 }
 
 #[tokio::test]
@@ -1032,4 +1050,27 @@ async fn ac18_each_call_is_one_trace_for_the_account_with_contact_values_replace
             "the input holds no profile text"
         );
     }
+}
+
+#[tokio::test]
+async fn ac19_a_job_that_is_not_held_is_worked_by_the_stand_ins() {
+    let setup = Setup::new("letters test job").await;
+    let mut new = new_job("https://example.com/backend-letter-test-job");
+    new.posting.description = Some("We build services in Rust.".to_string());
+    let id = setup.store.add(new).await.unwrap().id;
+    let model = Model::answering(Vec::new());
+    let stations = setup.stations(Some(&model), &Writing::new(true));
+    for _ in 0..4 {
+        let claim = setup.store.claim_job(id, "test-loop").await.unwrap();
+        run_claim(&setup.store, &stations, claim, Duration::from_secs(10))
+            .await
+            .unwrap();
+        if setup.stage(id).await == Stage::AwaitingApproval {
+            break;
+        }
+    }
+
+    assert_eq!(setup.stage(id).await, Stage::AwaitingApproval);
+    assert!(model.asked.lock().unwrap().is_empty(), "no Claude call");
+    assert_eq!(setup.committed().await, 0);
 }

@@ -404,6 +404,15 @@ async fn a_jobs_facts_follow_its_board_stage_and_text() {
         .unwrap();
     assert_ne!(read(job).await.posting_mark, before.posting_mark);
 
+    // A queued job is scored as a found one is, under the same conditions, and keeps its stage.
+    store
+        .act(
+            job,
+            &support::act(axoflow_pipeline::stage::Step::Shortlist, support::you()),
+        )
+        .await
+        .unwrap();
+    assert!(read(job).await.eligible);
     sqlx::query("UPDATE job_work SET listed = FALSE WHERE job_id = $1")
         .bind(job)
         .execute(&pool)

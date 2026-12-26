@@ -3,7 +3,8 @@
 //! reports in `reports.rs`, and
 //! the built dashboard files for every other path. Every request passes the check in `access.rs` first, whatever its
 //! method and path, and every API request then needs a session (`session.rs`), except sign up, log in, the session read
-//! and the password reset. The job reads change nothing: no lease ends, no stage moves and no row is written. Each account
+//! and the password reset. Your two apply-queue moves are in `apply_queue.rs`. The job reads change nothing: no lease
+//! ends, no stage moves and no row is written. Each account
 //! sees its own jobs, and the board also says where the pull of the company boards stands.
 //!
 //! A pulled job carries its match score and the list says where scoring stands for the account (`scoring.rs`).
@@ -15,6 +16,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axoflow_db::{HistoryRow, JobDetail, JobView, Owner, Posting, PullStatus, Store};
+use axoflow_pipeline::claim::apply_queue;
 use axoflow_pipeline::matching::wanted_places;
 use axoflow_pipeline::stage::Stage;
 use axoflow_pipeline::{Locations, Salary, says_remote, wanted_first};
@@ -32,6 +34,7 @@ use tower_http::compression::CompressionLayer;
 use crate::access::{Access, require_access};
 use crate::accounts;
 use crate::answers;
+use crate::apply_queue as queue_routes;
 use crate::files::{self, Files};
 use crate::list_answer::{self, Steps};
 use crate::profile;
@@ -73,6 +76,7 @@ pub fn router<P: ResumeParser>(
     let account_routes = accounts::routes(store.clone(), Arc::clone(&access));
     let report_routes = reports::routes(Arc::clone(&access));
     let score_routes = scores::routes(store.clone(), Arc::clone(&access));
+    let apply_routes = queue_routes::routes(store.clone(), Arc::clone(&access));
     let sessions = store.clone();
     let state = Arc::new(Shared {
         store,
@@ -91,6 +95,7 @@ pub fn router<P: ResumeParser>(
         .merge(account_routes)
         .merge(report_routes)
         .merge(score_routes)
+        .merge(apply_routes)
         // The last layer runs first: the Tailscale and `Host` check, and then the session.
         .layer(middleware::from_fn_with_state(sessions, require_session))
         .layer(middleware::from_fn_with_state(access, require_access))
@@ -200,25 +205,8 @@ async fn get_job(
     let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
         return not_found();
     };
-    let read = async {
-        let Some(mut detail) = state.store.job_detail(owner.account_id, id).await? else {
-            return Ok::<_, axoflow_db::Error>(None);
-        };
-        let places = places_of(&state.store, owner.account_id).await?;
-        put_wanted_first(&mut detail.view, &places);
-        let mut scores = scores::read(
-            &state.store,
-            owner.account_id,
-            Some(id),
-            &mut Steps::start(),
-        )
-        .await?;
-        if !scoring.is_some_and(|Extension(scoring)| scoring.is_on()) {
-            scores.stop_waiting();
-        }
-        Ok(Some((detail, scores)))
-    };
-    match read.await {
+    let on = scoring.is_some_and(|Extension(scoring)| scoring.is_on());
+    match read_job(&state.store, owner.account_id, id, on).await {
         Ok(Some((detail, AccountScores { jobs, .. }))) => match application_json(&detail, &jobs) {
             Ok(value) => json_response(StatusCode::OK, &value),
             Err(()) => internal("the job"),
@@ -229,6 +217,25 @@ async fn get_job(
             internal("the job")
         }
     }
+}
+
+/// One of the account's jobs as the job page reads it, with its places in the person's order and its score.
+pub(crate) async fn read_job(
+    store: &Store,
+    account_id: i64,
+    id: i64,
+    scoring_on: bool,
+) -> Result<Option<(JobDetail, AccountScores)>, axoflow_db::Error> {
+    let Some(mut detail) = store.job_detail(account_id, id).await? else {
+        return Ok(None);
+    };
+    let places = places_of(store, account_id).await?;
+    put_wanted_first(&mut detail.view, &places);
+    let mut scores = scores::read(store, account_id, Some(id), &mut Steps::start()).await?;
+    if !scoring_on {
+        scores.stop_waiting();
+    }
+    Ok(Some((detail, scores)))
 }
 
 /// The places the signed-in person wants and excludes. Stored answers that the rules refuse give none, so the job
@@ -291,7 +298,7 @@ fn remote_shown(location: Option<&str>) -> Value {
 }
 
 /// One card on the board, as the contract describes a `Job`.
-fn job_json(view: &JobView, score: Option<&JobScore>) -> Result<Value, ()> {
+pub(crate) fn job_json(view: &JobView, score: Option<&JobScore>) -> Result<Value, ()> {
     let job = &view.job;
     let stage = job.state.stage();
     // A pulled job says why it matched.
@@ -319,6 +326,7 @@ fn job_json(view: &JobView, score: Option<&JobScore>) -> Result<Value, ()> {
         "scoreState": score.map_or("none", |s| s.state.as_str()),
         "match": score.map_or(Ok(Value::Null), JobScore::json)?,
         "stage": stage.as_str(),
+        "applyQueue": apply_queue(stage, view.held, view.listed).as_str(),
         "paused": view.paused,
         "guided": job.state.guided(),
         "activity": null,
@@ -530,7 +538,7 @@ pub(crate) fn json_response(status: StatusCode, value: &Value) -> Response {
     canonical_json(status, value.to_string())
 }
 
-fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
     canonical_json(
         StatusCode::NOT_FOUND,
         "{\"code\":\"not_found\",\"message\":\"No job has this id.\"}".to_string(),

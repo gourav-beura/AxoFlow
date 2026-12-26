@@ -2,6 +2,12 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-26
+
+**Apply queue**
+- A toast at the bottom covers the last card's button, so Home gets extra bottom padding while it shows.
+- The dashboard's save gives up through `AbortSignal.timeout`, which the fake timers do not drive. A test mocks `AbortSignal.timeout` and aborts its own signal.
+
 ## 2026-12-25
 
 **Match scoring**

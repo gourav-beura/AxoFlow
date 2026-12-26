@@ -8,7 +8,7 @@ import { Chip } from "../../components/Chip.tsx";
 import { FieldList, type Field } from "../../components/FieldList.tsx";
 import { jobHeading } from "../../components/jobHeading.ts";
 import { useReportJobHeading, type JobReport } from "../../components/JobHeadingContext.tsx";
-import { isSubmitting } from "../../components/jobStatus.ts";
+import { isQueued, isSubmitting } from "../../components/jobStatus.ts";
 import { percent, reasons } from "../../components/matchText.ts";
 import { useMood } from "../../components/MoodContext.tsx";
 import { PlainText } from "../../components/PlainText.tsx";
@@ -272,6 +272,12 @@ export function ApplicationBody({
     <JobTabs
       key={job.id}
       tabs={applicationTabs(application, sample)}
+      notice={isQueued(job) ? (
+        <p className="note">
+          Queued. AxoFlow can&apos;t fill in or submit applications yet, so nothing is being applied. You can take it back
+          on Home.
+        </p>
+      ) : null}
       side={<Details fields={jobFields(job, posting.salary, posting.postedAt)} />}
     />
   );
@@ -282,6 +288,7 @@ function reportOf(job: Job, postingUrl?: string): JobReport {
   return {
     heading: jobHeading(job),
     stage: job.stage,
+    applyQueue: job.applyQueue,
     outcome: job.outcome,
     activity: job.activity,
     paused: job.paused,

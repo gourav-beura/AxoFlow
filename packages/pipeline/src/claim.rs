@@ -2,8 +2,11 @@
 //! go ahead, whether a job may be paused, and whether a claim survives a move. The adapter in `packages/db` keeps the
 //! claims and the clock; these functions take the counts and flags they need and read no clock.
 //! The design is in `docs/adr/0036-job-leases.md`.
+//!
+//! The apply queue's rules are here too, because a queued job stays held: which job can be added, which is queued, and
+//! what a press does to it (`docs/adr/0060-apply-queue.md`).
 
-use crate::stage::Stage;
+use crate::stage::{Stage, Step};
 
 /// A queue of work that a loop asks for. Each one hands out the stages below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,4 +121,73 @@ pub fn may_pause(stage: Stage) -> bool {
 /// because the browser tab must stay open.
 pub fn claim_survives(to: Stage) -> bool {
     matches!(to, Stage::Submitting | Stage::WaitingCode)
+}
+
+/// Where a job stands with your apply queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApplyQueue {
+    /// Neither queued nor one you can add.
+    NotOffered,
+    /// A pulled job in `found` that its board still lists.
+    CanAdd,
+    /// You added it. It is `shortlisted` and still held, so no station works on it.
+    Queued,
+    /// Queued, and the last search no longer listed it as a match.
+    QueuedUnlisted,
+}
+
+impl ApplyQueue {
+    /// The name the API sends.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ApplyQueue::NotOffered => "not_offered",
+            ApplyQueue::CanAdd => "can_add",
+            ApplyQueue::Queued => "queued",
+            ApplyQueue::QueuedUnlisted => "queued_unlisted",
+        }
+    }
+}
+
+/// Where a job stands, from its stage and its two flags. A job that is not held is in the prepare queue's reach, so it
+/// is never offered and never counts as queued.
+pub fn apply_queue(stage: Stage, held: bool, listed: bool) -> ApplyQueue {
+    match (stage, held, listed) {
+        (Stage::Found, true, true) => ApplyQueue::CanAdd,
+        (Stage::Shortlisted, true, true) => ApplyQueue::Queued,
+        (Stage::Shortlisted, true, false) => ApplyQueue::QueuedUnlisted,
+        _ => ApplyQueue::NotOffered,
+    }
+}
+
+/// What you ask of the apply queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueRequest {
+    Add,
+    TakeBack,
+}
+
+/// What a request does to a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueMove {
+    /// Ask the stage rules for this step, as you.
+    Make(Step),
+    /// The job is already where you asked for it to be. Nothing is written.
+    AlreadyDone,
+    /// The job cannot be moved that way.
+    Refused,
+}
+
+/// What a request does, from the job's stage and its two flags. Neither move changes a flag.
+pub fn queue_move(request: QueueRequest, stage: Stage, held: bool, listed: bool) -> QueueMove {
+    match (request, apply_queue(stage, held, listed)) {
+        (QueueRequest::Add, ApplyQueue::CanAdd) => QueueMove::Make(Step::Shortlist),
+        (QueueRequest::Add, ApplyQueue::Queued | ApplyQueue::QueuedUnlisted) => {
+            QueueMove::AlreadyDone
+        }
+        (QueueRequest::TakeBack, ApplyQueue::Queued | ApplyQueue::QueuedUnlisted) => {
+            QueueMove::Make(Step::TakeBack)
+        }
+        (QueueRequest::TakeBack, _) if stage == Stage::Found => QueueMove::AlreadyDone,
+        _ => QueueMove::Refused,
+    }
 }

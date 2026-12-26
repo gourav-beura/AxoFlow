@@ -6,6 +6,7 @@
   "location": "Remote, Europe",
   "remote": true,
   "score": 4.6,
+  "applyQueue": "can_add",
   "scoreState": "scored",
   "match": {
     "fits": [

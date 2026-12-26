@@ -3,7 +3,8 @@
 //! error here, and the list leaves such a row out and names its ID, as the lease sweep does.
 //!
 //! A pulled job (one that is held) leaves the list while its board no longer shows it as a match, or while its account
-//! has no job titles saved. Its row stays.
+//! has no job titles saved. Its row stays. A job you queued (held and `shortlisted`) stays in the list whatever its
+//! board and your titles say, and does not count towards the limit.
 
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -21,7 +22,7 @@ pub const PULLED_LIMIT: i64 = 300;
 const JOB_VIEW: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.company, p.title, p.url, p.url_key, \
     p.location, {DESCRIPTION} AS description, p.posted_at_ms, p.salary_min, p.salary_max, p.salary_currency, j.reason, \
     j.stage, j.guided, j.sent_by_you, j.left_for_needs_you, j.left_for_saved, j.left_for_skipped, j.maybe_submitted, \
-    j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms, w.paused, w.held, \
+    j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms, w.paused, w.held, w.listed, \
     floor(extract(epoch from j.found_at) * 1000)::bigint AS found_at_ms, \
     floor(extract(epoch from j.updated_at) * 1000)::bigint AS updated_at_ms, \
     CASE WHEN j.stage IN ('submitted', 'confirmed') THEN (SELECT h.at_ms FROM job_history h \
@@ -32,9 +33,14 @@ const JOB_VIEW: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.c
 const OWN_JOBS: &str =
     "WHERE j.account_id = $1 AND NOT w.held ORDER BY j.updated_at DESC, j.id DESC";
 
-/// What makes a pulled job show: its account is the one asking, its board still shows it, and titles are saved.
-const PULLED_SHOWN: &str = "j.account_id = $1 AND w.held AND w.listed AND EXISTS (SELECT 1 FROM application_answers a \
-    WHERE a.account_id = $1 AND a.question = 'target_titles' AND a.state = 'answered')";
+/// What makes a pulled job that is not queued show: its account is the one asking, its board still shows it, and titles
+/// are saved. These count towards the limit.
+const PULLED_SHOWN: &str = "j.account_id = $1 AND w.held AND j.stage <> 'shortlisted' AND w.listed AND EXISTS \
+    (SELECT 1 FROM application_answers a WHERE a.account_id = $1 AND a.question = 'target_titles' \
+    AND a.state = 'answered')";
+
+/// A queued job, which always shows.
+const QUEUED: &str = "j.account_id = $1 AND w.held AND j.stage = 'shortlisted'";
 
 /// The newest posting first. A posting with no date, or one dated in the future, sorts by when it was found: `LEAST`
 /// leaves out a NULL, so with no date it gives the time found.
@@ -53,6 +59,8 @@ pub struct JobView {
     pub paused: bool,
     /// A pulled job that no station may work on yet.
     pub held: bool,
+    /// For a pulled job: its board's last search still showed it as a match.
+    pub listed: bool,
     pub found_at_ms: i64,
     pub updated_at_ms: i64,
     /// The time of the latest history row that moved the job into `submitted`, for a job in `submitted` or `confirmed`.
@@ -68,13 +76,13 @@ pub struct HistoryRow {
     pub reason: String,
 }
 
-/// An account's board: its other jobs, newest update first, then at most `PULLED_LIMIT` pulled jobs, newest posting
-/// first. `unreadable` holds the IDs of stored rows the rules refuse; they are left out of `jobs`.
+/// An account's board: its other jobs, newest update first, then its queued jobs and at most `PULLED_LIMIT` other
+/// pulled jobs, together newest posting first. `unreadable` holds the IDs of stored rows the rules refuse; they are left out of `jobs`.
 #[derive(Debug, Clone)]
 pub struct Listing {
     pub jobs: Vec<JobView>,
     pub unreadable: Vec<i64>,
-    /// The pulled jobs past the limit.
+    /// The pulled jobs past the limit. Queued jobs are never among them.
     pub not_shown: i64,
 }
 
@@ -97,8 +105,10 @@ impl Store {
             .bind(account_id)
             .fetch_all(&mut *tx)
             .await?;
+        // One statement, so the queued jobs stand in the same order as the others and a queued job keeps its place.
         let pulled = format!(
-            "{} WHERE {PULLED_SHOWN} {PULLED_ORDER} LIMIT $2",
+            "{} WHERE ({QUEUED}) OR j.id IN (SELECT j.id FROM jobs j JOIN postings p ON p.id = j.posting_id \
+             JOIN job_work w ON w.job_id = j.id WHERE {PULLED_SHOWN} {PULLED_ORDER} LIMIT $2) {PULLED_ORDER}",
             job_view_sql(true)
         );
         rows.extend(
@@ -174,6 +184,7 @@ fn view_from_row(row: &PgRow) -> Result<JobView, Error> {
         job,
         paused: row.try_get("paused")?,
         held: row.try_get("held")?,
+        listed: row.try_get("listed")?,
         found_at_ms: row.try_get("found_at_ms")?,
         updated_at_ms: row.try_get("updated_at_ms")?,
         submitted_at_ms: row.try_get("submitted_at_ms")?,

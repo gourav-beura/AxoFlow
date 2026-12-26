@@ -7,6 +7,7 @@ import { parseAgainstSchema } from "./schema.ts";
 import type {
   AnswersResponse,
   Application,
+  Job,
   JobsResponse,
   LoginRequest,
   Profile,
@@ -382,6 +383,16 @@ export async function refreshScores(options: RequestOptions): Promise<boolean> {
   const signal = AbortSignal.any([options.signal, AbortSignal.timeout(SAVE_TIMEOUT_MS)]);
   const response = await postJson("/api/scores/refresh", {}, { ...options, signal });
   return response?.status === 204;
+}
+
+// Adds a found job to the apply queue, or takes it back. Both answer with the job as it is after, end as a save does,
+// and 409 means that the job has changed since the page showed it (docs/adr/0060-apply-queue.md).
+export function queueJob(id: string, options: RequestOptions): Promise<SaveOutcome<Job>> {
+  return save<Job>(`/api/jobs/${encodeURIComponent(id)}/queue`, {}, "Job", options);
+}
+
+export function takeBackJob(id: string, options: RequestOptions): Promise<SaveOutcome<Job>> {
+  return save<Job>(`/api/jobs/${encodeURIComponent(id)}/take-back`, {}, "Job", options);
 }
 
 // A report that gets no answer ends.

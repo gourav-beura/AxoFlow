@@ -167,16 +167,19 @@ test("a card says one place and how many more, what it knows, and nothing invent
     job("3", { location: "Remote - US", remote: true }),
   ]);
   const [first, second, third] = links(page);
+  // The coloured top is the link; the company and the status sit in the footer beside it, in the same card.
+  const card = (link) => link.closest("article");
   assert.match(first.textContent, /Austin, TX \+2 more/);
   assert.match(first.textContent, /Found today · Greenhouse/);
   assert.match(first.textContent, /Read description/);
   assert.equal(first.querySelectorAll("a, button").length, 0, "one keyboard stop");
-  assert.equal(first.querySelectorAll(".chip.gray").length, 2, "the Remote chip and the Found status");
+  assert.equal(card(first).querySelectorAll(".chip.gray").length, 1, "the Remote chip");
+  assert.equal(card(first).querySelector("button").textContent, "Apply", "Apply stands where the Found status was");
   assert.match(second.textContent, /Location not stated/);
   assert.match(second.textContent, /Workday posting/);
-  assert.equal(second.querySelector(".jc-co").textContent, "Workday", "no company: the platform's name");
+  assert.equal(card(second).querySelector(".jc-co").textContent, "Workday", "no company: the platform's name");
   assert.match(third.textContent, /Remote - US/);
-  assert.equal(third.querySelectorAll(".chip.gray").length, 1, "only the Found status: the place says Remote");
+  assert.equal(card(third).querySelectorAll(".chip.gray").length, 0, "no Remote chip: the place says Remote");
   await type(page, "Location", "pune");
   assert.match(links(page)[0].textContent, /Pune, India \+2 more/);
   await page.unmount();
@@ -207,7 +210,8 @@ test("nothing from the prototype that needs a made-up value or does nothing", as
       view,
     );
     const names = page.doc.getElementById("content").querySelectorAll("button").map((b) => b.textContent);
-    assert.deepEqual(names, ["Remote only", "Cards", "List"], view);
+    // A found job's one action is Apply, on its card only.
+    assert.deepEqual(names, view === "Cards" ? ["Remote only", "Cards", "List", "Apply"] : ["Remote only", "Cards", "List"], view);
   }
   await page.unmount();
 });
@@ -219,7 +223,7 @@ test("Show more adds 12, moves the focus to the first added job, and a filter st
   assert.equal(links(page).length, 24);
   assert.ok(page.button("Show more (61 left)"));
   assert.ok(page.doc.activeElement === links(page)[12]);
-  assert.deepEqual(links(page).map((link) => link.className.includes("added")), links(page).map((_, i) => i >= 12));
+  assert.deepEqual(links(page).map((link) => link.closest("article").className.includes("added")), links(page).map((_, i) => i >= 12));
   await type(page, "Search by title or company", "co");
   assert.equal(links(page).length, 12);
   await page.unmount();
@@ -232,7 +236,7 @@ test("Show more adds 12, moves the focus to the first added job, and a filter st
 });
 
 test("only the jobs Show more added fade in, also after a refresh puts a new job first", async () => {
-  for (const [url, marked] of [["/", (link) => link], ["/?view=list", (link) => link.closest("tr")]]) {
+  for (const [url, marked] of [["/", (link) => link.closest("article")], ["/?view=list", (link) => link.closest("tr")]]) {
     const jobs = many(30);
     const page = await open(jobs, url);
     await page.click(page.button("Show more (18 left)"));
@@ -457,8 +461,8 @@ test("on a phone the controls are 44px, the fields 16px, and reduced motion hold
   const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
   assert.match(css, /@media \(max-width: 899px\) \{\s*\.hbar \.search\.big::after \{\s*display: none;\s*\}\s*\.fsel \{\s*height: 44px;[^}]*font-size: 16px;/);
   assert.match(css, /\.hbar \.search\.big \{[^}]*height: 44px;/);
-  assert.match(css, /\.jc:active,\s*\.fsel:active,\s*\.sw:active/);
-  assert.match(css, /\[data-reduced-motion="reduce"\] \.jc:active,/);
+  assert.match(css, /\.jc-top:active,\s*\.fsel:active,\s*\.sw:active/);
+  assert.match(css, /\[data-reduced-motion="reduce"\] \.jc-top:active,/);
   assert.match(css, /prefers-reduced-motion: no-preference\) \{[\s\S]*?\.added \{\s*animation: fade 180ms ease;/);
 });
 

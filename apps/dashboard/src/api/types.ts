@@ -22,6 +22,7 @@ export type Job = {
   scoreState: "none" | "waiting" | "scored" | "failed";
   match: JobMatch | null;
   stage: Stage;
+  applyQueue: "not_offered" | "can_add" | "queued" | "queued_unlisted";
   paused: boolean;
   guided: boolean;
   activity: string | null;

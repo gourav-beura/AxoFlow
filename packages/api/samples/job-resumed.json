@@ -6,6 +6,7 @@
   "location": "Remote, UK",
   "remote": true,
   "score": 4,
+  "applyQueue": "not_offered",
   "scoreState": "scored",
   "match": {
     "fits": [

@@ -260,7 +260,7 @@ svg {
 .ibtn:active,
 .seg button:active,
 .kc:active,
-.jc:active,
+.jc-top:active,
 .fsel:active,
 .star-border:active,
 .sw:active,
@@ -1522,7 +1522,6 @@ textarea.inp {
   min-width: 0;
   padding: 6px;
   color: var(--ink);
-  text-decoration: none;
 }
 .jc:hover {
   border-color: var(--line2);
@@ -1534,6 +1533,7 @@ textarea.inp {
   gap: 8px;
   padding: 14px;
   border-radius: 10px;
+  text-decoration: none;
 }
 .jc-top.a0 {
   background: var(--blue-bg);
@@ -1667,8 +1667,86 @@ textarea.inp {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.jc-f > .chip {
+.jc-f > .chip,
+.jc-acts {
   margin-left: auto;
+}
+/* The queued chip, its words and the button stay at the right, also on a second row. */
+.jc-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+/* Wide enough for the words each button says while it sends, so it keeps its width. */
+.jc-acts .apply {
+  min-width: 6em;
+}
+.jc-acts .takeback {
+  min-width: 8.25em;
+}
+.jc-unlisted {
+  flex-basis: 100%;
+}
+.tbl-note {
+  display: block;
+}
+.queue-line {
+  margin: 0;
+}
+/* A failed press (Toast.tsx): the prototype's #toast and .toast, above the phone's safe area. */
+/* Room under the last card, so it can be scrolled clear of the message. */
+.home:has(.toastbox) {
+  padding-bottom: 96px;
+}
+.toastbox {
+  position: fixed;
+  z-index: 50;
+  left: 0;
+  right: 0;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 560px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--dk-bg);
+  color: var(--dk-fg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  font-weight: 500;
+}
+.toast button {
+  flex: none;
+  min-height: 28px;
+  color: #7cb8ff;
+  font-weight: 600;
+}
+.toast button:focus-visible {
+  outline-color: #7cb8ff;
+}
+@media (max-width: 899px) {
+  .home .queue-line {
+    margin: 0 16px;
+  }
+  /* Above the tab bar. */
+  .toastbox {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+  .toast button {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 .jc-f .chip {
   height: auto;
@@ -1791,7 +1869,7 @@ textarea.inp {
   .ibtn,
   .seg button,
   .kc,
-  .jc,
+  .jc-top,
   .fsel,
   .star-border,
   #tabbar a {
@@ -1825,7 +1903,7 @@ textarea.inp {
   .ibtn:active,
   .seg button:active,
   .kc:active,
-  .jc:active,
+  .jc-top:active,
   .fsel:active,
   .sw:active,
   #tabbar a:active {
@@ -1846,7 +1924,7 @@ textarea.inp {
 [data-reduced-motion="reduce"] .nav:active,
 [data-reduced-motion="reduce"] .btn:active,
 [data-reduced-motion="reduce"] .kc:active,
-[data-reduced-motion="reduce"] .jc:active,
+[data-reduced-motion="reduce"] .jc-top:active,
 [data-reduced-motion="reduce"] .fsel:active,
 [data-reduced-motion="reduce"] .ibtn:active,
 [data-reduced-motion="reduce"] .seg button:active,

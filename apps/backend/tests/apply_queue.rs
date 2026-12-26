@@ -184,6 +184,8 @@ fn validates(schema: &str, body: &str) {
     );
 }
 
+type Case<'a> = (Vec<(&'a str, String)>, &'a str, u16);
+
 #[tokio::test]
 async fn ac1_ac4_each_press_answers_with_the_job_and_changes_the_list_and_its_tag() {
     let (store, options) = fresh("route moves").await;
@@ -253,7 +255,8 @@ async fn ac7_ac8_ac9_a_refused_press_writes_nothing() {
         headers.push((name, value.to_string()));
         headers
     };
-    let cases: [(Vec<(&str, String)>, &str, u16); 6] = [
+    // Each case is the headers, the body and the status that refuses them.
+    let cases: [Case; 6] = [
         (without("Cookie"), "{}", 401),
         (
             with(SESSION_ACCOUNT.0, "b3RoZXJAZXhhbXBsZS5jb20"),

@@ -35,6 +35,8 @@ export type RefreshOptions<T, F extends string> = {
   readonly failed: F;
   readonly intervalMs: number;
   readonly timeoutMs: number;
+  // The interval a loaded value asks for, when it is not `intervalMs`.
+  readonly pace?: (value: T) => number;
   readonly clock: Clock;
   readonly visibility: Visibility;
   readonly initial?: { readonly value: T; readonly loadedAt: number };
@@ -44,6 +46,8 @@ export type RefreshOptions<T, F extends string> = {
 export type Refresh = {
   // Asks again now. Does nothing while a request is running.
   readonly retry: () => void;
+  // Asks again now and drops a running request, whose answer may be older than a change just made.
+  readonly reload: () => void;
   readonly stop: () => void;
 };
 
@@ -63,6 +67,8 @@ export function startRefresh<T, F extends string>(
   let inFlight:
     { readonly abort: AbortController; readonly timer: number } | undefined;
   let timer: number | undefined;
+  const paceOf = (value: T): number => options.pace?.(value) ?? options.intervalMs;
+  let interval = options.initial === undefined ? options.intervalMs : paceOf(options.initial.value);
   let stopped = false;
   let unlisten: (() => void) | undefined;
 
@@ -86,6 +92,14 @@ export function startRefresh<T, F extends string>(
         loadedAt: clock.now(),
         refreshFailed: false,
       });
+      const next = paceOf(result.value);
+      if (next !== interval) {
+        interval = next;
+        if (timer !== undefined) {
+          unschedule();
+          schedule();
+        }
+      }
     } else if (current.status === "ready") {
       set({ ...current, refreshFailed: true });
     } else {
@@ -113,12 +127,20 @@ export function startRefresh<T, F extends string>(
   }
 
   function schedule(): void {
-    timer ??= clock.setInterval(() => { request(); }, options.intervalMs);
+    timer ??= clock.setInterval(() => { request(); }, interval);
   }
 
   function unschedule(): void {
     if (timer !== undefined) clock.clearInterval(timer);
     timer = undefined;
+  }
+
+  function drop(): void {
+    const pending = inFlight;
+    inFlight = undefined;
+    if (pending === undefined) return;
+    pending.abort.abort();
+    clock.clearTimeout(pending.timer);
   }
 
   const refresh: Refresh = {
@@ -129,17 +151,17 @@ export function startRefresh<T, F extends string>(
       if (current.status === "failed") set({ status: "loading" });
       request();
     },
+    reload: () => {
+      if (stopped) return;
+      drop();
+      request();
+    },
     stop: () => {
       stopped = true;
       unschedule();
       unlisten?.();
       unlisten = undefined;
-      const pending = inFlight;
-      inFlight = undefined;
-      if (pending !== undefined) {
-        pending.abort.abort();
-        clock.clearTimeout(pending.timer);
-      }
+      drop();
     },
   };
 

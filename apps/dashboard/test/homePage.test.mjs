@@ -46,7 +46,7 @@ const job = (id, more = {}) => ({
   ...more,
 });
 
-const list = (jobs, pull = {}) => ({ jobs, pull: { ...PULL, ...pull }, scoring: SCORING });
+const list = (jobs, pull = {}) => ({ jobs, pull: { ...PULL, ...pull }, scoring: SCORING, writing: { on: true } });
 const many = (count) => Array.from({ length: count }, (_, index) => job(`j${String(index)}`, { company: `co${String(index)}` }));
 
 async function open(jobs, url = "/", pull = {}) {

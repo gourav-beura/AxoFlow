@@ -13,7 +13,7 @@ import {
   STEP,
   type HomeFilters,
 } from "../../components/homeFilter.ts";
-import { isListed, isQueued } from "../../components/jobStatus.ts";
+import { inApplyQueue, isListed, isQueued } from "../../components/jobStatus.ts";
 import { focusLeft, focusPageHeading } from "../../components/LoadStatus.tsx";
 import { FOUND_SOURCE, PullStatus } from "../../components/PullStatus.tsx";
 import { Counter } from "../../components/react-bits/Counter.tsx";
@@ -161,7 +161,7 @@ export function HomeView({
   });
   const { home, onFocus, onBlur } = useKeptFocus();
 
-  const status = pull === undefined ? null : <PullStatus pull={pull} matches={jobs.some((job) => job.source === FOUND_SOURCE && !isQueued(job))} />;
+  const status = pull === undefined ? null : <PullStatus pull={pull} matches={jobs.some((job) => job.source === FOUND_SOURCE && !inApplyQueue(job))} />;
 
   const some = listed.length > 0;
   // Each part keeps its place among the others when the last job goes or the first arrives, so the search status is

@@ -22,7 +22,8 @@ export type Job = {
   scoreState: "none" | "waiting" | "scored" | "failed";
   match: JobMatch | null;
   stage: Stage;
-  applyQueue: "not_offered" | "can_add" | "queued" | "queued_unlisted";
+  applyQueue: "not_offered" | "can_add" | "queued" | "queued_unlisted" | "started";
+  writing: JobWriting | null;
   paused: boolean;
   guided: boolean;
   activity: string | null;
@@ -33,6 +34,19 @@ export type Job = {
   foundAt: Time;
   updatedAt: Time;
   submittedAt: Time | null;
+};
+
+export type JobWriting = {
+  state: "queued_before" | "writing" | "fact_check" | "reviewing" | "waiting_approval" | "approved" | "needs_you";
+  round: number;
+  blocked: "no_key" | "no_profile" | "no_description" | "limit_reached" | "unavailable" | null;
+  nextAt: Time | null;
+  timeZone: string;
+  problem: string | null;
+};
+
+export type Writing = {
+  on: boolean;
 };
 
 export type JobMatch = {
@@ -55,6 +69,7 @@ export type JobsResponse = {
   jobs: readonly Job[];
   pull: Pull;
   scoring: Scoring;
+  writing: Writing;
 };
 
 export type Pull = {
@@ -119,12 +134,67 @@ export type Resume = {
   }[];
 };
 
+export type Letter = {
+  greeting: string;
+  sentences: readonly {
+    text: string;
+    evidence: readonly {
+      phrase: string;
+      place: string | null;
+    }[];
+    startsParagraph: boolean;
+  }[];
+  name: string | null;
+  comment: string | null;
+  writtenAt: Time;
+  approvedAt: Time | null;
+  profileChanged: boolean;
+  postingChanged: boolean;
+};
+
 export type Brief = {
   version: number;
   answers: readonly Answer[];
   factCheck: FactCheck | null;
   review: Review | null;
   resume: Resume | null;
+  letter?: Letter;
+};
+
+export type ApprovalItem = {
+  jobId: string;
+  briefVersion: number;
+};
+
+export type ApprovalRequest = {
+  approvals: readonly ApprovalItem[];
+};
+
+export type ApprovalError = {
+  code: "brief_changed" | "flagged" | "not_found" | "wrong_stage";
+  message: string;
+};
+
+export type ApprovedResult = {
+  jobId: string;
+  result: "approved";
+  job: Job;
+};
+
+export type RefusedResult = {
+  jobId: string;
+  result: "refused";
+  error: ApprovalError;
+};
+
+export type ApprovalResult = ApprovedResult | RefusedResult;
+
+export type ApprovalResponse = {
+  results: readonly ApprovalResult[];
+};
+
+export type CommentRequest = {
+  comment: string;
 };
 
 export type Reply = {

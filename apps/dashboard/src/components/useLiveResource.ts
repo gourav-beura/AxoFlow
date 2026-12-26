@@ -23,8 +23,10 @@ export function useLiveResource<T, F extends string>(options: {
   readonly cacheKey: string;
   readonly load: (signal: AbortSignal) => Promise<Attempt<T, F>>;
   readonly failed: F;
-}): { readonly state: LoadState<T, F>; readonly retry: () => void } {
-  const { cacheKey, load, failed } = options;
+  // The same function on every render: it is read when the page starts loading.
+  readonly pace?: (value: T) => number;
+}): { readonly state: LoadState<T, F>; readonly retry: () => void; readonly reload: () => void } {
+  const { cacheKey, load, failed, pace } = options;
   const [state, setState] = useState<LoadState<T, F>>(
     () => cachedState<T, F>(cacheKey) ?? { status: "loading" },
   );
@@ -40,6 +42,7 @@ export function useLiveResource<T, F extends string>(options: {
       cacheKey,
       load: (signal) => loadRef.current(signal),
       failed,
+      pace,
       clock: browserClock,
       visibility: browserVisibility,
       onChange: setState,
@@ -49,7 +52,7 @@ export function useLiveResource<T, F extends string>(options: {
       refresh.stop();
       refreshRef.current = undefined;
     };
-  }, [cacheKey, failed]);
+  }, [cacheKey, failed, pace]);
 
-  return { state, retry: () => refreshRef.current?.retry() };
+  return { state, retry: () => refreshRef.current?.retry(), reload: () => refreshRef.current?.reload() };
 }

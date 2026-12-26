@@ -1,3 +1,4 @@
+import type { Writing } from "./jobStatus.ts";
 import { createContext, useContext, useEffect } from "react";
 
 // What the toolbar shows for a job. The toolbar belongs to the shell, but these are known only once the page has its
@@ -6,6 +7,7 @@ export type JobReport = {
   readonly heading: string;
   readonly stage: string;
   readonly applyQueue: string;
+  readonly writing: Writing | null;
   readonly outcome: string | null;
   readonly activity: string | null;
   readonly paused: boolean;

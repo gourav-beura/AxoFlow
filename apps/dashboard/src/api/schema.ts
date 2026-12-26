@@ -67,6 +67,20 @@ function validate(value: unknown, schema: unknown, document: OpenApiDocument, pa
     errors.push(`${path}: matches none of anyOf`);
     return;
   }
+  if (Array.isArray(schema.oneOf)) {
+    let matched = 0;
+    for (const option of schema.oneOf) {
+      const nested: string[] = [];
+      validate(value, option, document, path, nested);
+      if (nested.length === 0) matched += 1;
+    }
+    if (matched !== 1) errors.push(`${path}: matches ${String(matched)} of oneOf`);
+    return;
+  }
+  if (Object.hasOwn(schema, "const") && value !== schema.const) {
+    errors.push(`${path}: expected the contract value`);
+    return;
+  }
   if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
     errors.push(`${path}: expected one of the contract enum values`);
     return;

@@ -51,6 +51,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/setup
+      - name: Chromium and the virtual screen for the worker's tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+          npx playwright-core install --with-deps chromium
       - name: Tests with coverage
         shell: bash
         run: |

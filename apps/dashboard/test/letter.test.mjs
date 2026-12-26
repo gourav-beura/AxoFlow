@@ -1,0 +1,261 @@
+// The job page's letter (ADR-0061): each state, approve, ask again, take back, what is announced, and the faster reload
+// while a letter is being written. Every job and letter here is invented.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
+import { createApp } from "./render.mjs";
+
+let app;
+
+before(async () => { app = await createApp(); });
+after(async () => { await app.close(); });
+
+const URL = "/api/jobs/j_040";
+
+const sentence = (text, evidence = [], startsParagraph = false) => ({
+  text,
+  evidence: evidence.map(([phrase, place]) => ({ phrase, place })),
+  startsParagraph,
+});
+
+const LETTER = {
+  greeting: "Dear Lumen Pay team,",
+  sentences: [
+    sentence("I am applying for the Platform Engineer role.", [], true),
+    sentence("At Northwind I migrated 40 services.", [["migrated 40 services", "Experience: Engineer, Northwind"]], true),
+    sentence("I would like to talk."),
+  ],
+  name: "Sam Example",
+  comment: null,
+  writtenAt: "2026-12-21T06:45:00Z",
+  approvedAt: null,
+  profileChanged: false,
+  postingChanged: false,
+};
+
+const STAGES = {
+  queued_before: "shortlisted",
+  writing: "shortlisted",
+  fact_check: "drafted",
+  reviewing: "drafted",
+  waiting_approval: "awaiting_approval",
+  approved: "ready",
+  needs_you: "needs_you",
+};
+
+function page(state, { writing = {}, job = {}, letter, passed = true, findings = [], minute = 0 } = {}) {
+  const checked = !["queued_before", "writing", "fact_check", "reviewing"].includes(state);
+  const shown = letter === undefined ? (checked ? LETTER : null) : letter;
+  return {
+    ...applicationFound,
+    job: {
+      ...applicationFound.job,
+      id: "j_040",
+      company: "Lumen Pay",
+      stage: STAGES[state],
+      applyQueue: state === "queued_before" ? "queued" : "started",
+      updatedAt: `2026-12-21T07:${String(minute).padStart(2, "0")}:00Z`,
+      briefVersion: shown === null && findings.length === 0 ? null : 3,
+      writing: { state, round: 1, blocked: null, nextAt: null, timeZone: "America/Chicago", problem: null, ...writing },
+      ...job,
+    },
+    brief:
+      shown === null && findings.length === 0
+        ? null
+        : {
+            version: 3,
+            answers: [],
+            factCheck: { passed, unsupportedClaims: passed ? [] : findings },
+            review: passed ? { verdict: findings.length === 0 ? "PASS" : "CHANGES", findings } : null,
+            resume: null,
+            ...(shown === null ? {} : { letter: shown }),
+          },
+  };
+}
+
+async function open(body) {
+  const view = await app.mount("/jobs/j_040");
+  await view.answer(URL, 200, body);
+  return view;
+}
+
+const content = (view) => view.doc.getElementById("content").textContent;
+const announced = (view) => view.doc.body.querySelector('[aria-live="polite"]').textContent;
+const toast = (view) => view.doc.body.querySelector(".toast")?.textContent ?? "";
+const comment = (view) => view.doc.body.querySelector("input.comment");
+const type = (view, text) => view.act(() => { view.props(comment(view)).onChange({ target: { value: text } }); });
+const posted = (view, url) => view.requests.filter((request) => request.url === url && request.init.method === "POST");
+
+test("a letter that waits is shown with its claims, its checks and the three actions", async () => {
+  const view = await open(page("waiting_approval"));
+  const text = content(view);
+  for (const words of [
+    "Dear Lumen Pay team,",
+    "I would like to talk.",
+    "Best regards,",
+    "Sam Example",
+    "Fact check: pass",
+    "Reviewer: pass",
+    "Fact check: 1 claim, 1 found in your profile",
+    "Experience: Engineer, Northwind",
+    "Only you can approve. AxoFlow can't fill in or send applications yet.",
+    "Waiting for you",
+  ]) assert.ok(text.includes(words), words);
+  for (const name of ["Approve the letter", "Ask again", "Take back", "Copy"]) assert.ok(view.button(name), name);
+  assert.equal(view.mood(), "talk");
+});
+
+test("approve names the version on the screen, then says that nothing was sent", async () => {
+  const view = await open(page("waiting_approval"));
+  await view.click(view.button("Approve the letter"));
+  await view.click(view.button("Approving"));
+  const [request, second] = posted(view, "/api/approvals");
+  assert.deepEqual(JSON.parse(request.init.body), { approvals: [{ jobId: "j_040", briefVersion: 3 }] });
+  assert.equal(second, undefined);
+  const approved = page("approved", { minute: 5 });
+  await view.answer("/api/approvals", 200, { results: [{ jobId: "j_040", result: "approved", job: approved.job }] });
+  assert.equal(announced(view), "Approved. Nothing has been sent.");
+  assert.equal(toast(view), "Approved. Nothing has been sent.");
+  assert.ok(content(view).includes("Approved. Nothing has been sent."));
+  assert.equal(view.button("Approve the letter"), undefined);
+  // The page is read again at once, and an older copy does not bring the button back.
+  await view.answer(URL, 200, page("waiting_approval"));
+  assert.equal(view.button("Approve the letter"), undefined);
+  await view.tick(3_800);
+  assert.equal(toast(view), "");
+});
+
+test("a letter that changed is refused, said so, and read again", async () => {
+  const view = await open(page("waiting_approval"));
+  await view.click(view.button("Approve the letter"));
+  await view.answer("/api/approvals", 200, {
+    results: [{ jobId: "j_040", result: "refused", error: { code: "brief_changed", message: "Changed." } }],
+  });
+  assert.equal(toast(view).startsWith("This letter changed. Read the new one before you approve."), true);
+  assert.equal(view.requests.filter((request) => request.url === URL).length, 2);
+});
+
+test("ask again sends the comment, keeps it when it fails, and clears it when it works", async () => {
+  const view = await open(page("waiting_approval"));
+  await type(view, "Shorter, please.");
+  await view.click(view.button("Ask again"));
+  assert.deepEqual(JSON.parse(posted(view, `${URL}/send-back`)[0].init.body), { comment: "Shorter, please." });
+  await view.answer(`${URL}/send-back`, 500, {});
+  assert.ok(toast(view).startsWith("Couldn't ask again. Try again."));
+  assert.equal(view.props(comment(view)).value, "Shorter, please.");
+  await view.answer(URL, 200, page("waiting_approval"));
+  await view.click(view.button("Ask again"));
+  const writing = page("writing", { minute: 9 });
+  await view.answer(`${URL}/send-back`, 200, writing.job);
+  assert.ok(content(view).includes("Writing the letter"));
+  await view.answer(URL, 200, writing);
+  assert.equal(view.mood(), "work");
+  assert.equal(comment(view), null);
+});
+
+test("while a letter is written or checked the page reloads every 5 seconds, then every 30", async () => {
+  const view = await open(page("writing"));
+  const reads = () => view.requests.filter((request) => request.url === URL).length;
+  await view.tick(5_000);
+  assert.equal(reads(), 2);
+  await view.answer(URL, 200, page("reviewing", { minute: 1 }));
+  assert.ok(content(view).includes("Reviewer is checking"));
+  assert.equal(announced(view), "Reviewer is checking");
+  await view.tick(5_000);
+  await view.answer(URL, 200, page("waiting_approval", { minute: 2 }));
+  assert.equal(announced(view), "Waiting for your approval");
+  await view.tick(5_000);
+  assert.equal(reads(), 3);
+  await view.tick(25_000);
+  assert.equal(reads(), 4);
+});
+
+test("a second round says that it came back, with the findings", async () => {
+  const view = await open(page("writing", { writing: { round: 2 }, letter: null, passed: false, findings: ["\"Six years\" is not in your profile."] }));
+  const text = content(view);
+  assert.ok(text.includes("Back with findings, round 2"));
+  assert.ok(text.includes("\"Six years\" is not in your profile."));
+});
+
+test("what stops a letter is said, and it is not called writing", async () => {
+  const cases = [
+    ["no_key", "This server has no Claude key, so no letter is written."],
+    ["no_profile", "Save your profile so the Writer can write the letter."],
+    ["no_description", "This posting has no description, so no letter can be written."],
+    ["limit_reached", "Today's writing limit is reached. Writing goes on after midnight (America/Chicago)."],
+    ["unavailable", "Claude can't be reached. Writing goes on later."],
+  ];
+  for (const [blocked, line] of cases) {
+    const view = await open(page("writing", { writing: { blocked } }));
+    assert.ok(content(view).includes(line), blocked);
+    assert.ok(!content(view).includes("Writing the letter"), blocked);
+    await view.unmount();
+  }
+});
+
+test("a job that needs you shows why, and cannot be approved", async () => {
+  const view = await open(
+    page("needs_you", { writing: { problem: "Three letters had findings." }, findings: ["Sentence 2 is not in your profile."] }),
+  );
+  assert.ok(content(view).includes("Three letters had findings."));
+  assert.ok(content(view).includes("Sentence 2 is not in your profile."));
+  assert.equal(view.button("Approve the letter"), undefined);
+  assert.ok(view.button("Ask again"));
+  assert.ok(view.button("Take back"));
+});
+
+test("an older letter says what changed and can be written again", async () => {
+  const view = await open(page("approved", { letter: { ...LETTER, profileChanged: true, postingChanged: true } }));
+  assert.ok(content(view).includes("Written before your profile changed. Written before the posting changed."));
+  await view.click(view.button("Write it again"));
+  assert.deepEqual(JSON.parse(posted(view, `${URL}/send-back`)[0].init.body), { comment: "" });
+});
+
+test("a job queued before letters were written waits for Write the letter", async () => {
+  const view = await open(page("queued_before"));
+  assert.ok(content(view).includes("Queued before letters were written"));
+  assert.equal(view.doc.body.querySelector(".queued-note"), null);
+  await view.click(view.button("Write the letter"));
+  assert.equal(posted(view, `${URL}/queue`).length, 1);
+});
+
+test("Copy puts the whole letter on the clipboard and says so", async () => {
+  const written = [];
+  const had = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const view = await open(page("waiting_approval"));
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { ...globalThis.navigator, clipboard: { writeText: async (text) => { written.push(text); } } },
+  });
+  try {
+    await view.click(view.button("Copy"));
+    assert.equal(
+      written[0],
+      "Dear Lumen Pay team,\n\nI am applying for the Platform Engineer role.\n\nAt Northwind I migrated 40 services. I would like to talk.\n\nBest regards,\nSam Example",
+    );
+    assert.ok(view.button("Copied"));
+  } finally {
+    Object.defineProperty(globalThis, "navigator", had);
+  }
+});
+
+test("Home offers Review for a letter that waits, and says Apply started writing", async () => {
+  const waiting = page("waiting_approval").job;
+  const found = { ...applicationFound.job, id: "j_041", company: "Acme", stage: "found", applyQueue: "can_add", writing: null };
+  const view = await app.mount("/");
+  const list = (jobs) => ({
+    jobs,
+    pull: { on: true, titlesSaved: true, searched: true, running: null, lastFinished: { at: "2026-12-24T18:31:00.000Z", boardsRead: 1, boards: 1 }, nextAt: "2026-12-25T00:00:00.000Z", leftOutByLocation: 0, leftOutByOther: 0, notShown: 0 },
+    scoring: { state: "idle", sent: 0, waiting: 0, stale: 0, nextAt: null },
+    writing: { on: true },
+  });
+  await view.answer("/api/jobs", 200, list([waiting, found]));
+  const review = view.doc.getElementById("content").querySelectorAll("a").find((link) => link.textContent === "Review");
+  assert.match(review.getAttribute("href"), /^\/jobs\/j_040/);
+  assert.equal(view.mood(), "talk");
+  const apply = view.doc.body.querySelectorAll("button").find((button) => button.textContent === "Apply");
+  await view.click(apply);
+  const started = { ...page("writing", { minute: 3 }).job, id: "j_041", company: "Acme" };
+  await view.answer("/api/jobs/j_041/queue", 200, started);
+  assert.equal(view.doc.body.querySelector("[data-said]").textContent, "Queued. AxoFlow is writing a letter. Nothing is sent.");
+});

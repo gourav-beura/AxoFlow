@@ -3,9 +3,11 @@ import { getJobs, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { loadDashboard } from "../../api/load.ts";
 import type { Job, Pull, Scoring } from "../../api/types.ts";
+import { isBeingWritten } from "../../components/jobStatus.ts";
 import { KeepFocus } from "../../components/KeepFocus.tsx";
+import { REFRESH_INTERVAL_MS, WRITING_INTERVAL_MS } from "../../components/liveResource.ts";
 import { FailureMessage, FORBIDDEN_MESSAGE, loadStatusText, usePageStatus } from "../../components/LoadStatus.tsx";
-import { useMood } from "../../components/MoodContext.tsx";
+import { useMood, type Mood } from "../../components/MoodContext.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { useApplyQueue } from "./applyQueue.ts";
@@ -14,6 +16,15 @@ import { ScoringStatus } from "./ScoringStatus.tsx";
 
 // The sample site searches for nothing, so it has no search state.
 type HomeData = { readonly jobs: readonly Job[]; readonly pull?: Pull; readonly scoring?: Scoring };
+
+// Reloads sooner while a letter is being written or checked.
+const paceOf = (data: HomeData): number => (data.jobs.some(isBeingWritten) ? WRITING_INTERVAL_MS : REFRESH_INTERVAL_MS);
+
+function moodFor(state: LoadState<HomeData, Failure>, jobs: readonly Job[]): Mood | undefined {
+  if (state.status === "loading") return "recall";
+  if (jobs.some(isBeingWritten)) return "work";
+  return jobs.some((job) => job.writing?.state === "waiting_approval") ? "talk" : undefined;
+}
 
 export function HomePage() {
   return SAMPLE_DATA ? <SampleHome /> : <LiveHome />;
@@ -40,6 +51,7 @@ function LiveHome() {
       return answer;
     },
     failed: "failed",
+    pace: paceOf,
   });
   const reload = () => {
     updates.current += 1;
@@ -58,8 +70,8 @@ const NO_JOBS: readonly Job[] = [];
 
 function HomeStateView({ state, retry, onUpdated }: StateProps) {
   usePageStatus(loadStatusText(state));
-  useMood(state.status === "loading" ? "recall" : undefined);
   const { jobs, queue } = useApplyQueue(state.status === "ready" ? state.value.jobs : NO_JOBS, onUpdated);
+  useMood(moodFor(state, jobs));
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (

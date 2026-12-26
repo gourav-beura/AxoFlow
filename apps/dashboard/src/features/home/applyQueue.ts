@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { queueJob, takeBackJob } from "../../api/client.ts";
 import type { Job } from "../../api/types.ts";
+import { kickFills } from "../../components/fills.ts";
 import { platformName } from "../../components/homeFilter.ts";
 import { onForgetCachedPages } from "../../components/liveResource.ts";
 
@@ -77,12 +78,14 @@ async function send(job: Job, move: QueueMove): Promise<void> {
       const writes = outcome.value.writing !== null && outcome.value.writing.blocked !== "no_key";
       const text = writes
         ? "Queued. AxoFlow is writing a letter. Nothing is sent."
-        : "Queued. Nothing is being applied yet.";
+        : "Queued. Nothing is sent.";
       said = { text, turn: said.turn + 1 };
     }
   }
   update({ busy, answered, failures, said });
   openHome?.();
+  // Apply may start a fill and Take back may stop one.
+  kickFills();
 }
 
 function clearNotices(): void {

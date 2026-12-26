@@ -58,7 +58,8 @@ fn answering(
                 body.len() >= length
             });
             if whole || read == 0 {
-                sent.send(text).unwrap();
+                // A test that does not read the request has dropped the other end.
+                let _ = sent.send(text);
                 break;
             }
         }

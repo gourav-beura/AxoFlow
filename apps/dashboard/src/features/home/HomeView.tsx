@@ -112,6 +112,8 @@ export function HomeView({
   pull,
   scoringLine,
   queue,
+  filling,
+  applyNote,
 }: {
   readonly jobs: readonly Job[];
   readonly pull?: Pull | undefined;
@@ -119,6 +121,9 @@ export function HomeView({
   readonly scoringLine?: ReactNode;
   // Apply and Take back, passed in by the live page for the same reason.
   readonly queue?: ApplyQueue | undefined;
+  // Filling now, and the line beside Apply that says what a press does. From the live page only.
+  readonly filling?: ReactNode;
+  readonly applyNote?: ReactNode;
 }) {
   const [params, setParams] = useSearchParams();
   const search = params.toString();
@@ -175,10 +180,12 @@ export function HomeView({
       {scoringLine}
       {queued > 0 ? (
         <p className="small queue-line">
-          <Counter value={queued} /> {queued === 1 ? "job" : "jobs"} queued. AxoFlow can&apos;t fill in or submit
-          applications yet, so nothing is being applied.
+          <Counter value={queued} /> {queued === 1 ? "job" : "jobs"} queued. AxoFlow can&apos;t submit applications
+          yet, so nothing is sent.
         </p>
       ) : null}
+      {filling}
+      {some && filters.view !== "list" ? applyNote : null}
       {!some ? (
         <SpotlightCard className="card cardp home-empty">
           <Axolotl size={72} />

@@ -1,5 +1,14 @@
 // Builds dashboard request/response types from packages/api/openapi.json.
 const DASHBOARD_SCHEMAS = [
+  "FillOffer",
+  "FillState",
+  "FillReason",
+  "FillField",
+  "FillSession",
+  "Fill",
+  "FillRow",
+  "FillList",
+  "FillControlRequest",
   "Stage",
   "Outcome",
   "Flag",

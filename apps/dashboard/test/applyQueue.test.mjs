@@ -30,7 +30,7 @@ const PULL = {
   notShown: 0,
 };
 const SCORING = { state: "idle", sent: 0, waiting: 0, stale: 0, nextAt: null };
-const WARNING = "AxoFlow can't fill in or submit applications yet, so nothing is being applied.";
+const WARNING = "AxoFlow can't submit applications yet, so nothing is sent.";
 
 const job = (id, more = {}) => ({
   ...applicationFound.job,
@@ -98,7 +98,7 @@ test("Apply is busy at once, then the card says Queued, keeps its place and the 
   assert.equal(page.doc.activeElement, button);
   assert.match(content(page), /Queued ?Not applied yet/);
   assert.match(content(page), new RegExp(`1 job queued\\. ${WARNING}`));
-  assert.equal(said(page), "Queued. Nothing is being applied yet.");
+  assert.equal(said(page), "Queued. Nothing is sent.");
   assert.deepEqual(cards(page), ["1", "2"]);
   assert.equal(toast(page), null);
   await page.unmount();
@@ -276,7 +276,7 @@ test("a second job queued before the first answered is announced too", async () 
   const first = page.doc.body.querySelector("[data-said]").querySelector("span");
   await page.answer("/api/jobs/2/queue", 200, queued("2"));
   const second = page.doc.body.querySelector("[data-said]").querySelector("span");
-  assert.equal(said(page), "Queued. Nothing is being applied yet.");
+  assert.equal(said(page), "Queued. Nothing is sent.");
   // A new node is what a live region announces when the words are the same.
   assert.notEqual(second, first);
   await page.unmount();

@@ -1,4 +1,5 @@
 import { useMemo, useRef } from "react";
+import { useLocation } from "react-router";
 import { getJobs, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { loadDashboard } from "../../api/load.ts";
@@ -11,6 +12,7 @@ import { useMood, type Mood } from "../../components/MoodContext.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { useApplyQueue } from "./applyQueue.ts";
+import { ApplyNote, FillingNow } from "./FillingNow.tsx";
 import { HomeView } from "./HomeView.tsx";
 import { ScoringStatus } from "./ScoringStatus.tsx";
 
@@ -69,6 +71,7 @@ type StateProps = {
 const NO_JOBS: readonly Job[] = [];
 
 function HomeStateView({ state, retry, onUpdated }: StateProps) {
+  const search = useLocation().search;
   usePageStatus(loadStatusText(state));
   const { jobs, queue } = useApplyQueue(state.status === "ready" ? state.value.jobs : NO_JOBS, onUpdated);
   useMood(moodFor(state, jobs));
@@ -79,6 +82,8 @@ function HomeStateView({ state, retry, onUpdated }: StateProps) {
           jobs={jobs}
           queue={queue}
           pull={state.value.pull}
+          filling={<FillingNow search={search} />}
+          applyNote={<ApplyNote jobs={jobs} />}
           scoringLine={state.value.scoring === undefined ? null : <ScoringStatus
               scoring={state.value.scoring}
               anyFailed={state.value.jobs.some((job) => job.scoreState === "failed")}

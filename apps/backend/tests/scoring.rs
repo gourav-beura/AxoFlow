@@ -237,7 +237,7 @@ async fn pulled(setup: &Setup, account: i64, name: &str, age: i64) -> i64 {
          j AS (INSERT INTO jobs (posting_id, account_id, reason, stage, guided, sent_by_you, maybe_submitted, \
          review_rounds, approved, entered_at_ms) SELECT p.id, $4, 'matched', 'found', FALSE, FALSE, FALSE, 0, FALSE, \
          1000 FROM p RETURNING id) \
-         INSERT INTO job_work (job_id, held, listed) SELECT j.id, TRUE, TRUE FROM j RETURNING job_id",
+         SELECT id FROM j",
     )
     .bind(name.to_string())
     .bind(format!("https://example.com/{name}"))
@@ -246,6 +246,12 @@ async fn pulled(setup: &Setup, account: i64, name: &str, age: i64) -> i64 {
     .fetch_one(&setup.pool)
     .await
     .unwrap();
+    // The job's work row is made by a trigger, so it is changed in a second statement.
+    sqlx::query("UPDATE job_work SET held = TRUE, listed = TRUE WHERE job_id = $1")
+        .bind(id)
+        .execute(&setup.pool)
+        .await
+        .unwrap();
     id
 }
 

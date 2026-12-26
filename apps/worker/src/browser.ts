@@ -15,6 +15,52 @@ export interface Launched {
   close(): Promise<void>;
 }
 
+/** Playwright's own list at the pinned version. Chromium keeps only the last `--disable-features`, so ours repeats it. */
+const PLAYWRIGHT_DISABLES = [
+  "AvoidUnnecessaryBeforeUnloadCheckSync",
+  "DestroyProfileOnBrowserClose",
+  "HttpsUpgrades",
+  "HttpsFirstBalancedModeAutoEnable",
+  "LensOverlay",
+  "MediaRouter",
+  "PaintHolding",
+  "SuppressFullscreenFromUnfocusedView",
+  "ThirdPartyStoragePartitioning",
+  "AvoidCorsURLLoaderRestartOnRedirect",
+  "TcpPortRandomizationWin",
+  "OptimizationHints",
+  "NetworkTimeServiceQuerying",
+  "AimEnabled",
+  "PreconnectToSearch",
+  "msForceBrowserSignIn",
+  "msEdgeUpdateLaunchServicesPreferredVersion",
+];
+
+/** Every `ws:` and `wss:` address goes to a proxy that is not there, from a page, a frame or any kind of worker. */
+const NO_SOCKETS = `function FindProxyForURL(url) { return /^wss?:/.test(url) ? "PROXY 127.0.0.1:9" : "DIRECT"; }`;
+
+/**
+ * What the request check never sees is switched off in the browser itself (docs/adr/0062-live-filling.md), so no window
+ * the page makes can bring it back.
+ */
+export const SWITCHES: readonly string[] = [
+  `--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(NO_SOCKETS).toString("base64")}`,
+  // Deferred fetches, a second kind of socket, and workers that outlive or serve more than one page.
+  "--disable-blink-features=FetchLaterAPI,WebSocketStream,SharedWorker,BackgroundFetch,PushMessaging",
+  `--disable-features=${[
+    ...PLAYWRIGHT_DISABLES,
+    // A sandboxed frame in a process of its own gets neither the page's script nor the request check.
+    "IsolateSandboxedIframes",
+    // Reports that the browser posts by itself.
+    "Reporting",
+    "NetworkErrorLogging",
+    "DocumentReporting",
+    // Pages that run before anyone opens them, and a sign-in that posts by itself.
+    "Prerender2",
+    "FedCm",
+  ].join(",")}`,
+];
+
 export async function launch(hosts: Hosts, screen: Screen, extraArgs: readonly string[] = []): Promise<Launched> {
   const display = screen === "virtual" ? await startDisplay() : null;
   try {
@@ -26,6 +72,7 @@ export async function launch(hosts: Hosts, screen: Screen, extraArgs: readonly s
       args: [
         `--host-resolver-rules=${resolverRules(hosts)}`,
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ...SWITCHES,
         ...extraArgs,
       ],
       // The browser gets no variable of the worker's, so the token is not in it.

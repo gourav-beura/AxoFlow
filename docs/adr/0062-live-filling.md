@@ -20,12 +20,20 @@ Status: Accepted (2026-12-26)
 All of these are on from before the page opens until the browser closes, and no setting turns them off:
 
 1. The worker has no code that clicks a button or presses Enter. A test reads the source for it.
-2. Every request other than `GET`, `HEAD` and `OPTIONS` is aborted, except to the CAPTCHA providers. Service workers are blocked and WebSockets are closed. A WebSocket opened inside a web worker passes neither check, so outside CAPTCHA frames the page gets a `Worker` that runs nothing; a page that needs one does not work here.
+2. Every request other than `GET`, `HEAD` and `OPTIONS` is aborted, except to the CAPTCHA providers. Service workers are blocked. Outside CAPTCHA frames the page gets a `Worker` that runs nothing; a page that needs one does not work here.
 3. After the form is read, every navigation of the page and of its frames is aborted, except a CAPTCHA frame's to a CAPTCHA host. New windows are closed.
 4. In the page and its frames, `submit` events are stopped and `form.submit` and `form.requestSubmit` do nothing.
-5. WebRTC is off.
+5. WebRTC, WebTransport and shared workers are removed from every window.
+6. What the request check never sees is switched off where the browser starts (`apps/worker/src/browser.ts`), so no new frame or popup brings it back:
+   - every `ws:` and `wss:` address goes to a proxy that is not there, so no page, frame or worker opens a WebSocket;
+   - deferred fetches (`fetchLater`), `WebSocketStream`, shared workers, background fetch and push are off;
+   - the browser sends no report of its own (Reporting API and Network Error Logging);
+   - a sandboxed frame stays in its page's process. In a process of its own it got neither the page's script nor the request check;
+   - prerendering and the browser's federated sign-in are off.
 
-One limit stays: the page's own script can put typed text into an ordinary `GET` to a listed host. That cannot be told from normal loading, so Home says beside Apply that the employer's page may see what is typed.
+WebRTC and WebTransport have no switch in this Chromium, so they rest on item 5 alone. Speculation rules and `<link rel="prefetch">` have no switch either: they can send a `GET` with no body that skips the request check, to a name that resolves. A test tries each of these ways against a local server (`apps/worker/test/escapes.test.mjs`). A new Chromium can add another way, so read that list again when the pinned `playwright-core` changes.
+
+One limit stays: the page's own script can put typed text into an ordinary `GET`, a prefetch among them, to a listed host. That cannot be told from normal loading, so Home says beside Apply that the employer's page may see what is typed.
 
 ## The two walls
 

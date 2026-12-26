@@ -21,6 +21,8 @@ export interface Health {
  * the rules are off.
  */
 export async function browserWall(hosts: Hosts, screen: Screen, name: string = hostname()): Promise<Health> {
+  // A name of digits alone, as a container's can be, is read as an address. `localhost` is off the list too.
+  const tried = /^\d+$/.test(name) ? "localhost" : name;
   let launched;
   try {
     launched = await launch(hosts, screen);
@@ -31,7 +33,7 @@ export async function browserWall(hosts: Hosts, screen: Screen, name: string = h
     const version = launched.browser.version();
     const page = await launched.browser.newPage();
     try {
-      await page.goto(`http://${name}/`, { timeout: 10_000 });
+      await page.goto(`http://${tried}/`, { timeout: 10_000 });
     } catch (error) {
       const unresolved = error instanceof Error && error.message.includes("ERR_NAME_NOT_RESOLVED");
       return { browser: version, problem: unresolved ? null : "walls" };

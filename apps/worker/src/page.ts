@@ -28,8 +28,8 @@ export function guard(captcha: readonly string[]): void {
     },
     true,
   );
-  // A WebSocket opened inside a worker passes neither the request check nor the one that closes the page's sockets, so
-  // the page gets a worker that runs nothing. A CAPTCHA frame keeps the real one.
+  // A worker has globals that this script does not reach, WebTransport among them, so the page gets a worker that runs
+  // nothing. A CAPTCHA frame keeps the real one.
   class Idle extends EventTarget {
     postMessage(): void {}
     terminate(): void {}

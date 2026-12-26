@@ -3,6 +3,7 @@
 The program that fills employers' forms in plain Chromium ([ADR-0062](../../docs/adr/0062-live-filling.md)). It has one platform, Greenhouse, types only the values the backend gives it, and cannot submit. It runs in a container of its own on cephi-server (`deploy/worker.Dockerfile`), where the backend calls its HTTP API on `127.0.0.1:8161` with a token. It never calls the backend.
 
 - `src/server.ts` is the API, `src/fills.ts` holds up to five fills, `src/fill.ts` is one fill (its browser, its blocks and its states), `src/page.ts` reads the form and types into it, `src/browser.ts` and `src/display.ts` start Chromium on a virtual screen, `src/hosts.ts` is the host lists, `src/walls.ts` checks both walls, and `src/main.ts` is the only reader of the environment.
+- A browser API that sends without passing the request check is switched off in `SWITCHES` (`src/browser.ts`) and tried in `test/escapes.test.mjs`. When `playwright-core` changes, copy its disabled features into that list (a test compares them) and look for new ways to send.
 - Nothing clicks a button or presses Enter. Keep it so: a test reads the source.
 - Keep every block on from before the page opens until the browser closes. No setting turns one off, and no variable widens a host list.
 - No answer and no log line holds a typed value or the token.

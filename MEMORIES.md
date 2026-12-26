@@ -4,6 +4,11 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-26
 
+**Live filling: what the request check does not see**
+- `context.route` and `routeWebSocket` miss `fetchLater`, `WebSocketStream`, sockets in workers, Reporting API and Network Error Logging posts, and everything from a `sandbox="allow-scripts"` frame, which got no init script either. Launch switches close these (`apps/worker/src/browser.ts`).
+- Chromium keeps only the last `--disable-features`, so a list of our own must repeat Playwright's.
+- The headless shell has no `fetchLater` and sends no report, so those tests show nothing under `AXOFLOW_TEST_HEADLESS=1`. The virtual screen uses full Chromium.
+
 **Letters**
 - The Reviewer reads redacted text, so a sentence that redaction would change is failed in code and never sent; a verdict on changed text would pass words nobody read.
 - The dashboard's fake DOM (`test/fakeDom.mjs`) reads compound selectors only, with no descendant selectors. A failing `assert.equal` on two of its elements takes about a minute to print, so compare them with `assert.ok`.

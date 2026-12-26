@@ -184,6 +184,13 @@ describe("the browser reaches only the listed hosts", () => {
     await run.call("DELETE", `/fills/${id}`, { reason: "stopped" });
   });
 
+  it("ac10: a machine named only in digits still passes its own wall check", async () => {
+    // 12 decimal digits, as a container's name can be: as an address it is not a valid one.
+    assert.equal((await browserWall(HOSTS, SCREEN, "123456789012")).problem, null);
+    const open = { ...HOSTS, allowed: ["*"], map: {} };
+    assert.equal((await browserWall(open, SCREEN, "123456789012")).problem, "walls");
+  });
+
   it("ac10: a missing wall is found, and the worker then refuses to fill", async () => {
     assert.deepEqual((await browserWall(HOSTS, SCREEN, "localhost")).problem, null);
     const open = { ...HOSTS, allowed: ["*"], map: {} };

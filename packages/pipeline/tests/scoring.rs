@@ -7,14 +7,24 @@
     reason = "a test unwraps its setup and fails if the setup is wrong"
 )]
 
-use axoflow_pipeline::answers::{Reply, check_key};
+use axoflow_pipeline::answers::{Key, Reply, check_key};
 use axoflow_pipeline::model_call::{Tokens, batch_cost_nanodollars};
 use axoflow_pipeline::profile::{Address, Certification, Details, Education, Experience, Project};
 use axoflow_pipeline::scoring::{
     Candidate, DAILY_LIMIT_NANO, Facts, LastRequest, Marks, PART_LIMIT, PostingFacts, Reported,
-    RequestOutcome, ScoreState, Turn, candidate, ceiling_nanodollars, check_answer, fitting,
+    RequestOutcome, ScoreState, Turn, allowed, ceiling_nanodollars, check_answer, fitting,
     posting_block, standing,
 };
+
+/// The steps the adapter takes, without the replacement of contact values it does between them.
+fn sent<'a>(
+    details: &Details,
+    answers: impl IntoIterator<Item = (&'a Key, &'a Reply)>,
+) -> Candidate {
+    let mut candidate = allowed(details, answers);
+    candidate.cut_to_limit();
+    candidate
+}
 
 fn some(text: &str) -> Option<String> {
     Some(text.to_string())
@@ -88,7 +98,7 @@ fn sent() -> Candidate {
         answered("start_availability", None, "In March"),
         answered("excluded_companies", None, "Badcorp"),
     ];
-    candidate(&details(), answers.iter().map(|(k, r)| (k, r)))
+    sent(&details(), answers.iter().map(|(k, r)| (k, r)))
 }
 
 #[test]
@@ -146,7 +156,7 @@ fn only_the_allowed_fields_and_answers_are_in_the_candidate_block() {
 #[test]
 fn a_declined_question_is_not_sent() {
     let key = check_key("relocate", None).unwrap();
-    let block = candidate(&details(), [(&key, &Reply::Declined {})]);
+    let block = sent(&details(), [(&key, &Reply::Declined {})]);
     assert!(block.answers.is_empty());
 }
 
@@ -154,7 +164,7 @@ fn a_declined_question_is_not_sent() {
 fn a_long_profile_is_cut_by_whole_entries_and_says_so() {
     let mut long = details();
     long.skills = (0..2000).map(|n| format!("skill number {n:05}")).collect();
-    let block = candidate(&long, []);
+    let block = sent(&long, []);
     assert!(block.profile_was_cut);
     assert!(serde_json::to_string(&block.profile).unwrap().len() <= PART_LIMIT);
     let kept = block.profile.skills.len();
@@ -356,7 +366,7 @@ fn a_phrase_that_holds_a_link_is_dropped_and_a_dotted_skill_is_not() {
 fn a_phrase_with_no_letter_or_digit_is_no_fact_of_the_profile() {
     let mut dashed = details();
     dashed.summary = some("Builds engines -- and tests them.");
-    let block = candidate(&dashed, []);
+    let block = sent(&dashed, []);
     let marks = || reported(4.0, &["--"], &[]);
     assert_eq!(check_answer(marks(), Some(&block), &POSTING, false), None);
 }
@@ -402,7 +412,10 @@ fn a_job_with_no_request_waits_and_is_sent_first() {
         candidate: None,
         ..facts()
     });
-    assert_eq!(without_profile.send, None);
+    assert_eq!(
+        (without_profile.state, without_profile.send),
+        (ScoreState::None, None)
+    );
     let other = standing(Facts {
         eligible: false,
         ..facts()

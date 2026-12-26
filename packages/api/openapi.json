@@ -938,7 +938,7 @@
           "location": { "type": ["string", "null"] },
           "remote": { "type": ["boolean", "null"], "description": "True when the job's location says remote. Null otherwise." },
           "score": { "type": ["number", "null"], "minimum": 1, "maximum": 5, "description": "How well the job matches the account's profile and answers, with one decimal. Null when it has no score." },
-          "scoreState": { "type": "string", "enum": ["none", "waiting", "scored", "failed"], "description": "`scored` when it has a score, which may be out of date; `waiting` when it will be scored; `failed` when it couldn't be scored; `none` when it is not scored, such as a job with no description." },
+          "scoreState": { "type": "string", "enum": ["none", "waiting", "scored", "failed"], "description": "`scored` when it has a score, which may be out of date; `waiting` when it will be scored; `failed` when it couldn't be scored; `none` when it is not scored, such as a job with no description, or with no saved profile or scoring off on the server." },
           "match": { "anyOf": [{ "$ref": "#/components/schemas/JobMatch" }, { "type": "null" }], "description": "Why the job has its score. Null without a score." },
           "stage": { "$ref": "#/components/schemas/Stage" },
           "paused": { "type": "boolean", "description": "A flag, not a stage." },

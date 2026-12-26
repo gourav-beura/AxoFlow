@@ -50,6 +50,8 @@ struct Service {
     create: Option<BatchError>,
     /// The batch has not ended.
     running: bool,
+    /// Reading a batch's state fails with this.
+    state: Option<BatchError>,
     /// The answer for every request of the last batch, when it is not the good one.
     answer: Option<ScoreAnswer>,
     batches: Vec<Vec<ScoreRequest>>,
@@ -124,8 +126,12 @@ impl Scorer for Fake {
     }
 
     fn state(&self, _: &str) -> impl Future<Output = Result<BatchState, BatchError>> + Send {
-        let running = self.0.lock().unwrap().running;
+        let service = self.0.lock().unwrap();
+        let (running, failed) = (service.running, service.state.clone());
         async move {
+            if let Some(error) = failed {
+                return Err(error);
+            }
             Ok(if running {
                 BatchState::Running
             } else {
@@ -639,10 +645,34 @@ async fn a_change_makes_a_score_older_and_only_the_button_spends_on_it() {
     assert_eq!(job(&jobs(addr).await, id)["match"]["stale"], false);
 }
 
+/// AC9: an answer that is sent makes a score older when it changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_sent_answer_makes_a_score_older() {
+    let setup = setup("scoring stale answer").await;
+    let id = pulled(&setup, setup.me.account_id, "one", 1).await;
+    setup.score().await;
+    let addr = serve(&setup).await;
+    assert_eq!(job(&jobs(addr).await, id)["match"]["stale"], false);
+
+    save_answer(
+        &setup.store,
+        &setup.me,
+        "target_titles",
+        None,
+        "Staff Engineer",
+    )
+    .await;
+    setup.tick().await;
+    assert_eq!(setup.fake.batches().len(), 1);
+    let list = jobs(addr).await;
+    assert_eq!(job(&list, id)["match"]["stale"], true);
+    assert_eq!(list["scoring"]["stale"], 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_line_says_why_nothing_is_scored() {
     let setup = setup("scoring line").await;
-    pulled(&setup, setup.me.account_id, "one", 1).await;
+    let id = pulled(&setup, setup.me.account_id, "one", 1).await;
     sqlx::query(
         "INSERT INTO score_days (day, committed_nano, is_full) SELECT (clock_timestamp() AT TIME ZONE time_zone)::date, \
          999999999, FALSE FROM settings WHERE id = 1",
@@ -664,9 +694,26 @@ async fn the_line_says_why_nothing_is_scored() {
         me: setup.me.clone(),
         fake: Fake::default(),
     };
-    assert_eq!(jobs(serve(&off).await).await["scoring"]["state"], "off");
+    let off_addr = serve(&off).await;
+    let list = jobs(off_addr).await;
+    assert_eq!(list["scoring"]["state"], "off");
+    // No score will come, so neither the list nor the job says it waits for one.
+    assert_eq!(job(&list, id)["scoreState"], "none");
+    assert_eq!(score_state_of_page(off_addr, id).await, "none");
+    assert_eq!(score_state_of_page(addr, id).await, "waiting");
+
     setup.run_sql("DELETE FROM profile").await;
-    assert_eq!(jobs(addr).await["scoring"]["state"], "needs_profile");
+    let list = jobs(addr).await;
+    assert_eq!(list["scoring"]["state"], "needs_profile");
+    assert_eq!(job(&list, id)["scoreState"], "none");
+    assert_eq!(score_state_of_page(addr, id).await, "none");
+}
+
+/// The score state that the job's own page is told.
+async fn score_state_of_page(addr: SocketAddr, id: i64) -> Value {
+    let (status, body) = http(addr, "GET", &format!("/api/jobs/{id}"), &OWNER_HEADERS, "").await;
+    assert_eq!(status, 200, "{body}");
+    serde_json::from_str::<Value>(&body).unwrap()["job"]["scoreState"].clone()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1135,6 +1182,51 @@ async fn a_refused_key_and_a_database_failure_are_reported_with_no_detail() {
         }
         nothing_more(&received);
     }
+}
+
+/// The other failures the spec reports as `job_scoring`: a refused create call, a batch that could not be read, and a
+/// lost one. One event each.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_batch_an_unread_one_and_a_lost_one_are_each_reported() {
+    let setup = setup("scoring report batch").await;
+    pulled(&setup, setup.me.account_id, "one", 1).await;
+    let (addr, received) = stand_in();
+    let task = || Task {
+        scoring: Scoring::new(true),
+        reporter: reporter_to(addr),
+        ..setup.task()
+    };
+    let one_event = || {
+        assert_eq!(event(&next(&received))["transaction"], "job_scoring");
+        nothing_more(&received);
+    };
+
+    setup
+        .fake
+        .set(|s| s.create = Some(BatchError::Refused(None)));
+    task().tick().await;
+    one_event();
+
+    setup.fake.set(|s| {
+        s.create = None;
+        s.state = Some(BatchError::Unclear(None));
+    });
+    // Sends the batch, which reports nothing, and then cannot read it.
+    task().tick().await;
+    nothing_more(&received);
+    task().tick().await;
+    one_event();
+
+    // Lost after five minutes with no API ID. The next batch is made and reports nothing.
+    setup.fake.set(|s| s.state = None);
+    setup
+        .run_sql(
+            "UPDATE score_batches SET state = 'sending', api_id = NULL, sent_at_ms = NULL, \
+             created_at_ms = created_at_ms - 300000 WHERE state = 'sent'",
+        )
+        .await;
+    task().tick().await;
+    one_event();
 }
 
 #[test]

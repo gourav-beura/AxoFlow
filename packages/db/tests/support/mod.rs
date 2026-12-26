@@ -69,8 +69,9 @@ async fn drop_finished(admin: &PgPool) {
     if DONE.swap(true, Ordering::Relaxed) {
         return;
     }
-    // Both kinds of name hold the program's ID, after `at{version}_` for one of `at_version`.
-    let mine = format!("^axoflow_test_(at[0-9]+_)?{}_", std::process::id());
+    // Every kind of name holds the program's ID: after `at{version}_` for one of `at_version`, and after `0001_` for
+    // the one `migrations.rs` makes by hand.
+    let mine = format!("^axoflow_test_((at[0-9]+|0001)_)?{}_", std::process::id());
     let names: Vec<String> = sqlx::query_scalar(
         "SELECT datname::text FROM pg_database WHERE starts_with(datname, 'axoflow_test_') AND datname !~ $1",
     )

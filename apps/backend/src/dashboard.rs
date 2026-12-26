@@ -108,7 +108,10 @@ async fn list_jobs(
             put_wanted_first(view, &places);
         }
         let status = state.store.pull_status(owner.account_id).await?;
-        let scores = scores::read(&state.store, owner.account_id, None).await?;
+        let mut scores = scores::read(&state.store, owner.account_id, None).await?;
+        if !scoring.is_on() {
+            scores.stop_waiting();
+        }
         let summary = scores::summary(&state.store, &scoring, &scores).await?;
         Ok::<_, axoflow_db::Error>((listing, status, scores, summary))
     };
@@ -168,6 +171,7 @@ fn pull_json(on: bool, status: &PullStatus, not_shown: i64) -> Result<Value, ()>
 async fn get_job(
     State(state): State<Arc<Shared>>,
     Extension(owner): Extension<Owner>,
+    scoring: Option<Extension<Scoring>>,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
     // A rejected path (not UTF-8 once decoded) is one more ID that no job has, not axum's own 400.
@@ -180,7 +184,10 @@ async fn get_job(
         };
         let places = places_of(&state.store, owner.account_id).await?;
         put_wanted_first(&mut detail.view, &places);
-        let scores = scores::read(&state.store, owner.account_id, Some(id)).await?;
+        let mut scores = scores::read(&state.store, owner.account_id, Some(id)).await?;
+        if !scoring.is_some_and(|Extension(scoring)| scoring.is_on()) {
+            scores.stop_waiting();
+        }
         Ok(Some((detail, scores)))
     };
     match read.await {

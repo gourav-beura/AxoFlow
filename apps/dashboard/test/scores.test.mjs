@@ -173,6 +173,18 @@ test("Update queues the older scores, says when it failed, and keeps the focus o
   await page.unmount();
 });
 
+test("Update reads the list again when a timed reload was already running", async () => {
+  const page = await open(JOBS, "/", { stale: 18 });
+  await page.tick(30_000);
+  await page.click(page.button("Update 18 scores"));
+  await page.answer("/api/scores/refresh", 204);
+  // The reload that was sent before the press answers with what was true then, and is not the last word.
+  await page.answer("/api/jobs", 200, { jobs: JOBS, pull: PULL, scoring: { ...IDLE, stale: 18 } });
+  await page.answer("/api/jobs", 200, { jobs: JOBS, pull: PULL, scoring: IDLE });
+  assert.equal(page.button("Update 18 scores"), undefined);
+  await page.unmount();
+});
+
 test("the line does not call a job that couldn't be scored an older score", async () => {
   const failed = job("f", null, { scoreState: "failed" });
   for (const [stale, said] of [[1, "1 job has"], [3, "3 jobs have"]]) {

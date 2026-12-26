@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { getJobs, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { loadDashboard } from "../../api/load.ts";
@@ -25,15 +25,35 @@ function SampleHome() {
 
 // The same request and cached list as the board, so going between the two pages shows the loaded jobs at once.
 function LiveHome() {
+  const updates = useRef(0);
   const { state, retry } = useLiveResource<HomeData, Failure>({
     cacheKey: "board",
-    load: (signal) => getJobs({ signal }),
+    // A reload sent before "Update N scores" succeeded answers with the old count, so the list is asked once more.
+    load: async (signal) => {
+      let before;
+      let answer;
+      do {
+        before = updates.current;
+        answer = await getJobs({ signal });
+      } while (before !== updates.current && !signal.aborted);
+      return answer;
+    },
     failed: "failed",
   });
-  return <HomeStateView state={state} retry={retry} />;
+  const reload = () => {
+    updates.current += 1;
+    retry();
+  };
+  return <HomeStateView state={state} retry={retry} onUpdated={reload} />;
 }
 
-function HomeStateView({ state, retry }: { readonly state: LoadState<HomeData, Failure>; readonly retry: () => void }) {
+type StateProps = {
+  readonly state: LoadState<HomeData, Failure>;
+  readonly retry: () => void;
+  readonly onUpdated: () => void;
+};
+
+function HomeStateView({ state, retry, onUpdated }: StateProps) {
   usePageStatus(loadStatusText(state));
   useMood(state.status === "loading" ? "recall" : undefined);
   return (
@@ -45,7 +65,7 @@ function HomeStateView({ state, retry }: { readonly state: LoadState<HomeData, F
           scoringLine={state.value.scoring === undefined ? null : <ScoringStatus
               scoring={state.value.scoring}
               anyFailed={state.value.jobs.some((job) => job.scoreState === "failed")}
-              onUpdated={retry}
+              onUpdated={onUpdated}
             />}
         />
       ) : (

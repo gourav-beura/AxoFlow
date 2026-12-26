@@ -67,6 +67,17 @@ pub(crate) struct AccountScores {
     queueable: Vec<i64>,
 }
 
+impl AccountScores {
+    /// For a server that scores nothing: no score will come, so no job waits for one.
+    pub(crate) fn stop_waiting(&mut self) {
+        for job in self.jobs.values_mut() {
+            if job.state == ScoreState::Waiting {
+                job.state = ScoreState::None;
+            }
+        }
+    }
+}
+
 /// Reads the account's pulled jobs, or one of them, against what may be sent about the account now.
 pub(crate) async fn read(
     store: &Store,

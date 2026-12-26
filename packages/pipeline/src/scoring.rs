@@ -206,16 +206,6 @@ fn change_all(texts: &mut Vec<String>, change: &dyn Fn(&str) -> Option<String>) 
     *texts = texts.iter().filter_map(|text| change(text)).collect();
 }
 
-/// What may be sent from a saved profile and the account's replies, within the profile's limit.
-pub fn candidate<'a>(
-    details: &Details,
-    answers: impl IntoIterator<Item = (&'a Key, &'a Reply)>,
-) -> Candidate {
-    let mut candidate = allowed(details, answers);
-    candidate.cut_to_limit();
-    candidate
-}
-
 /// Everything of a saved profile and the account's replies that may be sent, before any text is replaced or cut.
 /// Declined questions are not sent. An answer is checked against this, and its mark says when the inputs changed.
 pub fn allowed<'a>(
@@ -774,7 +764,7 @@ pub fn standing(facts: Facts<'_>) -> Standing {
         ScoreState::Scored
     } else if failed && !asked {
         ScoreState::Failed
-    } else if facts.eligible {
+    } else if facts.eligible && facts.candidate.is_some() {
         ScoreState::Waiting
     } else {
         ScoreState::None

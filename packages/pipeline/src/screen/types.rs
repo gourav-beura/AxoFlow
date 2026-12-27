@@ -7,6 +7,9 @@ use serde::Deserialize;
 pub struct Job {
     pub title: String,
     pub company: String,
+    /// The company name the board sent, when it sends one. The stored company stays the board's web name.
+    #[serde(default)]
+    pub company_name: Option<String>,
     pub url: String,
     /// The employer's own ID for the opening, when the feed gives one.
     pub requisition_id: Option<String>,

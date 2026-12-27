@@ -14,6 +14,7 @@ extern crate alloc;
 pub mod account;
 pub mod answers;
 pub mod claim;
+pub mod company;
 pub mod letter;
 pub mod matching;
 pub mod model_call;

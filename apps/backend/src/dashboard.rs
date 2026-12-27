@@ -409,7 +409,7 @@ pub(crate) fn job_json(
     };
     Ok(json!({
         "id": job.id.to_string(),
-        "company": job.posting.company,
+        "company": job.posting.shown_company(),
         "title": job.posting.title,
         "platform": job.posting.platform,
         "source": source_shown(view),

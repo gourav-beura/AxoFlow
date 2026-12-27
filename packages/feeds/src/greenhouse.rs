@@ -1,6 +1,7 @@
 //! Greenhouse: `GET /v1/boards/{board}/jobs?content=true`, an object with a `jobs` array.
 
 use axoflow_pipeline::Job;
+use axoflow_pipeline::company::sent_name;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -32,6 +33,9 @@ struct Posting {
     content: Option<String>,
     #[serde(default, deserialize_with = "crate::feed::lenient")]
     first_published: Option<String>,
+    /// The company's name as the board shows it. Not every board sends it.
+    #[serde(default, deserialize_with = "crate::feed::lenient")]
+    company_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +64,7 @@ impl Posting {
         Some(Job {
             title: usable(self.title)?,
             company: company.to_string(),
+            company_name: self.company_name.as_deref().and_then(sent_name),
             requisition_id: id_text(self.id),
             url: web_link(self.absolute_url)?,
             location: self.location.and_then(|named| usable(named.name)),

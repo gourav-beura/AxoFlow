@@ -64,14 +64,20 @@ pub(super) fn stop(
     let applies = |rule: Rule| !overruled.contains(&rule);
     let stopped = |rule: Rule, reason: String| Some(Stop { rule, reason });
 
-    let company = bare_name(&job.company);
+    // A company is named by its board's web name and by the name the board sent, when it sent one: an exclusion of
+    // either one leaves the posting out.
+    let names: Vec<String> = [Some(job.company.as_str()), job.company_name.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(bare_name)
+        .filter(|name| !name.is_empty())
+        .collect();
     let excluded_company = applies(Rule::Company)
-        && !company.is_empty()
         && criteria
             .exclude_companies
             .iter()
             .flatten()
-            .any(|name| bare_name(name) == company);
+            .any(|excluded| names.contains(&bare_name(excluded)));
     if excluded_company {
         return stopped(Rule::Company, "excluded company".into());
     }

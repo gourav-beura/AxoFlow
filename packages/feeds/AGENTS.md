@@ -17,6 +17,7 @@ The company job feeds (Greenhouse, Lever, Ashby, Workday) read into the core's `
 - A new platform is a module here and a name in `Platform`. The core does not change.
 - Keep each error's message plain: name the platform and the board, and say what the person can do.
 - Do not add a dependency without asking (AGENTS.md, Ask first).
+- Each reader fills the posting's `company_name` when the board sends one (Greenhouse's `company_name`), cleaned by `axoflow_pipeline::company::sent_name`. `company` stays the board's web name, which the reader already copies ([ADR-0064](../../docs/adr/0064-readable-company-names.md)).
 - Each reader fills the posting's requisition ID: `id` for Greenhouse, Lever and Ashby, and for Workday the part after the last `_` of the path when it has a digit. Workday waits a quarter second between requests, but not against a test server.
 - Ashby and Lever read every location and `workplaceType` ([ADR-0053](../../docs/adr/0053-places-the-boards-state.md)). The Ashby, Lever and Workday readers join them through `join_places` in `src/feed.rs`, which holds the limits. A board's text for a place is cut to the place limit before its words are read, and a placeholder or empty entry is left out before a remote job is marked.
 - `read_feed` and `read_feed_at` take `wants`, which says whether a posting is worth one more request. Only Workday asks it: it then reads the details for the description and every location ([ADR-0052](../../docs/adr/0052-places-in-locations.md)). A detail address is built only from a checked path on the board's own host.

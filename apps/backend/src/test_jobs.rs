@@ -83,6 +83,7 @@ fn posting(url: &str, company: Option<&str>, title: Option<&str>) -> Posting {
         source: TEST_SOURCE.to_string(),
         requisition_id: None,
         company: company.map(str::to_string),
+        company_name: None,
         title: title.map(str::to_string),
         url: url.to_string(),
         location: None,

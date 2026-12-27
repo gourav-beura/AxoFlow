@@ -47,7 +47,8 @@ const UPDATE_SEEN: &str = "UPDATE postings SET board = $2, \
     title = CASE WHEN source = $3 THEN $4 ELSE title END, \
     location = CASE WHEN source = $3 THEN $5 ELSE location END, \
     description = CASE WHEN source = $3 THEN COALESCE($6, description) ELSE description END, \
-    posted_at_ms = CASE WHEN source = $3 THEN COALESCE(posted_at_ms, $7) ELSE posted_at_ms END \
+    posted_at_ms = CASE WHEN source = $3 THEN COALESCE(posted_at_ms, $7) ELSE posted_at_ms END, \
+    company_name = CASE WHEN source = $3 THEN COALESCE($8, company_name) ELSE company_name END \
     WHERE id = $1";
 
 /// A posting found again by its company and requisition ID takes the link its board lists now, so "Open posting" goes
@@ -56,9 +57,9 @@ const MOVE_LINK: &str = "UPDATE postings SET url = $2, url_key = $3 WHERE id = $
     AND NOT EXISTS (SELECT 1 FROM postings other WHERE other.url_key = $3)";
 
 /// A posting that no board lists any more becomes the posting of another company's board that lists its link: it takes
-/// that board's company, requisition ID and date, so the page names the company whose board shows it. Nothing changes
-/// when that company already has a posting with the requisition ID.
-const TAKE_OVER: &str = "UPDATE postings p SET company = $2, requisition_id = $3, posted_at_ms = $4 \
+/// that board's company, requisition ID, date and sent name (none when it sends none), so the page names the company
+/// whose board shows it. Nothing changes when that company already has a posting with the requisition ID.
+const TAKE_OVER: &str = "UPDATE postings p SET company = $2, requisition_id = $3, posted_at_ms = $4, company_name = $5 \
     WHERE p.id = $1 AND p.board IS NULL AND NOT EXISTS (SELECT 1 FROM postings other WHERE other.id <> p.id \
     AND other.platform = p.platform AND lower(other.company) = lower($2) AND other.requisition_id = $3)";
 
@@ -563,6 +564,7 @@ async fn save_postings(
                 .bind(posting.company.clone())
                 .bind(posting.requisition_id.clone())
                 .bind(date_ms(posting.posted_at))
+                .bind(posting.company_name.clone())
                 .execute(&mut **tx)
                 .await?;
             foreign = taken.rows_affected() == 0;
@@ -606,6 +608,7 @@ async fn save_postings(
                     .bind(posting.location.clone())
                     .bind(posting.description.clone())
                     .bind(date_ms(posting.posted_at))
+                    .bind(posting.company_name.clone())
                     .execute(&mut **tx)
                     .await?;
                 if by_key.is_none() && found.is_some() {

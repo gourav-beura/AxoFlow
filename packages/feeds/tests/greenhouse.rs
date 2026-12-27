@@ -86,3 +86,36 @@ fn a_board_name_with_a_space_is_encoded_once() {
         ]
     );
 }
+
+const NAMED: &str = r#"{"jobs":[
+  {"id":1,"title":"Engineer","absolute_url":"https://boards.greenhouse.io/adaptivesecurity/jobs/1",
+   "company_name":"Adaptive Security"},
+  {"id":2,"title":"Designer","absolute_url":"https://boards.greenhouse.io/adaptivesecurity/jobs/2",
+   "company_name":"   "},
+  {"id":3,"title":"Analyst","absolute_url":"https://boards.greenhouse.io/adaptivesecurity/jobs/3",
+   "company_name":42},
+  {"id":4,"title":"Writer","absolute_url":"https://boards.greenhouse.io/adaptivesecurity/jobs/4",
+   "company_name":"Long"}
+],"meta":{"total":4}}"#;
+
+#[test]
+fn a_sent_company_name_is_kept_beside_the_board_name() {
+    let long = "x".repeat(201);
+    let body = NAMED.replace("\"Long\"", &format!("\"{long}\""));
+    let server = Server::start(move |_| Reply::json(200, &body));
+    let feed =
+        read_from(&server.origin, Platform::Greenhouse, "adaptivesecurity").expect("feed reads");
+
+    assert_eq!(server.requests().len(), 1, "the same one request as before");
+    let names: Vec<Option<&str>> = feed
+        .postings
+        .iter()
+        .map(|job| job.company_name.as_deref())
+        .collect();
+    assert_eq!(names, vec![Some("Adaptive Security"), None, None, None]);
+    assert!(
+        feed.postings
+            .iter()
+            .all(|job| job.company == "adaptivesecurity")
+    );
+}

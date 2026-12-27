@@ -8,6 +8,7 @@ use sqlx::Row;
 
 use crate::claim::pickup_order;
 use crate::error::{Error, StoredProblem};
+use crate::job::shown_company;
 use crate::settings::Settings;
 use crate::store::NOW_MS;
 use crate::store::Store;
@@ -51,7 +52,7 @@ const STAGE_COUNTS: &str = "SELECT j.stage, count(*) AS total FROM jobs j JOIN j
     WHERE NOT w.held OR (w.released_for_writing AND j.stage IN ('shortlisted', 'drafted')) GROUP BY j.stage";
 
 const FIRST_WAITING: &str = concat!(
-    "SELECT j.id, j.stage, p.platform, p.company, p.title, j.sent_by_you FROM jobs j \
+    "SELECT j.id, j.stage, p.platform, p.source, p.company, p.company_name, p.title, j.sent_by_you FROM jobs j \
     JOIN postings p ON p.id = j.posting_id JOIN job_work w ON w.job_id = j.id \
     WHERE j.stage = ANY($1) AND NOT w.paused AND w.claimed_by IS NULL \
     AND (NOT w.held OR (w.released_for_writing AND j.stage IN ('shortlisted', 'drafted'))) ",
@@ -108,7 +109,11 @@ impl Store {
                 id,
                 stage,
                 platform: row.try_get("platform")?,
-                company: row.try_get("company")?,
+                company: shown_company(
+                    row.try_get::<Option<String>, _>("company")?.as_deref(),
+                    row.try_get::<Option<String>, _>("company_name")?.as_deref(),
+                    &row.try_get::<String, _>("source")?,
+                ),
                 title: row.try_get("title")?,
                 sent_by_you: row.try_get("sent_by_you")?,
             });

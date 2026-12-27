@@ -82,8 +82,8 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
     assert_eq!(
-        after, 9,
-        "each of the nine migration files is recorded once"
+        after, 10,
+        "each of the ten migration files is recorded once"
     );
 }
 
@@ -674,5 +674,39 @@ async fn a_database_at_0008_keeps_its_jobs_unreleased_and_gains_the_letter_table
         .execute(&pool)
         .await
         .is_err()
+    );
+}
+
+/// Company names: 0010 only adds a nullable column. A database at 0009 keeps its postings and their company, which
+/// shows as before until a pull brings a name (docs/adr/0064-readable-company-names.md, AC4).
+#[tokio::test]
+async fn a_database_at_0009_keeps_its_postings_and_gains_an_empty_company_name() {
+    let options = at_version(9).await;
+    let pool = server_pool(options.clone()).await;
+    let url = "https://example.com/at-0009";
+    let id = support::raw_insert(&pool, url, "shortlisted", None, false)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE postings SET company = 'abby-care', source = 'company board' \
+        WHERE url = $1",
+    )
+    .bind(url)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let store = Store::connect_with(options).await.unwrap();
+    store.migrate().await.unwrap();
+    let job = store.job(id).await.unwrap();
+    assert_eq!(job.posting.company.as_deref(), Some("abby-care"));
+    assert_eq!(job.posting.company_name, None);
+    assert_eq!(job.posting.shown_company().as_deref(), Some("Abby Care"));
+    assert!(
+        sqlx::query("UPDATE postings SET company_name = '' WHERE url = $1")
+            .bind(url)
+            .execute(&pool)
+            .await
+            .is_err(),
+        "a company name is 1 to 200 characters"
     );
 }

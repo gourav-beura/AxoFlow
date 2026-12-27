@@ -8,7 +8,8 @@ use crate::error::{Error, StoredProblem};
 use crate::job::{Job, Posting};
 
 /// The columns of one job and its posting, as `job_from_row` reads them.
-pub(crate) const SELECT_JOB: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.company, p.title, p.url, \
+pub(crate) const SELECT_JOB: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.company, p.company_name, \
+    p.title, p.url, \
     p.url_key, p.location, p.description, p.posted_at_ms, p.salary_min, p.salary_max, p.salary_currency, j.reason, \
     j.stage, j.guided, j.sent_by_you, j.left_for_needs_you, j.left_for_saved, j.left_for_skipped, j.maybe_submitted, \
     j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms \
@@ -107,6 +108,7 @@ pub(crate) fn job_from_row(row: &PgRow) -> Result<Job, Error> {
         source: row.try_get("source")?,
         requisition_id: row.try_get("requisition_id")?,
         company: row.try_get("company")?,
+        company_name: row.try_get("company_name")?,
         title: row.try_get("title")?,
         url: row.try_get("url")?,
         location: row.try_get("location")?,

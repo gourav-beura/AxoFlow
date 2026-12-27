@@ -1049,7 +1049,7 @@
         ],
         "properties": {
           "id": { "type": "string", "minLength": 1, "description": "Opaque." },
-          "company": { "type": ["string", "null"], "description": "Null until a link you added has been read." },
+          "company": { "type": ["string", "null"], "description": "The company to show: for a job the pull found, the name its board sent or else the web name tidied; for a job you added, the name as you gave it. Null until a link you added has been read." },
           "title": { "type": ["string", "null"], "description": "Null until a link you added has been read." },
           "platform": { "type": "string", "description": "Such as Greenhouse." },
           "source": { "type": "string", "description": "Where it was found, or that you sent the link." },

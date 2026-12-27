@@ -1,4 +1,5 @@
 use axoflow_pipeline::Salary;
+use axoflow_pipeline::company::{sent_name, shown};
 use axoflow_pipeline::stage::JobState;
 
 use crate::error::InvalidJob;
@@ -18,6 +19,9 @@ pub(crate) const MAX_ID_CHARS: usize = 200;
 /// The JavaScript date range in milliseconds: a posting date outside it is not a possible date.
 const MAX_DATE_MS: f64 = 8.64e15;
 
+/// The source of a posting that the company boards' pull found (the backend's `PULLED_SOURCE`).
+pub const PULLED_SOURCE: &str = "company board";
+
 /// The posting fields of a job, as the feeds and the links give them. Company and title may be missing for a link
 /// that has not been read yet.
 #[derive(Debug, Clone)]
@@ -25,7 +29,10 @@ pub struct Posting {
     pub platform: String,
     pub source: String,
     pub requisition_id: Option<String>,
+    /// The board's web name. It identifies the posting, and is shown only through `shown_company`.
     pub company: Option<String>,
+    /// The company name the board sent, when it sent one (docs/adr/0064-readable-company-names.md).
+    pub company_name: Option<String>,
     pub title: Option<String>,
     pub url: String,
     pub location: Option<String>,
@@ -47,6 +54,15 @@ pub struct Job {
 }
 
 impl Posting {
+    /// The company to show for this posting (see `axoflow_pipeline::company::shown`). None when it has no company.
+    pub fn shown_company(&self) -> Option<String> {
+        shown_company(
+            self.company.as_deref(),
+            self.company_name.as_deref(),
+            &self.source,
+        )
+    }
+
     /// Removes NUL characters (Postgres text cannot hold them), checks the limits, and turns a missing or impossible
     /// posting date into None. A missing or blank optional field is None.
     pub(crate) fn checked(self) -> Result<Posting, InvalidJob> {
@@ -110,11 +126,14 @@ impl Posting {
         {
             return Err(invalid("salary currency", "must be at most 10 characters"));
         }
+        // A name that is too long or blank is left out, and the job shows the tidied web name.
+        let company_name = self.company_name.as_deref().and_then(sent_name);
         Ok(Posting {
             platform,
             source,
             requisition_id,
             company,
+            company_name,
             title,
             url,
             location,
@@ -127,6 +146,15 @@ impl Posting {
             }),
         })
     }
+}
+
+/// The company a job shows: `shown` for a pulled posting, and the stored company for any other.
+pub(crate) fn shown_company(
+    company: Option<&str>,
+    company_name: Option<&str>,
+    source: &str,
+) -> Option<String> {
+    company.map(|stored| shown(company_name, stored, source == PULLED_SOURCE))
 }
 
 fn invalid(field: &'static str, reason: &'static str) -> InvalidJob {

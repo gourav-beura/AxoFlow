@@ -457,6 +457,7 @@ fn posting(platform: Platform, job: Job) -> axoflow_db::Posting {
         source: PULLED_SOURCE.to_string(),
         requisition_id: job.requisition_id,
         company: Some(job.company),
+        company_name: job.company_name,
         title: Some(job.title),
         url: job.url,
         location: job.location,

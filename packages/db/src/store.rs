@@ -44,10 +44,10 @@ pub struct Store {
     pub(crate) marks: Arc<PostingMarks>,
 }
 
-/// The row of a new posting: its 13 columns, in the order `insert_posting` binds them.
+/// The row of a new posting: its 14 columns, in the order `insert_posting` binds them.
 const INSERT_POSTING: &str = "INSERT INTO postings (platform, source, requisition_id, company, title, url, url_key, \
-    location, description, posted_at_ms, salary_min, salary_max, salary_currency) VALUES ($1, $2, $3, $4, $5, $6, $7, \
-    $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING RETURNING id";
+    location, description, posted_at_ms, salary_min, salary_max, salary_currency, company_name) VALUES ($1, $2, $3, $4, \
+    $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT DO NOTHING RETURNING id";
 
 /// The row of a new job: its posting and owner, then the reason and the state (the order of `bind_state`).
 const INSERT_JOB: &str = "INSERT INTO jobs (posting_id, account_id, reason, stage, guided, sent_by_you, \
@@ -73,7 +73,7 @@ const FIND_JOB: &str =
 
 /// The job row, locked until the transaction ends. The posting is read with it and is not locked.
 pub(crate) const SELECT_JOB_FOR_UPDATE: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.company, \
-    p.title, p.url, p.url_key, p.location, p.description, p.posted_at_ms, p.salary_min, p.salary_max, \
+    p.company_name, p.title, p.url, p.url_key, p.location, p.description, p.posted_at_ms, p.salary_min, p.salary_max, \
     p.salary_currency, j.reason, j.stage, j.guided, j.sent_by_you, j.left_for_needs_you, j.left_for_saved, \
     j.left_for_skipped, j.maybe_submitted, j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms \
     FROM jobs j JOIN postings p ON p.id = j.posting_id WHERE j.id = $1 FOR UPDATE OF j";
@@ -343,6 +343,7 @@ pub(crate) async fn insert_posting(
         .bind(salary.and_then(|salary| salary.min))
         .bind(salary.and_then(|salary| salary.max))
         .bind(salary.and_then(|salary| salary.currency.clone()))
+        .bind(posting.company_name.clone())
         .fetch_optional(&mut **tx)
         .await?)
 }

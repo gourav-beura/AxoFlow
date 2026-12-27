@@ -992,3 +992,63 @@ async fn a_pull_delists_a_queued_job_without_moving_it_and_it_stays_in_the_list(
     assert_eq!(jobs[0].job.state.stage(), Stage::Shortlisted);
     assert!(jobs[0].held && !jobs[0].listed);
 }
+
+/// A pulled posting keeps the company name its board sent (docs/adr/0064-readable-company-names.md, AC2, AC4 and AC8).
+/// A read that sends none keeps it, and a take-over by another board replaces it with that board's (none here).
+#[tokio::test]
+async fn a_sent_company_name_is_kept_until_another_board_takes_the_posting() {
+    let (store, _options) = fresh("ingest company name").await;
+    let ada = candidate(&store).await;
+    let pulled = |company: &str, name: Option<&str>| {
+        let mut posting = seen(A, &[&ada]);
+        posting.posting.source = "company board".into();
+        posting.posting.company = Some(company.into());
+        posting.posting.company_name = name.map(str::to_string);
+        posting
+    };
+    read(
+        &store,
+        BoardResult::Read,
+        &[&ada],
+        vec![pulled("acme", Some("Acme Corp"))],
+    )
+    .await;
+    let shown = |store: &Store| {
+        let store = store.clone();
+        let ada_id = ada.account_id;
+        async move {
+            let jobs = store.list_jobs(ada_id).await.unwrap().jobs;
+            jobs[0].job.posting.shown_company()
+        }
+    };
+    assert_eq!(shown(&store).await.as_deref(), Some("Acme Corp"));
+
+    read(
+        &store,
+        BoardResult::Read,
+        &[&ada],
+        vec![pulled("acme", None)],
+    )
+    .await;
+    assert_eq!(
+        shown(&store).await.as_deref(),
+        Some("Acme Corp"),
+        "a read with no name keeps the saved one"
+    );
+
+    read(&store, BoardResult::Read, &[&ada], Vec::new()).await;
+    let taken = read_on(
+        &store,
+        "other",
+        BoardResult::Read,
+        &[&ada],
+        vec![pulled("other-co", None)],
+    )
+    .await;
+    assert_eq!(taken.refused, 0);
+    assert_eq!(
+        shown(&store).await.as_deref(),
+        Some("Other Co"),
+        "the new board sent no name, so its web name is tidied"
+    );
+}

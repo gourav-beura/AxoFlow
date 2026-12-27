@@ -192,6 +192,7 @@ pub fn posting(url: &str) -> Posting {
         source: "test".into(),
         requisition_id: None,
         company: Some("Acme".into()),
+        company_name: None,
         title: Some("Engineer".into()),
         url: url.into(),
         location: None,

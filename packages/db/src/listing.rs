@@ -19,7 +19,8 @@ pub const PULLED_LIMIT: i64 = 300;
 
 /// The columns of one job for the reads here, with its posting, the joined work row and the times. The description is
 /// not read for the list: its column is the literal NULL there, and the job page reads the real one.
-const JOB_VIEW: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.company, p.title, p.url, p.url_key, \
+const JOB_VIEW: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.company, p.company_name, p.title, \
+    p.url, p.url_key, \
     p.location, {DESCRIPTION} AS description, p.posted_at_ms, p.salary_min, p.salary_max, p.salary_currency, j.reason, \
     j.stage, j.guided, j.sent_by_you, j.left_for_needs_you, j.left_for_saved, j.left_for_skipped, j.maybe_submitted, \
     j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms, w.paused, w.held, w.listed, \

@@ -167,6 +167,7 @@ pub async fn execute(store: &Store, command: Command) -> Result<String, String> 
                         source: "manual".to_string(),
                         requisition_id: None,
                         company: Some(company),
+                        company_name: None,
                         title: Some(title),
                         url,
                         location: None,

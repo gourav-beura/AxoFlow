@@ -22,7 +22,7 @@ pub(crate) async fn review(letters: &Letters, job: &Job, claim: i64) -> Result<R
         &letter.sentences,
         &sources.candidate.profile_texts(),
         &sources.posting_block,
-        job.posting.company.as_deref(),
+        job.posting.shown_company().as_deref(),
     );
     // The Reviewer must see every sentence as it can be approved, so a letter it could not see is not sent to it.
     let sent = letter_block(&sources.details, &letter.sentences, &sources.posting_block);

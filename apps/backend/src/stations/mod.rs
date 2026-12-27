@@ -197,9 +197,10 @@ pub(crate) fn mark(text: &str) -> String {
 /// The posting block of a job as it is stored.
 pub(crate) fn posting_of(job: &Job) -> String {
     let posting = &job.posting;
+    let company = posting.shown_company();
     posting_block(PostingFacts {
         title: posting.title.as_deref(),
-        company: posting.company.as_deref(),
+        company: company.as_deref(),
         location: posting.location.as_deref(),
         salary: posting.salary.as_ref(),
         description: posting.description.as_deref().unwrap_or_default(),

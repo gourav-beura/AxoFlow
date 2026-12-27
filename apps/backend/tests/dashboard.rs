@@ -1235,6 +1235,7 @@ async fn a_pulled_job_on_a_posting_added_by_hand_names_the_pull_as_its_source() 
             source: "company board".into(),
             requisition_id: None,
             company: Some("acme".into()),
+            company_name: None,
             title: Some("Engineer".into()),
             url: url.into(),
             location: None,
@@ -1327,6 +1328,7 @@ async fn each_person_sees_their_own_place_first() {
             source: "company board".into(),
             requisition_id: None,
             company: Some("acme".into()),
+            company_name: None,
             title: Some("Engineer".into()),
             url: "https://acme.wd5.myworkdayjobs.com/Careers/job/Belgrade/E_R1".into(),
             location: Some("Belgrade · Berlin · Austin, TX".into()),
@@ -1692,4 +1694,123 @@ async fn the_list_says_where_the_time_went() {
     assert_eq!(failed.status, 500);
     assert_eq!(failed.header("server-timing"), None);
     assert_eq!(failed.header("etag"), None);
+}
+
+/// The company a pulled job shows is the name its board sent, or else its web name tidied. A job added by hand shows
+/// its name exactly (docs/adr/0064-readable-company-names.md, AC1, AC2, AC5).
+#[tokio::test]
+async fn a_pulled_job_shows_the_name_its_board_sent_or_a_tidied_web_name() {
+    let (store, _options) = fresh("dashboard company names").await;
+    let me = sign_in(&store).await;
+    store
+        .save_answers(
+            &me,
+            vec![Change {
+                question: "target_titles".into(),
+                country: None,
+                from: None,
+                to: Some(Reply::Answered {
+                    values: vec!["Engineer".into()],
+                }),
+            }],
+        )
+        .await
+        .unwrap();
+    let pulled = |url: &str, company: &str, name: Option<&str>| SeenPosting {
+        posting: Posting {
+            platform: "greenhouse".into(),
+            source: "company board".into(),
+            requisition_id: None,
+            company: Some(company.into()),
+            company_name: name.map(str::to_string),
+            title: Some("Engineer".into()),
+            url: url.into(),
+            location: None,
+            description: None,
+            posted_at: None,
+            salary: None,
+        },
+        matches: vec![(me.account_id, "matches target role \"Engineer\"".into())],
+    };
+    let now = store.now_ms().await.unwrap();
+    let pull = store
+        .begin_pull(1_000, now, 1, &[me.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .save_board(
+            pull.id,
+            now,
+            BoardSave {
+                platform: "greenhouse".into(),
+                board: "adaptivesecurity".into(),
+                tried_at_ms: now,
+                result: BoardResult::Read,
+                postings: vec![
+                    pulled(
+                        "https://boards.greenhouse.io/adaptivesecurity/jobs/1",
+                        "adaptivesecurity",
+                        Some("Adaptive Security"),
+                    ),
+                    pulled(
+                        "https://boards.greenhouse.io/abby-care/jobs/2",
+                        "abby-care",
+                        None,
+                    ),
+                ],
+                candidates: vec![me.account_id],
+                left_out: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    store.finish_pull(pull.id, now).await.unwrap();
+    store
+        .add(axoflow_db::NewJob {
+            posting: Posting {
+                platform: "greenhouse".into(),
+                source: "by hand".into(),
+                requisition_id: None,
+                company: Some("eBay".into()),
+                company_name: None,
+                title: Some("Engineer".into()),
+                url: "https://example.com/by-hand/3".into(),
+                location: None,
+                description: None,
+                posted_at: None,
+                salary: None,
+            },
+            guided: false,
+            sent_by_you: false,
+            by: axoflow_pipeline::stage::Actor::You,
+            reason: "added by you".into(),
+        })
+        .await
+        .unwrap();
+    let app = router(
+        store.clone(),
+        None,
+        access_for(Vec::new()),
+        None::<ClaudeReader>,
+        None,
+        true,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let answer = as_owner(addr, "GET", "/api/jobs").await;
+    validates("JobsResponse", &answer.body);
+    let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    let mut companies: Vec<&str> = body["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|job| job["company"].as_str().unwrap())
+        .collect();
+    companies.sort_unstable();
+    assert_eq!(companies, vec!["Abby Care", "Adaptive Security", "eBay"]);
 }

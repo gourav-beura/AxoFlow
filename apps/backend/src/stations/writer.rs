@@ -78,7 +78,7 @@ pub(crate) async fn write(letters: &Letters, job: &Job, claim: i64) -> Result<Re
     Ok(match answer {
         Ok(sentences) => Reply::Letter(Box::new(NewLetter {
             sentences,
-            greeting: greeting(job.posting.company.as_deref()),
+            greeting: greeting(job.posting.shown_company().as_deref()),
             signoff_name: sources
                 .details
                 .name

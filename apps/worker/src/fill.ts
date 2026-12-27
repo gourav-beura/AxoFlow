@@ -444,7 +444,8 @@ export class Fill {
       this.formVersion += 1;
       this.planned = false;
       await this.shoot();
-      this.move("filled");
+      // A Pause pressed while the form was checked holds the fill, as at any other field: nothing is planned on.
+      this.move(this.current() === "pausing" ? "paused" : "filled");
     } catch {
       await this.end(this.launched?.browser.isConnected() === true ? "not_open" : "browser_crashed");
     }

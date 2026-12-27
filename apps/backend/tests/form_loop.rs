@@ -662,6 +662,37 @@ async fn ac7_a_field_the_rewrite_leaves_out_is_not_approved_over_its_failed_text
 }
 
 #[tokio::test]
+async fn ac10_a_too_big_form_halts_even_after_another_problem() {
+    // The first problem is that there is no key; then the page grows past 200 fields, which must still stop the fill.
+    let app = app("loop halts", form(), good(), false).await;
+    // The new field is one that code places by rule, so a plan would type it.
+    let mut reveals = vec![field(
+        "e2",
+        "How did you hear about this job?*",
+        "combobox",
+        &["LinkedIn", "Acme careers page"],
+        true,
+    )];
+    reveals.extend((0..200).map(|n| {
+        field(
+            &format!("x{n}"),
+            &format!("Extra question {n}"),
+            "input",
+            &[],
+            false,
+        )
+    }));
+    app.page.0.lock().unwrap().reveals = reveals;
+    let session = app.finished().await;
+    assert_ne!(session["verdict"], "approved", "{session}");
+    assert_eq!(
+        app.page.0.lock().unwrap().plans.len(),
+        1,
+        "nothing is planned again once the form is too big"
+    );
+}
+
+#[tokio::test]
 async fn ac7_there_is_no_third_round_and_the_browser_is_freed() {
     let models = good();
     *models.fails.lock().unwrap() = 9;

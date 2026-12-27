@@ -162,6 +162,9 @@ pub(crate) struct Loop {
     snapshot: Option<Snapshot>,
     memo: BTreeMap<String, Memo>,
     readings: u32,
+    /// The form changes without end or has too many fields: nothing more is typed. Set by the first such problem, which
+    /// `shown.problem` may not record when another came first.
+    halted: bool,
     pub(crate) shown: Shown,
     /// When waiting for a letter ends.
     letter_until: Instant,
@@ -223,6 +226,7 @@ impl Loop {
             snapshot: None,
             memo: BTreeMap::new(),
             readings: 0,
+            halted: false,
             shown: Shown {
                 round: 1,
                 ..Shown::default()
@@ -912,16 +916,14 @@ impl Loop {
         self.readings += 1;
         if fields.len() > MAX_FIELDS {
             self.problem(Problem::TooManyFields);
+            self.halted = true;
         } else if self.readings > MAX_READINGS
             && fields.iter().any(|f| !self.memo.contains_key(&f.key))
         {
             self.problem(Problem::Changing);
+            self.halted = true;
         }
-        let halted = matches!(
-            self.shown.problem,
-            Some(Problem::TooManyFields | Problem::Changing)
-        );
-        if halted {
+        if self.halted {
             if first {
                 return Ok(Next::Plan(FormPlan {
                     hold: true,

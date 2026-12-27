@@ -12,28 +12,25 @@ export interface Waits {
   action: number;
 }
 
-const ACTING = "button, a, area, summary, input[type=submit], input[type=image], input[type=button], input[type=reset]";
-
-/** Whether the element is, or is inside, a button or a link, or a label that a click on would pass to one. Shadow roots
- * are crossed, because a click on a shadow host reaches its own shadow tree. */
-function inside(element: Element): boolean {
-  let node: Element | null = element;
-  while (node !== null) {
-    if (node.matches(ACTING)) return true;
-    if (node instanceof HTMLLabelElement && node.control?.matches(ACTING)) return true;
-    node = node.parentElement ?? (node.getRootNode() instanceof ShadowRoot ? (node.getRootNode() as ShadowRoot).host : null);
-  }
-  return false;
-}
-
-/** Whether a button or link is in the element's tree, its open shadow roots included. */
-function holds(root: ParentNode): boolean {
-  if (root.querySelector(ACTING) !== null) return true;
-  return [...root.querySelectorAll("*")].some((node) => node.shadowRoot !== null && holds(node.shadowRoot));
-}
-
-/** Whether a click on this element can only reach the element: it is no button or link, and holds and is in none. */
+/**
+ * Whether a click on this element can only reach the element: it is no button or link, is in none, and holds none, with
+ * the open shadow roots counted. It runs in the page, so it refers to nothing outside itself.
+ */
 function harmless(element: Element): boolean {
+  const acting = "button, a, area, summary, input[type=submit], input[type=image], input[type=button], input[type=reset]";
+  const inside = (start: Element): boolean => {
+    let node: Element | null = start;
+    while (node !== null) {
+      if (node.matches(acting)) return true;
+      if (node instanceof HTMLLabelElement && node.control?.matches(acting)) return true;
+      const root = node.getRootNode();
+      node = node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    }
+    return false;
+  };
+  const holds = (root: ParentNode): boolean =>
+    root.querySelector(acting) !== null ||
+    [...root.querySelectorAll("*")].some((node) => node.shadowRoot !== null && holds(node.shadowRoot));
   return !inside(element) && !holds(element);
 }
 
@@ -186,19 +183,36 @@ function inGroup(first: Element, text: string): Element | null {
   return found.length === 1 ? (found[0] ?? null) : null;
 }
 
-/** Clicks each wanted radio button or checkbox that is not checked, or its own label when the button is not shown. */
-export async function chooseGroup(page: Page, first: Locator, texts: readonly string[], waits: Waits): Promise<boolean> {
+/** Clicks a radio button or checkbox, or its own label when the button is not shown. */
+async function clickBox(page: Page, box: ElementHandle<HTMLInputElement>, waits: Waits): Promise<boolean> {
+  if (await box.isVisible()) return click(box, waits.action);
+  const label = (await page.evaluateHandle((input) => input.labels?.[0] ?? null, box)).asElement();
+  return label !== null && click(label, waits.action);
+}
+
+/**
+ * Clicks each wanted radio button or checkbox that is not checked, and unticks the ones the worker ticked before that
+ * are no longer wanted (`unwanted`). Only those boxes are touched.
+ */
+export async function chooseGroup(
+  page: Page,
+  first: Locator,
+  texts: readonly string[],
+  waits: Waits,
+  unwanted: readonly string[] = [],
+): Promise<boolean> {
   for (const text of texts) {
     const handle = await first.evaluateHandle(inGroup, text, { timeout: waits.action });
     const box = handle.asElement() as ElementHandle<HTMLInputElement> | null;
     if (box === null) return false;
     if (await box.isChecked()) continue;
-    if (await box.isVisible()) {
-      if (!(await click(box, waits.action))) return false;
-    } else {
-      const label = (await page.evaluateHandle((input) => input.labels?.[0] ?? null, box)).asElement();
-      if (label === null || !(await click(label, waits.action))) return false;
-    }
+    if (!(await clickBox(page, box, waits))) return false;
+  }
+  for (const text of unwanted) {
+    const handle = await first.evaluateHandle(inGroup, text, { timeout: waits.action });
+    const box = handle.asElement() as ElementHandle<HTMLInputElement> | null;
+    if (box === null || !(await box.isChecked())) continue;
+    if (!(await clickBox(page, box, waits))) return false;
   }
   return true;
 }

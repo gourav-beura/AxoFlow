@@ -665,12 +665,14 @@ export class Fill {
       field.status = ours.length === 0 ? "already_there" : "filled";
       return;
     }
+    // What the worker chose before and no longer wants is unticked, so a changed answer does not keep both.
+    const previous = ours.filter((text) => !texts.includes(text));
     for (let attempt = 0; attempt < 2; attempt += 1) {
       this.put.set(field.key, [...texts]);
       let done: boolean;
       if (field.control === "select") done = await chooseSelect(box, texts, this.waits());
       else if (field.control === "combobox") done = await chooseMenu(box, texts, this.waits());
-      else done = await chooseGroup(page, box, texts, this.waits());
+      else done = await chooseGroup(page, box, texts, this.waits(), previous);
       if (!done) break;
       await sleep(this.setup.timings.readBack);
       if (holds(await this.chosen(box, field, texts))) {

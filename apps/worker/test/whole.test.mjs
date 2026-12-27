@@ -165,6 +165,24 @@ describe("a whole form", () => {
     await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
   });
 
+  it("a checkbox group changed in a later plan unticks the box the worker ticked before", async () => {
+    const fields = `<input id="email" type="email"><fieldset><legend>Sources*</legend>
+      <input type="checkbox" name="src" id="src_a"><label for="src_a">Alpha</label>
+      <input type="checkbox" name="src" id="src_b"><label for="src_b">Beta</label></fieldset>`;
+    const id = await run.start(site.address("group", page("", fields)));
+    const first = await read(id);
+    await send(id, first, { src_a: { choose: ["Alpha"] } }, { hold: true });
+    await run.reaches(id, "filled");
+    const second = await read(id, 2);
+    await send(id, second, { src_a: { choose: ["Beta"] } }, { hold: true });
+    const again = await read(id, 3);
+    await run.reaches(id, "filled");
+    assert.equal(by(again, "src_a").status, "filled");
+    const ticked = await run.page(id).evaluate(() => [document.getElementById("src_a").checked, document.getElementById("src_b").checked]);
+    assert.deepEqual(ticked, [false, true]);
+    await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
+  });
+
   it("ac3: a submit button, a link and an overlay are never clicked", async () => {
     site.requests.length = 0;
     const list = (id, option) => `<label for="${id}">${id}</label><input id="${id}" role="combobox" aria-controls="l-${id}"><div id="l-${id}" role="listbox">${option}</div>`;

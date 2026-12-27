@@ -139,6 +139,8 @@ impl Value {
 pub enum Why {
     OnlyYou,
     NoAnswer,
+    /// The form was not read or written, because there is no key, the limit is reached or the model call failed.
+    NotChecked,
     NoOption,
     NoResume,
     FileType,
@@ -152,6 +154,7 @@ impl Why {
         match self {
             Why::OnlyYou => "Only you can answer this.",
             Why::NoAnswer => "Your profile and saved answers do not answer this.",
+            Why::NotChecked => "AxoFlow did not check this, so it is left for you.",
             Why::NoOption => "No option clearly means your answer.",
             Why::NoResume => "No résumé file is stored.",
             Why::FileType => "The form does not take a PDF here.",

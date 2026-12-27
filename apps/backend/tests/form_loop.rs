@@ -822,5 +822,11 @@ async fn ac10_without_a_key_at_the_limit_or_refused_rules_still_fill_and_nothing
             usize::from(refuses),
             "{name}: one refused call, or none"
         );
+        // A field no call read or wrote says that AxoFlow did not check it, not that the profile lacks the answer.
+        let reason = of(&session, "Why this work")["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(reason.contains("did not check"), "{name}: {reason}");
     }
 }

@@ -498,7 +498,7 @@ impl Loop {
                     ),
                     None => Decision::Leave {
                         source: Source::You,
-                        why: Why::NoAnswer,
+                        why: Why::NotChecked,
                     },
                 };
             }
@@ -574,7 +574,12 @@ impl Loop {
                 .as_ref()
                 .and_then(|answers| answers.iter().find(|answer| &answer.key == key));
             let Some(answer) = answer else {
-                memo.why = Some(Why::NoAnswer);
+                // Nothing was written when the call failed: the Writer did not decide that the profile lacks it.
+                memo.why = Some(if answers.is_some() {
+                    Why::NoAnswer
+                } else {
+                    Why::NotChecked
+                });
                 // The Writer leaves out what the profile does not answer: that is for you.
                 memo.written = false;
                 memo.stale = memo.value.is_some();

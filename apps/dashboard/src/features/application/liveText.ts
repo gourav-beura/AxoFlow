@@ -107,8 +107,13 @@ const PROBLEMS: { readonly [problem in NonNullable<FillSession["problem"]>]: str
 // A filled field that failed the check is left for you too, with its reason.
 const failed = (field: FillField): boolean => inForm(field) && field.reason !== null;
 
+// The fields left for you: not in the form, or filled but failed the check.
+export function leftCount(fields: readonly FillField[]): number {
+  return fields.filter((field) => !inForm(field) || failed(field)).length;
+}
+
 export function doneText({ fields, verdict, problem }: Pick<FillSession, "fields" | "verdict" | "problem">): string {
-  const left = fields.filter((field) => !inForm(field) || failed(field)).length;
+  const left = leftCount(fields);
   const failing = fields.filter(failed).length;
   return [
     verdict === "approved" ? "Every filled field was checked and approved." : undefined,

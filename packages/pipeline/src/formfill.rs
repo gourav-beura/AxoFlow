@@ -292,10 +292,62 @@ fn voluntary(label: &str) -> Option<Option<&'static str>> {
     } else {
         return None;
     };
-    if is_question(label) {
+    if !is_standard_voluntary(label) {
         return Some(None);
     }
     Some(Some(question))
+}
+
+/// The standard voluntary box's own wording: a bare topic, or a request or question that asks only for it ("Are you
+/// Hispanic/Latino?", "Please identify your race", "Disability status"). A question about the candidate's situation
+/// that names one of these words ("Will you require an accommodation for a disability?") is not the standard box.
+fn is_standard_voluntary(label: &str) -> bool {
+    const LEADS: [&str; 14] = [
+        "please identify if you ",
+        "please identify your ",
+        "please identify ",
+        "please indicate if you ",
+        "please indicate your ",
+        "please select your ",
+        "please specify your ",
+        "select your ",
+        "identify your ",
+        "what is your ",
+        "are you ",
+        "do you identify as ",
+        "do you have ",
+        "is your ",
+    ];
+    const TOPICS: [&str; 16] = [
+        "gender",
+        "gender identity",
+        "race",
+        "race/ethnicity",
+        "race / ethnicity",
+        "ethnicity",
+        "hispanic/latino",
+        "hispanic or latino",
+        "veteran",
+        "protected veteran",
+        "a protected veteran",
+        "disability",
+        "a disability",
+        "an individual with a disability",
+        "a person with a disability",
+        "hispanic",
+    ];
+    let mut text = label.trim().trim_end_matches('?').trim();
+    if let Some(open) = text.strip_suffix(')').and_then(|_| text.rfind('(')) {
+        text = text[..open].trim();
+    }
+    for lead in LEADS {
+        if let Some(rest) = text.strip_prefix(lead) {
+            text = rest.trim();
+            break;
+        }
+    }
+    let text = text.strip_suffix(" status").unwrap_or(text).trim();
+    TOPICS.contains(&text)
 }
 
 /// The countries a label can name, each with the words that name it. `us` alone is read from the label as written, so
@@ -390,24 +442,16 @@ fn authority(label: &str) -> Option<Authority> {
     }
 }
 
-/// A subscription box: a newsletter, alerts or marketing email. "Marketing" alone is a word of an experience question,
-/// so it counts only with the words of a subscription and not those of an experience or skill.
+/// A subscription box: a newsletter, job alerts, a talent community or marketing email that the candidate is asked to
+/// take. A question about the candidate's own history or skill ("Have you managed email marketing programs?") is never
+/// one, and a marketing or update word counts only with a request to receive or subscribe.
 fn is_marketing(label: &str) -> bool {
-    if contains_any(
-        label,
-        &[
-            "newsletter",
-            "job alerts",
-            "talent community",
-            "receive updates",
-            "promotional",
-        ],
-    ) {
-        return true;
-    }
-    label.contains("marketing")
-        && contains_any(label, &["email", "communication", "message", "update"])
-        && !contains_any(
+    let history_word = label
+        .split_whitespace()
+        .next()
+        .is_some_and(|word| matches!(word, "have" | "has" | "had" | "did" | "were" | "was"));
+    if history_word
+        || contains_any(
             label,
             &[
                 "experience",
@@ -416,8 +460,39 @@ fn is_marketing(label: &str) -> bool {
                 "worked",
                 "built",
                 "campaign",
+                "managed",
+                "proficient",
             ],
         )
+    {
+        return false;
+    }
+    let receives = contains_any(
+        label,
+        &["receive", "subscribe", "sign up", "opt in", "opt-in"],
+    );
+    let offers = contains_any(label, &["would you like", "do you want", "interested in"]);
+    if receives
+        && contains_any(
+            label,
+            &[
+                "newsletter",
+                "job alerts",
+                "talent community",
+                "marketing",
+                "promotional",
+                "updates",
+            ],
+        )
+    {
+        return true;
+    }
+    if (receives || offers)
+        && contains_any(label, &["newsletter", "job alerts", "talent community"])
+    {
+        return true;
+    }
+    contains_any(label, &["newsletter", "job alerts", "talent community"]) && !is_question(label)
 }
 
 fn is_how_heard(label: &str) -> bool {

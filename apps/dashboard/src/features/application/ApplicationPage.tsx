@@ -485,7 +485,7 @@ function LiveApplication({ id }: { readonly id: string }) {
   const ready = state.status === "ready" ? state.value : undefined;
   // Held here, so that the toolbar and the mascot follow a press as the page does.
   const presses = useLetterPresses(id, reload);
-  const { jobs, queue } = useApplyQueue(ready === undefined ? NO_JOBS : [ready.job], reload, SENDS);
+  const { jobs, queue } = useApplyQueue(ready === undefined ? NO_JOBS : [ready.job], reload, SENDS, "page");
   const job = jobs[0];
   useJob(job === undefined ? undefined : latest(job, presses.done?.job), ready?.posting.url);
   return (

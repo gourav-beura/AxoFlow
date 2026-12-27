@@ -31,7 +31,7 @@ function harmless(element: Element): boolean {
   const holds = (root: ParentNode): boolean =>
     root.querySelector(acting) !== null ||
     [...root.querySelectorAll("*")].some((node) => node.shadowRoot !== null && holds(node.shadowRoot));
-  return !inside(element) && !holds(element);
+  return !inside(element) && !holds(element) && (element.shadowRoot === null || !holds(element.shadowRoot));
 }
 
 async function click(target: ElementHandle<Element>, limit: number): Promise<boolean> {
@@ -112,9 +112,24 @@ function only(texts: string[], passes: (text: string) => boolean): number {
   return found.length === 1 ? (found[0] ?? -1) : -1;
 }
 
-/** Opens a menu and chooses each text, which exactly one option must have. */
-export async function chooseMenu(box: Locator, texts: readonly string[], waits: Waits): Promise<boolean> {
+/**
+ * Opens a menu and chooses each text, which exactly one option must have. First it clicks each `unwanted` option that
+ * the worker chose before, which unticks it in a menu that takes several; an option that is not in the list is left.
+ */
+export async function chooseMenu(
+  box: Locator,
+  texts: readonly string[],
+  waits: Waits,
+  unwanted: readonly string[] = [],
+): Promise<boolean> {
   try {
+    for (const text of unwanted) {
+      if (!(await open(box, waits))) return false;
+      const shown = await options(box, waits, (all) => all.includes(text));
+      const index = only(shown.texts, (option) => option === text);
+      if (index >= 0 && !(await clickOption(box, index, waits))) return false;
+      await shut(box, waits);
+    }
     for (const text of texts) {
       if (!(await open(box, waits))) return false;
       const shown = await options(box, waits, (all) => all.includes(text));

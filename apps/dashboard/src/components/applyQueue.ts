@@ -48,6 +48,8 @@ let presses = NONE;
 const listeners = new Set<() => void>();
 // Reads the data again for the page with the buttons that is open, or undefined while none is.
 let openPage: (() => void) | undefined;
+// Where the open page shows its jobs: Home's list, or one job's page, which has no list.
+let openWhere: "list" | "page" = "list";
 // Goes up when the account's data is forgotten, so an answer still on its way is dropped.
 let account = 0;
 
@@ -75,7 +77,9 @@ function isNewer<J extends QueueJob>(answered: QueueJob | undefined, listed: J):
 
 function failureText(job: QueueJob, move: QueueMove, changed: boolean): string {
   const company = job.company ?? platformName(job.platform);
-  if (changed) return `${company}'s job has changed. The list was updated.`;
+  if (changed) {
+    return `${company}'s job has changed. ${openWhere === "list" ? "The list was updated." : "The page was updated."}`;
+  }
   return move === "queue" ? `Couldn't queue ${company}. Try again.` : `Couldn't take back ${company}. Try again.`;
 }
 
@@ -127,6 +131,7 @@ export function useApplyQueue<J extends QueueJob>(
   jobs: readonly J[],
   reload: () => void,
   sends: QueueSends<J>,
+  where: "list" | "page",
 ): { readonly jobs: readonly J[]; readonly queue: ApplyQueue<J> } {
   const { busy, answered, failures, said } = useSyncExternalStore(subscribe, () => presses, () => presses);
   const latest = useRef(reload);
@@ -134,11 +139,12 @@ export function useApplyQueue<J extends QueueJob>(
   useEffect(() => {
     const open = (): void => { latest.current(); };
     openPage = open;
+    openWhere = where;
     return () => {
       if (openPage === open) openPage = undefined;
       clearNotices();
     };
-  }, []);
+  }, [where]);
   return {
     jobs: jobs.map((job) => {
       const answer = answered.get(job.id);

@@ -216,3 +216,23 @@ test("the job page has Apply and Take back, and the Live tab follows the press",
   assert.match(page.doc.body.querySelector(".toast").textContent, /Couldn't take back/);
   await page.unmount();
 });
+
+test("the state line shines while the Writer writes, and not while the cover letter is waited for", async () => {
+  const writing = await open(fill("opening", null, "can_start", { step: "writing", round: 1 }));
+  assert.match(live(writing).textContent, /Writing the answers, round 1 of 2/);
+  assert.equal(writing.doc.body.querySelectorAll(".shiny-text").length, 1);
+  await writing.unmount();
+  const letter = await open(fill("opening", null, "can_start", { step: "waiting_for_letter", round: 1 }));
+  assert.match(live(letter).textContent, /Waiting for your cover letter, round 1 of 2/);
+  assert.equal(letter.doc.body.querySelectorAll(".shiny-text").length, 0);
+  await letter.unmount();
+});
+
+test("a finished fill whose check never ran, with every field filled, names no field left", async () => {
+  const fields = [answered("First Name*", "profile", "Sam"), answered("Resume*", "resume", "sam.pdf")];
+  const page = await open(fill("done", null, "can_start", { verdict: "needs_you", problem: "model_failed", fields }), { url: `/jobs/${ID}?tab=live` });
+  const text = live(page).textContent;
+  assert.doesNotMatch(text, /cannot be finished here/);
+  assert.match(text, /Apply in your own browser\./);
+  await page.unmount();
+});

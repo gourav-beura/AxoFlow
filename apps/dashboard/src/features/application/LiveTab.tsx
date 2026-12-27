@@ -17,6 +17,7 @@ import {
   failedFirst,
   fieldText,
   filledCount,
+  leftCount,
   NEEDS,
   pressedText,
   primaryButton,
@@ -29,6 +30,8 @@ import {
 const RUNNING_MS = 1_000;
 const HELD_MS = 2_000;
 const RESTING_MS = 10_000;
+// The steps that show a wait that is still going, and so shimmer. "Waiting for your cover letter" is not one.
+const SHINY_STEPS: readonly string[] = ["reading", "writing", "filling", "checking"];
 
 function paceOf({ session }: Fill): number {
   if (session === null || session.state === "done" || session.state === "ended") return RESTING_MS;
@@ -208,8 +211,10 @@ function Session({
   const primary = primaryButton(session, fill.offer === "can_start");
   const needs = state === "needs_you" && session.reason !== null ? NEEDS[session.reason] : undefined;
   const words = live.sending === undefined ? stateText(session, position) : pressedText(live.sending, session.reason);
-  const moving = live.sending === undefined && (state === "opening" || (state === "filling" &&
-    session.step !== "writing" && session.step !== "waiting_for_letter"));
+  // The effect shows a wait that is still going: reading, writing (a model), filling and checking. Waiting for the
+  // cover letter is the person's wait, so it stays still.
+  const moving = live.sending === undefined && (state === "opening" || state === "filling") &&
+    session.step !== null && SHINY_STEPS.includes(session.step);
   return (
     <>
       <div className="row wrap liverow">
@@ -234,7 +239,10 @@ function Session({
       {state === "done" ? <p className="card cardp">{doneText(session)}</p> : null}
       {state === "done" && session.verdict === "needs_you" ? (
         <p className="card cardp small">
-          The fields left for you cannot be finished here yet. Apply in your own browser. <PostingLink url={postingUrl} />
+          {leftCount(session.fields) === 0
+            ? "Apply in your own browser."
+            : "The fields left for you cannot be finished here yet. Apply in your own browser."}{" "}
+          <PostingLink url={postingUrl} />
         </p>
       ) : null}
       {state === "ended" ? (

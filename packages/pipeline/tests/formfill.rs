@@ -330,3 +330,63 @@ fn a_question_that_names_a_voluntary_or_marketing_word_is_not_placed_by_rule() {
     );
     assert_eq!(chosen(one(&news, &[])), ["No"]);
 }
+
+#[test]
+fn a_standard_voluntary_question_in_question_form_is_answered_from_the_saved_answer() {
+    let answers = [
+        answered("hispanic_or_latino", Some("US"), "no"),
+        declined("race", Some("US")),
+        answered("veteran_status", Some("US"), "no"),
+    ];
+    let hispanic = item("Are you Hispanic/Latino?", Control::Radio, &["Yes", "No"]);
+    assert_eq!(chosen(one(&hispanic, &answers)), ["No"]);
+    let race = item(
+        "Please identify your race",
+        Control::Radio,
+        &["Asian", "Prefer not to say"],
+    );
+    assert_eq!(chosen(one(&race, &answers)), ["Prefer not to say"]);
+    let veteran = item(
+        "Are you a protected veteran?",
+        Control::Radio,
+        &["Yes", "No"],
+    );
+    assert_eq!(chosen(one(&veteran, &answers)), ["No"]);
+    let disability = item(
+        "Do you have a disability (or previously had a disability)?",
+        Control::Radio,
+        &["Yes", "No"],
+    );
+    let answers = [answered("disability", Some("US"), "no")];
+    assert_eq!(chosen(one(&disability, &answers)), ["No"]);
+}
+
+#[test]
+fn a_history_or_skill_question_about_marketing_is_never_answered_by_rule() {
+    for label in [
+        "Have you managed email marketing programs?",
+        "Are you proficient in email marketing tools?",
+        "Have you run promotional events?",
+        "Have you ever received marketing emails?",
+        "Would you consider managing marketing email programs?",
+    ] {
+        let field = item(label, Control::Radio, &["Yes", "No"]);
+        let decision = one(&field, &[]);
+        assert!(
+            !matches!(decision, Decision::Place { .. }),
+            "{label} was placed by rule: {decision:?}"
+        );
+    }
+    let newsletter = item(
+        "Would you like our newsletter?",
+        Control::Radio,
+        &["Yes", "No"],
+    );
+    assert_eq!(chosen(one(&newsletter, &[])), ["No"]);
+    let subscribe = item(
+        "Would you like to receive marketing emails from partners?",
+        Control::Radio,
+        &["Yes", "No"],
+    );
+    assert_eq!(chosen(one(&subscribe, &[])), ["No"]);
+}

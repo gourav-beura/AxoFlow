@@ -76,7 +76,7 @@ const SENDS = { queue: queueJob, "take-back": takeBackJob };
 function HomeStateView({ state, retry, onUpdated }: StateProps) {
   const search = useLocation().search;
   usePageStatus(loadStatusText(state));
-  const { jobs, queue } = useApplyQueue(state.status === "ready" ? state.value.jobs : NO_JOBS, onUpdated, SENDS);
+  const { jobs, queue } = useApplyQueue(state.status === "ready" ? state.value.jobs : NO_JOBS, onUpdated, SENDS, "list");
   useMood(moodFor(state, jobs));
   return (
     <KeepFocus ready={state.status === "ready"}>

@@ -11,18 +11,25 @@ export function KeepFocus({
   readonly ready: boolean;
   readonly children: ReactNode;
 }) {
-  const inside = useRef(false);
+  // The element that had the focus inside the page, until the focus leaves it.
+  const inside = useRef<Element | null>(null);
 
+  // After each render, not only when the page is ready: a button that a press removes (Apply, then Take back) leaves
+  // the focus on the body with no event, and the heading takes it. Only a render that removed that element moves the
+  // focus, so the heading's later loss of focus is left alone.
   useEffect(() => {
-    if (ready && inside.current && document.activeElement === document.body) focusPageHeading();
-  }, [ready]);
+    const gone = inside.current;
+    if (!ready || gone === null || gone.isConnected) return;
+    inside.current = null;
+    if (document.activeElement === document.body) focusPageHeading();
+  });
 
   return (
     <div
       style={{ display: "contents" }}
-      onFocus={() => { inside.current = true; }}
+      onFocus={(event) => { inside.current = event.target; }}
       onBlur={(event) => {
-        if (focusLeft(event)) inside.current = false;
+        if (focusLeft(event)) inside.current = null;
       }}
     >
       {children}

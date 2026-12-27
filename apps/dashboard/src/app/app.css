@@ -1831,7 +1831,8 @@ textarea.inp {
   flex: none;
   padding-bottom: 0;
 }
-.queued-note + .pad {
+.queued-note + .pad,
+.job-acts + .pad {
   padding-top: 12px;
 }
 .queued-note .note + .note {

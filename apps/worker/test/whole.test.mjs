@@ -202,6 +202,50 @@ describe("a whole form", () => {
     await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
   });
 
+  it("a menu that takes several choices unchooses the one the worker chose before when a later plan changes it", async () => {
+    // A multi-select menu: each option toggles a chip, and the chips stand in the field beside the input.
+    const multi = (id, label, options) => `<div class="field"><label for="${id}">${label}</label>
+      <div class="control"><div class="value" id="chips-${id}"></div><input id="${id}" role="combobox" aria-expanded="false" autocomplete="off"></div></div>
+      <script>(() => {
+        const input = document.getElementById("${id}");
+        const chips = document.getElementById("chips-${id}");
+        let list = null;
+        const shut = () => { list?.remove(); list = null; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-controls"); };
+        input.addEventListener("click", () => {
+          if (list) return;
+          list = document.createElement("div");
+          list.id = "list-${id}"; list.setAttribute("role", "listbox"); list.setAttribute("aria-multiselectable", "true");
+          for (const text of ${JSON.stringify(options)}) {
+            const option = document.createElement("div");
+            option.setAttribute("role", "option"); option.textContent = text;
+            option.addEventListener("mousedown", (event) => event.preventDefault());
+            option.addEventListener("click", () => {
+              const chip = [...chips.children].find((child) => child.textContent === text);
+              if (chip) chip.remove();
+              else { const span = document.createElement("span"); span.textContent = text; chips.append(span); }
+              shut();
+            });
+            list.append(option);
+          }
+          input.closest(".control").append(list);
+          input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", list.id);
+        });
+        input.addEventListener("blur", shut);
+      })();</script>`;
+    const id = await run.start(site.address("several", page("", `<input id="email" type="email">${multi("skills", "Skills?*", ["Alpha", "Beta"])}`)));
+    const first = await read(id);
+    await send(id, first, { skills: { choose: ["Alpha"] } }, { hold: true });
+    await run.reaches(id, "filled");
+    const second = await read(id, 2);
+    await send(id, second, { skills: { choose: ["Beta"] } }, { hold: true });
+    await read(id, 3);
+    const done = await run.reaches(id, "filled");
+    assert.equal(by(done, "skills").status, "filled");
+    const chips = await run.page(id).evaluate(() => [...document.querySelectorAll("#chips-skills span")].map((chip) => chip.textContent));
+    assert.deepEqual(chips, ["Beta"]);
+    await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
+  });
+
   it("ac3: a submit button, a link and an overlay are never clicked", async () => {
     site.requests.length = 0;
     const list = (id, option) => `<label for="${id}">${id}</label><input id="${id}" role="combobox" aria-controls="l-${id}"><div id="l-${id}" role="listbox">${option}</div>`;
@@ -213,7 +257,7 @@ describe("a whole form", () => {
     ${list("labelled", `<label for="go"><div role="option" onclick="window.hit = 5">Yes</div></label>`)}
     <button id="go" type="submit" onclick="window.hit = 5">Go</button>
     ${list("labelled_wrap", `<label><div role="option" onclick="window.hit = 6">Yes</div><button type="submit" onclick="window.hit = 6">Go</button></label>`)}
-    ${list("shadowed", `<div role="option" id="shadow_option" onclick="window.hit = 7"></div>
+    ${list("shadowed", `<div role="option" id="shadow_option" onclick="window.hit = 7">Yes</div>
     <script>document.getElementById("shadow_option").attachShadow({ mode: "open" }).innerHTML = '<button type="submit" onclick="window.hit = 7">Go</button>';</script>`)}`;
     const id = await run.start(site.address("traps", page("", fields)));
     const report = await read(id);

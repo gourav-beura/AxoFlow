@@ -153,6 +153,18 @@ describe("a whole form", () => {
     await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
   });
 
+  it("a select whose first option is the one chosen is filled, and read back as chosen", async () => {
+    const fields = `<input id="email" type="email"><label for="grade">Grade*</label><select id="grade"><option value="1">Junior</option><option value="2">Senior</option></select>`;
+    const id = await run.start(site.address("first_option", page("", fields)));
+    const report = await read(id);
+    await send(id, report, { grade: { choose: ["Junior"] } });
+    const done = await run.reaches(id, "done");
+    // The browser shows the first option before anything is chosen, so it may be already there; either way it is filled.
+    assert.ok(["filled", "already_there"].includes(by(done, "grade").status), JSON.stringify(by(done, "grade")));
+    assert.equal(await run.page(id).evaluate(() => document.getElementById("grade").value), "1");
+    await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
+  });
+
   it("ac3: a submit button, a link and an overlay are never clicked", async () => {
     site.requests.length = 0;
     const list = (id, option) => `<label for="${id}">${id}</label><input id="${id}" role="combobox" aria-controls="l-${id}"><div id="l-${id}" role="listbox">${option}</div>`;

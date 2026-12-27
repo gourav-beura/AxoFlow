@@ -648,7 +648,7 @@ export class Fill {
   }
 
   private async chosen(box: Locator, field: Field, known: readonly string[]): Promise<string[]> {
-    return box.evaluate(chosenIn, [...field.options, ...known], { timeout: this.setup.timings.actionLimit });
+    return box.evaluate(chosenIn, { options: field.options, wanted: known }, { timeout: this.setup.timings.actionLimit });
   }
 
   private async chooseField(field: Field, box: Locator, texts: readonly string[]): Promise<void> {

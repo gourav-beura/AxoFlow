@@ -267,13 +267,22 @@ export function shownFrames(): string[] {
 
 /**
  * What a field shows as chosen: the selected options, the checked boxes' labels, or what stands beside a menu's input.
- * For a menu, `known` are the texts that would count as chosen. It only reads.
+ * For a menu, the options and the wanted texts are the texts that would count as chosen. For a select, only the wanted
+ * texts count among the first option. It only reads.
  */
-export function chosenIn(control: Element, known: readonly string[]): string[] {
+export function chosenIn(control: Element, texts: { options: readonly string[]; wanted: readonly string[] }): string[] {
+  const { wanted } = texts;
+  const known = [...texts.options, ...wanted];
   const words = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
   if (control instanceof HTMLSelectElement) {
+    // The browser selects the first option of a select that has no selected one, and that is not a choice. The first
+    // option counts when it is one of the texts the worker chose.
     return [...control.selectedOptions]
-      .filter((option) => option.value !== "" && (option.defaultSelected || option.index > 0))
+      .filter(
+        (option) =>
+          option.value !== "" &&
+          (option.defaultSelected || option.index > 0 || wanted.includes(words(option.textContent))),
+      )
       .map((option) => words(option.textContent));
   }
   const input = control as HTMLInputElement;

@@ -33,3 +33,26 @@ fn ac9_no_contact_value_or_long_number_reaches_a_field_block() {
         assert!(!block.contains(value), "{value}: {block}");
     }
 }
+
+#[test]
+fn a_place_named_in_a_label_reaches_the_block() {
+    let mut details = Details {
+        email: Some("zoe@example.com".to_string()),
+        ..Details::default()
+    };
+    details.address.city = Some("Chicago".to_string());
+    details.address.region = Some("Illinois".to_string());
+    details.address.country = Some("United States".to_string());
+    let block = form_block(
+        &details,
+        &[SentField {
+            key: "f1".to_string(),
+            label: "Pay expectation in the United States".to_string(),
+            answer: Some("Based in Chicago, Illinois".to_string()),
+            ..SentField::default()
+        }],
+    );
+    for value in ["United States", "Chicago", "Illinois"] {
+        assert!(block.contains(value), "{value}: {block}");
+    }
+}

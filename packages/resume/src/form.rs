@@ -185,8 +185,8 @@ impl FormCall {
     }
 }
 
-/// The blocks of one call: the profile where the call reads it, and the fields. Contact values and possible ID numbers
-/// are removed from every text of the fields.
+/// The blocks of one call: the profile where the call reads it, and the fields. Contact values, the street, the postal
+/// code and possible ID numbers are removed from every text of the fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormRequest {
     pub call: FormCall,
@@ -195,7 +195,9 @@ pub struct FormRequest {
 
 /// The fields as one JSON list. `details` gives what is removed.
 pub fn form_block(details: &Details, fields: &[SentField]) -> String {
-    let secrets = Secrets::of([details, details]);
+    // The city, region and country are not contact values: a label that names one ("Pay expectation in the United
+    // States") keeps it, or the Reviewer could not check the answer.
+    let secrets = Secrets::without_places(details);
     let clean = |text: &str| secrets.scrub(text);
     let list: Vec<Value> = fields
         .iter()

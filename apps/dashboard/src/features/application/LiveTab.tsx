@@ -232,6 +232,11 @@ function Session({
         </div>
       )}
       {state === "done" ? <p className="card cardp">{doneText(session)}</p> : null}
+      {state === "done" && session.verdict === "needs_you" ? (
+        <p className="card cardp small">
+          The fields left for you cannot be finished here yet. Apply in your own browser. <PostingLink url={postingUrl} />
+        </p>
+      ) : null}
       {state === "ended" ? (
         <section className="card cardp stack">
           <p>{endedText(session.reason)} Nothing was sent.</p>

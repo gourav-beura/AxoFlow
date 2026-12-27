@@ -104,11 +104,18 @@ const PROBLEMS: { readonly [problem in NonNullable<FillSession["problem"]>]: str
   keeps_changing: "The form kept showing new fields, so AxoFlow stopped.",
 };
 
+// A filled field that failed the check is left for you too, with its reason.
+const failed = (field: FillField): boolean => inForm(field) && field.reason !== null;
+
 export function doneText({ fields, verdict, problem }: Pick<FillSession, "fields" | "verdict" | "problem">): string {
-  const left = fields.filter((field) => !inForm(field)).length;
+  const left = fields.filter((field) => !inForm(field) || failed(field)).length;
+  const failing = fields.filter(failed).length;
   return [
     verdict === "approved" ? "Every filled field was checked and approved." : undefined,
     problem === null ? undefined : PROBLEMS[problem],
+    failing === 0
+      ? undefined
+      : `${String(failing)} filled ${failing === 1 ? "field did" : "fields did"} not pass the check.`,
     "Nothing was sent.",
     left === 0 ? undefined : `${String(left)} ${left === 1 ? "field is" : "fields are"} left for you.`,
   ].filter((sentence) => sentence !== undefined).join(" ");

@@ -157,6 +157,19 @@ test("an open fill says its step and round, and only typing can pause", async ()
 const answered = (label, source, answer, reason = null) =>
   ({ label, required: true, status: "filled", note: null, source, answer, round: 1, reason });
 
+test("a finished fill that needs you names the failed field and gives the next step, with the posting's link", async () => {
+  const fields = [
+    answered("First Name*", "profile", "Sam"),
+    answered("Why us?*", "write", "Because.", "Too vague."),
+  ];
+  const page = await open(fill("done", null, "can_start", { verdict: "needs_you", fields }), { url: `/jobs/${ID}?tab=live` });
+  const text = live(page).textContent;
+  assert.match(text, /1 filled field did not pass the check\. Nothing was sent\. 1 field is left for you\./);
+  assert.match(text, /cannot be finished here yet\. Apply in your own browser\./);
+  assert.match(text, /Open the posting/);
+  await page.unmount();
+});
+
 test("a fill that passed says Filled and approved, with each answer, its source and round, and no Submit", async () => {
   const fields = [answered("First Name*", "profile", "Sam"), answered("Resume*", "resume", "sam.pdf")];
   const page = await open(fill("done", null, "can_start", { verdict: "approved", fields }), { url: `/jobs/${ID}?tab=live` });

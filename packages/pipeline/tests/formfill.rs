@@ -288,3 +288,45 @@ fn ac6_a_written_answer_needs_evidence_the_profile_holds() {
     assert!(check_written(&menu, &written("", &["Python"], &[7]), &profile, None).is_err());
     assert!(check_written(&menu, &written("", &[], &[1]), &profile, None).is_err());
 }
+
+#[test]
+fn a_question_that_names_a_voluntary_or_marketing_word_is_not_placed_by_rule() {
+    let answers = [
+        answered("disability", Some("US"), "yes"),
+        answered("veteran_status", Some("US"), "no"),
+        answered("relocate", None, "no"),
+    ];
+    let context_details = details();
+    let context = Context {
+        details: &context_details,
+        answers: &answers,
+        company: Some("Acme"),
+        has_resume: true,
+    };
+    for label in [
+        "Will you require an accommodation for a disability?",
+        "Have you built products for users with a disability?",
+        "Are you a veteran?",
+    ] {
+        let field = item(label, Control::Radio, &["Yes", "No"]);
+        let decision = decide(core::slice::from_ref(&field), &context).remove(0);
+        assert_eq!(left(&decision), Why::OnlyYou, "{label}");
+    }
+    let experience = item(
+        "Do you have B2B marketing experience?",
+        Control::Radio,
+        &["Yes", "No"],
+    );
+    let decision = decide(core::slice::from_ref(&experience), &context).remove(0);
+    assert!(
+        !matches!(decision, Decision::Place { .. }),
+        "a marketing experience question was placed by rule: {decision:?}"
+    );
+    // The subscription box is still answered "no" by rule.
+    let news = item(
+        "Would you like to receive marketing emails?",
+        Control::Radio,
+        &["Yes", "No"],
+    );
+    assert_eq!(chosen(one(&news, &[])), ["No"]);
+}

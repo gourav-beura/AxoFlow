@@ -230,7 +230,46 @@ fn is_consent(item: &Item, label: &str) -> bool {
     ) || (item.control == Control::Checkbox && !item.multiple)
 }
 
-/// The voluntary self-identification question a label asks, if it is one. None of these is ever written by a model.
+/// A label written as a question or request ("Have you ...?", "Do you ...", "Please select ..."). A question names the
+/// candidate's own situation, so a word of one of the standard boxes in it does not make the box.
+fn is_question(label: &str) -> bool {
+    label.contains('?')
+        || label.split_whitespace().next().is_some_and(|word| {
+            matches!(
+                word,
+                "do" | "does"
+                    | "did"
+                    | "will"
+                    | "would"
+                    | "are"
+                    | "is"
+                    | "have"
+                    | "has"
+                    | "had"
+                    | "can"
+                    | "could"
+                    | "should"
+                    | "were"
+                    | "was"
+                    | "may"
+                    | "please"
+                    | "what"
+                    | "which"
+                    | "how"
+                    | "when"
+                    | "where"
+                    | "who"
+                    | "if"
+                    | "select"
+                    | "check"
+                    | "indicate"
+                    | "choose"
+            )
+        })
+}
+
+/// The voluntary self-identification question a label asks, if it is one. None of these is ever written by a model. A
+/// question that only mentions one of these words is not the standard box: it is left for you.
 fn voluntary(label: &str) -> Option<Option<&'static str>> {
     if contains_any(label, &["transgender", "sexual orientation", "pronoun"]) {
         return Some(None);
@@ -250,6 +289,9 @@ fn voluntary(label: &str) -> Option<Option<&'static str>> {
     } else {
         return None;
     };
+    if is_question(label) {
+        return Some(None);
+    }
     Some(Some(question))
 }
 
@@ -345,18 +387,34 @@ fn authority(label: &str) -> Option<Authority> {
     }
 }
 
+/// A subscription box: a newsletter, alerts or marketing email. "Marketing" alone is a word of an experience question,
+/// so it counts only with the words of a subscription and not those of an experience or skill.
 fn is_marketing(label: &str) -> bool {
-    contains_any(
+    if contains_any(
         label,
         &[
             "newsletter",
-            "marketing",
             "job alerts",
             "talent community",
             "receive updates",
             "promotional",
         ],
-    )
+    ) {
+        return true;
+    }
+    label.contains("marketing")
+        && contains_any(label, &["email", "communication", "message", "update"])
+        && !contains_any(
+            label,
+            &[
+                "experience",
+                "skill",
+                "background",
+                "worked",
+                "built",
+                "campaign",
+            ],
+        )
 }
 
 fn is_how_heard(label: &str) -> bool {

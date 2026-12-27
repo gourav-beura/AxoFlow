@@ -8,6 +8,9 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - A check set with `context.route` or an init script reaches a `noopener` popup after its script may have run. A `Fetch.enable` on a browser CDP session covers it from the first request.
 - A CSP header added with `Fetch.continueResponse` is not enforced. Only one given with `Fetch.fulfillRequest` is.
 - `--block-new-web-contents` and `supportsMultipleWindows=false` do not stop popups in this Chromium.
+- `Target.setAutoAttach` with `waitForDebuggerOnStart` on a browser CDP session holds a new window before it loads, even while Playwright lets its own session go on. Playwright reports no page for it. Every popup has an `openerId`, and the worker's own page has none. A window that keeps its opener stops the opener's script while held; `_blank` links and forms keep none.
+- A CSP `sandbox` on a page is inherited by its frames from other sites too.
+- A document answered with `Fetch.fulfillRequest` has no IP address space, so Local Network Access refuses its loopback requests. Only a test against loopback sees this.
 - Closing a browser gracefully sends what it was holding: a removed frame's `keepalive` POSTs arrived at every close.
 - Where PID 1 does not collect dead processes, browser tests fill the process limit with zombies, and every later launch fails (`EAGAIN`). Run them with `docker run --init` or under a shell that reaps.
 

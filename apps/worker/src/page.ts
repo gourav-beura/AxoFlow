@@ -39,6 +39,16 @@ export function guard(captcha: readonly string[]): void {
   Object.defineProperty(HTMLFormElement.prototype, "submit", nothing);
   Object.defineProperty(HTMLFormElement.prototype, "requestSubmit", nothing);
   Object.defineProperty(window, "open", { value: () => null, writable: false, configurable: false });
+  // With three arguments, `document.open` opens a window too. A window that got past this is held by the browser's check,
+  // and its opener waits with it.
+  const rewrite = Object.getOwnPropertyDescriptor(Document.prototype, "open")?.value as (...args: unknown[]) => unknown;
+  Object.defineProperty(Document.prototype, "open", {
+    value(this: Document, ...args: unknown[]): unknown {
+      return args.length >= 3 ? null : Reflect.apply(rewrite, this, args);
+    },
+    writable: false,
+    configurable: false,
+  });
   Object.defineProperty(Navigator.prototype, "sendBeacon", { value: () => false, writable: false, configurable: false });
 }
 

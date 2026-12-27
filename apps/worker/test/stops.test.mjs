@@ -53,6 +53,27 @@ describe("a CAPTCHA", () => {
     await stop(id);
   });
 
+  // The page's blocks are not put on the CAPTCHA's own frame: a person has to be able to solve it.
+  it("ac7: a CAPTCHA frame of another site runs its script, reaches its site and may open a window", async () => {
+    const host = `http://captcha.test:${site.port}`;
+    const script = `<!doctype html><title>Check</title><script>
+      (async () => {
+        await fetch("/frame-got");
+        await fetch("/recaptcha/frame-posted", { method: "POST", body: "solving" });
+        const opened = window.open("/frame-window");
+        await fetch("/frame-went-on?opened=" + (opened !== null));
+      })();
+    </script>`;
+    const source = site.address("solving", script).replace("form.test", "captcha.test");
+    const from = site.requests.length;
+    const id = await planned(run, site.address("solved-in-frame", page(`<iframe src="${source}" style="width:300px;height:80px"></iframe>`)));
+    const seen = () => site.requests.slice(from).map((request) => request.url);
+    await until(() => seen().includes(`${host}/frame-went-on?opened=true`), "the frame's script");
+    assert.ok(seen().includes(`${host}/frame-got`));
+    assert.ok(seen().includes(`${host}/recaptcha/frame-posted`));
+    await stop(id);
+  });
+
   it("ac7: a full-page CAPTCHA with something in it stops the typing", async () => {
     const covering = (port) =>
       `<div style="position:fixed;inset:0">${captchaFrame(port, "width:100%;height:100%")}</div>`;

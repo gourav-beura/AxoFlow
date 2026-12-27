@@ -21,7 +21,7 @@ All of these are on from before the page opens until the browser closes, and no 
 
 1. The worker has no code that clicks a button or presses Enter. A test reads the source for it.
 2. Every request other than `GET`, `HEAD` and `OPTIONS` is aborted, except to the CAPTCHA providers. The check is set on the whole browser before any page exists (`apps/worker/src/gate.ts`), as well as on the page, so no window or frame has a moment without it. Service workers are blocked. Outside CAPTCHA frames the page gets a `Worker` that runs nothing; a page that needs one does not work here.
-3. After the form is read, every navigation of the page and of its frames is aborted, except a CAPTCHA frame's to a CAPTCHA host. No window opens: every document is served with `Content-Security-Policy: sandbox` without `allow-popups`, which the browser enforces itself and every frame inherits. Closing a window after it opened was too late.
+3. After the form is read, every navigation of the page and of its frames is aborted, except a CAPTCHA frame's to a CAPTCHA host. A window that the page opens runs nothing (item 8).
 4. In the page and its frames, `submit` events are stopped and `form.submit` and `form.requestSubmit` do nothing.
 5. WebRTC, WebTransport and shared workers are removed from every window.
 6. What the request check never sees is switched off where the browser starts (`apps/worker/src/browser.ts`), so no new frame or popup brings it back:
@@ -30,8 +30,11 @@ All of these are on from before the page opens until the browser closes, and no 
    - the browser sends no report of its own (Reporting API and Network Error Logging);
    - a sandboxed frame stays in its page's process. In a process of its own it got neither the page's script nor the request check;
    - prerendering and the browser's federated sign-in are off;
-   - payment and picture-in-picture windows, which the sandbox does not reach, are off.
+   - payment and picture-in-picture windows, which the browser opens by itself, are off.
 7. The browser is never asked to close. Its whole process group is stopped and then killed, because a closing browser takes the checks off while the page's script still runs, and lets go requests it was holding. So no `pagehide` or `unload` script runs.
+8. A window that the page or one of its frames opens is held before it loads or runs anything, and is never let go: the check asks each new window to wait for a debugger (`apps/worker/src/gate.ts`). Closing a window after it opened was too late. In the page and its frames `window.open` and the three-argument `document.open` open nothing; a window made another way that keeps its opener, such as a link with `rel="opener"`, also stops the opener's script, and that fill ends without it. A window that a CAPTCHA frame opens is closed while still held, so the frame carries on.
+
+The page is not sandboxed. `Content-Security-Policy: sandbox` refuses windows too, but every frame inherits it, CAPTCHA frames among them, and a person must be able to solve a CAPTCHA.
 
 WebRTC and WebTransport have no switch in this Chromium, so they rest on item 5 alone. Speculation rules and `<link rel="prefetch">` have no switch either: they can send a `GET` with no body that skips the request check, to a name that resolves. A test tries each of these ways against a local server (`apps/worker/test/escapes.test.mjs`). A new Chromium can add another way, so read that list again when the pinned `playwright-core` changes.
 

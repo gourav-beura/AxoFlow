@@ -162,6 +162,39 @@ describe("the whole browser is checked, with or without the page's own blocks", 
     }
   });
 
+  // With no init script, a window does open. It is held before it loads, so its own script never runs.
+  it("ac9: a browser with no init script runs nothing in a window the page opens, and the page goes on", async () => {
+    const launched = await launch(HOSTS, SCREEN);
+    try {
+      const tab = await launched.browser.newPage();
+      await tab.goto(site.address("held", page()));
+      const from = site.requests.length;
+      await tab.evaluate((ran) => {
+        const code = `<script>fetch("${ran}")<\/script>`;
+        for (const rel of ["", "noopener"]) {
+          for (const href of [URL.createObjectURL(new Blob([code], { type: "text/html" })), "/window"]) {
+            const link = Object.assign(document.createElement("a"), { target: "_blank", rel, href });
+            document.body.append(link);
+            link.click();
+          }
+          const form = Object.assign(document.createElement("form"), { target: "_blank", rel, action: "/window" });
+          document.body.append(form);
+          HTMLFormElement.prototype.submit.call(form);
+        }
+      }, `${origin()}/ran-in-window`);
+      await pause(1000);
+      assert.deepEqual(site.requests.slice(from).filter((request) => !request.url.endsWith("/favicon.ico")), []);
+      await tab.locator("#email").pressSequentially("zoe@example.com");
+      assert.equal(await tab.locator("#email").inputValue(), "zoe@example.com");
+      // A window that keeps its opener, as `window.open` makes, is waited for, so the script that asks for one stops there.
+      const after = await Promise.race([tab.evaluate(() => (window.open("/window"), "went on")), pause(1000).then(() => "waits")]);
+      assert.equal(after, "waits");
+      assert.deepEqual(site.requests.slice(from).filter((request) => !request.url.endsWith("/favicon.ico")), []);
+    } finally {
+      await launched.close();
+    }
+  });
+
   it("ac9: the browser has no window that goes around it", async () => {
     const id = await planned(secureRun, site.address("windows", page()));
     await secureRun.reaches(id, "done");

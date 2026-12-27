@@ -1392,3 +1392,49 @@ async fn closing_open_pulls_keeps_a_search_that_an_account_can_use() {
             .is_none()
     );
 }
+
+/// "Run now": a search that read a board keeps its accounts' rows when closing open pulls closes it, so the account it
+/// searched stays marked as searched. Only a search that read no board loses its rows.
+#[tokio::test]
+async fn closing_a_search_that_read_a_board_keeps_its_accounts_rows() {
+    let (store, options) = fresh("run now close read").await;
+    let pool = server_pool(options.clone()).await;
+    let ada = candidate(&store).await;
+    let nine = utc(&pool, "2026-12-27 15:00:00Z").await;
+    store.press_pull_at(&ada, 3, Some(nine)).await.unwrap();
+    let due = utc(&pool, "2026-12-27 12:00:00Z").await;
+    let pull = store
+        .begin_pull(due, nine + 1_000, 3, &[ada.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .save_board(
+            pull.id,
+            nine + 1_000,
+            BoardSave {
+                platform: "greenhouse".into(),
+                board: "acme".into(),
+                tried_at_ms: nine + 1_000,
+                result: BoardResult::Empty,
+                postings: Vec::new(),
+                candidates: vec![ada.account_id],
+                left_out: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(count(&options, "pull_accounts").await, 1);
+
+    // Every titled account is refused: the search is closed, and it read a board, so Ada's row stays.
+    store
+        .close_open_pulls(nine + 2_000, &[ada.account_id])
+        .await
+        .unwrap();
+    assert_eq!(
+        count(&options, "pull_accounts").await,
+        1,
+        "a search that read a board keeps its accounts' rows"
+    );
+    assert!(searched(&store, &ada).await);
+}

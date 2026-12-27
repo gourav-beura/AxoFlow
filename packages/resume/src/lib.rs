@@ -1,6 +1,7 @@
 //! The Claude API adapter: turns the bytes of a PDF résumé into the core's profile types, or a typed error, scores
 //! jobs against a profile in Message Batches (`score`, docs/adr/0058-match-scores.md), and writes and reviews cover
-//! letters (`letter` and `review`, docs/adr/0061-writer-and-reviewer.md). It is the only code that talks
+//! letters (`letter` and `review`, docs/adr/0061-writer-and-reviewer.md), and reads, writes, checks and approves a
+//! filled form (`form`, docs/adr/0064-fill-the-whole-form.md). It is the only code that talks
 //! to the Claude API (docs/adr/0044-resume-reading-and-profile.md).
 //!
 //! One request, with no tools and no Files API: the PDF and then the instruction, with the answer held to a JSON schema.
@@ -8,6 +9,7 @@
 //! The adapter reads no environment variable: the caller gives it the key.
 
 mod error;
+mod form;
 mod letter;
 mod redact;
 mod reply;
@@ -24,6 +26,10 @@ use axoflow_pipeline::model_call::{ModelCall, Outcome};
 use axoflow_pipeline::profile::Details;
 
 pub use error::{Failure, ReadError};
+pub use form::{
+    AnswerEntry, ApproveEntry, CheckEntry, FORM_INSTRUCTION_VERSION, FormCall, FormRequest,
+    MeaningEntry, ReadEntry, ReadSource, SentField, form_block, form_bytes, form_record,
+};
 pub use letter::{
     CallEnd, CallFailure, ClaudeLetters, LETTER_CALL_LIMIT, LetterCall, WRITER_INSTRUCTION_VERSION,
     WRITER_MODEL, WriterRequest, earlier_block, letter_candidate, profile_block, recorded_findings,

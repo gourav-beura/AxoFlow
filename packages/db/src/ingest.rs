@@ -9,10 +9,12 @@ use axoflow_pipeline::stage::{Actor, open};
 use axoflow_pipeline::url_key;
 use sqlx::{Postgres, Row, Transaction};
 
+use crate::account::{Owner, require_session};
 use crate::error::Error;
 use crate::job::{Posting, checked_reason, date_ms};
 use crate::store::{
-    NOW_MS, Store, existing_posting, insert_history, insert_job, insert_posting, posting_key,
+    NOW_MS, Store, db_now, existing_posting, insert_history, insert_job, insert_posting,
+    posting_key,
 };
 
 /// The name the history of a pulled job carries.
@@ -74,6 +76,74 @@ const DELIST_GONE: &str = "UPDATE job_work w SET listed = false FROM jobs j, pos
 /// take it.
 const RELEASE_GONE: &str =
     "UPDATE postings SET board = NULL WHERE board = $1 AND NOT (id = ANY($2))";
+
+/// The advisory lock that orders a press of "Run now" with the start of a pull, so one search runs at a time
+/// (docs/adr/0063-run-now.md).
+const PULL_LOCK: i64 = 0x4158_4f52_554e_4e57;
+
+/// A press is refused in the 20 minutes before a scheduled search.
+const BEFORE_SCHEDULE_MS: i64 = 20 * 60_000;
+
+/// A press is refused for 30 minutes after a search finished.
+const PRESS_WAIT_MS: i64 = 30 * 60_000;
+
+/// When a press is next accepted, or None when no wait applies. `next_ms` is the next scheduled time. A press waits
+/// until the 30 minutes after the last search have passed. Within 20 minutes before a scheduled search the wait
+/// is that search's start, and a wait that runs into that time ends there too.
+fn press_again_at(now_ms: i64, next_ms: i64, last_finished_ms: Option<i64>) -> Option<i64> {
+    let before = next_ms - BEFORE_SCHEDULE_MS;
+    if now_ms >= before {
+        return Some(next_ms);
+    }
+    let ends = last_finished_ms?.saturating_add(PRESS_WAIT_MS);
+    (ends > now_ms).then_some(if ends >= before { next_ms } else { ends })
+}
+
+/// The daily pull times around `at_ms`, read on `executor`.
+async fn times_in<'e>(executor: impl sqlx::PgExecutor<'e>, at_ms: i64) -> Result<PullTimes, Error> {
+    let row = sqlx::query(PULL_TIMES)
+        .bind(at_ms)
+        .fetch_one(executor)
+        .await?;
+    Ok(PullTimes {
+        due_ms: row.try_get("due")?,
+        next_ms: row.try_get("next")?,
+    })
+}
+
+/// Records a pull and the candidates it began with, in the transaction.
+async fn insert_pull(
+    tx: &mut Transaction<'_, Postgres>,
+    scheduled_ms: i64,
+    started_ms: i64,
+    boards: i32,
+    candidates: &[i64],
+) -> Result<i64, Error> {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO pulls (scheduled_at_ms, started_at_ms, boards) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(scheduled_ms)
+    .bind(started_ms)
+    .bind(boards)
+    .fetch_one(&mut **tx)
+    .await?;
+    for account in candidates {
+        let mark: String = sqlx::query_scalar(ANSWERS_MARK)
+            .bind(*account)
+            .fetch_one(&mut **tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO pull_accounts (pull_id, account_id, answers_mark) VALUES ($1, $2, $3) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(id)
+        .bind(*account)
+        .bind(mark)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(id)
+}
 
 /// The last daily time that has come, and the next one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +275,10 @@ pub struct PullStatus {
     pub running: Option<(i32, i32)>,
     /// When the last pull finished, its boards read and its boards in all.
     pub last_finished: Option<(i64, i32, i32)>,
+    /// How many jobs the last finished pull added for this account, when it began with the answers the account has now.
+    pub new_jobs: Option<i32>,
+    /// When a press of "Run now" is next accepted, or None when a press is accepted now or a search runs.
+    pub again_at_ms: Option<i64>,
     pub left_out_by_location: i32,
     pub left_out_by_other: i32,
     pub next_ms: i64,
@@ -218,14 +292,7 @@ impl Store {
 
     /// The daily pull times around `at_ms`.
     pub async fn pull_times(&self, at_ms: i64) -> Result<PullTimes, Error> {
-        let row = sqlx::query(PULL_TIMES)
-            .bind(at_ms)
-            .fetch_one(&self.pool)
-            .await?;
-        Ok(PullTimes {
-            due_ms: row.try_get("due")?,
-            next_ms: row.try_get("next")?,
-        })
+        times_in(&self.pool, at_ms).await
     }
 
     /// The accounts that have saved job titles.
@@ -234,9 +301,10 @@ impl Store {
     }
 
     /// Starts the pull of the time `due_ms`, or takes up the one that was left unfinished. None when it has finished.
-    /// A pull of an earlier time that is still open is closed. The candidates are recorded when the pull starts, each
-    /// with the mark of its answers that decide a match. One that is taken up again records nobody: only some boards
-    /// are left to read.
+    /// A pull of an earlier time that is still open is closed. A pull that was pressed ("Run now") after the last
+    /// scheduled time is taken up in the same way, and no pull is started for that time then. The candidates are
+    /// recorded when a pull starts, each with the mark of its answers that decide a match. One that is taken up again
+    /// records nobody: only some boards are left to read.
     pub async fn begin_pull(
         &self,
         due_ms: i64,
@@ -245,6 +313,10 @@ impl Store {
         candidates: &[i64],
     ) -> Result<Option<StartedPull>, Error> {
         let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(PULL_LOCK)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "UPDATE pulls SET finished_at_ms = $2 WHERE finished_at_ms IS NULL AND scheduled_at_ms < $1",
         )
@@ -252,55 +324,115 @@ impl Store {
         .bind(now_ms)
         .execute(&mut *tx)
         .await?;
-        // A clock that has gone back asks for a time before the last pull: that one has run already.
-        let later: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pulls WHERE scheduled_at_ms > $1)")
-                .bind(due_ms)
-                .fetch_one(&mut *tx)
-                .await?;
-        if later {
-            tx.commit().await?;
-            return Ok(None);
-        }
-        let taken_up: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pulls WHERE scheduled_at_ms = $1)")
-                .bind(due_ms)
-                .fetch_one(&mut *tx)
-                .await?;
-        let row = sqlx::query(
-            "INSERT INTO pulls (scheduled_at_ms, started_at_ms, boards) VALUES ($1, $2, $3) \
-             ON CONFLICT (scheduled_at_ms) DO UPDATE SET boards = excluded.boards \
-             RETURNING id, finished_at_ms",
+        let latest = sqlx::query(
+            "SELECT id, scheduled_at_ms, finished_at_ms FROM pulls ORDER BY scheduled_at_ms DESC LIMIT 1",
         )
-        .bind(due_ms)
-        .bind(now_ms)
-        .bind(boards)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let latest = latest
+            .map(|row| {
+                Ok::<_, sqlx::Error>((
+                    row.try_get::<i64, _>("id")?,
+                    row.try_get::<i64, _>("scheduled_at_ms")?,
+                    row.try_get::<Option<i64>, _>("finished_at_ms")?,
+                ))
+            })
+            .transpose()?;
+        let started = match latest {
+            // A clock that has gone back asks for a time after the database clock: that pull ran already.
+            Some((_, scheduled, _)) if scheduled > now_ms => None,
+            // The scheduled time's pull, or one pressed after it: taken up again while it is open.
+            Some((id, scheduled, finished)) if scheduled >= due_ms => {
+                if finished.is_none() {
+                    sqlx::query("UPDATE pulls SET boards = $2 WHERE id = $1")
+                        .bind(id)
+                        .bind(boards)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                finished.is_none().then_some(StartedPull {
+                    id,
+                    scheduled_at_ms: scheduled,
+                })
+            }
+            _ => {
+                let id = insert_pull(&mut tx, due_ms, now_ms, boards, candidates).await?;
+                Some(StartedPull {
+                    id,
+                    scheduled_at_ms: due_ms,
+                })
+            }
+        };
+        tx.commit().await?;
+        Ok(started)
+    }
+
+    /// Closes every pull that is still open. Used when no account has saved job titles, so a search that waits to go on
+    /// is not left open.
+    pub async fn close_open_pulls(&self, now_ms: i64) -> Result<(), Error> {
+        sqlx::query("UPDATE pulls SET finished_at_ms = $1 WHERE finished_at_ms IS NULL")
+            .bind(now_ms)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// "Run now": records a search of every company board, and starts nothing itself. The pull task takes it up at its
+    /// next check, so there is one reader of the boards. While a search runs a press records nothing. A press is refused
+    /// with `SearchNotStarted` when the owner has no saved job titles, when it is within 20 minutes of a scheduled
+    /// search, or within 30 minutes of the end of one. `SignedOut` when the session has ended.
+    pub async fn press_pull(&self, owner: &Owner, boards: i32) -> Result<(), Error> {
+        self.press_pull_at(owner, boards, None).await
+    }
+
+    /// As `press_pull`, with the database clock's time given in `at_ms` for the tests.
+    pub async fn press_pull_at(
+        &self,
+        owner: &Owner,
+        boards: i32,
+        at_ms: Option<i64>,
+    ) -> Result<(), Error> {
+        let mut tx = self.pool.begin().await?;
+        // The lock `begin_pull` takes too, so a press and the start of a scheduled search cannot both record one.
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(PULL_LOCK)
+            .execute(&mut *tx)
+            .await?;
+        require_session(&mut tx, owner).await?;
+        let titled: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM application_answers WHERE account_id = $1 \
+             AND question = 'target_titles' AND state = 'answered')",
+        )
+        .bind(owner.account_id)
         .fetch_one(&mut *tx)
         .await?;
-        let id: i64 = row.try_get("id")?;
-        let finished: Option<i64> = row.try_get("finished_at_ms")?;
-        if !taken_up {
-            for account in candidates {
-                let mark: String = sqlx::query_scalar(ANSWERS_MARK)
-                    .bind(*account)
-                    .fetch_one(&mut *tx)
-                    .await?;
-                sqlx::query(
-                    "INSERT INTO pull_accounts (pull_id, account_id, answers_mark) VALUES ($1, $2, $3) \
-                     ON CONFLICT DO NOTHING",
-                )
-                .bind(id)
-                .bind(*account)
-                .bind(mark)
-                .execute(&mut *tx)
-                .await?;
-            }
+        if !titled {
+            return Err(Error::SearchNotStarted);
         }
+        let running: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pulls WHERE finished_at_ms IS NULL)")
+                .fetch_one(&mut *tx)
+                .await?;
+        if running {
+            tx.commit().await?;
+            return Ok(());
+        }
+        let now = match at_ms {
+            Some(at) => at,
+            None => db_now(&mut tx).await?,
+        };
+        let next = times_in(&mut *tx, now).await?.next_ms;
+        let last_finished: Option<i64> =
+            sqlx::query_scalar("SELECT max(finished_at_ms) FROM pulls")
+                .fetch_one(&mut *tx)
+                .await?;
+        if press_again_at(now, next, last_finished).is_some() {
+            return Err(Error::SearchNotStarted);
+        }
+        let candidates: Vec<i64> = sqlx::query_scalar(CANDIDATES).fetch_all(&mut *tx).await?;
+        insert_pull(&mut tx, now, now, boards, &candidates).await?;
         tx.commit().await?;
-        Ok(finished.is_none().then_some(StartedPull {
-            id,
-            scheduled_at_ms: due_ms,
-        }))
+        Ok(())
     }
 
     /// The last try of every board that has been tried.
@@ -410,7 +542,7 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let finished = sqlx::query(
-            "SELECT id, finished_at_ms, boards_read, boards FROM pulls WHERE finished_at_ms IS NOT NULL \
+            "SELECT id, started_at_ms, finished_at_ms, boards_read, boards FROM pulls WHERE finished_at_ms IS NOT NULL \
              ORDER BY scheduled_at_ms DESC LIMIT 1",
         )
         .fetch_optional(&mut *tx)
@@ -439,10 +571,50 @@ impl Store {
         )
         .bind(counted)
         .bind(account_id)
-        .bind(mark)
+        .bind(mark.clone())
         .fetch_optional(&mut *tx)
         .await?;
+        // Whether the last finished pull began with the answers the account has now.
+        let finished_mark: bool = match finished_id {
+            Some(id) => sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pull_accounts WHERE pull_id = $1 AND account_id = $2 \
+                 AND answers_mark = $3)",
+            )
+            .bind(id)
+            .bind(account_id)
+            .bind(mark)
+            .fetch_one(&mut *tx)
+            .await?,
+            None => false,
+        };
+        // The jobs this account's search added: held jobs the account got while the pull ran. A job it had before the
+        // pull, or one that left the list and came back, keeps its first time, so it is not counted.
+        let new_jobs = match (&finished, finished_mark) {
+            (Some(row), true) => {
+                let started: i64 = row.try_get("started_at_ms")?;
+                let ended: i64 = row.try_get("finished_at_ms")?;
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM jobs j JOIN job_work w ON w.job_id = j.id \
+                     WHERE j.account_id = $1 AND w.held AND j.found_at >= to_timestamp($2::double precision / 1000.0) \
+                     AND j.found_at < to_timestamp(($3::double precision + 1) / 1000.0)",
+                )
+                .bind(account_id)
+                .bind(started)
+                .bind(ended)
+                .fetch_one(&mut *tx)
+                .await?;
+                Some(i32::try_from(count).unwrap_or(i32::MAX))
+            }
+            _ => None,
+        };
+        let last_end: Option<i64> = sqlx::query_scalar("SELECT max(finished_at_ms) FROM pulls")
+            .fetch_one(&mut *tx)
+            .await?;
         tx.commit().await?;
+        let again_at_ms = match running_id {
+            Some(_) => None,
+            None => press_again_at(now, next_ms, last_end),
+        };
         let (left_out_by_location, left_out_by_other) = left.unwrap_or_default();
         Ok(PullStatus {
             titles_saved,
@@ -463,6 +635,8 @@ impl Store {
                 .transpose()?,
             left_out_by_location,
             left_out_by_other,
+            new_jobs,
+            again_at_ms,
             next_ms,
         })
     }
@@ -771,4 +945,37 @@ async fn stored_postings(
         );
     }
     Ok(stored)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PRESS_WAIT_MS, press_again_at};
+
+    const HOUR: i64 = 3_600_000;
+
+    #[test]
+    fn a_press_waits_for_the_wait_and_the_schedule_and_no_longer() {
+        let next = 10 * HOUR;
+        // Nothing finished and well before the schedule: no wait.
+        assert_eq!(press_again_at(HOUR, next, None), None);
+        // A search that finished 10 minutes before this press: the wait is over 20 minutes later.
+        let finished = HOUR;
+        assert_eq!(
+            press_again_at(finished + 600_000, next, Some(finished)),
+            Some(finished + PRESS_WAIT_MS)
+        );
+        // The wait is over exactly at the 30 minutes.
+        assert_eq!(
+            press_again_at(finished + PRESS_WAIT_MS, next, Some(finished)),
+            None
+        );
+        // Within 20 minutes before the schedule, the press waits for the schedule.
+        assert_eq!(press_again_at(next - 20 * 60_000, next, None), Some(next));
+        assert_eq!(press_again_at(next - 20 * 60_000 - 1, next, None), None);
+        // A wait that runs into the 20 minutes before the schedule ends at the schedule.
+        assert_eq!(
+            press_again_at(next - 40 * 60_000, next, Some(next - 25 * 60_000)),
+            Some(next)
+        );
+    }
 }

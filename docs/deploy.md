@@ -344,7 +344,7 @@ It prints `removed 8 test jobs`, and 0 on a second run.
 
 ### The job pull
 
-The image sets `AXOFLOW_PULL_JOBS=on`, so the backend reads the company boards at 6 AM, 12 PM and 6 PM Chicago time, once a candidate has saved job titles ([ADR-0051](adr/0051-job-ingest.md)). The first pull starts within a minute of the first saved title. No server step is needed.
+The image sets `AXOFLOW_PULL_JOBS=on`, so the backend reads the company boards at 6 AM, 12 PM and 6 PM Chicago time, once a candidate has saved job titles ([ADR-0051](adr/0051-job-ingest.md)). The first pull starts within a minute of the first saved title. "Run now" on Home starts a search of the same kind, with the waits in [ADR-0063](adr/0063-run-now.md). No server step is needed.
 
 To stop pulling, add `AXOFLOW_PULL_JOBS=off` to `backend.env` and recreate the backend container, on cephi-server:
 

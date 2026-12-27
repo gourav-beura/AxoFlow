@@ -11,7 +11,13 @@ export type SearchState = {
   readonly titlesSaved: boolean;
   readonly searched: boolean;
   readonly running: { readonly boardsRead: number; readonly boards: number } | null;
-  readonly lastFinished: { readonly at: string; readonly boardsRead: number; readonly boards: number } | null;
+  readonly lastFinished: {
+    readonly at: string;
+    readonly boardsRead: number;
+    readonly boards: number;
+    // Null when that search did not begin with the account's answers now.
+    readonly newJobs: number | null;
+  } | null;
   readonly nextAt: string;
   readonly leftOutByLocation: number;
 };
@@ -26,7 +32,7 @@ const DATE_TIME: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", 
 const dateTime = (value: string): string => new Date(value).toLocaleString(undefined, DATE_TIME);
 
 // The next search's time, with its date when that is another day.
-function nextTime(value: string): string {
+export function nextTime(value: string): string {
   const at = new Date(value);
   return at.toDateString() === new Date().toDateString()
     ? at.toLocaleTimeString(undefined, TIME)
@@ -82,6 +88,13 @@ export function PullStatus({ pull, matches }: { readonly pull: SearchState; read
       ) : (
         <p>The first search starts in about a minute.</p>
       )}
+      {running === null && lastFinished !== null && lastFinished.newJobs !== null ? (
+        <p>
+          {lastFinished.newJobs === 0
+            ? "No new jobs matched."
+            : `${count(lastFinished.newJobs)} new ${lastFinished.newJobs === 1 ? "job" : "jobs"} matched.`}
+        </p>
+      ) : null}
       {unsearched ? (
         <p>
           It began before your answers were last saved, so it has not searched every board with them. The next search will.

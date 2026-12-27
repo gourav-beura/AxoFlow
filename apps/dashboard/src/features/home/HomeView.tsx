@@ -110,12 +110,14 @@ function Count({
 export function HomeView({
   jobs,
   pull,
+  runNow,
   scoringLine,
   queue,
 }: {
   readonly jobs: readonly Job[];
   readonly pull?: Pull | undefined;
   // Passed in by the live page, so a sample build holds no code that sends.
+  readonly runNow?: ReactNode;
   readonly scoringLine?: ReactNode;
   // Apply and Take back, passed in by the live page for the same reason.
   readonly queue?: ApplyQueue | undefined;
@@ -172,6 +174,7 @@ export function HomeView({
       {some ? <Filters filters={filters} sources={sources} onChange={change} /> : null}
       {some ? <Count matching={matching.length} total={listed.length} filtered={isFiltered(filters)} sort={filters.sort} /> : null}
       {status}
+      {runNow}
       {scoringLine}
       {queued > 0 ? (
         <p className="small queue-line">

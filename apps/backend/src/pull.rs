@@ -148,6 +148,8 @@ pub async fn pull_at(
 ) -> Result<bool, Error> {
     let candidates = wanted_by_account(store).await?;
     if candidates.is_empty() {
+        // No account has job titles, so a search that waits to go on is closed rather than left open.
+        store.close_open_pulls(store.now_ms().await?).await?;
         return Ok(false);
     }
     let now = store.now_ms().await?;

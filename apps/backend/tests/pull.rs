@@ -1094,3 +1094,157 @@ async fn the_pull_wants_details_only_of_postings_that_can_match() {
         ["Engineer Here", "Engineer Counted"]
     );
 }
+
+/// Epoch milliseconds of a UTC time, worked out by Postgres.
+async fn utc(pool: &sqlx::PgPool, time: &str) -> i64 {
+    sqlx::query_scalar("SELECT (extract(epoch from $1::timestamptz) * 1000)::bigint")
+        .bind(time.to_string())
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// "Run now" (docs/adr/0063-run-now.md): a pressed search is taken up by the pull task, which reads every board, and
+/// Home then shows it as finished. A second press while it runs starts nothing, and a press after it is refused.
+#[tokio::test]
+async fn a_pressed_search_is_read_by_the_pull_task_once_per_board() {
+    let (store, options) = fresh("pull pressed").await;
+    let pool = server_pool(options).await;
+    let me = candidate(&store).await;
+    let pressed = utc(&pool, "2026-12-26 16:00:00Z").await;
+    store.press_pull_at(&me, 2, Some(pressed)).await.unwrap();
+
+    let boards = [
+        board(Platform::Greenhouse, "acme"),
+        board(Platform::Greenhouse, "globex"),
+    ];
+    let (read, calls) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
+    let now = store.now_ms().await.unwrap();
+    let times = PullTimes {
+        due_ms: utc(&pool, "2026-12-26 12:00:00Z").await,
+        next_ms: now + 3_600_000,
+    };
+    assert!(
+        pull_at(&store, &boards, &read, &OpenReads::default(), times)
+            .await
+            .unwrap()
+    );
+    let mut read_names = called(&calls);
+    read_names.sort();
+    assert_eq!(read_names, ["acme", "globex"]);
+    let status = store.pull_status(me.account_id).await.unwrap();
+    assert_eq!(status.running, None);
+    assert_eq!(
+        status.last_finished.map(|(_, read, all)| (read, all)),
+        Some((2, 2))
+    );
+    // The press is refused while the search has only just finished.
+    assert!(matches!(
+        store.press_pull(&me, 2).await,
+        Err(axoflow_db::Error::SearchNotStarted)
+    ));
+}
+
+/// "Run now": a search pressed and then left open by a restart goes on with the boards it has not tried.
+#[tokio::test]
+async fn a_pressed_search_left_open_by_a_restart_goes_on_with_the_boards_not_tried() {
+    let (store, options) = fresh("pull pressed restart").await;
+    let pool = server_pool(options).await;
+    let me = candidate(&store).await;
+    let pressed = utc(&pool, "2026-12-26 16:00:00Z").await;
+    store.press_pull_at(&me, 2, Some(pressed)).await.unwrap();
+    let now = store.now_ms().await.unwrap();
+    let due = utc(&pool, "2026-12-26 12:00:00Z").await;
+    let taken = store
+        .begin_pull(due, now, 2, &[me.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    // "acme" was read before the restart, and its result was saved.
+    store
+        .save_board(
+            taken.id,
+            now,
+            BoardSave {
+                platform: "greenhouse".into(),
+                board: "acme".into(),
+                tried_at_ms: now,
+                result: BoardResult::Read,
+                postings: Vec::new(),
+                candidates: vec![me.account_id],
+                left_out: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let boards = [
+        board(Platform::Greenhouse, "acme"),
+        board(Platform::Greenhouse, "globex"),
+    ];
+    let (read, calls) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
+    let times = PullTimes {
+        due_ms: due,
+        next_ms: now + 3_600_000,
+    };
+    assert!(
+        pull_at(&store, &boards, &read, &OpenReads::default(), times)
+            .await
+            .unwrap()
+    );
+    assert_eq!(called(&calls), ["globex"]);
+    assert_eq!(
+        store
+            .pull_status(me.account_id)
+            .await
+            .unwrap()
+            .last_finished
+            .map(|(_, read, all)| (read, all)),
+        Some((2, 2))
+    );
+}
+
+/// "Run now": a search pressed while its last account's titles are removed is closed, not left open.
+#[tokio::test]
+async fn a_pressed_search_is_closed_when_no_account_has_titles_any_more() {
+    let (store, options) = fresh("pull pressed no titles").await;
+    let pool = server_pool(options).await;
+    let me = candidate(&store).await;
+    let pressed = utc(&pool, "2026-12-26 16:00:00Z").await;
+    store.press_pull_at(&me, 2, Some(pressed)).await.unwrap();
+    assert!(
+        store
+            .pull_status(me.account_id)
+            .await
+            .unwrap()
+            .running
+            .is_some()
+    );
+
+    store
+        .save_answers(
+            &me,
+            vec![Change {
+                question: "target_titles".into(),
+                country: None,
+                from: Some(Reply::Answered {
+                    values: vec!["Engineer".into()],
+                }),
+                to: None,
+            }],
+        )
+        .await
+        .unwrap();
+    let boards = [board(Platform::Greenhouse, "acme")];
+    let (read, calls) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
+    assert!(
+        !check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
+    assert!(called(&calls).is_empty());
+    assert_eq!(
+        store.pull_status(me.account_id).await.unwrap().running,
+        None
+    );
+}

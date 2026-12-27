@@ -12,6 +12,7 @@ import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { useApplyQueue } from "./applyQueue.ts";
 import { HomeView } from "./HomeView.tsx";
+import { RunNow } from "./RunNow.tsx";
 import { ScoringStatus } from "./ScoringStatus.tsx";
 
 // The sample site searches for nothing, so it has no search state.
@@ -79,6 +80,7 @@ function HomeStateView({ state, retry, onUpdated }: StateProps) {
           jobs={jobs}
           queue={queue}
           pull={state.value.pull}
+          runNow={state.value.pull === undefined ? null : <RunNow pull={state.value.pull} onStarted={onUpdated} />}
           scoringLine={state.value.scoring === undefined ? null : <ScoringStatus
               scoring={state.value.scoring}
               anyFailed={state.value.jobs.some((job) => job.scoreState === "failed")}

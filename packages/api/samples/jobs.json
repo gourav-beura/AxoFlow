@@ -653,8 +653,10 @@
     "lastFinished": {
       "at": "2026-12-24T18:31:00.000Z",
       "boardsRead": 1021,
-      "boards": 1068
+      "boards": 1068,
+      "newJobs": 2
     },
+    "againAt": null,
     "nextAt": "2026-12-25T00:00:00.000Z",
     "leftOutByLocation": 214,
     "leftOutByOther": 37,

@@ -1959,6 +1959,22 @@ textarea.inp {
   font-size: 13px;
   line-height: 18px;
 }
+/* Run now: one button beside the search line, with the reason it is off. It keeps the line's place, and its button
+   keeps its colour when it is off, so "Searching…" reads as the state and not as a dead control. */
+.run-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.run-now .btn {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+}
+.run-now .small {
+  margin: 0;
+}
 @media (max-width: 899px) {
   .hbar .search.big::after {
     display: none;
@@ -1975,6 +1991,10 @@ textarea.inp {
   .home .pull-line a {
     display: inline-flex;
     align-items: center;
+    min-height: 44px;
+  }
+  /* A 44px place to press, so the button's own 28px face does not set the size of the place. */
+  .run-now .btn {
     min-height: 44px;
   }
   /* The theme and account buttons each reach 8px past their faces, so their places do not overlap. */

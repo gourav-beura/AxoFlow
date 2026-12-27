@@ -117,7 +117,9 @@ fn report(fill: &FakeFill) -> Value {
             (true, true) => "waiting",
         };
         let note = (status == "left_for_you").then_some("question");
-        json!({ "key": key, "domId": id, "label": label, "kind": kind, "required": true, "status": status, "note": note })
+        json!({ "key": key, "domId": id, "label": label, "kind": kind, "required": true, "status": status, "note": note,
+                "control": if kind == "long_text" { "textarea" } else { "input" }, "options": [], "maxLength": null,
+                "multiple": false, "acceptsPdf": false })
     };
     json!({
         "id": fill.id,
@@ -540,7 +542,7 @@ async fn history_rows(app: &App, id: i64) -> i64 {
 }
 
 #[tokio::test]
-async fn ac1_ac15_apply_starts_the_fill_and_no_answer_holds_a_value() {
+async fn ac1_ac15_apply_starts_the_fill_and_only_the_fill_holds_the_answers() {
     let app = app("fill apply").await;
     let id = pulled(&app, "4001").await;
     let before = fill_of(&app, id).await;
@@ -584,9 +586,10 @@ async fn ac1_ac15_apply_starts_the_fill_and_no_answer_holds_a_value() {
         (row["filled"].clone(), row["total"].clone()),
         (json!(4), json!(4))
     );
-    for body in [&answer.body, &listed.body] {
-        assert!(!body.contains(EMAIL) && !body.contains(PHONE), "{body}");
-    }
+    // The answers are in the job's own fill, for its owner, and in no list.
+    assert_eq!(answer.json()["session"]["fields"][2]["answer"], EMAIL);
+    let body = &listed.body;
+    assert!(!body.contains(EMAIL) && !body.contains(PHONE), "{body}");
 
     // The last picture is the backend's own once the fill is done.
     app.worker.lock().down = true;

@@ -19,7 +19,7 @@ import { FOUND_SOURCE, PullStatus } from "../../components/PullStatus.tsx";
 import { Counter } from "../../components/react-bits/Counter.tsx";
 import { SpotlightCard } from "../../components/react-bits/SpotlightCard.tsx";
 import { Toast } from "../../components/Toast.tsx";
-import type { ApplyQueue } from "./applyQueue.ts";
+import type { ApplyQueue } from "../../components/applyQueue.ts";
 import { Filters, SearchField } from "./Filters.tsx";
 import { JobGrid } from "./JobGrid.tsx";
 import { JobTable } from "./JobTable.tsx";
@@ -122,7 +122,7 @@ export function HomeView({
   readonly runNow?: ReactNode;
   readonly scoringLine?: ReactNode;
   // Apply and Take back, passed in by the live page for the same reason.
-  readonly queue?: ApplyQueue | undefined;
+  readonly queue?: ApplyQueue<Job> | undefined;
   // Filling now, and the line beside Apply that says what a press does. From the live page only.
   readonly filling?: ReactNode;
   readonly applyNote?: ReactNode;

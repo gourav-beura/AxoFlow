@@ -1,23 +1,22 @@
 import { Link } from "react-router";
-import type { Job } from "../../api/types.ts";
-import { StatusChip } from "../../components/Chip.tsx";
-import { inApplyQueue, jobStatus, waitsForReview } from "../../components/jobStatus.ts";
-import type { ApplyQueue } from "./applyQueue.ts";
+import type { ApplyQueue, QueueJob } from "./applyQueue.ts";
+import { StatusChip } from "./Chip.tsx";
+import { inApplyQueue, jobStatus, waitsForReview } from "./jobStatus.ts";
 
-// The end of a card's footer: Apply for a job that can be added, the chip with Take back for one you added, the chip
+// The end of a card's footer, and the job page's line above its tabs: Apply for a job that can be added, the chip with Take back for one you added, the chip
 // with Review when its letter waits for you, and the status chip for any other. With no `queue`, which is a sample build, there is no button. The button stays the same
 // element from Apply to Take back, so it keeps the focus.
-export function ApplyActions({
+export function ApplyActions<J extends QueueJob>({
   job,
   name,
   title,
   queue,
   to,
 }: {
-  readonly job: Job;
+  readonly job: J;
   readonly name: string;
   readonly title: string;
-  readonly queue: ApplyQueue | undefined;
+  readonly queue: ApplyQueue<J> | undefined;
   // The job's page.
   readonly to: string;
 }) {

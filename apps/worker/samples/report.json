@@ -4,7 +4,7 @@
   "reason": "captcha",
   "formVersion": 1,
   "fields": [
-    { "key": "f1", "domId": "first_name", "label": "First Name*", "kind": "text", "required": true, "status": "waiting", "note": null },
-    { "key": "f2", "domId": null, "label": "Resume/CV*", "kind": "file", "required": true, "status": "left_for_you", "note": "file" }
+    { "key": "f1", "domId": "first_name", "label": "First Name*", "kind": "text", "required": true, "status": "waiting", "note": null, "control": "input", "options": [], "maxLength": 100, "multiple": false, "acceptsPdf": false },
+    { "key": "f2", "domId": null, "label": "Resume/CV*", "kind": "file", "required": true, "status": "left_for_you", "note": "file", "control": "file", "options": [], "maxLength": null, "multiple": false, "acceptsPdf": true }
   ]
 }

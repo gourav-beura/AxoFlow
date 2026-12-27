@@ -142,12 +142,23 @@ Feature: Applying
     When a search no longer lists it
     Then it stays in the list, and its card on Home, its card on the board and its job page say that the last search didn't list it
 
-  Scenario: Apply fills my contact details and sends nothing
-    Given a found Greenhouse job and my saved profile
+  Scenario: Apply fills the whole form and sends nothing
+    Given a found Greenhouse job, my saved profile, answers and résumé
     When I press Apply on it
-    Then my contact details are typed into the employer's form while I watch
+    Then every field that they or a written answer can fill is filled while I watch
+    And the filled form is checked and approved in at most two rounds
     And nothing is submitted
-    And every menu, file and written question is left for me
+
+  Scenario: A field only I can answer
+    Given a form with a required consent box
+    When the fill ends
+    Then the job page and Home say that it needs me, with each such field and why
+
+  Scenario: The form cannot be checked
+    Given the day's writing limit is reached
+    When I press Apply on a found job
+    Then my contact details, saved answers and résumé are still filled
+    And the form is not approved, and the job page says why
 
   Scenario: More forms than can be open at once
     Given five forms are being filled

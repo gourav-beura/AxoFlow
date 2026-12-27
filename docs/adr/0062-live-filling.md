@@ -1,6 +1,6 @@
 # ADR-0062: Apply fills the employer's form in plain Chromium, and nothing can submit it
 
-Status: Accepted (2026-12-26)
+Status: Accepted (2026-12-26). Changed by [ADR-0064](0064-fill-the-whole-form.md): the whole form is filled, menus are clicked and the résumé is uploaded. Nothing still submits.
 
 ## Context
 

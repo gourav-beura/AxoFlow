@@ -44,7 +44,7 @@ pub enum CallOutcome {
 }
 
 impl CallOutcome {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             CallOutcome::Ok => "ok",
             CallOutcome::Declined => "declined",
@@ -205,6 +205,6 @@ impl Store {
     }
 }
 
-fn nano(value: u64) -> i64 {
+pub(crate) fn nano(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }

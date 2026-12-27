@@ -1,10 +1,10 @@
-//! Filling the employer's form (docs/adr/0062-live-filling.md): Apply adds the job to the fill list, up to five fills
-//! run at once, and the dashboard watches and controls them under `/api/fills` and `/api/jobs/{id}/fill`. The core says
-//! whether a job can be filled and which value goes in which box; the worker types. Nothing here submits, and no job's
-//! stage or history changes because of a fill.
+//! Filling the employer's form (docs/adr/0062-live-filling.md, docs/adr/0064-fill-the-whole-form.md): Apply adds the job
+//! to the fill list, up to five fills run at once, and the dashboard watches and controls them under `/api/fills` and
+//! `/api/jobs/{id}/fill`. The core says whether a job can be filled; `form_loop` answers, checks and approves the form;
+//! the worker fills. Nothing here submits, and no job's stage or history changes because of a fill.
 //!
-//! Fills, their fields and their last pictures are in memory only. No answer but a picture holds a typed value, and no
-//! log line holds a value, a picture or the token.
+//! Fills, their fields, their answers and their last pictures are in memory only, and are shown only to the job's own
+//! account. No log line holds a value, a picture or the token.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,8 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use axoflow_db::{FillJob, Owner, Store};
 use axoflow_pipeline::claim::ApplyQueue;
 use axoflow_pipeline::fill::{
-    FORM_HOST, Facts, FormField, LeftField, MAX_OPEN_FILLS, MAX_WAITING_FILLS, Note, Offer, Plan,
-    form_address, offer, plan,
+    FORM_HOST, Facts, MAX_OPEN_FILLS, MAX_WAITING_FILLS, Note, Offer, form_address, offer,
 };
 use axoflow_worker_client::{
     Action, End, Error as WorkerError, Field, Picture, Report, State as WorkerState, Status, Worker,
@@ -32,6 +31,8 @@ use tokio::sync::Notify;
 
 use crate::access::Access;
 use crate::dashboard::{canonical_id, json_response, not_found, rfc3339};
+pub use crate::form_loop::Helpers;
+use crate::form_loop::{Loop, Next, Shown, Step, Watch};
 use crate::writes::{accept, internal, refusal};
 
 /// The body of a write here is at most a few words.
@@ -71,6 +72,8 @@ pub struct Timing {
     pub keep: Duration,
     /// On the clock: how long the worker may not answer before a fill counts as lost.
     pub silent: Duration,
+    /// How long a fill waits for the cover letter.
+    pub letter_wait: Duration,
 }
 
 impl Default for Timing {
@@ -86,6 +89,7 @@ impl Default for Timing {
             limit: Duration::from_secs(20 * 60),
             keep: Duration::from_secs(24 * 60 * 60),
             silent: Duration::from_secs(30),
+            letter_wait: Duration::from_secs(15 * 60),
         }
     }
 }
@@ -127,6 +131,8 @@ impl Phase {
             Action::Continue => self == Phase::Paused,
             Action::CarryOn => self == Phase::NeedsYou,
             Action::Stop => self.is_active(),
+            // Only the loop finishes a fill.
+            Action::Finish => false,
         }
     }
 }
@@ -143,6 +149,8 @@ struct Entry {
     started_at_ms: i64,
     worker_id: Option<String>,
     fields: Vec<Field>,
+    /// What the loop says of the fill: its step, round, answers and verdict.
+    shown: Shown,
     picture: Option<Picture>,
     /// The worker is closing this fill's browser, so its place is not free yet.
     closing: bool,
@@ -196,6 +204,7 @@ impl List {
 struct Inner {
     store: Store,
     worker: Worker,
+    helpers: Helpers,
     timing: Timing,
     clock: Clock,
     list: Mutex<List>,
@@ -236,9 +245,21 @@ impl Filling {
     /// Starts the task that runs the waiting list. It first stops any fill the worker still has, and starts none of them
     /// again.
     pub fn start(store: Store, worker: Worker, timing: Timing, clock: Clock) -> Filling {
+        Filling::start_with(store, worker, Helpers::default(), timing, clock)
+    }
+
+    /// As `start`, with what the loop needs to ask models and to read the résumé.
+    pub fn start_with(
+        store: Store,
+        worker: Worker,
+        helpers: Helpers,
+        timing: Timing,
+        clock: Clock,
+    ) -> Filling {
         let inner = Arc::new(Inner {
             store,
             worker,
+            helpers,
             timing,
             clock,
             list: Mutex::new(List::default()),
@@ -351,6 +372,7 @@ impl Filling {
             started_at_ms: now_ms(),
             worker_id: None,
             fields: Vec::new(),
+            shown: Shown::default(),
             picture: None,
             closing: false,
         });
@@ -662,7 +684,7 @@ async fn open(inner: &Inner, session: u64) -> Option<(i64, i64, String)> {
 fn phase_of(state: WorkerState) -> Phase {
     match state {
         WorkerState::Opening => Phase::Opening,
-        WorkerState::Filling => Phase::Filling,
+        WorkerState::Filling | WorkerState::Filled => Phase::Filling,
         WorkerState::Pausing => Phase::Pausing,
         WorkerState::Paused => Phase::Paused,
         WorkerState::NeedsYou => Phase::NeedsYou,
@@ -690,39 +712,45 @@ fn take(inner: &Inner, session: u64, report: &Report) -> bool {
     true
 }
 
-/// The plan for this reading of the form, from the profile saved now.
-async fn plan_for(inner: &Inner, account_id: i64, fields: &[Field]) -> Option<Plan> {
-    let profile = inner.store.profile(account_id).await.ok()?;
-    let keys: Vec<FormField<'_>> = fields
-        .iter()
-        .map(|field| FormField {
-            key: &field.key,
-            id: field.id.as_deref(),
-            label: &field.label,
-            kind: field.kind,
-        })
-        .collect();
-    Some(match profile {
-        Some(profile) => plan(&keys, &profile.details),
-        None => Plan {
-            values: Vec::new(),
-            left: fields
-                .iter()
-                .map(|field| LeftField {
-                    key: field.key.clone(),
-                    note: Note::NotInProfile,
-                })
-                .collect(),
-        },
-    })
+/// The loop's view of its fill in the list.
+struct Watched<'a> {
+    inner: &'a Arc<Inner>,
+    session: u64,
 }
 
-/// Follows one open fill: sends the plan for each reading, keeps the limits, and takes the result.
+impl Watch for Watched<'_> {
+    fn wanted(&self) -> bool {
+        !self.inner.stopping.load(Ordering::SeqCst)
+            && self
+                .inner
+                .list()
+                .of_session(self.session)
+                .is_some_and(|entry| entry.phase.is_active())
+    }
+
+    fn show(&self, shown: &Shown) {
+        if let Some(entry) = self.inner.list().of_session(self.session)
+            && entry.phase.is_active()
+        {
+            entry.shown = shown.clone();
+        }
+    }
+}
+
+/// Follows one open fill: answers each reading through the loop, keeps the limits, and takes the result.
 async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, id: &str) {
     let started = inner.now();
     let mut planned = 0;
+    let mut looped = Loop::new(
+        job_id,
+        account_id,
+        inner.timing.letter_wait,
+        inner.timing.poll,
+    );
+    let watch = Watched { inner, session };
     let mut parked_since = None;
     let mut heard = started;
+    let mut pending: Option<(u32, Next)> = None;
     loop {
         tokio::time::sleep(inner.timing.poll).await;
         if inner.stopping.load(Ordering::SeqCst) {
@@ -770,7 +798,9 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
                 }
                 entry.phase = phase_of(report.state);
                 entry.reason = report.reason.map(|reason| reason.as_str());
-                if waiting && entry.phase == Phase::Done {
+                // A fill that needs you is over, and its browser is closed at once.
+                let needs_you = entry.shown.approved == Some(false);
+                if (waiting || needs_you) && entry.phase == Phase::Done {
                     let worker_id = entry.worker_id.take();
                     release(inner, worker_id, Phase::Done);
                 }
@@ -792,13 +822,43 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
             }
             _ => parked_since = None,
         }
-        if report.form_version > planned {
-            let Some(made) = plan_for(inner, account_id, &report.fields).await else {
-                continue;
+        let readable = matches!(report.state, WorkerState::Opening | WorkerState::Filled);
+        if readable && report.form_version > planned {
+            // A plan or finish that did not reach the worker is sent again for the same version, not read again: the
+            // reading already took its values and checks, so a second one would plan nothing.
+            let (version, next) = match pending.take() {
+                Some((version, next)) if version == report.form_version => (version, next),
+                _ => {
+                    let first = report.state == WorkerState::Opening;
+                    let next = looped
+                        .read(&inner.store, &inner.helpers, &watch, &report.fields, first)
+                        .await;
+                    // A model call may have taken long: the worker was not silent.
+                    heard = inner.now();
+                    let next = match next {
+                        Ok(next) => next,
+                        Err(_) => {
+                            eprintln!("fill: job {job_id} could not be read from the store");
+                            continue;
+                        }
+                    };
+                    (report.form_version, next)
+                }
             };
-            match inner.worker.plan(id, report.form_version, &made).await {
-                Ok(()) | Err(WorkerError::AlreadyPlanned) => planned = report.form_version,
-                Err(error) => eprintln!("fill: job {job_id} was not planned: {error}"),
+            if !watch.wanted() {
+                return;
+            }
+            let sent = match &next {
+                Next::Stopped => return,
+                Next::Plan(plan) => inner.worker.plan(id, version, plan).await,
+                Next::Finish => inner.worker.control(id, Action::Finish).await.map(|_| ()),
+            };
+            match sent {
+                Ok(()) | Err(WorkerError::AlreadyPlanned) => planned = version,
+                Err(error) => {
+                    eprintln!("fill: job {job_id} was not planned: {error}");
+                    pending = Some((version, next));
+                }
             }
         }
     }
@@ -859,6 +919,14 @@ async fn list_fills(
                 .iter()
                 .filter(|f| f.status != Status::LeftForYou)
                 .count();
+            let failed: Vec<Value> = entry
+                .fields
+                .iter()
+                .filter_map(|field| {
+                    let reason = entry.shown.fields.get(&field.key)?.reason.as_ref()?;
+                    Some(json!({ "label": label(&field.label), "reason": reason }))
+                })
+                .collect();
             fills.push(json!({
                 "jobId": entry.job_id.to_string(),
                 "company": entry.company,
@@ -869,10 +937,41 @@ async fn list_fills(
                 "filled": filled,
                 "total": total,
                 "startedAt": started(entry.started_at_ms),
+                "step": step_of(entry),
+                "round": entry.shown.round.max(1),
+                "verdict": verdict_of(entry),
+                "problem": problem_of(entry),
+                "failed": failed,
             }));
         }
     }
     json_response(StatusCode::OK, &json!({ "fills": fills }))
+}
+
+/// The loop's step, while the fill is open.
+fn step_of(entry: &Entry) -> Option<&'static str> {
+    entry
+        .shown
+        .step
+        .filter(|_| entry.phase.is_active())
+        .map(Step::as_str)
+}
+
+/// The verdict, once the fill is done.
+fn verdict_of(entry: &Entry) -> Option<&'static str> {
+    let approved = entry
+        .shown
+        .approved
+        .filter(|_| entry.phase == Phase::Done)?;
+    Some(if approved { "approved" } else { "needs_you" })
+}
+
+fn problem_of(entry: &Entry) -> Option<&'static str> {
+    entry
+        .shown
+        .problem
+        .filter(|_| verdict_of(entry).is_some())
+        .map(|problem| problem.as_str())
 }
 
 /// The job page's view of its fill.
@@ -891,11 +990,16 @@ fn fill_json(
                 .fields
                 .iter()
                 .map(|field| {
+                    let info = entry.shown.fields.get(&field.key);
                     json!({
                         "label": label(&field.label),
                         "required": field.required,
                         "status": field.status.as_str(),
                         "note": field.note.map(Note::as_str),
+                        "source": info.map(|info| info.source.as_str()),
+                        "answer": info.and_then(|info| info.answer.as_deref()),
+                        "round": info.map(|info| info.round),
+                        "reason": info.and_then(|info| info.reason.as_deref()),
                     })
                 })
                 .collect();
@@ -904,6 +1008,10 @@ fn fill_json(
                 "state": entry.phase.as_str(),
                 "reason": entry.reason.filter(|_| shown),
                 "startedAt": started(entry.started_at_ms),
+                "step": step_of(entry),
+                "round": entry.shown.round.max(1),
+                "verdict": verdict_of(entry),
+                "problem": problem_of(entry),
                 "fields": fields,
             })
         })
@@ -1051,11 +1159,13 @@ async fn control(
     let Some(inner) = &filling.0 else {
         return changed();
     };
-    let found = inner
-        .list()
-        .of_job(owner.account_id, id)
-        .map(|e| (e.session, e.phase, e.worker_id.clone()));
-    let Some((session, phase, worker_id)) = found.filter(|(_, phase, _)| phase.allows(wanted))
+    let found = inner.list().of_job(owner.account_id, id).map(|e| {
+        // There is nothing to pause while the form is read, written or checked.
+        let waits = wanted == Action::Pause && step_of(e).is_some_and(|step| step != "filling");
+        (e.session, e.phase, e.worker_id.clone(), waits)
+    });
+    let Some((session, phase, worker_id, _)) =
+        found.filter(|(_, phase, _, waits)| !waits && phase.allows(wanted))
     else {
         return changed();
     };

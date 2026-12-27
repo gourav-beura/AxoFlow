@@ -9,7 +9,12 @@
       "position": 1,
       "filled": 0,
       "total": 0,
-      "startedAt": "2026-12-26T12:00:00.000Z"
+      "startedAt": "2026-12-26T12:00:00.000Z",
+      "step": null,
+      "round": 1,
+      "verdict": null,
+      "problem": null,
+      "failed": []
     },
     {
       "jobId": "12",
@@ -20,7 +25,12 @@
       "position": null,
       "filled": 3,
       "total": 5,
-      "startedAt": "2026-12-26T12:00:00.000Z"
+      "startedAt": "2026-12-26T12:00:00.000Z",
+      "step": "checking",
+      "round": 1,
+      "verdict": null,
+      "problem": null,
+      "failed": []
     },
     {
       "jobId": "9",
@@ -31,7 +41,12 @@
       "position": null,
       "filled": 0,
       "total": 5,
-      "startedAt": "2026-12-26T12:00:00.000Z"
+      "startedAt": "2026-12-26T12:00:00.000Z",
+      "step": "reading",
+      "round": 1,
+      "verdict": null,
+      "problem": null,
+      "failed": []
     },
     {
       "jobId": "4",
@@ -42,7 +57,33 @@
       "position": null,
       "filled": 5,
       "total": 5,
-      "startedAt": "2026-12-26T12:00:00.000Z"
+      "startedAt": "2026-12-26T12:00:00.000Z",
+      "step": null,
+      "round": 1,
+      "verdict": "approved",
+      "problem": null,
+      "failed": []
+    },
+    {
+      "jobId": "3",
+      "company": "Fabrikam Example",
+      "title": "Data Analyst",
+      "state": "done",
+      "reason": null,
+      "position": null,
+      "filled": 4,
+      "total": 5,
+      "startedAt": "2026-12-26T12:00:00.000Z",
+      "step": null,
+      "round": 2,
+      "verdict": "needs_you",
+      "problem": null,
+      "failed": [
+        {
+          "label": "I acknowledge the privacy notice*",
+          "reason": "Only you can answer this."
+        }
+      ]
     }
   ]
 }

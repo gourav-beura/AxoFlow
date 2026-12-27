@@ -7,6 +7,7 @@ import { Icon } from "../../components/Icon.tsx";
 import { watchFrames } from "./liveFrames.ts";
 
 export const PICTURE_NAME = "The employer's page, live. The fields are listed below.";
+export const WHOLE_NAME = "The whole form as AxoFlow left it. The fields are listed below.";
 
 function subscribeVisibility(run: () => void): () => void {
   document.addEventListener("visibilitychange", run);
@@ -67,11 +68,16 @@ export function LivePicture({
           <Chip label={saved ? "Saved view" : "Live"} tone={saved ? "gray" : "blue"} {...(saved ? {} : { icon: "dot" as const })} />
         )}
       </div>
-      <div className="bview">
+      {/* The last picture is the whole form, taller than the frame: the frame then scrolls, by keyboard too. */}
+      {/* Without a picture the frame keeps its shape and its text is centred, as while the fill is open. */}
+      <div
+        className={saved && picture !== undefined ? "bview whole" : "bview"}
+        {...(saved && picture !== undefined ? { tabIndex: 0, role: "region", "aria-label": "Picture of the filled form" } : {})}
+      >
         {picture === undefined ? (
           <p className="small">No picture yet.</p>
         ) : (
-          <img src={picture} alt={PICTURE_NAME} width={1280} height={800} />
+          <img src={picture} alt={saved ? WHOLE_NAME : PICTURE_NAME} width={1280} height={800} />
         )}
       </div>
     </div>

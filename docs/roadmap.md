@@ -34,7 +34,8 @@ Target: a working first version in 2 to 3 days.
 - [ ] **Day 1, still open:** the rest of the contract (approvals, send-back, skip, save, pause, resume, events) is built.
 - [x] **Built:** `write-review`: Apply writes a cover letter, code and the Reviewer check it, and you approve it, ask again or take the job back. Nothing is sent ([ADR-0061](adr/0061-writer-and-reviewer.md)).
 - [x] **Built:** `live-fill`: Apply on a Greenhouse job types your contact details into the employer's form, up to five at once, and you watch on the job page. Nothing can be submitted ([ADR-0062](adr/0062-live-filling.md)).
-- [ ] **Later parts of filling:** review in batches and submit, take-over and solving a CAPTCHA, more fields and platforms.
+- [x] **Built:** `fill-whole-form`: the menus, choices, file and written questions are filled too, checked and approved, and the job page says what still needs you. Nothing can be submitted ([ADR-0064](adr/0064-fill-the-whole-form.md)).
+- [ ] **Later parts of filling:** review in batches and submit, take-over and solving a CAPTCHA, more platforms.
 - [ ] **Later parts of preparing:** the Review page with batch approval, editing by hand, the résumé order with a PDF, reading and answering form questions.
 - [ ] **Day 2:** the writing, answering and review [skills](skills.md), web search, Scout, Writer and Reviewer on real providers, brief approval in the dashboard, link intake with guided mode, cold-email drafts, Sheet sync.
 - [ ] **Day 3:** filler and gate for Greenhouse in dry run, the live card, then the first real submissions.

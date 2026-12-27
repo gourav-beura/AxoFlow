@@ -6,30 +6,50 @@
     "state": "needs_you",
     "reason": "captcha",
     "startedAt": "2026-12-26T12:00:00.000Z",
+    "step": "reading",
+    "round": 1,
+    "verdict": null,
+    "problem": null,
     "fields": [
       {
         "label": "First Name*",
         "required": true,
         "status": "filled",
-        "note": null
+        "note": null,
+        "source": "profile",
+        "answer": "Sam",
+        "round": 1,
+        "reason": null
       },
       {
         "label": "Email*",
         "required": true,
         "status": "typing",
-        "note": null
+        "note": null,
+        "source": "profile",
+        "answer": "sam@example.com",
+        "round": 1,
+        "reason": null
       },
       {
-        "label": "Country*",
+        "label": "How did you hear about this job?*",
         "required": true,
-        "status": "left_for_you",
-        "note": "choice"
+        "status": "waiting",
+        "note": null,
+        "source": "rule",
+        "answer": "Northwind Example careers page",
+        "round": 1,
+        "reason": null
       },
       {
         "label": "Why us?",
         "required": false,
-        "status": "left_for_you",
-        "note": "question"
+        "status": "waiting",
+        "note": null,
+        "source": "write",
+        "answer": null,
+        "round": 1,
+        "reason": null
       }
     ]
   }

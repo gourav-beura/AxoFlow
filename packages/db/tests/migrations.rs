@@ -82,8 +82,8 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
     assert_eq!(
-        after, 9,
-        "each of the nine migration files is recorded once"
+        after, 10,
+        "each of the ten migration files is recorded once"
     );
 }
 
@@ -675,4 +675,32 @@ async fn a_database_at_0008_keeps_its_jobs_unreleased_and_gains_the_letter_table
         .await
         .is_err()
     );
+}
+
+/// Form calls: 0010 only adds. A database at 0009 keeps its job and its writing day, and gains one empty table.
+#[tokio::test]
+async fn a_database_at_0009_keeps_its_rows_and_gains_the_form_calls() {
+    let options = at_version(9).await;
+    let pool = server_pool(options.clone()).await;
+    let url = "https://example.com/at-0009";
+    let id = support::raw_insert(&pool, url, "shortlisted", None, false)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO writing_days (day, committed_nano) VALUES ('2026-01-01', 7)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let store = Store::connect_with(options).await.unwrap();
+    store.migrate().await.unwrap();
+    assert_eq!(store.job(id).await.unwrap().posting.url, url);
+    let committed: i64 = sqlx::query_scalar("SELECT committed_nano FROM writing_days")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(committed, 7);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM form_calls")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
 }

@@ -136,3 +136,13 @@ test("the list types come from the contract, not a second copy", async () => {
   const source = readFileSync(new URL("../src/components/fills.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /type Fill(Row|State) =/);
 });
+
+test("a filled form that did not pass its checks needs you, once", async () => {
+  const fills = await import("../src/components/fills.ts");
+  const running = { jobId: "1", state: "filling", startedAt: "a", verdict: null };
+  const failed = { ...running, state: "done", verdict: "needs_you" };
+  const kinds = (before, after) => fills.alertsBetween(before, after).map((alert) => alert.kind);
+  assert.deepEqual(kinds([running], [failed]), ["needs-you", "finished"]);
+  assert.deepEqual(kinds([failed], [failed]), []);
+  assert.deepEqual(kinds([running], [{ ...failed, verdict: "approved" }]), ["finished"]);
+});

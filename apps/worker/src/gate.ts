@@ -4,14 +4,34 @@
 
 import type { Browser, CDPSession } from "playwright-core";
 
-import { isCaptchaUrl, requestAllowed } from "./hosts.ts";
-import type { Hosts } from "./hosts.ts";
+import { isCaptchaUrl, isRestricted, requestAllowed } from "./hosts.ts";
+import type { Hosts, UploadWindow } from "./hosts.ts";
 
 const READS = ["GET", "HEAD", "OPTIONS"];
 
-/** A read goes on to the resolver, which knows no name off the list. Anything that can carry a body is judged here. */
-async function judge(session: CDPSession, hosts: Hosts, requestId: string, method: string, url: string): Promise<void> {
-  if (READS.includes(method) || requestAllowed(hosts, method, url)) {
+interface Paused {
+  requestId: string;
+  frameId: string;
+  request: { method: string; url: string; postData?: string; postDataEntries?: { bytes?: string }[] };
+}
+
+/** The body's bytes as the browser gives them, a file's included. */
+function bodyOf(request: Paused["request"]): Buffer | null {
+  if (request.postDataEntries !== undefined) {
+    return Buffer.concat(request.postDataEntries.map((entry) => Buffer.from(entry.bytes ?? "", "base64")));
+  }
+  return request.postData === undefined ? null : Buffer.from(request.postData);
+}
+
+/**
+ * A read goes on to the resolver, which knows no name off the list, except on the hosts of the narrow rules. Anything
+ * that can carry a body is judged here.
+ */
+async function judge(session: CDPSession, hosts: Hosts, upload: UploadWindow, paused: Paused): Promise<void> {
+  const { requestId, frameId, request } = paused;
+  const { method, url } = request;
+  const read = READS.includes(method) && !isRestricted(hosts, url);
+  if (read || requestAllowed(hosts, method, url) || upload.permits("browser", method, url, bodyOf(request), frameId)) {
     await session.send("Fetch.continueRequest", { requestId });
   } else {
     await session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
@@ -40,11 +60,12 @@ interface Opened {
 }
 
 /** Puts the checks on the browser. The session is never detached: they end only when the browser is killed. */
-export async function gate(browser: Browser, hosts: Hosts): Promise<CDPSession> {
+export async function gate(browser: Browser, hosts: Hosts, upload: UploadWindow): Promise<CDPSession> {
   const session = await browser.newBrowserCDPSession();
-  session.on("Fetch.requestPaused", ({ requestId, request }) => {
+  session.on("Fetch.requestPaused", (paused) => {
+    const { requestId } = paused;
     // What cannot be answered as it should be is not sent on.
-    void judge(session, hosts, requestId, request.method, request.url).catch(() =>
+    void judge(session, hosts, upload, paused).catch(() =>
       session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => undefined),
     );
   });

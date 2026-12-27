@@ -91,12 +91,15 @@ export function CommentField({
 }
 
 // The action card under a letter. `version` is the letter on the screen; without it there is nothing to approve.
+// `takeBackAbove` says the page already has Take back above its tabs, so the card has none.
 export function LetterActions({
   presses,
   version,
   comment,
   onComment,
+  takeBackAbove,
 }: {
+  readonly takeBackAbove: boolean;
   readonly presses: LetterPresses;
   readonly version: number | undefined;
   readonly comment: string;
@@ -122,10 +125,10 @@ export function LetterActions({
           placeholder={version === undefined ? "Send it back with a comment" : "Or send it back with a comment"}
         />
         <AskAgainButton presses={presses} comment={comment} kind="sec" />
-        <TakeBackButton presses={presses} />
+        {takeBackAbove ? null : <TakeBackButton presses={presses} />}
       </div>
       {version === undefined ? null : (
-        <div className="small">Only you can approve. AxoFlow can&apos;t fill in or send applications yet.</div>
+        <div className="small">Only you can approve. AxoFlow can&apos;t send applications yet.</div>
       )}
     </section>
   );

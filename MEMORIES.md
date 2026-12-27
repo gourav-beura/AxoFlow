@@ -4,6 +4,14 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-27
 
+**Filling the whole form**
+- A worker test's `DELETE` with `finished` closes only a `done` fill. One left `filled` keeps a browser place, and the sixth start later in the file answers 409. Use `stopped`.
+- `an_event_has_only_the_listed_fields_and_the_key_is_in_a_header` in `packages/reporting` failed once in a full check with no `release` in the event, and passed on the next run.
+- A file upload's bytes show in CDP's `postDataEntries` and Playwright's `postDataBuffer`, so a check can require them. A refused upload must not close the upload window.
+- The job page's sections each have an `aria-live` region, and the dashboard tests read the first one, so a new region goes after the sections.
+- `useLiveResource` keeps the old key's state until the new key's answer, so the Live tab comes a moment after Apply on the job page.
+- A second `vite` for one project refuses to start while the first runs, and killing `npx` can leave the first running.
+
 **Live filling: windows and closing**
 - A check set with `context.route` or an init script reaches a `noopener` popup after its script may have run. A `Fetch.enable` on a browser CDP session covers it from the first request.
 - A CSP header added with `Fetch.continueResponse` is not enforced. Only one given with `Fetch.fulfillRequest` is.

@@ -209,7 +209,9 @@ function WorkingCard({
   brief,
   presses,
   flash,
+  takeBackAbove,
 }: {
+  readonly takeBackAbove: boolean;
   readonly writing: JobWriting & { readonly state: Working };
   readonly brief: Brief | null;
   readonly presses: LetterPresses;
@@ -245,9 +247,11 @@ function WorkingCard({
         )}
         {again ? <Findings findings={findingsOf(brief)} /> : null}
       </section>
-      <div className="row wrap">
-        <TakeBackButton presses={presses} />
-      </div>
+      {takeBackAbove ? null : (
+        <div className="row wrap">
+          <TakeBackButton presses={presses} />
+        </div>
+      )}
     </>
   );
 }
@@ -320,7 +324,9 @@ function StateCards({
   comment,
   onComment,
   flash,
+  takeBackAbove,
 }: {
+  readonly takeBackAbove: boolean;
   readonly job: Job;
   readonly brief: Brief | null;
   readonly presses: LetterPresses;
@@ -330,17 +336,17 @@ function StateCards({
 }) {
   const writing = job.writing;
   const letter = brief?.letter;
-  // Only a job that was taken back is shown with no writing. Home offers Apply only for one its board still lists.
+  // Only a job that was taken back is shown with no writing. Apply is offered only for one its board still lists.
   if (writing === null) {
     return (
       <section className={flashed("card cardp stack", flash)}>
         <h2 className="h" tabIndex={-1} data-letter-head>Taken back</h2>
-        <p>No letter is being written.{job.applyQueue === "can_add" ? " Apply on Home queues the job again." : null}</p>
+        <p>No letter is being written.{job.applyQueue === "can_add" ? " Apply, above, queues the job again." : null}</p>
       </section>
     );
   }
   if (isWorking(writing)) {
-    return <WorkingCard writing={writing} brief={brief} presses={presses} flash={flash} />;
+    return <WorkingCard writing={writing} brief={brief} presses={presses} flash={flash} takeBackAbove={takeBackAbove} />;
   }
   if (writing.state === "queued_before") {
     return (
@@ -349,7 +355,7 @@ function StateCards({
         <p>AxoFlow writes one only when you ask. Nothing is sent.</p>
         <div className="row wrap">
           <WriteButton presses={presses} />
-          <TakeBackButton presses={presses} />
+          {takeBackAbove ? null : <TakeBackButton presses={presses} />}
         </div>
       </section>
     );
@@ -406,6 +412,7 @@ function StateCards({
           version={writing.state === "waiting_approval" && letter !== undefined ? brief?.version : undefined}
           comment={comment}
           onComment={onComment}
+          takeBackAbove={takeBackAbove}
         />
       )}
     </>
@@ -420,10 +427,13 @@ export function LetterSection({
   job,
   brief,
   presses,
+  takeBackAbove,
 }: {
   readonly job: Job;
   readonly brief: Brief | null;
   readonly presses: LetterPresses;
+  // The page has Take back above its tabs, so the letter shows none: one job has one Take back at a time.
+  readonly takeBackAbove: boolean;
 }) {
   const [comment, setComment] = useState("");
   const { said, toast, flash, root, remember } = usePressFeedback(job, presses);
@@ -437,7 +447,7 @@ export function LetterSection({
   return (
     <div ref={root} className="stack" onFocus={(event) => { remember(event.target); }}>
       <div className="stack letter-part" aria-busy={isBeingWritten(job)}>
-        <StateCards job={job} brief={brief} presses={presses} comment={comment} onComment={setComment} flash={flash} />
+        <StateCards job={job} brief={brief} presses={presses} comment={comment} onComment={setComment} flash={flash} takeBackAbove={takeBackAbove} />
       </div>
       {/* Outside the busy part, or a screen reader may hold the words back until the work ends. */}
       <p className="sr" aria-live="polite">{said}</p>

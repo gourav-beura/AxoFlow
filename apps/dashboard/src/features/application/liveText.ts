@@ -1,6 +1,7 @@
 // What the Live tab says about a fill, from what the API answered (docs/adr/0062-live-filling.md).
 import type { FillField, FillSession, FillState } from "../../api/types.ts";
 import { ordinal } from "../../components/fills.ts";
+import { STEPS } from "../../components/fillSteps.ts";
 
 export type Press = "fill" | "pause" | "continue" | "carry_on" | "stop";
 
@@ -14,12 +15,19 @@ const STATES: { readonly [state in FillState]: string } = {
   pausing: "Pausing after this field",
   paused: "Paused",
   needs_you: "Needs you",
-  done: "Contact details in",
+  done: "Filled",
   ended: "Stopped filling",
 };
 
 // The state line. `position` is the place in the waiting list, when it is known.
-export function stateText(state: FillState, position: number | null): string {
+export function stateText(
+  { state, step, round, verdict }: Pick<FillSession, "state" | "step" | "round" | "verdict">,
+  position: number | null,
+): string {
+  if ((state === "filling" || state === "opening") && step !== null) {
+    return `${STEPS[step] ?? STATES[state]}, round ${String(round)} of 2`;
+  }
+  if (state === "done" && verdict !== null) return verdict === "approved" ? "Filled and approved" : "Needs you";
   return state === "waiting" && position !== null ? `${STATES[state]}, ${ordinal(position)} in line` : STATES[state];
 }
 
@@ -36,7 +44,10 @@ export type PrimaryButton = { readonly press: Press; readonly label: string };
 
 // The button beside Stop, for the states that have one. `again` says whether the job can still be filled.
 export function primaryButton(session: FillSession, again: boolean): PrimaryButton | undefined {
-  if (session.state === "filling") return { press: "pause", label: "Pause" };
+  if (session.state === "filling") {
+    // Only typing can pause: a reading or a check runs on.
+    return session.step === null || session.step === "filling" ? { press: "pause", label: "Pause" } : undefined;
+  }
   if (session.state === "paused") return { press: "continue", label: "Continue" };
   if (session.state === "needs_you") {
     return { press: "carry_on", label: session.reason === "unknown_page" ? "Read it again" : "Carry on anyway" };
@@ -85,11 +96,56 @@ const inForm = (field: FillField): boolean => field.status === "filled" || field
 export const filledCount = (fields: readonly FillField[]): string =>
   `${String(fields.filter(inForm).length)} of ${String(fields.length)} filled`;
 
-export function doneText(fields: readonly FillField[]): string {
-  const left = fields.filter((field) => !inForm(field)).length;
-  const fieldsLeft = left === 0 ? "" : ` ${String(left)} ${left === 1 ? "field is" : "fields are"} left for you.`;
-  return `Your contact details are in. Nothing was sent.${fieldsLeft}`;
+const PROBLEMS: { readonly [problem in NonNullable<FillSession["problem"]>]: string } = {
+  no_key: "The form wasn't checked, because this server has no Claude key.",
+  limit_reached: "The form wasn't checked, because today's writing limit is reached.",
+  model_failed: "The form wasn't checked, because Claude didn't answer.",
+  too_many_fields: "The form has more fields than AxoFlow reads.",
+  keeps_changing: "The form kept showing new fields, so AxoFlow stopped.",
+};
+
+// A filled field that failed the check is left for you too, with its reason.
+const failed = (field: FillField): boolean => inForm(field) && field.reason !== null;
+
+// The fields left for you: not in the form, or filled but failed the check.
+export function leftCount(fields: readonly FillField[]): number {
+  return fields.filter((field) => !inForm(field) || failed(field)).length;
 }
+
+export function doneText({ fields, verdict, problem }: Pick<FillSession, "fields" | "verdict" | "problem">): string {
+  const left = leftCount(fields);
+  const failing = fields.filter(failed).length;
+  return [
+    verdict === "approved" ? "Every filled field was checked and approved." : undefined,
+    problem === null ? undefined : PROBLEMS[problem],
+    failing === 0
+      ? undefined
+      : `${String(failing)} filled ${failing === 1 ? "field did" : "fields did"} not pass the check.`,
+    "Nothing was sent.",
+    left === 0 ? undefined : `${String(left)} ${left === 1 ? "field is" : "fields are"} left for you.`,
+  ].filter((sentence) => sentence !== undefined).join(" ");
+}
+
+const SOURCES: { readonly [source in NonNullable<FillField["source"]>]: string } = {
+  profile: "Your profile",
+  saved_answer: "Your saved answer",
+  write: "Written by Claude",
+  resume: "Your résumé",
+  rule: "AxoFlow's rule",
+  you: "For you to answer",
+};
+
+// Where a field's answer comes from, and in which round. Nothing before the form has been read.
+export function sourceText({ source, round }: FillField): string | undefined {
+  if (source === null) return undefined;
+  return round === null ? SOURCES[source] : `${SOURCES[source]}, round ${String(round)}`;
+}
+
+// The fields that keep a finished form from being approved come first. The others keep the page's order.
+export const failedFirst = (fields: readonly FillField[]): readonly FillField[] => [
+  ...fields.filter((field) => field.reason !== null),
+  ...fields.filter((field) => field.reason === null),
+];
 
 const NOTES: { readonly [note in Note]: string } = {
   choice: "a menu or a choice",

@@ -164,6 +164,34 @@ describe("filling", () => {
     }
   });
 
+  it("a pause pressed while the form is checked holds the fill paused, and nothing more is typed", async () => {
+    // A held plan reads the form again after the last field. Pause lands in the settle wait before that reading.
+    const slow = await startWorker({ timings: { typeDelay: 60, settle: 800 } });
+    try {
+      const id = await slow.start(site.address("basic", page()));
+      const report = await until(async () => {
+        const now = await slow.report(id);
+        return now.formVersion > 0 ? now : null;
+      });
+      const plan = { ...planFor(report), hold: true };
+      assert.equal((await slow.call("PUT", `/fills/${id}/plan`, plan)).status, 204);
+      await until(async () => {
+        const boxes = await slow.boxes(id);
+        return Object.entries(PERSON).every(([box, value]) => boxes[box] === value);
+      });
+      await new Promise((done) => setTimeout(done, 300));
+      const pressed = await slow.call("POST", `/fills/${id}/control`, { action: "pause" });
+      assert.equal(pressed.body.state, "pausing", JSON.stringify(pressed));
+      await slow.reaches(id, "paused");
+      const held = await slow.boxes(id);
+      await new Promise((done) => setTimeout(done, 1500));
+      assert.equal((await slow.report(id)).state, "paused", "the check does not move a paused fill to filled");
+      assert.deepEqual(await slow.boxes(id), held);
+    } finally {
+      await slow.close();
+    }
+  });
+
   it("ac2: five fill at once, each with its own values, and a hung, crashed or checked one harms no other", async () => {
     const people = [0, 1, 2].map((n) => ({ ...PERSON, first_name: `Person${n}`, email: `p${n}@example.com` }));
     const good = [];

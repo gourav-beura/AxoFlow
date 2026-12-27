@@ -65,6 +65,7 @@ The numbers here are estimates until measured.
 - **R28** Check the posting is still open before sending. Drop any application that has waited 7 days for your review, and record why.
 - **R29** Pause one application, including while its form is being filled, and resume it later. Nothing is sent while paused, the browser goes to the next job, and resuming checks the posting and fills the form again. Once Submit is clicked it cannot be paused.
 - **R22** Gate every submit against the approved brief.
+- **R30** Before anything is sent, fill every field that the profile, saved answers, résumé or a written text can answer truthfully, have it checked and approved, and show each field with its answer or why it needs you ([ADR-0064](adr/0064-fill-the-whole-form.md)).
 - **R23** Count `submitted` only with a confirmation page or email.
 - **R24** A blocked, slow or stuck job is parked and the next one starts.
 - **R25** Show the form live, and let you take over the browser. Taking over means you watch and then type yourself, not two at once. If the live viewer does not work, the agent pauses and gives you the answer sheet to finish in your own browser.

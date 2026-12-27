@@ -1,0 +1,46 @@
+{
+  "offer": "can_start",
+  "host": "job-boards.greenhouse.io",
+  "session": {
+    "id": "1798286400000-1",
+    "state": "done",
+    "reason": null,
+    "startedAt": "2026-12-26T12:00:00.000Z",
+    "step": null,
+    "round": 2,
+    "verdict": "needs_you",
+    "problem": null,
+    "fields": [
+      {
+        "label": "First Name*",
+        "required": true,
+        "status": "filled",
+        "note": null,
+        "source": "profile",
+        "answer": "Sam",
+        "round": 1,
+        "reason": null
+      },
+      {
+        "label": "Why do you want to work here?*",
+        "required": true,
+        "status": "filled",
+        "note": null,
+        "source": "write",
+        "answer": "I have built payment services in Go.",
+        "round": 2,
+        "reason": "It does not say why this company."
+      },
+      {
+        "label": "I acknowledge the privacy notice*",
+        "required": true,
+        "status": "left_for_you",
+        "note": "choice",
+        "source": "you",
+        "answer": null,
+        "round": 1,
+        "reason": "Only you can answer this."
+      }
+    ]
+  }
+}

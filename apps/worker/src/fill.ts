@@ -58,11 +58,20 @@ export interface Setup {
 
 const VIEWPORT = { width: 1280, height: 800 };
 
-/** The note a search that chose nothing leaves on its field, by why it chose nothing. */
-const FAILURE_NOTE: { readonly [failed in "no_match" | "several" | "no_result"]: Note } = {
+/** The note a search that chose nothing leaves on its field, by why it chose nothing. A result that could not be clicked
+ * leaves no note: the box is simply left for the person. */
+const FAILURE_NOTE: { readonly [failed in "no_match" | "several" | "no_result" | "not_clicked"]: Note | null } = {
   no_match: "no_match",
   several: "several_matches",
   no_result: "no_result_in_time",
+  not_clicked: null,
+};
+/** The note a school search that chose nothing leaves: the school's own reasons, not the city's. */
+const SCHOOL_NOTE: { readonly [failed in "no_match" | "several" | "no_result" | "not_clicked"]: Note | null } = {
+  no_match: "school",
+  several: "school_several",
+  no_result: "no_result_in_time",
+  not_clicked: null,
 };
 const CAPTCHA_SIZE = { width: 150, height: 50 };
 
@@ -725,7 +734,7 @@ export class Fill {
    * not chosen is left with the school's own reason, whatever the search found.
    */
   private async exactField(field: Field, box: Locator, wanted: { query: string; name: string }): Promise<void> {
-    await this.pickResult(field, box, (text) => isName(text, wanted.name), wanted.query, null, () => "school");
+    await this.pickResult(field, box, (text) => isName(text, wanted.name), wanted.query, null, (failed) => SCHOOL_NOTE[failed]);
   }
 
   private async pickResult(
@@ -734,7 +743,7 @@ export class Fill {
     pick: (text: string) => boolean,
     query: string,
     retry: string | null,
-    reason: (failed: "no_match" | "several" | "no_result") => Note,
+    reason: (failed: "no_match" | "several" | "no_result" | "not_clicked") => Note | null,
   ): Promise<void> {
     const ours = this.put.get(field.key) ?? [];
     if (ours.length > 0 && (await this.chosen(box, field, ours)).includes(ours[0] ?? "")) {
@@ -801,7 +810,7 @@ export class Fill {
       try {
         if ("value" in value) {
           if ((await box.inputValue()) === "" && !(await this.typeOnce(field, box, value))) field.status = "could_not_fill";
-        } else if ("choose" in value || "search" in value) {
+        } else if ("choose" in value || "search" in value || "exact" in value) {
           const texts = this.put.get(field.key) ?? [];
           const shown = await this.chosen(box, field, texts);
           if (!texts.every((text) => shown.includes(text))) field.status = "could_not_fill";

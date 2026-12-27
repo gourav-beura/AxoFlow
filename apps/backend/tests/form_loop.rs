@@ -130,15 +130,21 @@ async fn plan(State(page): State<Page>, Path(_): Path<String>, body: Bytes) -> R
         {
             entry["status"] = json!("filled");
             entry["note"] = Value::Null;
-        } else if body["left"]
+        } else if let Some(left) = body["left"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|v| v["key"] == key)
-            || entry["status"] == "waiting"
+            .find(|v| v["key"] == key)
+            .cloned()
+            .or_else(|| (entry["status"] == "waiting").then(|| json!({ "note": null })))
         {
+            // The worker keeps the note the plan gave the field: a question when the plan gave none.
             entry["status"] = json!("left_for_you");
-            entry["note"] = json!("question");
+            entry["note"] = if left["note"].is_null() {
+                json!("question")
+            } else {
+                left["note"].clone()
+            };
         }
     }
     form.plans.push(body);
@@ -829,4 +835,73 @@ async fn ac10_without_a_key_at_the_limit_or_refused_rules_still_fill_and_nothing
             .to_string();
         assert!(reason.contains("did not check"), "{name}: {reason}");
     }
+}
+
+/// The fields of a form that the Reviewer, Writer and Approver never see by rule: the job's own country answers an
+/// authority question that names no country, only when the job has a location.
+#[tokio::test]
+async fn ac1_the_job_country_answers_an_authority_question_that_names_no_country() {
+    let label = "Are you legally authorized to work in the country where this job is located?*";
+    let fields = vec![
+        field("f1", "First Name*", "input", &[], true),
+        field("f2", label, "combobox", &["Yes", "No"], true),
+    ];
+    let first = app("job country", fields.clone(), good(), true).await;
+    sqlx::query("UPDATE postings SET location = 'New York City' WHERE id = (SELECT posting_id FROM jobs WHERE id = $1)")
+        .bind(first.id)
+        .execute(&first.pool)
+        .await
+        .unwrap();
+    let session = first.finished().await;
+    let authority = of(&session, "Are you legally");
+    assert_eq!(
+        (&authority["source"], &authority["answer"]),
+        (&json!("saved_answer"), &json!("Yes")),
+        "{session}"
+    );
+
+    // Without a location the question is the person's.
+    let unlocated = app("job country none", fields, good(), true).await;
+    let session = unlocated.finished().await;
+    let authority = of(&session, "Are you legally");
+    assert_eq!(authority["answer"], Value::Null, "{session}");
+    assert_eq!(authority["status"], json!("left_for_you"), "{session}");
+}
+
+/// A follow-up box that does not apply is planned as not needed: the box reads so, and it is in neither count.
+#[tokio::test]
+async fn a_follow_up_box_that_does_not_apply_is_not_needed_and_not_asked() {
+    let fields = vec![
+        field("f1", "First Name*", "input", &[], true),
+        field(
+            "f5",
+            "How did you hear about this job?*",
+            "combobox",
+            &["LinkedIn", "Acme careers page", "Other"],
+            true,
+        ),
+        field(
+            "f9",
+            "If you chose LinkedIn, Other, please specify here:",
+            "input",
+            &[],
+            false,
+        ),
+    ];
+    let first = app("follow up", fields, good(), true).await;
+    let session = first.finished().await;
+    let follow = of(&session, "If you chose");
+    assert_eq!(follow["note"], json!("not_needed"), "{session}");
+    assert_eq!(follow["status"], json!("left_for_you"), "{session}");
+    assert_eq!(of(&session, "How did you hear")["source"], json!("rule"));
+    assert!(
+        !first
+            .models
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|body| body["messages"].to_string().contains("please specify")),
+        "no model is asked about the box"
+    );
 }

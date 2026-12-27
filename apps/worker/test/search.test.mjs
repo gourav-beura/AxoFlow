@@ -17,23 +17,42 @@ after(async () => {
   site.close();
 });
 
-/** A search box that shows, for each typed text, the results the map gives it. Nothing is shown for any other text. */
-const search = (id, results) => `<label for="${id}">Search*</label>
+/**
+ * A search box that shows, for each typed text, the results the map gives it. Nothing is shown for any other text.
+ * `delay` shows the results that long after the typing, and `busy` never shows them, with the box saying it is still
+ * searching. `linked` puts each result inside a link, which a click may not reach, and `drop` empties the box a moment
+ * after a result is chosen, as a page may.
+ */
+const search = (id, results, { delay = 0, busy = false, linked = false, drop = false } = {}) => `<label for="${id}">Search*</label>
   <div class="control"><div class="value"><span class="single"></span><input id="${id}" role="combobox" autocomplete="off"></div></div>
   <script>(() => {
     const results = ${JSON.stringify(results)};
     const input = document.getElementById("${id}");
     let list = null;
-    input.addEventListener("input", () => {
+    const show = () => {
       list?.remove();
       list = document.createElement("div"); list.id = "${id}-places"; list.setAttribute("role", "listbox");
       for (const text of results[input.value.trim().toLowerCase()] ?? []) {
         const option = document.createElement("div"); option.setAttribute("role", "option"); option.textContent = text;
         option.addEventListener("mousedown", (event) => event.preventDefault());
-        option.addEventListener("click", () => { input.closest(".control").querySelector(".single").textContent = text; input.value = ""; list.remove(); });
-        list.append(option);
+        option.addEventListener("click", () => {
+          const single = input.closest(".control").querySelector(".single");
+          single.textContent = text; input.value = ""; list.remove();
+          if (${drop}) setTimeout(() => { single.textContent = ""; }, 150);
+        });
+        if (${linked}) { const link = document.createElement("a"); link.href = "#"; link.append(option); list.append(link); }
+        else list.append(option);
       }
       input.closest(".control").append(list); input.setAttribute("aria-controls", list.id);
+    };
+    input.addEventListener("input", () => {
+      if (${busy}) { input.setAttribute("aria-busy", "true"); return; }
+      if (${delay} > 0) {
+        input.setAttribute("aria-busy", "true");
+        setTimeout(() => { input.setAttribute("aria-busy", "false"); show(); }, ${delay});
+        return;
+      }
+      show();
     });
   })();</script>`;
 
@@ -49,17 +68,21 @@ const cities = {
 const by = (report, domId) => report.fields.find((field) => field.domId === domId);
 
 /** Fills one search box with one value, and returns the field as the worker reports it at the end. */
-async function fill(name, results, value) {
+async function fill(name, results, value, options = {}) {
   const fields = `<label for="first_name">First Name*</label><input id="first_name">
   <label for="email">Email*</label><input id="email" type="email">
-  ${search("place", results)}`;
+  ${search("place", results, options)}
+  <label for="last_name">Last Name*</label><input id="last_name">`;
   const id = await run.start(site.address(name, () => page("", fields)));
   const report = await until(async () => {
     const now = await run.report(id);
     return now.formVersion >= 1 ? now : null;
   }, "reading");
   const planned = { key: by(report, "place").key, ...value };
-  const answer = await run.call("PUT", `/fills/${id}/plan`, { formVersion: report.formVersion, values: [planned], left: [] });
+  // A text typed after the search gives the page time to lose the chosen result before the form is checked.
+  const later = options?.drop ? by(report, "last_name") : undefined;
+  const values = later === undefined ? [planned] : [planned, { key: later.key, value: "Zoe ".repeat(15).trim(), compare: "exact" }];
+  const answer = await run.call("PUT", `/fills/${id}/plan`, { formVersion: report.formVersion, values, left: [] });
   assert.equal(answer.status, 204, JSON.stringify(answer.body));
   const done = await run.reaches(id, "done");
   const shown = await run.page(id).evaluate(() => document.querySelector("#place")?.closest(".control")?.querySelector(".single")?.textContent ?? "");
@@ -85,6 +108,39 @@ describe("a search box", () => {
     assert.equal(shown, "");
   });
 
+  it("takes an answered empty list for no match, and types the region after the city", async () => {
+    const { field, shown } = await fill("empty", cities.none, {
+      search: { query: "Chicago", retry: "Chicago IL", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] },
+    });
+    assert.equal(field.status, "left_for_you");
+    assert.equal(field.note, "no_match", JSON.stringify(field));
+    assert.equal(shown, "");
+  });
+
+  it("waits for a result that comes after the menu's wait, within the search's wait", async () => {
+    const { field, shown } = await fill("slow", cities.retry, {
+      search: { query: "Chicago", retry: "Chicago IL", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] },
+    }, { delay: 700 });
+    assert.equal(field.status, "filled", JSON.stringify(field));
+    assert.equal(shown, CITY);
+  });
+
+  it("says that a result could not be clicked without blaming the city", async () => {
+    const { field, shown } = await fill("linked", cities.retry, {
+      search: { query: "Chicago", retry: "Chicago IL", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] },
+    }, { linked: true });
+    assert.equal(field.status, "left_for_you");
+    assert.equal(field.note, null, JSON.stringify(field));
+    assert.equal(shown, "");
+  });
+
+  it("does not count a chosen result that is gone when the form is checked", async () => {
+    const { field } = await fill("drop", cities.retry, {
+      search: { query: "Chicago", retry: "Chicago IL", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] },
+    }, { drop: true });
+    assert.equal(field.status, "could_not_fill", JSON.stringify(field));
+  });
+
   it("says that more than one result matches, and leaves the box empty", async () => {
     const { field, shown } = await fill("several", cities.several, {
       search: { query: "Chicago", retry: "Chicago IL", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] },
@@ -97,7 +153,7 @@ describe("a search box", () => {
   it("says that no result came in time, and leaves the box empty", async () => {
     const { field, shown } = await fill("none", cities.none, {
       search: { query: "Chicago", retry: null, matches: [["Chicago"], ["IL", "Illinois"]] },
-    });
+    }, { busy: true });
     assert.equal(field.status, "left_for_you");
     assert.equal(field.note, "no_result_in_time");
     assert.equal(shown, "");
@@ -117,5 +173,19 @@ describe("a search box", () => {
     assert.equal(partial.field.status, "left_for_you");
     assert.equal(partial.field.note, "school");
     assert.equal(partial.shown, "");
+  });
+
+  it("says that two options have the school's name, and that a school search came to no result in time", async () => {
+    const twins = { "university of michigan - ann arbor": ["University of Michigan - Ann Arbor", "university of  michigan - ann arbor"] };
+    const name = "University of Michigan - Ann Arbor";
+    const two = await fill("school_twins", twins, { exact: { query: name, name } });
+    assert.equal(two.field.status, "left_for_you");
+    assert.equal(two.field.note, "school_several", JSON.stringify(two.field));
+    assert.equal(two.shown, "");
+
+    const late = await fill("school_late", {}, { exact: { query: name, name } }, { busy: true });
+    assert.equal(late.field.status, "left_for_you");
+    assert.equal(late.field.note, "no_result_in_time", JSON.stringify(late.field));
+    assert.equal(late.shown, "");
   });
 });

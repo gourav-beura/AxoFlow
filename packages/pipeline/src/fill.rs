@@ -176,6 +176,8 @@ pub enum Note {
     NoResultInTime,
     /// The school's list has no single option with the school's name.
     School,
+    /// The school's search gave more than one option with the school's name.
+    SchoolSeveral,
     /// A follow-up box whose condition does not hold: the earlier answer means it does not apply.
     NotNeeded,
 }
@@ -193,6 +195,7 @@ impl Note {
             Note::SeveralMatches => "several_matches",
             Note::NoResultInTime => "no_result_in_time",
             Note::School => "school",
+            Note::SchoolSeveral => "school_several",
             Note::NotNeeded => "not_needed",
         }
     }

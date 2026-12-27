@@ -615,8 +615,47 @@ const JOB_COUNTRY_WORDS: [&str; 6] = [
     "where this role is located",
 ];
 
-/// Whether a label names no country, in its words or by a code, except the job's own country. "in" stands for any other
-/// place, so "in Switzerland" is not accepted.
+/// The words an accepted label is made of once the job's country phrase and "in the future" are taken out: the words of
+/// asking about work authorization or sponsorship, and nothing that names a place. "in", "within", "throughout", "at" and
+/// every place or company word are not among them, so a label with any of those names something and is left.
+const AUTHORITY_WORDS: &[&str] = &[
+    "a",
+    "an",
+    "are",
+    "authorization",
+    "authorisation",
+    "authorized",
+    "authorised",
+    "be",
+    "can",
+    "currently",
+    "do",
+    "does",
+    "eligible",
+    "future",
+    "h-1b",
+    "h1b",
+    "is",
+    "legally",
+    "need",
+    "needs",
+    "now",
+    "or",
+    "require",
+    "requires",
+    "sponsor",
+    "sponsorship",
+    "the",
+    "to",
+    "visa",
+    "will",
+    "work",
+    "you",
+];
+
+/// Whether a label names no country, in its words or by a code, except the job's own country. The accepted wordings are
+/// those of `AUTHORITY_WORDS`, with "in the country where this job is located" or its like; any other "in", "within" or
+/// place or company word means a place is named.
 fn names_job_country(label: &str) -> bool {
     let mut rest = label.to_string();
     for phrase in JOB_COUNTRY_WORDS {
@@ -626,11 +665,16 @@ fn names_job_country(label: &str) -> bool {
     let names_country = COUNTRY_WORDS
         .iter()
         .any(|(_, names)| names.iter().any(|name| stands(name, label)));
-    !any_word(&rest, &["in"]) && !names_country
+    let plain_words = rest
+        .split(|c: char| !(c.is_alphanumeric() || c == '-'))
+        .filter(|word| !word.is_empty())
+        .all(|word| AUTHORITY_WORDS.contains(&word));
+    !names_country && plain_words
 }
 
-/// The country a job's location is in: the one country that every place of it is in. A two-letter code that is also a
-/// country's code is no sign of a country, unless the place's city is one of the saved target locations.
+/// The country a job's location is in: the one country that every place of it is in. A place that joins two places
+/// ("or", "and", "&", "/") or names two countries has none. A two-letter code that is also a country's code is no sign
+/// of a country, unless the place's city is one of the saved target locations.
 pub fn job_country(location: &str, targets: &[String]) -> Option<&'static str> {
     let places: Vec<PlaceCountry> = place_countries(location);
     if places.is_empty() {
@@ -638,14 +682,27 @@ pub fn job_country(location: &str, targets: &[String]) -> Option<&'static str> {
     }
     let mut found: Option<&'static str> = None;
     for place in places {
+        let joined = place
+            .text
+            .split(' ')
+            .any(|word| matches!(word, "or" | "and" | "&"));
+        if joined {
+            return None;
+        }
         let targeted = targets.iter().any(|target| {
             let city = plain(target.split(',').next().unwrap_or_default());
-            !city.is_empty() && stands(&city, &place.text)
+            !city.is_empty() && (place.text == city || place.text.starts_with(&format!("{city} ")))
         });
         if place.code_only && !targeted {
             return None;
         }
-        let country = place.country.or_else(|| words_country(&place.text))?;
+        let named = countries_in(&place.text);
+        let country = match (place.country, named.as_slice()) {
+            (Some(code), []) => code,
+            (None, [code]) => *code,
+            (Some(code), [named]) if code == *named => code,
+            _ => return None,
+        };
         match found {
             Some(prev) if prev != country => return None,
             _ => found = Some(country),
@@ -654,16 +711,13 @@ pub fn job_country(location: &str, targets: &[String]) -> Option<&'static str> {
     found
 }
 
-/// The one country whose name stands in the text, when only one does.
-fn words_country(text: &str) -> Option<&'static str> {
-    let mut found = COUNTRY_WORDS
+/// The countries whose names stand in the text, each once.
+fn countries_in(text: &str) -> Vec<&'static str> {
+    COUNTRY_WORDS
         .iter()
         .filter(|(_, names)| names.iter().any(|name| stands(name, text)))
-        .map(|(code, _)| *code);
-    match (found.next(), found.next()) {
-        (Some(code), None) => Some(code),
-        _ => None,
-    }
+        .map(|(code, _)| *code)
+        .collect()
 }
 
 /// The job's country for an authority or sponsorship question whose label names none, when the label says the job's.
@@ -703,7 +757,7 @@ fn school_name(details: &Details) -> Option<&str> {
 }
 
 /// The school box: typed from the profile, and the one option with that exact name is chosen. A menu with options
-/// already shown is answered only when one of them is the name.
+/// already shown is answered from them when exactly one is the name, and otherwise the name is typed and searched.
 fn school(item: &Item, details: &Details) -> Decision {
     let leave = Decision::Leave {
         source: Source::Profile,
@@ -737,9 +791,14 @@ fn school(item: &Item, details: &Details) -> Decision {
                     source: Source::Profile,
                     value: Value::Choose(vec![option.clone()]),
                 },
-                _ => Decision::Leave {
+                // The options shown do not name the school, or name it twice: the name is typed, and the search chooses
+                // the one result with that whole name, or none.
+                _ => Decision::Place {
                     source: Source::Profile,
-                    why: Why::NoOption,
+                    value: Value::Exact {
+                        query: name.to_string(),
+                        name: name.to_string(),
+                    },
                 },
             }
         }
@@ -761,22 +820,59 @@ fn follow_up_names(item: &Item) -> Option<Vec<String>> {
     (!names.is_empty()).then_some(names)
 }
 
-/// Whether the nearest earlier menu that has every named thing as an option chose none of them. Only a choice that code
-/// placed counts: anything else is unsure, so the box stays counted.
-fn earlier_excludes(items: &[Item], decisions: &[Decision], at: usize, names: &[String]) -> bool {
-    let Some(earlier) = (0..at).rev().find(|&j| {
+/// The nearest earlier menu before a follow-up box whose options hold every named thing.
+fn follow_up_menu(items: &[Item], at: usize, names: &[String]) -> Option<usize> {
+    (0..at).rev().find(|&j| {
         names
             .iter()
             .all(|name| items[j].options.iter().any(|option| plain(option) == *name))
-    }) else {
-        return false;
-    };
-    match &decisions[earlier] {
+    })
+}
+
+/// Whether a decision chose some options, and none of them is a named thing. Only a choice that code placed counts:
+/// anything else is unsure, so the box stays counted.
+fn chose_none_of(decision: &Decision, names: &[String]) -> bool {
+    match decision {
         Decision::Place {
             value: Value::Choose(chosen),
             ..
         } => !chosen.is_empty() && chosen.iter().all(|option| !names.contains(&plain(option))),
         _ => false,
+    }
+}
+
+/// Whether the nearest earlier menu that has every named thing as an option chose none of them.
+fn earlier_excludes(items: &[Item], decisions: &[Decision], at: usize, names: &[String]) -> bool {
+    follow_up_menu(items, at, names)
+        .is_some_and(|earlier| chose_none_of(&decisions[earlier], names))
+}
+
+/// Judges each follow-up box that is "not needed" again, from what the form finally holds. `in_form[j]` says that field
+/// `j` is filled and passed the check. A box stays not needed only while the nearest menu that its condition names is in
+/// the form and chose none of the named things. Any other box is left for the person, as a box that is unsure is.
+pub fn settle_follow_ups(items: &[Item], decisions: &mut [Decision], in_form: &[bool]) {
+    for at in 0..items.len().min(decisions.len()) {
+        if !matches!(
+            decisions.get(at),
+            Some(Decision::Leave {
+                why: Why::NotNeeded,
+                ..
+            })
+        ) {
+            continue;
+        }
+        let Some(names) = items.get(at).and_then(follow_up_names) else {
+            continue;
+        };
+        let holds = follow_up_menu(items, at, &names).is_some_and(|earlier| {
+            in_form.get(earlier) == Some(&true) && chose_none_of(&decisions[earlier], &names)
+        });
+        if !holds {
+            decisions[at] = Decision::Leave {
+                source: Source::You,
+                why: Why::OnlyYou,
+            };
+        }
     }
 }
 

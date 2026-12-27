@@ -783,3 +783,212 @@ fn a_follow_up_box_whose_condition_does_not_hold_is_not_needed() {
         }
     );
 }
+
+#[test]
+fn a_label_that_names_another_place_or_company_site_is_left_even_without_a_country_word() {
+    let answers = [
+        answered("work_authorized", Some("US"), "yes"),
+        answered("sponsorship_now", Some("US"), "no"),
+    ];
+    for label in [
+        "Are you legally authorized to work within Switzerland?",
+        "Are you eligible to work within the European Union?",
+        "Are you legally authorized to work throughout Europe?",
+        "Are you authorized to work at our London office?",
+        "Do you currently hold Canadian work authorization?",
+        "Are you authorized to work for our Israeli entity?",
+        "Will you require sponsorship for a Swiss work visa?",
+        "Will you require a Schengen visa or sponsorship to work at our Zurich office?",
+    ] {
+        let item = keyed("a", label, Control::Combobox, &["Yes", "No"]);
+        let decided = decide_at(
+            core::slice::from_ref(&item),
+            &answers,
+            Some("Acme"),
+            Some("New York City"),
+        );
+        assert_eq!(left(&decided[0]), Why::OnlyYou, "{label}");
+    }
+}
+
+#[test]
+fn a_job_that_names_two_countries_or_a_choice_of_them_has_no_country() {
+    let answers = [
+        answered("work_authorized", Some("US"), "yes"),
+        answered("sponsorship_now", Some("US"), "no"),
+    ];
+    let item = keyed("a", WORK_IN_COUNTRY, Control::Combobox, &["Yes", "No"]);
+    for location in [
+        "US / UK",
+        "New York or London",
+        "Remote (US or Germany)",
+        "New York, NY or London, United Kingdom",
+        "United States, India",
+        "New York, NY · London, United Kingdom",
+    ] {
+        let decided = decide_at(
+            core::slice::from_ref(&item),
+            &answers,
+            Some("Acme"),
+            Some(location),
+        );
+        assert_eq!(left(&decided[0]), Why::OnlyYou, "location {location:?}");
+    }
+    let decided = decide_at(
+        core::slice::from_ref(&item),
+        &answers,
+        Some("Acme"),
+        Some("Remote - US"),
+    );
+    assert_eq!(chosen(decided[0].clone()), ["Yes"]);
+}
+
+#[test]
+fn a_saved_target_city_counts_only_as_its_own_city_and_a_code_only_place_only_when_targeted() {
+    let answers = [
+        answered("work_authorized", Some("US"), "yes"),
+        answered("target_locations", None, "San Francisco, CA"),
+    ];
+    let item = keyed("a", WORK_IN_COUNTRY, Control::Combobox, &["Yes", "No"]);
+    let decided = decide_at(
+        core::slice::from_ref(&item),
+        &answers,
+        Some("Acme"),
+        Some("South San Francisco, CA"),
+    );
+    assert_eq!(left(&decided[0]), Why::OnlyYou);
+    let decided = decide_at(
+        core::slice::from_ref(&item),
+        &answers,
+        Some("Acme"),
+        Some("San Francisco, CA"),
+    );
+    assert_eq!(chosen(decided[0].clone()), ["Yes"]);
+
+    let berlin = [
+        answered("work_authorized", Some("US"), "yes"),
+        answered("target_locations", None, "Berlin"),
+    ];
+    let decided = decide_at(
+        core::slice::from_ref(&item),
+        &berlin,
+        Some("Acme"),
+        Some("Berlin, DE"),
+    );
+    assert_eq!(chosen(decided[0].clone()), ["Yes"]);
+    let untargeted = [answered("work_authorized", Some("US"), "yes")];
+    let decided = decide_at(
+        core::slice::from_ref(&item),
+        &untargeted,
+        Some("Acme"),
+        Some("Berlin, DE"),
+    );
+    assert_eq!(left(&decided[0]), Why::OnlyYou);
+}
+
+#[test]
+fn a_school_menu_that_shows_other_options_is_typed_and_matched_as_a_whole() {
+    let mut details = details();
+    details.education = vec![axoflow_pipeline::profile::Education {
+        school: Some("University of Michigan - Ann Arbor".to_string()),
+        ..Default::default()
+    }];
+    let context = Context {
+        details: &details,
+        answers: &[],
+        company: Some("Acme"),
+        location: None,
+        has_resume: true,
+    };
+    let shown = keyed(
+        "s",
+        "School",
+        Control::Combobox,
+        &[
+            "Michigan State University",
+            "University of Michigan - Dearborn",
+        ],
+    );
+    let decided = decide(core::slice::from_ref(&shown), &context);
+    assert_eq!(
+        decided[0],
+        Decision::Place {
+            source: Source::Profile,
+            value: Value::Exact {
+                query: "University of Michigan - Ann Arbor".to_string(),
+                name: "University of Michigan - Ann Arbor".to_string(),
+            },
+        }
+    );
+    let two = keyed(
+        "s",
+        "School",
+        Control::Combobox,
+        &[
+            "University of Michigan - Ann Arbor",
+            "University of Michigan - Ann Arbor",
+        ],
+    );
+    let decided = decide(core::slice::from_ref(&two), &context);
+    assert!(matches!(
+        decided[0],
+        Decision::Place {
+            value: Value::Exact { .. },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_follow_up_box_is_judged_again_from_what_the_earlier_field_holds() {
+    use axoflow_pipeline::formfill::settle_follow_ups;
+    let heard = keyed(
+        "h",
+        "How did you hear about this job?",
+        Control::Combobox,
+        &[
+            "Braze careers site",
+            "LinkedIn",
+            "Braze Employee",
+            "Conference / Event / Career Fair",
+            "Other",
+        ],
+    );
+    let follow = Item {
+        required: false,
+        ..keyed(
+            "f",
+            "If you chose Braze Employee, Conference / Event / Career Fair, or Other, please specify here:",
+            Control::Input,
+            &[],
+        )
+    };
+    let items = [heard, follow];
+    let decided = decide_at(&items, &[], Some("Braze"), None);
+    let not_needed = Decision::Leave {
+        source: Source::Rule,
+        why: Why::NotNeeded,
+    };
+    assert_eq!(decided[1], not_needed);
+
+    // The earlier field is in the form: the box stays not needed.
+    let mut kept = decided.clone();
+    settle_follow_ups(&items, &mut kept, &[true, true]);
+    assert_eq!(kept[1], not_needed);
+
+    // The earlier field was left, or failed the check: the box is counted as left.
+    for in_form in [[false, true], [false, false]] {
+        let mut settled = decided.clone();
+        settle_follow_ups(&items, &mut settled, &in_form);
+        assert_eq!(left(&settled[1]), Why::OnlyYou, "{in_form:?}");
+    }
+
+    // The earlier field chose one of the named options: the box is counted.
+    let mut chose = decided.clone();
+    chose[0] = Decision::Place {
+        source: Source::Rule,
+        value: Value::Choose(vec!["Braze Employee".to_string()]),
+    };
+    settle_follow_ups(&items, &mut chose, &[true, true]);
+    assert_eq!(left(&chose[1]), Why::OnlyYou);
+}

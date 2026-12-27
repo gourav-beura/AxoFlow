@@ -163,6 +163,7 @@ enum WireNote {
     SeveralMatches,
     NoResultInTime,
     School,
+    SchoolSeveral,
     NotNeeded,
 }
 
@@ -178,6 +179,7 @@ fn wire_note(note: Note) -> WireNote {
         Note::SeveralMatches => WireNote::SeveralMatches,
         Note::NoResultInTime => WireNote::NoResultInTime,
         Note::School => WireNote::School,
+        Note::SchoolSeveral => WireNote::SchoolSeveral,
         Note::NotNeeded => WireNote::NotNeeded,
     }
 }
@@ -258,6 +260,7 @@ impl From<WireField> for Field {
                 WireNote::SeveralMatches => Note::SeveralMatches,
                 WireNote::NoResultInTime => Note::NoResultInTime,
                 WireNote::School => Note::School,
+                WireNote::SchoolSeveral => Note::SchoolSeveral,
                 WireNote::NotNeeded => Note::NotNeeded,
             }),
             control: match field.control {

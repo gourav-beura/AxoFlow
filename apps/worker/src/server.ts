@@ -45,6 +45,7 @@ const NOTES: readonly Note[] = [
   "several_matches",
   "no_result_in_time",
   "school",
+  "school_several",
   "not_needed",
 ];
 const COMPARES: readonly Compare[] = ["exact", "digits"];

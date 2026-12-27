@@ -150,17 +150,18 @@ export const failedFirst = (fields: readonly FillField[]): readonly FillField[] 
   ...fields.filter((field) => field.reason === null),
 ];
 
-const NOTES: { readonly [note in Note]: string } = {
+// The notes whose reason the API sends as a sentence of its own, under the field: the state then says only that it is left.
+type Reasoned = "no_match" | "several_matches" | "no_result_in_time" | "school" | "school_several";
+const reasoned = (note: Note): note is Reasoned =>
+  ["no_match", "several_matches", "no_result_in_time", "school", "school_several"].includes(note);
+
+const NOTES: { readonly [note in Exclude<Note, Reasoned>]: string } = {
   choice: "a menu or a choice",
   file: "a file",
   question: "a question for you",
   not_in_profile: "not in your profile",
   name_unclear: "your name isn't two words",
   has_other_text: "the box has other text",
-  no_match: "no search result is your city, region and country",
-  several_matches: "more than one search result is your city, region and country",
-  no_result_in_time: "the search gave no result in time",
-  school: "no school in the list has exactly your school's name",
   not_needed: "not needed",
 };
 
@@ -173,5 +174,6 @@ export function fieldText({ status, note }: FillField, over: boolean): string {
   if (status === "typing") return "Typing";
   if (status === "waiting") return "Waiting";
   if (note === "not_needed") return "Not needed";
-  return note === null ? "Left for you" : `Left for you: ${NOTES[note]}`;
+  if (note === null || reasoned(note)) return "Left for you";
+  return `Left for you: ${NOTES[note]}`;
 }

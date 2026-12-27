@@ -40,8 +40,8 @@ async function click(target: ElementHandle<Element>, limit: number): Promise<boo
   return true;
 }
 
-/** The options of the list the input names, as they are now. */
-function listed(input: Element): { texts: string[]; multiple: boolean } {
+/** The options of the list the input names, as they are now, and whether the input says it is still searching. */
+function listed(input: Element): { texts: string[]; multiple: boolean; busy: boolean } {
   const names = (input.getAttribute("aria-controls") ?? input.getAttribute("aria-owns") ?? "").split(/\s+/);
   const lists = names.map((id) => document.getElementById(id)).filter((list) => list !== null);
   const options = lists.flatMap((list) => [...list.querySelectorAll("[role=option]")]);
@@ -52,6 +52,7 @@ function listed(input: Element): { texts: string[]; multiple: boolean } {
         list.getAttribute("aria-multiselectable") === "true" ||
         list.querySelector("[aria-multiselectable=true]") !== null,
     ),
+    busy: input.getAttribute("aria-busy") === "true",
   };
 }
 
@@ -158,11 +159,12 @@ export function isName(option: string, name: string): boolean {
 }
 
 /** What a search came to: the text chosen, or why none was. `no_result` is a search with no result within the wait. */
-export type Outcome = { chosen: string } | { failed: "no_match" | "several" | "no_result" };
+export type Outcome = { chosen: string } | { failed: "no_match" | "several" | "no_result" | "not_clicked" };
 
 /**
  * Types the query into a search box and chooses the only result that passes. Without one, the box is left empty and
- * the outcome says why: no result passed, more than one did, or no result came within the wait.
+ * the outcome says why: no result passed, more than one did, no result came within the wait, or the one result could
+ * not be clicked. A search that answered with an empty list, and is not still searching, is no match.
  */
 export async function search(
   box: Locator,
@@ -179,10 +181,12 @@ export async function search(
     const found = shown.texts.flatMap((text, index) => (passes(text) ? [index] : []));
     if (found.length > 1) return { failed: "several" };
     const index = found[0];
-    if (index === undefined) return { failed: shown.texts.length === 0 ? "no_result" : "no_match" };
-    if (!(await clickOption(box, index, waits))) return { failed: "no_match" };
+    if (index === undefined) {
+      return { failed: shown.texts.length === 0 && shown.busy ? "no_result" : "no_match" };
+    }
+    if (!(await clickOption(box, index, waits))) return { failed: "not_clicked" };
     chosen = shown.texts[index] ?? null;
-    return chosen === null ? { failed: "no_match" } : { chosen };
+    return chosen === null ? { failed: "not_clicked" } : { chosen };
   } finally {
     if (chosen === null) await box.fill("", { timeout: waits.action }).catch(() => undefined);
     await shut(box, waits);

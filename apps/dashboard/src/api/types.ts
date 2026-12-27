@@ -10,7 +10,7 @@ export type FillField = {
   label: string;
   required: boolean;
   status: "waiting" | "typing" | "filled" | "already_there" | "left_for_you" | "could_not_fill";
-  note: "choice" | "file" | "question" | "not_in_profile" | "name_unclear" | "has_other_text" | "no_match" | "several_matches" | "no_result_in_time" | "school" | "not_needed" | null;
+  note: "choice" | "file" | "question" | "not_in_profile" | "name_unclear" | "has_other_text" | "no_match" | "several_matches" | "no_result_in_time" | "school" | "school_several" | "not_needed" | null;
   source: "profile" | "saved_answer" | "write" | "resume" | "rule" | "you" | null;
   answer: string | null;
   round: number | null;

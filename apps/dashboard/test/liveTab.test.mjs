@@ -134,6 +134,18 @@ test("pictures are asked for only while the tab is chosen and the page is visibl
   await page.unmount();
 });
 
+test("a fill being opened says the step it is in, while the form is read and the letter waited for", async () => {
+  const page = await open(fill("opening", null, "can_start", { step: "reading" }));
+  assert.match(live(page).textContent, /Reading the form, round 1 of 2/);
+  await page.unmount();
+  const waiting = await open(fill("opening", null, "can_start", { step: "waiting_for_letter" }));
+  assert.match(live(waiting).textContent, /Waiting for your cover letter, round 1 of 2/);
+  await waiting.unmount();
+  const first = await open(fill("opening", null, "can_start"));
+  assert.match(live(first).textContent, /Opening the form/);
+  await first.unmount();
+});
+
 test("an open fill says its step and round, and only typing can pause", async () => {
   const page = await open(fill("filling", null, "can_start", { step: "checking", round: 2 }));
   assert.match(live(page).textContent, /Checking the answers, round 2 of 2/);

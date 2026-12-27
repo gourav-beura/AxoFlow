@@ -14,14 +14,16 @@ export const needsFirst = (rows: readonly FillRow[]): readonly FillRow[] => [
 
 // The step of an open fill that is not typing: it has words, where typing counts fields.
 export const stepText = (row: FillRow): string | undefined =>
-  row.state === "filling" && row.step !== null && row.step !== "filling" ? STEPS[row.step] : undefined;
+  (row.state === "filling" || row.state === "opening") && row.step !== null && row.step !== "filling"
+    ? STEPS[row.step]
+    : undefined;
 
 // The state in words, for every state but typing, which counts.
 export function rowText(row: FillRow): string {
   if (row.state === "waiting") {
     return row.position === null ? "Waiting" : `Waiting, ${ordinal(row.position)} in line`;
   }
-  if (row.state === "opening") return "Opening the form";
+  if (row.state === "opening") return stepText(row) ?? "Opening the form";
   if (row.state === "pausing") return "Pausing";
   if (row.state === "paused") return "Paused";
   if (row.state === "needs_you") return "Needs you";

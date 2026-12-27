@@ -24,7 +24,9 @@ export function stateText(
   { state, step, round, verdict }: Pick<FillSession, "state" | "step" | "round" | "verdict">,
   position: number | null,
 ): string {
-  if (state === "filling" && step !== null) return `${STEPS[step] ?? STATES.filling}, round ${String(round)} of 2`;
+  if ((state === "filling" || state === "opening") && step !== null) {
+    return `${STEPS[step] ?? STATES[state]}, round ${String(round)} of 2`;
+  }
   if (state === "done" && verdict !== null) return verdict === "approved" ? "Filled and approved" : "Needs you";
   return state === "waiting" && position !== null ? `${STATES[state]}, ${ordinal(position)} in line` : STATES[state];
 }

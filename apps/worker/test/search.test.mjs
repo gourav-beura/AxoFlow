@@ -19,11 +19,13 @@ after(async () => {
 
 /**
  * A search box that shows, for each typed text, the results the map gives it. Nothing is shown for any other text.
- * `delay` shows the results that long after the typing, and `busy` never shows them, with the box saying it is still
- * searching. `silent` never shows them and never says it is searching, as a box that has not answered. `linked` puts each result inside a link, which a click may not reach, and `drop` empties the box a moment
+ * A text with no result shows a list that says so. `delay` shows the results that long after the typing, and `busy`
+ * never shows them, with the box saying it is still searching. `silent` never shows them and never says it is
+ * searching, as a box that has not answered. `open` makes the box say it is open and show a list with that text from
+ * the start, as the real boxes do, and `delay` then never says it is busy. `linked` puts each result inside a link, which a click may not reach, and `drop` empties the box a moment
  * after a result is chosen, as a page may.
  */
-const search = (id, results, { delay = 0, busy = false, silent = false, linked = false, drop = false } = {}) => `<label for="${id}">Search*</label>
+const search = (id, results, { delay = 0, busy = false, silent = false, open = null, linked = false, drop = false } = {}) => `<label for="${id}">Search*</label>
   <div class="control"><div class="value"><span class="single"></span><input id="${id}" role="combobox" autocomplete="off"></div></div>
   <script>(() => {
     const results = ${JSON.stringify(results)};
@@ -43,11 +45,23 @@ const search = (id, results, { delay = 0, busy = false, silent = false, linked =
         if (${linked}) { const link = document.createElement("a"); link.href = "#"; link.append(option); list.append(link); }
         else list.append(option);
       }
+      if (list.childElementCount === 0) list.textContent = "No options";
       input.closest(".control").append(list); input.setAttribute("aria-controls", list.id);
     };
+    const open = ${JSON.stringify(open)};
+    if (open !== null) {
+      list = document.createElement("div"); list.id = "${id}-places"; list.setAttribute("role", "listbox");
+      list.style.minHeight = "10px"; list.textContent = open;
+      input.closest(".control").append(list); input.setAttribute("aria-controls", list.id);
+      input.setAttribute("aria-expanded", "true");
+    }
     input.addEventListener("input", () => {
       if (${silent}) return;
       if (${busy}) { input.setAttribute("aria-busy", "true"); return; }
+      if (open !== null) {
+        if (${delay} > 0) setTimeout(show, ${delay});
+        return;
+      }
       if (${delay} > 0) {
         input.setAttribute("aria-busy", "true");
         setTimeout(() => { input.setAttribute("aria-busy", "false"); show(); }, ${delay});
@@ -150,6 +164,21 @@ describe("a search box", () => {
     assert.equal(field.note, "no_result_in_time", JSON.stringify(field));
     assert.equal(shown, "");
   });
+
+  for (const [name, shows] of [["open_empty", ""], ["open_loading", "Loading..."]]) {
+    it(`does not take an open box that shows "${shows}" for one that found nothing`, async () => {
+      const { field, shown } = await fill(name, cities.retry, {
+        search: { query: "Chicago", retry: "Chicago IL", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] },
+      }, { open: shows, delay: 60000 });
+      assert.equal(field.status, "left_for_you");
+      assert.equal(field.note, "no_result_in_time", JSON.stringify(field));
+      assert.equal(shown, "");
+
+      const school = "University of Michigan - Ann Arbor";
+      const late = await fill(`${name}_school`, {}, { exact: { query: school, name: school } }, { open: shows, delay: 60000 });
+      assert.equal(late.field.note, "no_result_in_time", JSON.stringify(late.field));
+    });
+  }
 
   it("says that more than one result matches, and leaves the box empty", async () => {
     const { field, shown } = await fill("several", cities.several, {

@@ -908,6 +908,51 @@ async fn a_follow_up_box_whose_earlier_field_is_left_is_counted_as_left() {
     assert_eq!(follow["status"], json!("left_for_you"), "{session}");
 }
 
+/// A fill that halts is not checked, but its follow-up box is still judged: the earlier menu was not filled, so the box
+/// is counted as left.
+#[tokio::test]
+async fn a_halted_fill_still_counts_a_follow_up_box_whose_earlier_field_is_left() {
+    let fields = vec![
+        field("f1", "First Name*", "input", &[], true),
+        field(
+            "f5",
+            "How did you hear about this job?*",
+            "combobox",
+            &["LinkedIn", "Acme careers page", "Other"],
+            true,
+        ),
+        field(
+            "f9",
+            "If you chose LinkedIn, Other, please specify here:",
+            "input",
+            &[],
+            false,
+        ),
+    ];
+    let app = app("follow up halted", fields, good(), true).await;
+    {
+        let mut form = app.page.0.lock().unwrap();
+        form.unfilled = vec!["f5".to_string()];
+        // The page grows past 200 fields, which halts the fill.
+        form.reveals = (0..200)
+            .map(|n| {
+                field(
+                    &format!("x{n}"),
+                    &format!("Extra question {n}"),
+                    "input",
+                    &[],
+                    false,
+                )
+            })
+            .collect();
+    }
+    let session = app.finished().await;
+    assert_ne!(session["verdict"], "approved", "{session}");
+    assert_eq!(app.page.0.lock().unwrap().plans.len(), 1);
+    let follow = of(&session, "If you chose");
+    assert_eq!(follow["note"], json!("question"), "{session}");
+}
+
 /// A follow-up box that does not apply is planned as not needed: the box reads so, and it is in neither count.
 #[tokio::test]
 async fn a_follow_up_box_that_does_not_apply_is_not_needed_and_not_asked() {

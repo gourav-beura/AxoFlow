@@ -14,9 +14,9 @@ mod url_key;
 
 pub use experience::required_years;
 pub use filters::{hard_filter, refuses_sponsorship};
-pub use place::{
-    PlaceCountry, complete_place, cut_places, place_countries, says_remote, states_no_place,
-    wanted_first,
+pub use place::{complete_place, cut_places, says_remote, states_no_place, wanted_first};
+pub(crate) use place::{
+    is_country_code, known_place_country, state_code_country, state_name_country,
 };
 pub use prescore::{Prescore, Signal, Signals, WEIGHTS, prescore};
 pub use rule::Rule;

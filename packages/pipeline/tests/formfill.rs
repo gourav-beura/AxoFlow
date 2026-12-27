@@ -10,7 +10,7 @@ use axoflow_pipeline::answers::{Key, Reply, check_key};
 use axoflow_pipeline::fill::Kind;
 use axoflow_pipeline::formfill::{
     Asked, Context, Control, Decision, Item, Reading, Source, Value, Why, Written, after_reading,
-    check_written, country_named, decide,
+    check_written, country_named, decide, job_country,
 };
 use axoflow_pipeline::profile::Details;
 
@@ -1037,4 +1037,88 @@ fn a_follow_up_box_is_judged_again_from_what_the_earlier_field_holds() {
     };
     settle_follow_ups(&items, &mut chose, &[true, true]);
     assert_eq!(left(&chose[1]), Why::OnlyYou);
+}
+
+#[test]
+fn a_second_place_behind_any_sign_or_word_leaves_the_job_with_no_country() {
+    for location in [
+        "New York - London",
+        "New York – London",
+        "New York — London",
+        "New York-London",
+        "NYC - London",
+        "London - New York, NY",
+        "US - London",
+        "Canada - London",
+        "Austin, TX - London",
+        "Remote - US - London",
+        "New York (London)",
+        "New York, NY (London)",
+        "US (London)",
+        "New York to London",
+        "New York to London, UK",
+        "London to New York, NY",
+        "New York & London",
+        "Austin, TX & London",
+        "New York/London",
+        "New York + London",
+        "New York or London, UK",
+        "London and New York, NY",
+        "New York, NY and Remote in London",
+        "New York x London",
+        "New York → London",
+        "New York: London",
+        "London New York, NY",
+        "London, New York",
+        "New York, London",
+        "London, USA",
+        "Toronto, United States",
+        "London, New York, NY",
+        "Ontario, New York",
+        "Tbilisi, Georgia",
+        "Georgia",
+        "New York, Canada",
+        "Canada, NY",
+        "US, Canada",
+        "New York, NY · London",
+        "Remote or Hybrid",
+        "Remote in the US",
+        "Hybrid",
+        "Remote · Hybrid",
+    ] {
+        assert_eq!(job_country(location, &[]), None, "location {location:?}");
+    }
+}
+
+#[test]
+fn remote_and_hybrid_leave_a_job_in_its_one_country() {
+    for (location, country) in [
+        ("US, Remote", "US"),
+        ("New York, NY, Remote", "US"),
+        ("Austin, TX, Hybrid", "US"),
+        ("New York, NY, United States, Remote", "US"),
+        ("Remote - US", "US"),
+        ("Remote – US", "US"),
+        ("US - Remote", "US"),
+        ("Remote (US)", "US"),
+        ("New York, NY (Hybrid)", "US"),
+        ("Hybrid - Austin, TX", "US"),
+        ("New York, NY · Remote", "US"),
+        ("CAN, BC, Remote", "CA"),
+        ("USA, UT, Salt Lake City", "US"),
+        ("Toronto, Ontario, CA", "CA"),
+        ("London, Ontario", "CA"),
+        ("London, United Kingdom", "GB"),
+        ("California, United States", "US"),
+        ("Washington, D.C.", "US"),
+        ("Atlanta, Georgia, USA", "US"),
+        ("New York City", "US"),
+        ("NYC", "US"),
+    ] {
+        assert_eq!(
+            job_country(location, &[]),
+            Some(country),
+            "location {location:?}"
+        );
+    }
 }

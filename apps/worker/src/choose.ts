@@ -41,15 +41,14 @@ async function click(target: ElementHandle<Element>, limit: number): Promise<boo
 }
 
 /**
- * The options of the list the input names, as they are now; whether the input says it is still searching; and whether
- * the box has answered: its list is shown, or it has opened, and it is not still searching.
+ * The options of the list the input names, as they are now; and whether that list is shown, is not busy and says in
+ * words that there is no result. A box that is only open, or shows an empty or a loading list, has not said so.
  */
-function listed(input: Element): { texts: string[]; multiple: boolean; busy: boolean; answered: boolean } {
+function listed(input: Element): { texts: string[]; multiple: boolean; none: boolean } {
   const names = (input.getAttribute("aria-controls") ?? input.getAttribute("aria-owns") ?? "").split(/\s+/);
   const lists = names.map((id) => document.getElementById(id)).filter((list) => list !== null);
   const options = lists.flatMap((list) => [...list.querySelectorAll("[role=option]")]);
-  const busy = input.getAttribute("aria-busy") === "true";
-  const shown = lists.some((list) => list instanceof HTMLElement && list.offsetParent !== null);
+  const says = /^(no (matching )?(options|results?|matches)( found)?|nothing found)\.?$/i;
   return {
     texts: options.slice(0, 301).map((option) => option.textContent.replace(/\s+/g, " ").trim().slice(0, 200)),
     multiple: lists.some(
@@ -57,8 +56,14 @@ function listed(input: Element): { texts: string[]; multiple: boolean; busy: boo
         list.getAttribute("aria-multiselectable") === "true" ||
         list.querySelector("[aria-multiselectable=true]") !== null,
     ),
-    busy,
-    answered: !busy && (shown || input.getAttribute("aria-expanded") === "true"),
+    none:
+      input.getAttribute("aria-busy") !== "true" &&
+      lists.some(
+        (list) =>
+          list instanceof HTMLElement &&
+          list.offsetParent !== null &&
+          says.test(list.textContent.replace(/\s+/g, " ").trim()),
+      ),
   };
 }
 
@@ -170,8 +175,8 @@ export type Outcome = { chosen: string } | { failed: "no_match" | "several" | "n
 /**
  * Types the query into a search box and chooses the only result that passes. Without one, the box is left empty and
  * the outcome says why: no result passed, more than one did, no result came within the wait, or the one result could
- * not be clicked. A search that answered with an empty list is no match; a box that has shown no list by the wait's end,
- * or is still searching, had no result in time.
+ * not be clicked. An empty list is no match only when it says that there is no result; a box that has said nothing by
+ * the wait's end had no result in time.
  */
 export async function search(
   box: Locator,
@@ -189,8 +194,7 @@ export async function search(
     if (found.length > 1) return { failed: "several" };
     const index = found[0];
     if (index === undefined) {
-      // A list with no option that has not answered is a search that came to no result in time.
-      return { failed: shown.texts.length === 0 && !shown.answered ? "no_result" : "no_match" };
+      return { failed: shown.texts.length === 0 && !shown.none ? "no_result" : "no_match" };
     }
     if (!(await clickOption(box, index, waits))) return { failed: "not_clicked" };
     chosen = shown.texts[index] ?? null;

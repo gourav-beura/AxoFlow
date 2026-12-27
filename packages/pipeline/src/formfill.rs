@@ -13,7 +13,7 @@ use crate::fill::{Compare, FormField, Kind, plan};
 use crate::letter::{Sentence, code_findings};
 use crate::profile::Details;
 use crate::scoring::{plain, stands};
-use crate::screen::{PlaceCountry, place_countries};
+use crate::screen::{is_country_code, known_place_country, state_code_country, state_name_country};
 
 /// The most fields of a form that is filled. A longer one needs you.
 pub const MAX_FIELDS: usize = 200;
@@ -672,81 +672,286 @@ fn names_job_country(label: &str) -> bool {
     !names_country && plain_words
 }
 
-/// The characters that join the parts of a location: a place's own separators, and the signs "/", "&" and "+".
-const LOCATION_JOINS: [char; 8] = ['/', '&', '+', '·', ';', '|', '\n', '\r'];
+/// What parts one place of a location from the next. Every other sign stays in its place, which then is not read.
+const PLACE_BREAKS: [char; 5] = ['·', ';', '|', '\n', '\r'];
 
-/// The job's country: the one country that every part of its location is in. A part is a place or one of the places a
-/// sign or a word joins, and a part is read only when it is positively in that country: a part whose country no word or
-/// region names, such as a town after a state, is left to the person. A part joined by a comma after its first one must
-/// name its own country or state. A two-letter code that is also a country's code is no sign of a country, unless the
-/// place's city is one of the saved target locations.
+/// A location is a feed's text, which is untrusted. A longer one is not read.
+const LOCATION_LIMIT: usize = 500;
+
+/// Words that join two places or point away from one, so a town's name that holds one is not read.
+const NOT_IN_A_TOWN: &[&str] = &[
+    "and",
+    "also",
+    "either",
+    "except",
+    "excluding",
+    "from",
+    "hybrid",
+    "in",
+    "near",
+    "not",
+    "or",
+    "outside",
+    "plus",
+    "remote",
+    "then",
+    "to",
+    "versus",
+    "via",
+    "vs",
+    "with",
+    "within",
+];
+
+/// Cities outside the United States, each with its country. Beside another country, or beside a state whose name is
+/// also a city's, one of these may be a second place.
+const WORLD_CITIES: &[(&str, &str)] = &[
+    ("amsterdam", "NL"),
+    ("bangalore", "IN"),
+    ("barcelona", "ES"),
+    ("beijing", "CN"),
+    ("bengaluru", "IN"),
+    ("berlin", "DE"),
+    ("brussels", "BE"),
+    ("copenhagen", "DK"),
+    ("delhi", "IN"),
+    ("dubai", "AE"),
+    ("dublin", "IE"),
+    ("gurgaon", "IN"),
+    ("hong kong", "HK"),
+    ("hyderabad", "IN"),
+    ("lisbon", "PT"),
+    ("london", "GB"),
+    ("madrid", "ES"),
+    ("melbourne", "AU"),
+    ("milan", "IT"),
+    ("montreal", "CA"),
+    ("mumbai", "IN"),
+    ("munich", "DE"),
+    ("oslo", "NO"),
+    ("ottawa", "CA"),
+    ("paris", "FR"),
+    ("prague", "CZ"),
+    ("pune", "IN"),
+    ("rome", "IT"),
+    ("sao paulo", "BR"),
+    ("seoul", "KR"),
+    ("shanghai", "CN"),
+    ("stockholm", "SE"),
+    ("sydney", "AU"),
+    ("tel aviv", "IL"),
+    ("tokyo", "JP"),
+    ("toronto", "CA"),
+    ("vancouver", "CA"),
+    ("vienna", "AT"),
+    ("warsaw", "PL"),
+    ("zurich", "CH"),
+];
+
+/// The job's country: the one country that every place of its location is in. A location is read only when every part
+/// of it is positively understood (`place_country`). Any sign or word that is not accounted for, such as a dash, "/",
+/// "&", "or", "to" or a bracket, leaves the job with no country, and the question to the person. "Remote" and "Hybrid"
+/// say nothing about the country.
 pub fn job_country(location: &str, targets: &[String]) -> Option<&'static str> {
+    if location.len() > LOCATION_LIMIT {
+        return None;
+    }
     let mut found: Option<&'static str> = None;
-    for piece in location.split(LOCATION_JOINS) {
-        if piece.trim().is_empty() {
+    for place in location.split(PLACE_BREAKS) {
+        let parts: Vec<&str> = place
+            .split(',')
+            .map(without_work_mode)
+            .filter(|part| !part.is_empty())
+            .collect();
+        if parts.is_empty() {
             continue;
         }
-        // The first comma part may be a town that no list names: "London, United Kingdom". Each later part names a
-        // state, a province or a country, or the place is not read.
-        if piece
-            .split(',')
-            .skip(1)
-            .any(|part| !part.trim().is_empty() && !names_a_place(part))
-        {
+        let country = place_country(&parts, targets)?;
+        if found.is_some_and(|other| other != country) {
             return None;
         }
-        let spots: Vec<PlaceCountry> = place_countries(piece);
-        if spots.is_empty() {
-            return None;
-        }
-        for spot in spots {
-            let targeted = targets.iter().any(|target| {
-                let city = plain(target.split(',').next().unwrap_or_default());
-                !city.is_empty()
-                    && (spot.text == city || spot.text.starts_with(&format!("{city} ")))
-            });
-            if spot.code_only && !targeted {
-                return None;
-            }
-            if spot.both
-                || spot
-                    .text
-                    .split(' ')
-                    .any(|word| matches!(word, "or" | "and"))
-            {
-                return None;
-            }
-            let named = countries_in(&spot.text);
-            let country = match (spot.country, named.as_slice()) {
-                (Some(code), []) => code,
-                (None, [code]) => *code,
-                (Some(code), [named]) if code == *named => code,
-                _ => return None,
-            };
-            match found {
-                Some(prev) if prev != country => return None,
-                _ => found = Some(country),
-            }
-        }
+        found = Some(country);
     }
     found
 }
 
-/// Whether a part of a location names its own country or state: a region, a country word or a code that is one.
-fn names_a_place(part: &str) -> bool {
-    place_countries(part)
-        .iter()
-        .any(|spot| spot.country.is_some() || spot.code_only)
-        || !countries_in(&plain(part)).is_empty()
+/// A part without "Remote" or "Hybrid" at its start or end: "Remote - US", "US (Remote)", "Remote (US)".
+fn without_work_mode(part: &str) -> &str {
+    const DASHES: [char; 4] = ['-', '\u{2013}', '\u{2014}', '\u{2212}'];
+    let apart = |c: char| c.is_whitespace() || DASHES.contains(&c);
+    let mut rest = part.trim();
+    loop {
+        let before = rest;
+        for mode in ["remote", "hybrid"] {
+            if rest.eq_ignore_ascii_case(mode) {
+                return "";
+            }
+            if let Some((head, tail)) = rest.split_at_checked(mode.len())
+                && head.eq_ignore_ascii_case(mode)
+                && tail.starts_with(apart)
+            {
+                let tail = tail.trim_start_matches(apart);
+                rest = tail
+                    .strip_prefix('(')
+                    .and_then(|inner| inner.strip_suffix(')'))
+                    .unwrap_or(tail)
+                    .trim();
+            }
+            if let Some(at) = rest.len().checked_sub(mode.len())
+                && let Some((head, tail)) = rest.split_at_checked(at)
+                && tail.eq_ignore_ascii_case(mode)
+                && head.ends_with(apart)
+            {
+                rest = head.trim_end_matches(apart);
+            }
+            let bracketed = ["(remote)", "(hybrid)"];
+            if let Some(at) = rest.len().checked_sub(mode.len() + 2)
+                && let Some((head, tail)) = rest.split_at_checked(at)
+                && bracketed.iter().any(|word| tail.eq_ignore_ascii_case(word))
+            {
+                rest = head.trim_end();
+            }
+        }
+        if rest == before {
+            return rest;
+        }
+    }
 }
 
-/// The countries whose names stand in the text, each once.
-fn countries_in(text: &str) -> Vec<&'static str> {
+/// The country that a whole part names. "US" and "CAN" count only in capitals.
+fn country_part(part: &str) -> Option<&'static str> {
+    let lower = plain(part);
+    match part {
+        "US" | "U.S" => return Some("US"),
+        "CAN" => return Some("CA"),
+        _ => {}
+    }
+    if lower == "united states of america" {
+        return Some("US");
+    }
     COUNTRY_WORDS
         .iter()
-        .filter(|(_, names)| names.iter().any(|name| stands(name, text)))
+        .find(|(_, names)| names.contains(&lower.as_str()))
         .map(|(code, _)| *code)
-        .collect()
+}
+
+/// A state or province that a whole part names.
+struct State {
+    country: &'static str,
+    /// Its code, when the part is the code and not the name.
+    code: Option<String>,
+    name: String,
+}
+
+fn state_part(part: &str) -> Option<State> {
+    let code = part.replace('.', "");
+    if let Some(country) = state_code_country(&code) {
+        return Some(State {
+            country,
+            code: Some(code),
+            name: String::new(),
+        });
+    }
+    let name = plain(part);
+    state_name_country(&name).map(|country| State {
+        country,
+        code: None,
+        name,
+    })
+}
+
+/// Whether a part can be a town's name: a few words that join nothing and name no country or second city.
+fn is_town(part: &str) -> bool {
+    let lower = plain(part);
+    let words: Vec<&str> = lower.split(' ').collect();
+    words.len() <= 4
+        && country_part(part).is_none()
+        // "US" and "CAN" beside other words, which `COUNTRY_WORDS` does not list.
+        && !part.split([' ', '.']).any(|word| matches!(word, "US" | "CAN"))
+        && !words
+            .iter()
+            .any(|word| NOT_IN_A_TOWN.contains(&word.trim_matches('.')))
+        && !COUNTRY_WORDS
+            .iter()
+            .any(|(_, names)| names.iter().any(|name| stands(name, &lower)))
+        && !WORLD_CITIES
+            .iter()
+            .any(|(city, _)| lower != *city && stands(city, &lower))
+}
+
+/// Whether the part is a world city that is not in this country.
+fn city_elsewhere(part: &str, country: &str) -> bool {
+    let lower = plain(part);
+    WORLD_CITIES
+        .iter()
+        .any(|(city, home)| lower == *city && *home != country)
+}
+
+/// The country of one place, from its parts between commas. The shapes read are a country, a state or a known city
+/// alone; "Town, State", "Town, Country", "State, Country" and "Country, State"; and "Town, State, Country" either way
+/// round. Every other shape is not understood.
+fn place_country(parts: &[&str], targets: &[String]) -> Option<&'static str> {
+    let written = |part: &&str| {
+        part.chars()
+            .all(|c| c.is_alphabetic() || matches!(c, ' ' | '.' | '\'' | '\u{2019}'))
+    };
+    if !parts.iter().all(written) {
+        return None;
+    }
+    match *parts {
+        [only] => country_part(only).or_else(|| match state_part(only) {
+            // "Georgia" alone is as much the country.
+            Some(state) if state.name == "georgia" => None,
+            Some(state) if state.code.as_deref().is_some_and(is_country_code) => None,
+            Some(state) => Some(state.country),
+            None => known_place_country(&plain(only)),
+        }),
+        [first, last] => match (country_part(last), state_part(last)) {
+            (Some(country), _) => match state_part(first) {
+                Some(state) => (state.country == country).then_some(country),
+                None => (is_town(first) && !city_elsewhere(first, country)).then_some(country),
+            },
+            (None, Some(state)) => town_and_state(first, &state, targets),
+            (None, None) => None,
+        },
+        [first, middle, last] => {
+            let state = state_part(middle)?;
+            // "Toronto, Ontario, CA" ends with Canada's code.
+            let end =
+                country_part(last).or((last == "CA" && state.country == "CA").then_some("CA"));
+            let (country, town) = match end {
+                Some(country) => (country, first),
+                None => (country_part(first)?, last),
+            };
+            (state.country == country && is_town(town)).then_some(country)
+        }
+        _ => None,
+    }
+}
+
+/// "Town, State" or "Country, State".
+fn town_and_state(first: &str, state: &State, targets: &[String]) -> Option<&'static str> {
+    if let Some(country) = country_part(first) {
+        return (state.country == country).then_some(country);
+    }
+    if !is_town(first) {
+        return None;
+    }
+    let town = plain(first);
+    if let Some(code) = state.code.as_deref() {
+        let targeted = targets
+            .iter()
+            .any(|target| plain(target.split(',').next().unwrap_or_default()) == town);
+        return (!is_country_code(code) || targeted).then_some(state.country);
+    }
+    // A name can be a second place: "London, New York", "Ontario, New York", "Tbilisi, Georgia".
+    let second_place = state.name == "georgia"
+        || state_name_country(&town).is_some_and(|country| country != state.country)
+        || (matches!(
+            state.name.as_str(),
+            "new york" | "new york city" | "washington"
+        ) && city_elsewhere(first, state.country));
+    (!second_place).then_some(state.country)
 }
 
 /// The job's country for an authority or sponsorship question whose label names none, when the label says the job's.

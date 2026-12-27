@@ -352,8 +352,6 @@ struct Spot {
     /// A first word that is a state's code and also a country's, such as the CA of "CA-San-Diego". Only a saved city
     /// and state reads it as the state.
     first_code: Option<&'static Region>,
-    /// The place's only sign of a country is a two-letter code that is also a country's code (DE of "Berlin, DE").
-    code_only: bool,
 }
 
 impl Spot {
@@ -385,12 +383,10 @@ struct Reading {
 fn read_spot(words: &[Word], items: &[Item], canada_ca: &mut [bool]) -> Spot {
     let (mut named_us, mut named_canada, mut zip) = (false, false, false);
     let (mut province_code, mut province_name) = (false, false);
-    let mut named_known = false;
     for item in items {
         match item.kind {
             Kind::Country(UnitedStates) => named_us = true,
             Kind::Country(Canada) => named_canada = true,
-            Kind::Known(_, Some(_)) => named_known = true,
             Kind::Code(region) => province_code |= region.2 == Canada,
             Kind::Name(region) => province_name |= region.2 == Canada,
             Kind::Number => {
@@ -408,10 +404,7 @@ fn read_spot(words: &[Word], items: &[Item], canada_ca: &mut [bool]) -> Spot {
         canada: named_canada,
         regions: Vec::new(),
         first_code: None,
-        code_only: false,
     };
-    let named = named_us || named_canada || named_known;
-    let mut coded = false;
     let mut names = Vec::new();
     // Whether a code set apart by punctuation was read. It decides, and a state's name is then a town's name.
     let mut decided = false;
@@ -436,7 +429,6 @@ fn read_spot(words: &[Word], items: &[Item], canada_ca: &mut [bool]) -> Spot {
                         UnitedStates => named_us,
                         Canada => named_canada,
                     });
-                coded |= !canadian && COUNTRY_CODES.contains(&region.0);
                 if canadian {
                     spot.canada = true;
                     if let Some(flag) = canada_ca.get_mut(item.start) {
@@ -497,7 +489,6 @@ fn read_spot(words: &[Word], items: &[Item], canada_ca: &mut [bool]) -> Spot {
     }
     spot.united_states |= spot.regions.iter().any(|(.., r)| r.2 == UnitedStates);
     spot.canada |= spot.regions.iter().any(|(.., r)| r.2 == Canada);
-    spot.code_only = coded && !named;
     spot
 }
 
@@ -794,47 +785,40 @@ fn start_of(text: &str, chars: usize) -> &str {
     }
 }
 
-/// One place of a job's location, as far as its country goes (`job_country` in formfill).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlaceCountry {
-    /// The place's words, lower case and without accents, one space apart.
-    pub text: String,
-    /// The country that the place's own words name: "US" or "CA". None when they name none, or both.
-    pub country: Option<&'static str>,
-    /// The place's only sign of a country is a two-letter code that is also a country's code, such as DE of "Berlin, DE".
-    pub code_only: bool,
-    /// Its words name both the United States and Canada, such as "US, Canada".
-    pub both: bool,
+/// The country, "US" or "CA", of the state or province with this two-letter code, written in capitals.
+pub(crate) fn state_code_country(code: &str) -> Option<&'static str> {
+    region_of_code(code)
+        .filter(|_| code.chars().all(|c| c.is_ascii_uppercase()))
+        .map(|region| short(region.2))
 }
 
-/// Each spot of a job's location, read for its country alone. A spot is a place or a part of one that the reader
-/// keeps apart: a comma-parted list is read as its own spots, so a town with no state or country is a spot of its own.
-pub fn place_countries(location: &str) -> Vec<PlaceCountry> {
-    places(location)
-        .flat_map(|place| {
-            let reading = read(place);
-            let words = &reading.words;
-            reading
-                .spots
-                .iter()
-                .map(|spot| {
-                    let country = match (spot.united_states, spot.canada) {
-                        (true, false) => Some("US"),
-                        (false, true) => Some("CA"),
-                        _ => None,
-                    };
-                    let both = spot.united_states && spot.canada;
-                    let text = words.get(spot.start..spot.end).unwrap_or_default();
-                    PlaceCountry {
-                        text: lows(text).join(" "),
-                        country,
-                        code_only: spot.code_only,
-                        both,
-                    }
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect()
+/// The country of the state or province with this whole name, in lower case.
+pub(crate) fn state_name_country(name: &str) -> Option<&'static str> {
+    REGIONS
+        .iter()
+        .find(|region| region.1 == name)
+        .map(|region| short(region.2))
+}
+
+/// The country of one of the [`KNOWN_PLACES`], given whole and in lower case.
+pub(crate) fn known_place_country(name: &str) -> Option<&'static str> {
+    KNOWN_PLACES
+        .iter()
+        .find(|place| place.0 == name)
+        .and_then(|place| place.2)
+        .map(short)
+}
+
+/// Whether a state's or province's code is also a country's code, such as DE.
+pub(crate) fn is_country_code(code: &str) -> bool {
+    COUNTRY_CODES.contains(&code)
+}
+
+fn short(country: Country) -> &'static str {
+    match country {
+        UnitedStates => "US",
+        Canada => "CA",
+    }
 }
 
 /// The places of a location, parted at ` · `, `;`, `|` and line breaks.

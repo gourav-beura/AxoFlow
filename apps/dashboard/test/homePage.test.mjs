@@ -24,7 +24,8 @@ const PULL = {
   titlesSaved: true,
   searched: true,
   running: null,
-  lastFinished: { at: "2026-12-24T18:31:00.000Z", boardsRead: 1021, boards: 1068 },
+  lastFinished: { at: "2026-12-24T18:31:00.000Z", boardsRead: 1021, boards: 1068, newJobs: null },
+  againAt: null,
   nextAt: "2026-12-25T00:00:00.000Z",
   leftOutByLocation: 0,
   leftOutByOther: 0,
@@ -206,12 +207,17 @@ test("nothing from the prototype that needs a made-up value or does nothing", as
     const shown = `${text(page)} ${page.doc.getElementById("toolbar").textContent}`;
     assert.doesNotMatch(
       shown,
-      /\$|Add your own job|paste|\bPass\b|Save|Applied today|Up next|Saved for later|Ask Axo|Run now|Review next batch/i,
+      /\$|Add your own job|paste|\bPass\b|Save|Applied today|Up next|Saved for later|Ask Axo|Review next batch/i,
       view,
     );
     const names = page.doc.getElementById("content").querySelectorAll("button").map((b) => b.textContent);
     // A found job's one action is Apply, on its card only.
-    assert.deepEqual(names, view === "Cards" ? ["Remote only", "Cards", "List", "Apply"] : ["Remote only", "Cards", "List"], view);
+    // Run now sits under the search line, and a found job's one action is Apply, on its card only.
+    assert.deepEqual(
+      names,
+      view === "Cards" ? ["Remote only", "Cards", "List", "Run now", "Apply"] : ["Remote only", "Cards", "List", "Run now"],
+      view,
+    );
   }
   await page.unmount();
 });
@@ -414,7 +420,11 @@ test("a refresh keeps the typed text and focus, and a chosen source that disappe
 test("no jobs, no match, loading, failed and a failed refresh each read as they should", async () => {
   const none = await open([], "/");
   assert.match(text(none), /Last search finished .*No jobs here yet/);
-  assert.equal(none.doc.getElementById("content").querySelectorAll("input, select, button").length, 0);
+  // The only control of an empty list is Run now, which is still shown under the search line.
+  assert.deepEqual(
+    none.doc.getElementById("content").querySelectorAll("input, select, button").map((control) => control.textContent),
+    ["Run now"],
+  );
   assert.ok(none.doc.body.querySelector("svg.axo"));
   await none.unmount();
 

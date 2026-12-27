@@ -125,6 +125,7 @@ export type Pull = {
   searched: boolean;
   running: PullRunning | null;
   lastFinished: PullFinished | null;
+  againAt: string | null;
   nextAt: string;
   leftOutByLocation: number;
   leftOutByOther: number;
@@ -140,6 +141,7 @@ export type PullFinished = {
   at: string;
   boardsRead: number;
   boards: number;
+  newJobs: number | null;
 };
 
 export type Salary = {

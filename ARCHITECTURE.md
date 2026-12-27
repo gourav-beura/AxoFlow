@@ -210,6 +210,8 @@ The dashboard uses JSON over HTTP, with Server-Sent Events for changes. It sends
 
 The app looks and moves like the [prototype](apps/dashboard/design/prototype/), and shows only real data ([ADR-0045](docs/adr/0045-dashboard-follows-the-prototype.md)).
 
+Home's "Run now" starts the same company board search as the 6 AM, 12 PM and 6 PM times. The backend records it and the pull task reads the boards, so there is one reader; the button is off for 30 minutes after a search and in the 20 minutes before a scheduled one ([ADR-0063](docs/adr/0063-run-now.md)).
+
 The Profile and criteria page reads and saves your profile: upload a PDF résumé, check what was read, and save it. While there is no profile, the dashboard opens on it.
 
 Below the saved profile, the page holds your application answers: the questions a résumé does not answer, each answered, declined or never asked, per country where it depends on one ([ADR-0046](docs/adr/0046-application-answers.md)). Nothing uses them yet.

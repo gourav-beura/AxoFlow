@@ -61,6 +61,17 @@ impl Answer {
 /// Sends one request on a fresh socket and reads the whole answer. `headers` are sent as given; the request is HTTP/1.1
 /// with `Connection: close`.
 async fn raw(addr: SocketAddr, method: &str, path: &str, headers: &[(&str, &str)]) -> Answer {
+    raw_with(addr, method, path, headers, "").await
+}
+
+/// As `raw`, with a body sent after the headers.
+async fn raw_with(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Answer {
     let mut request = format!("{method} {path} HTTP/1.1\r\n");
     let mut has_host = false;
     for (name, value) in headers {
@@ -71,6 +82,7 @@ async fn raw(addr: SocketAddr, method: &str, path: &str, headers: &[(&str, &str)
         request.push_str(&format!("Host: {addr}\r\n"));
     }
     request.push_str("Connection: close\r\n\r\n");
+    request.push_str(body);
     tokio::task::spawn_blocking(move || {
         let mut stream = TcpStream::connect(addr).unwrap();
         stream
@@ -1692,4 +1704,255 @@ async fn the_list_says_where_the_time_went() {
     assert_eq!(failed.status, 500);
     assert_eq!(failed.header("server-timing"), None);
     assert_eq!(failed.header("etag"), None);
+}
+
+/// The session of a second account, which has the token of 32 bytes of 1, and its email in base64url.
+const SECOND_COOKIE: &str = "__Host-axoflow_session=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+const SECOND_ACCOUNT: (&str, &str) = ("AxoFlow-Account", "c2Vjb25kQGV4YW1wbGUuY29t");
+
+/// A press of Run now with these headers and body.
+async fn press(addr: SocketAddr, headers: &[(&str, &str)], body: &str) -> Answer {
+    let length = body.len().to_string();
+    let mut all = vec![("Tailscale-User-Login", LOGIN)];
+    all.extend_from_slice(headers);
+    all.push(("Content-Length", length.as_str()));
+    raw_with(addr, "POST", "/api/pull/start", &all, body).await
+}
+
+/// Run now (docs/adr/0063-run-now.md): a press passes the checks every write passes, and is answered 409
+/// `search_not_started` while no search can start. Any account with a session may press, not only the first.
+#[tokio::test]
+async fn run_now_passes_the_checks_of_a_write_and_is_409_while_no_search_can_start() {
+    let (store, options) = fresh("dashboard run now").await;
+    let first = sign_in(&store).await;
+    let second = support::db::account(
+        &store,
+        "second@example.com",
+        hash_secret("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"),
+    )
+    .await;
+    let app = router(
+        store.clone(),
+        None,
+        access_for(Vec::new()),
+        None::<ClaudeReader>,
+        None,
+        true,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let origin = format!("http://{addr}");
+    let own = [
+        ("Cookie", SESSION_COOKIE),
+        SESSION_ACCOUNT,
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+
+    // The checks of every write, before anything starts.
+    let no_session = [
+        SESSION_ACCOUNT,
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    assert_eq!(press(addr, &no_session, "{}").await.status, 401);
+    let foreign = [
+        ("Cookie", SESSION_COOKIE),
+        SESSION_ACCOUNT,
+        ("Origin", "http://evil.example"),
+        ("Content-Type", "application/json"),
+    ];
+    assert_eq!(press(addr, &foreign, "{}").await.status, 403);
+    let as_text = [
+        ("Cookie", SESSION_COOKIE),
+        SESSION_ACCOUNT,
+        ("Origin", origin.as_str()),
+        ("Content-Type", "text/plain"),
+    ];
+    assert_eq!(press(addr, &as_text, "{}").await.status, 415);
+    assert_eq!(press(addr, &own, "{\"x\": 1}").await.status, 400);
+
+    // The owner has no saved titles: nothing starts, and the answer is the contract's refusal.
+    let refused = press(addr, &own, "{}").await;
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    validates("Error", &refused.body);
+    assert!(
+        refused.body.contains("search_not_started"),
+        "{}",
+        refused.body
+    );
+    assert!(
+        store
+            .pull_status(first.account_id)
+            .await
+            .unwrap()
+            .running
+            .is_none()
+    );
+
+    // A second account with saved titles may press. Whether the wait lets it through now is what `againAt` says.
+    store
+        .save_answers(
+            &second,
+            vec![Change {
+                question: "target_titles".into(),
+                country: None,
+                from: None,
+                to: Some(Reply::Answered {
+                    values: vec!["Engineer".into()],
+                }),
+            }],
+        )
+        .await
+        .unwrap();
+    let theirs = [
+        ("Cookie", SECOND_COOKIE),
+        SECOND_ACCOUNT,
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let answer = raw(
+        addr,
+        "GET",
+        "/api/jobs",
+        &[
+            ("Tailscale-User-Login", LOGIN),
+            ("Cookie", SECOND_COOKIE),
+            SECOND_ACCOUNT,
+        ],
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    let accepted_now = body["pull"]["againAt"].is_null();
+    let pressed = press(addr, &theirs, "{}").await;
+    if accepted_now {
+        assert_eq!(pressed.status, 204, "{}", pressed.body);
+        assert!(
+            store
+                .pull_status(second.account_id)
+                .await
+                .unwrap()
+                .running
+                .is_some()
+        );
+        // A press while it runs starts nothing, and is answered as the same press.
+        assert_eq!(press(addr, &theirs, "{}").await.status, 204);
+        // The search ends here, as a finished one would.
+        sqlx::query("UPDATE pulls SET finished_at_ms = $1 WHERE finished_at_ms IS NULL")
+            .bind(store.now_ms().await.unwrap())
+            .execute(&server_pool(options.clone()).await)
+            .await
+            .unwrap();
+    } else {
+        assert_eq!(pressed.status, 409, "{}", pressed.body);
+    }
+    // Once a search finished, the 30 minutes (or a scheduled search) refuse a press.
+    assert_eq!(press(addr, &theirs, "{}").await.status, 409);
+}
+
+/// Run now (docs/adr/0063-run-now.md): on a server whose search is off, a press is answered 409 `search_not_started`
+/// even for an owner with saved titles, and starts nothing.
+#[tokio::test]
+async fn run_now_is_409_on_a_server_whose_search_is_off() {
+    let (store, _) = fresh("dashboard run now off").await;
+    let me = sign_in(&store).await;
+    store
+        .save_answers(
+            &me,
+            vec![Change {
+                question: "target_titles".into(),
+                country: None,
+                from: None,
+                to: Some(Reply::Answered {
+                    values: vec!["Engineer".into()],
+                }),
+            }],
+        )
+        .await
+        .unwrap();
+    let app = router(
+        store.clone(),
+        None,
+        access_for(Vec::new()),
+        None::<ClaudeReader>,
+        None,
+        false,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let origin = format!("http://{addr}");
+    let own = [
+        ("Cookie", SESSION_COOKIE),
+        SESSION_ACCOUNT,
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+
+    let refused = press(addr, &own, "{}").await;
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    validates("Error", &refused.body);
+    assert!(
+        refused.body.contains("search_not_started"),
+        "{}",
+        refused.body
+    );
+    assert!(
+        store
+            .pull_status(me.account_id)
+            .await
+            .unwrap()
+            .running
+            .is_none()
+    );
+}
+
+/// Run now: after a finished search the list gives the jobs it added (`lastFinished.newJobs`) and the time a search can
+/// be pressed again (`againAt`). Both are set, not null, for an account the search read.
+#[tokio::test]
+async fn the_list_gives_the_new_jobs_and_the_next_press_after_a_finished_search() {
+    let (store, _) = fresh("dashboard finished search").await;
+    let me = sign_in(&store).await;
+    let now = store.now_ms().await.unwrap();
+    let pull = store
+        .begin_pull(1_000, now, 3, &[me.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    store.finish_pull(pull.id, now + 1).await.unwrap();
+    let app = router(
+        store.clone(),
+        None,
+        access_for(Vec::new()),
+        None::<ClaudeReader>,
+        None,
+        true,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let answer = as_owner(addr, "GET", "/api/jobs").await;
+    validates("JobsResponse", &answer.body);
+    let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    assert_eq!(
+        body["pull"]["lastFinished"]["newJobs"], 0,
+        "{}",
+        answer.body
+    );
+    assert!(
+        body["pull"]["againAt"]
+            .as_str()
+            .is_some_and(|at| at.ends_with('Z')),
+        "{}",
+        answer.body
+    );
 }

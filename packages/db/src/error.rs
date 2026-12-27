@@ -67,6 +67,9 @@ pub enum Error {
     StoredAnswers,
     /// A stored letter cannot be read, or a letter move does not fit it. Nothing was written.
     StoredLetter,
+    /// "Run now" cannot start a search: the owner has no saved job titles, a search finished within 30 minutes, or a
+    /// scheduled search is within 20 minutes. Nothing was written.
+    SearchNotStarted,
 }
 
 /// A posting field that cannot be saved.
@@ -157,6 +160,7 @@ impl core::fmt::Display for Error {
             Error::FirstAccountNeeded => write!(f, "the first account does not exist yet"),
             Error::EmailTaken => write!(f, "an account already has this email"),
             Error::SignedOut => write!(f, "the session has ended"),
+            Error::SearchNotStarted => write!(f, "the search cannot start now"),
             Error::ProfileChanged => write!(f, "the profile changed since it was loaded"),
             Error::InvalidProfile(refused) => write!(f, "{refused}"),
             Error::StoredProfile => write!(f, "the stored profile is not one the rules accept"),

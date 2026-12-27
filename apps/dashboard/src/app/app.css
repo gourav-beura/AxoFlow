@@ -1959,6 +1959,30 @@ textarea.inp {
   font-size: 13px;
   line-height: 18px;
 }
+/* Run now: one button beside the search line, with the reason it is off. While a search runs the button says
+   "Searching…" at full strength (aria-busy); a wait for the next search keeps the dimmed look of a button that is off. */
+.run-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.run-now .btn {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+}
+.run-now .btn[aria-busy="true"],
+.run-now .btn[aria-busy="true"]:active {
+  opacity: 1;
+}
+.run-now .small {
+  margin: 0;
+}
+/* Home's stack puts 12px above the button, which reads as the line below it. Pulled up, it groups with the search line. */
+.home .run-now {
+  margin-top: -8px;
+}
 @media (max-width: 899px) {
   .hbar .search.big::after {
     display: none;
@@ -1975,6 +1999,10 @@ textarea.inp {
   .home .pull-line a {
     display: inline-flex;
     align-items: center;
+    min-height: 44px;
+  }
+  /* A 44px place to press, so the button's own 28px face does not set the size of the place. */
+  .run-now .btn {
     min-height: 44px;
   }
   /* The theme and account buttons each reach 8px past their faces, so their places do not overlap. */
@@ -2074,6 +2102,11 @@ textarea.inp {
 }
 [data-reduced-motion="reduce"] .btn[aria-disabled="true"]:active {
   opacity: 0.5;
+}
+/* The busy button is aria-disabled too, so the rule above dims it on a press. This one, after it and with one more
+   class, keeps "Searching…" at full strength (see .run-now above). */
+[data-reduced-motion="reduce"] .run-now .btn[aria-busy="true"]:active {
+  opacity: 1;
 }
 [data-reduced-motion="reduce"] .star-border:active {
   transform: none;

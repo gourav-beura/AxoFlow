@@ -880,6 +880,51 @@
         }
       }
     },
+    "/api/pull/start": {
+      "post": {
+        "operationId": "startSearch",
+        "parameters": [{ "$ref": "#/components/parameters/AccountOfWrite" }],
+        "summary": "Run now: start the search of the company job boards.",
+        "description": "Starts the search that runs at 6 AM, 12 PM and 6 PM, over every company board, for every account with saved job titles (docs/adr/0063-run-now.md). A press while a search runs starts nothing and is 204 too. It is 409 `search_not_started` when the signed-in account has no saved job titles, the server does not search, a search finished less than 30 minutes ago, or a scheduled search is less than 20 minutes away. The route reads no board: the pull task takes the search up at its next check, within 30 seconds. Needs `Origin` to be the dashboard's own, or it is 403. Send `{}`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/EmptyRequest" },
+              "examples": {
+                "empty": { "externalValue": "samples/request-empty.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "A search was recorded, or one already runs."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/SearchNotStarted"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
     "/api/reports": {
       "post": {
         "operationId": "sendReport",
@@ -1338,13 +1383,14 @@
         "type": "object",
         "additionalProperties": false,
         "description": "Where the search of the company job boards stands for this account.",
-        "required": ["on", "titlesSaved", "searched", "running", "lastFinished", "nextAt", "leftOutByLocation", "leftOutByOther", "notShown"],
+        "required": ["on", "titlesSaved", "searched", "running", "lastFinished", "againAt", "nextAt", "leftOutByLocation", "leftOutByOther", "notShown"],
         "properties": {
           "on": { "type": "boolean", "description": "False when the server does not search." },
           "titlesSaved": { "type": "boolean", "description": "True when the account has saved job titles." },
           "searched": { "type": "boolean", "description": "True when the search that runs, or the last one that finished, began with the answers this account has now. False when the account's titles were saved, or one of its answers that decide a match (titles, locations, exclusions, sponsorship) changed, after that search began: no search has used them on every board. The left-out counts are then 0." },
           "running": { "anyOf": [{ "$ref": "#/components/schemas/PullRunning" }, { "type": "null" }] },
           "lastFinished": { "anyOf": [{ "$ref": "#/components/schemas/PullFinished" }, { "type": "null" }] },
+          "againAt": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }], "description": "When a press of Run now is next accepted, or null when a press is accepted now and while a search runs. After a search it is 30 minutes after that search finished. In the 20 minutes before a scheduled search, and while such a wait runs into them, it is that search's start, which is `nextAt`." },
           "nextAt": { "type": "string", "format": "date-time" },
           "leftOutByLocation": { "type": "integer", "minimum": 0, "description": "Jobs with your titles that only the location rule left out." },
           "leftOutByOther": { "type": "integer", "minimum": 0, "description": "Jobs with your titles that another rule left out." },
@@ -1363,11 +1409,12 @@
       "PullFinished": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["at", "boardsRead", "boards"],
+        "required": ["at", "boardsRead", "boards", "newJobs"],
         "properties": {
           "at": { "type": "string", "format": "date-time" },
           "boardsRead": { "type": "integer", "minimum": 0 },
-          "boards": { "type": "integer", "minimum": 0 }
+          "boards": { "type": "integer", "minimum": 0 },
+          "newJobs": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }], "description": "Jobs this account's search added, the held jobs it found while it ran. Null when the search did not begin with the job titles and the answers this account has now that decide a match. A job the account had before, or one that left the list and came back, is not counted." }
         }
       },
       "Application": {
@@ -1939,7 +1986,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable", "storage_unavailable", "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed", "reset_code_invalid", "fill_not_offered", "fill_changed", "fill_unavailable"]
+            "enum": ["invalid_request", "not_found", "wrong_stage", "unsupported_media_type", "forbidden", "internal", "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable", "storage_unavailable", "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed", "reset_code_invalid", "fill_not_offered", "fill_changed", "fill_unavailable", "search_not_started"]
           },
           "message": { "type": "string", "minLength": 1 }
         }
@@ -2310,6 +2357,17 @@
             "schema": { "$ref": "#/components/schemas/Error" },
             "examples": {
               "notFound": { "externalValue": "samples/error-not-found.json" }
+            }
+          }
+        }
+      },
+      "SearchNotStarted": {
+        "description": "No search can start now: the account has no saved job titles, the server does not search, a search finished less than 30 minutes ago, or a scheduled search is less than 20 minutes away. Nothing starts.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "examples": {
+              "searchNotStarted": { "externalValue": "samples/error-search-not-started.json" }
             }
           }
         }

@@ -389,6 +389,14 @@ export async function refreshScores(options: RequestOptions): Promise<boolean> {
   return response?.status === 204;
 }
 
+// Starts the search of the company boards, as the daily times do (ADR-0063). True when the server took the press: 204,
+// which includes a search that already runs. 409 and no answer are false.
+export async function startSearch(options: RequestOptions): Promise<boolean> {
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(SAVE_TIMEOUT_MS)]);
+  const response = await postJson("/api/pull/start", {}, { ...options, signal });
+  return response?.status === 204;
+}
+
 // Adds a found job to the apply queue, or takes it back. Both answer with the job as it is after, end as a save does,
 // and 409 means that the job has changed since the page showed it (docs/adr/0060-apply-queue.md).
 export function queueJob(id: string, options: RequestOptions): Promise<SaveOutcome<Job>> {

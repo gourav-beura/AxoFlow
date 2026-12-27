@@ -12,7 +12,8 @@ export const STAGES = [
 ];
 
 // The operations ADR-0026 names, ADR-0044's profile routes, ADR-0046's answers routes, ADR-0047's account routes and
-// ADR-0049's résumé download, ADR-0057's reports, ADR-0058's score refresh, ADR-0060's apply queue and ADR-0062's filling, and nothing else.
+// ADR-0049's résumé download, ADR-0057's reports, ADR-0058's score refresh, ADR-0060's apply queue, ADR-0062's filling
+// and ADR-0063's Run now, and nothing else.
 const EXPECTED_OPERATIONS = {
   "get /api/jobs": "listJobs",
   "post /api/jobs": "createJob",
@@ -44,6 +45,7 @@ const EXPECTED_OPERATIONS = {
   "post /api/jobs/{id}/fill": "fillAgain",
   "get /api/jobs/{id}/fill/frame": "getFillFrame",
   "post /api/jobs/{id}/fill/control": "controlFill",
+  "post /api/pull/start": "startSearch",
 };
 
 const ACTIONS_NEEDING_STAGE_RULES = ["send-back", "skip", "save", "pause", "resume"];
@@ -52,7 +54,7 @@ const ERROR_CODES = ["invalid_request", "not_found", "wrong_stage", "unsupported
   "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable",
   "storage_unavailable",
   "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed",
-  "reset_code_invalid", "fill_not_offered", "fill_changed", "fill_unavailable"];
+  "reset_code_invalid", "fill_not_offered", "fill_changed", "fill_unavailable", "search_not_started"];
 // Answered without a session, so they need not list 401 for a missing one.
 const PUBLIC_OPERATIONS = ["post /api/session", "post /api/accounts", "post /api/password-reset"];
 const APPROVAL_CODES = ["brief_changed", "flagged", "not_found", "wrong_stage"];

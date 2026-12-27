@@ -88,6 +88,8 @@ A job AxoFlow found can have a match score ([ADR-0058](../../docs/adr/0058-match
 
 `POST /api/scores/refresh` with `{}` queues those out-of-date and failed scores, within the same daily limit, and answers 204. It needs the session, the `AxoFlow-Account` header and the dashboard's own `Origin`, like every write.
 
+`POST /api/pull/start` with `{}` is "Run now" ([ADR-0063](../../docs/adr/0063-run-now.md)). It starts the search of the company boards that the daily times run, and answers 204 when it is recorded or a search already runs. It reads no board: the search starts within 30 seconds. 409 `search_not_started` means nothing starts: the account has no saved job titles, a search finished less than 30 minutes ago, a scheduled search is less than 20 minutes away, or the server does not search. `pull.againAt` says when a press is next accepted, and `pull.lastFinished.newJobs` says how many new jobs the last search matched for you, or null when it began with other answers.
+
 ## Fields that are empty for now
 
 The database does not hold these yet, so they come back empty:

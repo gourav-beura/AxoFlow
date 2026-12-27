@@ -308,6 +308,21 @@ test("a missing POST /api/reports operation fails", () =>
     assertFails(await checkPackage(dir), "openapi.json");
   }));
 
+test("a missing POST /api/pull/start operation fails", () =>
+  withCopy(async (dir) => {
+    const spec = readJson(path.join(dir, "openapi.json"));
+    delete spec.paths["/api/pull/start"];
+    writeJson(path.join(dir, "openapi.json"), spec);
+    assertFails(await checkPackage(dir), "openapi.json");
+  }));
+
+test("a Run now answer whose sample has another code fails", () =>
+  withCopy(async (dir) => {
+    const file = path.join(dir, "samples", "error-search-not-started.json");
+    writeJson(file, { code: "internal", message: "A search can't be started right now." });
+    assertFails(await checkPackage(dir), "search_not_started");
+  }));
+
 test("an error report with a message or a frame with a folder fails", () =>
   withCopy(async (dir) => {
     const file = path.join(dir, "samples", "request-report-error.json");

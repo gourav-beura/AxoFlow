@@ -76,6 +76,18 @@ const OPTIONS = Array.from({ length: 18 }, (_, at) => `Source ${at + 1}`);
 const PDF = Buffer.from("%PDF-1.4 invented resume of no one");
 const file = { name: "invented.pdf", data: PDF.toString("base64") };
 
+/** The height of a JPEG, from its frame header. */
+function jpegHeight(bytes) {
+  let at = 2;
+  while (at + 9 < bytes.length) {
+    if (bytes[at] !== 0xff) { at += 1; continue; }
+    const marker = bytes[at + 1];
+    if (marker >= 0xc0 && marker <= 0xc3) return (bytes[at + 5] << 8) | bytes[at + 6];
+    at += 2 + ((bytes[at + 2] << 8) | bytes[at + 3]);
+  }
+  return 0;
+}
+
 const read = async (id, version = 1) =>
   until(async () => {
     const now = await run.report(id);
@@ -109,7 +121,8 @@ const whole = (port) => {
   <label for="why">Why us?</label><textarea id="why" maxlength="600"></textarea>
   ${search(port)}
   <label for="cover_letter">Cover Letter</label><textarea id="cover_letter"></textarea>
-  ${upload(port)}`;
+  ${upload(port)}
+  <div style="height:2400px" aria-hidden="true"></div>`;
   return page("", fields);
 };
 
@@ -141,6 +154,12 @@ describe("a whole form", () => {
     assert.deepEqual(failed, []);
     assert.equal(await shown(id, "heard"), "Source 7");
     assert.equal(await shown(id, "candidate-location"), "Chicago, Illinois, United States");
+    // The picture kept at the end is of the whole form, not of the viewport.
+    const [viewport, pageHeight] = await run.page(id).evaluate(() => [innerHeight, document.documentElement.scrollHeight]);
+    assert.ok(pageHeight > viewport, "the form is taller than the viewport");
+    const kept = await run.call("GET", `/fills/${id}/frame?after=0`);
+    const height = jpegHeight(kept.body);
+    assert.ok(height >= pageHeight - 2, `picture ${height}px, page ${pageHeight}px`);
     const held = await run.page(id).evaluate(() => ({
       day: document.getElementById("day_no").checked,
       level: document.getElementById("level").value,

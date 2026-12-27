@@ -5,7 +5,7 @@ import type { Browser, CDPSession } from "playwright-core";
 
 import { startDisplay } from "./display.ts";
 import { gate } from "./gate.ts";
-import { resolverRules } from "./hosts.ts";
+import { resolverRules, UploadWindow } from "./hosts.ts";
 import type { Hosts } from "./hosts.ts";
 
 /** `headless` is for a machine with no X server; the worker itself always uses a virtual screen. */
@@ -91,7 +91,12 @@ async function processOf(session: CDPSession): Promise<number> {
   return pid;
 }
 
-export async function launch(hosts: Hosts, screen: Screen, extraArgs: readonly string[] = []): Promise<Launched> {
+export async function launch(
+  hosts: Hosts,
+  screen: Screen,
+  extraArgs: readonly string[] = [],
+  upload: UploadWindow = new UploadWindow(hosts),
+): Promise<Launched> {
   const display = screen === "virtual" ? await startDisplay() : null;
   try {
     const browser = await chromium.launch({
@@ -115,7 +120,7 @@ export async function launch(hosts: Hosts, screen: Screen, extraArgs: readonly s
     });
     let pid: number;
     try {
-      pid = await processOf(await gate(browser, hosts));
+      pid = await processOf(await gate(browser, hosts, upload));
     } catch (error) {
       await browser.close();
       throw error;

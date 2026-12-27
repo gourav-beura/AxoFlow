@@ -9,10 +9,12 @@ import type { Setup } from "./fill.ts";
 import { Fills } from "./fills.ts";
 import { isFormAddress } from "./hosts.ts";
 import type { Health } from "./walls.ts";
-import type { Action, Compare, EndReason, Note, Plan } from "./types.ts";
+import type { Action, Compare, EndReason, Note, Plan, Value } from "./types.ts";
 
 const VERSION = "1";
 const BODY_LIMIT = 1024 * 1024;
+/** A plan carries the résumé file, of at most 5 MB, as base64. */
+const PLAN_LIMIT = 8 * 1024 * 1024;
 
 export interface Options {
   token: string;
@@ -30,7 +32,7 @@ export interface Worker {
   close(): Promise<void>;
 }
 
-const ACTIONS: readonly Action[] = ["pause", "continue", "carry_on", "stop"];
+const ACTIONS: readonly Action[] = ["pause", "continue", "carry_on", "stop", "finish"];
 const REASONS: readonly EndReason[] = ["stopped", "job_changed", "parked", "time_limit", "finished"];
 const NOTES: readonly Note[] = ["choice", "file", "question", "not_in_profile", "name_unclear", "has_other_text"];
 const COMPARES: readonly Compare[] = ["exact", "digits"];
@@ -46,18 +48,55 @@ function members(value: unknown, names: readonly string[]): Record<string, unkno
 const oneOf = <T extends string>(value: unknown, list: readonly T[]): value is T =>
   typeof value === "string" && (list as readonly string[]).includes(value);
 
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === "string");
+
+/** One value of a plan, of exactly one of the four shapes, or null. */
+function parseValue(entry: unknown): Value | null {
+  const text = members(entry, ["key", "value", "compare"]);
+  if (text !== null) {
+    const { key, value, compare } = text;
+    return typeof key === "string" && typeof value === "string" && oneOf(compare, COMPARES)
+      ? { key, value, compare }
+      : null;
+  }
+  const chosen = members(entry, ["key", "choose"]);
+  if (chosen !== null) {
+    const { key, choose } = chosen;
+    return typeof key === "string" && strings(choose) && choose.length > 0 ? { key, choose } : null;
+  }
+  const searched = members(entry, ["key", "search"]);
+  if (searched !== null) {
+    const search = members(searched["search"], ["query", "matches"]);
+    if (search === null) return null;
+    const { query, matches } = search;
+    const key = searched["key"];
+    return typeof key === "string" && typeof query === "string" && Array.isArray(matches) && matches.every(strings)
+      ? { key, search: { query, matches } }
+      : null;
+  }
+  const attached = members(entry, ["key", "file"]);
+  const file = members(attached?.["file"], ["name", "data"]);
+  if (attached === null || file === null) return null;
+  const { name, data } = file;
+  const key = attached["key"];
+  return typeof key === "string" && typeof name === "string" && typeof data === "string"
+    ? { key, file: { name, data } }
+    : null;
+}
+
 export function parsePlan(body: unknown): Plan | null {
-  const plan = members(body, ["formVersion", "values", "left"]);
+  const plan =
+    members(body, ["formVersion", "values", "left"]) ?? members(body, ["formVersion", "values", "left", "hold"]);
   if (plan === null || !Number.isInteger(plan["formVersion"])) return null;
-  const { values, left } = plan;
-  if (!Array.isArray(values) || !Array.isArray(left)) return null;
+  const { values, left, hold } = plan;
+  if (!Array.isArray(values) || !Array.isArray(left) || (hold !== undefined && typeof hold !== "boolean")) return null;
   const parsed: Plan = { formVersion: plan["formVersion"] as number, values: [], left: [] };
+  if (hold !== undefined) parsed.hold = hold;
   for (const entry of values) {
-    const value = members(entry, ["key", "value", "compare"]);
+    const value = parseValue(entry);
     if (value === null) return null;
-    const { key, value: text, compare } = value;
-    if (typeof key !== "string" || typeof text !== "string" || !oneOf(compare, COMPARES)) return null;
-    parsed.values.push({ key, value: text, compare });
+    parsed.values.push(value);
   }
   for (const entry of left) {
     const field = members(entry, ["key", "note"]);
@@ -69,12 +108,12 @@ export function parsePlan(body: unknown): Plan | null {
   return parsed;
 }
 
-async function body(request: IncomingMessage): Promise<unknown> {
+async function body(request: IncomingMessage, limit = BODY_LIMIT): Promise<unknown> {
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of request) {
     size += part.byteLength;
-    if (size > BODY_LIMIT) return undefined;
+    if (size > limit) return undefined;
     parts.push(part);
   }
   try {
@@ -176,7 +215,7 @@ export function createWorker(options: Options): Worker {
       else if (fill.report().state === "done") await fill.end("stopped");
       send(response, 204);
     } else if (action === "plan" && method === "PUT") {
-      const plan = parsePlan(await body(request));
+      const plan = parsePlan(await body(request, PLAN_LIMIT));
       if (plan === null) {
         fail(response, 400, "invalid");
         return;

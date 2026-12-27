@@ -21,6 +21,14 @@ export const HOSTS = {
   map: { "form.test": "127.0.0.1", "captcha.test": "127.0.0.1" },
 };
 
+/** As `HOSTS`, with the two narrow rules, for a form that searches for a place and uploads a file. */
+export const FORM_HOSTS = {
+  ...HOSTS,
+  read: [{ host: "geo.test", path: "/v1/autocomplete" }],
+  upload: { host: "upload.test", path: "/", max: 1 },
+  map: { ...HOSTS.map, "geo.test": "127.0.0.1", "upload.test": "127.0.0.1" },
+};
+
 export const FAST = {
   ...TIMINGS,
   typeDelay: 5,
@@ -33,6 +41,8 @@ export const FAST = {
   closeAfterDone: 60_000,
   streamIdle: 800,
   frameWait: 2000,
+  menuWait: 500,
+  uploadLimit: 5000,
 };
 
 const FIELDS = `
@@ -67,6 +77,13 @@ export async function fixtures() {
     for await (const part of request) parts.push(part);
     const url = new URL(request.url, `http://${request.headers.host}`);
     requests.push({ method: request.method, url: url.href, body: Buffer.concat(parts).toString() });
+    response.setHeader("Access-Control-Allow-Origin", "*");
+    // The stand-ins for the location search and the file store.
+    if (url.hostname === "geo.test") {
+      response.setHeader("Content-Type", "application/json");
+      return void response.end(JSON.stringify(["Chicago, Illinois, United States", "Chicago Heights, Illinois, United States", "Chicago, Cundinamarca, Colombia"]));
+    }
+    if (url.hostname === "upload.test") return void response.end("stored");
     // A full-page layer with nothing in it.
     if (url.pathname === "/challenge" && url.searchParams.has("empty")) return void response.end("<!doctype html><title></title>");
     if (url.pathname === "/challenge") return void response.end(CHALLENGE);
@@ -120,7 +137,7 @@ export async function until(check, what = "it", limit = 30_000) {
 export async function startWorker(options = {}) {
   const worker = createWorker({
     token: TOKEN,
-    setup: { hosts: HOSTS, screen: SCREEN, timings: { ...FAST, ...options.timings }, args: options.args },
+    setup: { hosts: options.hosts ?? HOSTS, screen: SCREEN, timings: { ...FAST, ...options.timings }, args: options.args },
     check: options.check ?? (async () => ({ browser: "test", problem: null })),
   });
   await worker.check();

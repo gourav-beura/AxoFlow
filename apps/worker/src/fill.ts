@@ -1,14 +1,16 @@
-// One fill: one browser, one page, one state. It waits for, reads and changes no other fill. It types only the values
-// of the plan it is given, and has no function that clicks or presses Enter (docs/adr/0062-live-filling.md).
+// One fill: one browser, one page, one state. It waits for, reads and changes no other fill. It puts in only the values
+// of the plan it is given, never presses Enter, and clicks only through `choose.ts` (docs/adr/0064-fill-the-whole-form.md).
 
-import type { Browser, BrowserContext, CDPSession, ElementHandle, Frame, Locator, Page, Route } from "playwright-core";
+import type { Browser, BrowserContext, CDPSession, ElementHandle, Frame, Locator, Page, Request, Route } from "playwright-core";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { launch } from "./browser.ts";
 import type { Launched, Screen } from "./browser.ts";
-import { isCaptchaUrl, listed, parse, requestAllowed } from "./hosts.ts";
+import { attach, chooseGroup, chooseMenu, chooseSelect, menuOptions, search } from "./choose.ts";
+import { isCaptchaUrl, listed, parse, requestAllowed, UploadWindow } from "./hosts.ts";
 import type { Hosts } from "./hosts.ts";
-import { frameCovers, frameEmpty, frameShows, guard, readForm, shownFrames, solved } from "./page.ts";
+import { chosenIn, frameCovers, frameEmpty, frameShows, guard, readForm, shownFrames, solved } from "./page.ts";
+import type { ReadForm } from "./page.ts";
 import type { Action, Field, Frame as Picture, Plan, Reason, Report, State, Value } from "./types.ts";
 
 export interface Timings {
@@ -22,6 +24,9 @@ export interface Timings {
   closeAfterDone: number;
   streamIdle: number;
   frameWait: number;
+  /** How long a menu may take to show its options. */
+  menuWait: number;
+  uploadLimit: number;
 }
 
 export const TIMINGS: Timings = {
@@ -35,6 +40,8 @@ export const TIMINGS: Timings = {
   closeAfterDone: 60_000,
   streamIdle: 15_000,
   frameWait: 10_000,
+  menuWait: 2000,
+  uploadLimit: 30_000,
 };
 
 export interface Setup {
@@ -69,8 +76,8 @@ const REFUSED = [403, 429];
 const digits = (text: string) => text.replace(/\D/g, "");
 
 /** Whether what the box holds is the value. A phone is compared by its digits, because the page may format it. */
-export function same(value: Value, held: string): boolean {
-  if (value.compare === "exact") return held === oneLine(value.value);
+export function same(value: Text, held: string): boolean {
+  if (value.compare === "exact") return held === value.value || held === oneLine(value.value);
   const wanted = digits(value.value);
   const found = digits(held);
   if (wanted === found) return true;
@@ -82,6 +89,11 @@ export function same(value: Value, held: string): boolean {
 export function oneLine(value: string): string {
   return value.replace(/[\p{Cc}\u2028\u2029]/gu, "");
 }
+
+type Text = Extract<Value, { value: string }>;
+
+/** Two readings of a field are of one control when the page gave it the same id. */
+const isSame = (one: string | null, other: string | null) => one !== null && one === other;
 
 const quoted = (text: string) => `"${text.replace(/["\\]/g, "\\$&")}"`;
 
@@ -103,7 +115,14 @@ export class Fill {
   private formRead = false;
   private planned = false;
   private queue: Value[] = [];
-  private values: Value[] = [];
+  /** The last value planned for each field. */
+  private readonly values = new Map<string, Value>();
+  /** What the worker itself put into each field. */
+  private readonly put = new Map<string, string[]>();
+  private hold = false;
+  private readonly upload: UploadWindow;
+  /** The posts that carry the attached file, and how each ended. */
+  private uploads: { request: Request; ended: boolean; failed: boolean }[] = [];
   private typing = false;
   private scripts = 0;
   private turnedAway = 0;
@@ -124,6 +143,7 @@ export class Fill {
     this.id = id;
     this.url = url;
     this.setup = setup;
+    this.upload = new UploadWindow(setup.hosts, setup.timings.uploadLimit);
   }
 
   report(): Report {
@@ -158,7 +178,7 @@ export class Fill {
 
   async start(): Promise<void> {
     try {
-      this.launched = await launch(this.setup.hosts, this.setup.screen, this.setup.args);
+      this.launched = await launch(this.setup.hosts, this.setup.screen, this.setup.args, this.upload);
     } catch {
       await this.end("browser_unavailable");
       return;
@@ -184,6 +204,10 @@ export class Fill {
     await context.routeWebSocket(/.*/, (socket) => socket.close());
     const page = await context.newPage();
     this.page = page;
+    const session = await context.newCDPSession(page);
+    this.upload.mainFrame = (await session.send("Page.getFrameTree")).frameTree.frame.id;
+    await session.detach();
+    this.watchUploads(page);
     context.on("page", (other) => {
       if (other !== page) void other.close().catch(() => undefined);
     });
@@ -205,13 +229,42 @@ export class Fill {
     });
   }
 
+  /** Follows each post that carries the attached file. The upload's window closes when it ends. */
+  private watchUploads(page: Page): void {
+    page.on("request", (request) => {
+      if (request.method() === "POST" && this.upload.holds(request.postDataBuffer())) {
+        this.uploads.push({ request, ended: false, failed: false });
+      }
+    });
+    const ended = (request: Request, failed: boolean) => {
+      const upload = this.uploads.find((candidate) => candidate.request === request);
+      if (upload === undefined) return;
+      upload.ended = true;
+      upload.failed = failed;
+      // A refused post leaves the window open for the one that the rule allows.
+      if (!failed) this.upload.close();
+    };
+    page.on("requestfailed", (request) => {
+      ended(request, true);
+    });
+    page.on("requestfinished", (request) => {
+      void request.response().then((response) => {
+        ended(request, (response?.status() ?? 500) >= 400);
+      });
+    });
+  }
+
   /** Every request passes here. After the form is read, the page stays where it is. */
   private async judge(route: Route): Promise<void> {
     const request = route.request();
     const url = request.url();
     const { hosts } = this.setup;
     try {
-      if (!requestAllowed(hosts, request.method(), url)) {
+      const uploading = () =>
+        request.method() === "POST" &&
+        request.frame() === this.page?.mainFrame() &&
+        this.upload.permits("page", request.method(), url, request.postDataBuffer(), this.upload.mainFrame);
+      if (!requestAllowed(hosts, request.method(), url) && !uploading()) {
         if (listed(parse(url)?.hostname ?? "", hosts.checks)) this.checkAsked = true;
         if (request.isNavigationRequest()) this.turnedAway += 1;
         await route.abort("blockedbyclient");
@@ -310,7 +363,11 @@ export class Fill {
       }
       const { actionLimit } = this.setup.timings;
       const form = await within(actionLimit, page.evaluate(readForm));
-      const captcha = await this.blocked();
+      let captcha = await this.blocked();
+      if (form.isForm && !captcha) {
+        await this.readMenus(form);
+        captcha = await this.blocked();
+      }
       const frames = form.isForm ? [] : await within(actionLimit, page.evaluate(shownFrames));
       if (this.isOver()) return;
       clearTimeout(this.openTimer);
@@ -332,6 +389,62 @@ export class Fill {
           frames.some((src) => src !== "" && src !== "about:blank" && !requestAllowed(this.setup.hosts, "GET", src));
         this.needs(check ? "check_blocked" : "unknown_page");
       }
+    } catch {
+      await this.end(this.launched?.browser.isConnected() === true ? "not_open" : "browser_crashed");
+    }
+  }
+
+  private waits(): { menu: number; action: number } {
+    return { menu: this.setup.timings.menuWait, action: this.setup.timings.actionLimit };
+  }
+
+  /** Reads the options of each menu, which a menu shows only when it is open. A field read before keeps them. */
+  private async readMenus(form: ReadForm): Promise<void> {
+    for (const field of form.fields) {
+      if (field.control !== "combobox") continue;
+      const old = this.fields.find((candidate) => candidate.key === field.key || isSame(candidate.domId, field.domId));
+      if (old !== undefined && old.options.length > 0) {
+        field.options = old.options;
+        field.multiple = old.multiple;
+        continue;
+      }
+      if (this.isOver() || (await this.blocked())) return;
+      const box = this.box(field);
+      if (box === null) continue;
+      const menu = await menuOptions(box, this.waits());
+      field.options = menu.texts;
+      field.multiple = menu.multiple;
+    }
+  }
+
+  /**
+   * Reads the form again after filling, and waits for the review: a choice can show a field that was not there. A field
+   * keeps what is known of it, and one that the page took away after it was filled stays listed.
+   */
+  private async reread(): Promise<void> {
+    const page = this.page;
+    if (page === null) return;
+    try {
+      await this.settle(page);
+      if (this.isOver()) return;
+      const form = await within(this.setup.timings.actionLimit, page.evaluate(readForm));
+      await this.readMenus(form);
+      if (this.current() !== "filling" && this.current() !== "pausing") return;
+      const fields: Field[] = form.fields.map((read) => {
+        const old = this.fields.find((field) => field.key === read.key || isSame(field.domId, read.domId));
+        return old === undefined
+          ? { ...read, status: "waiting", note: null }
+          : { ...read, key: old.key, status: old.status, note: old.note };
+      });
+      for (const [at, old] of this.fields.entries()) {
+        const kept = old.status === "filled" || old.status === "already_there";
+        if (kept && !fields.some((field) => field.key === old.key)) fields.splice(at, 0, old);
+      }
+      this.fields = fields;
+      this.formVersion += 1;
+      this.planned = false;
+      await this.shoot();
+      this.move("filled");
     } catch {
       await this.end(this.launched?.browser.isConnected() === true ? "not_open" : "browser_crashed");
     }
@@ -413,27 +526,31 @@ export class Fill {
     if (plan.formVersion !== this.formVersion || this.isOver()) return "form_changed";
     if (this.planned) return "already_planned";
     this.planned = true;
+    this.hold = plan.hold === true;
     const values = new Map(plan.values.map((value) => [value.key, value]));
     const left = new Map(plan.left.map((field) => [field.key, field.note]));
     this.queue = [];
     for (const field of this.fields) {
       const value = values.get(field.key);
-      if (value === undefined) {
+      if (value !== undefined) {
+        field.status = "waiting";
+        field.note = null;
+        this.queue.push(value);
+        this.values.set(field.key, value);
+      } else if (left.has(field.key) || field.status === "waiting") {
         field.status = "left_for_you";
         field.note = left.get(field.key) ?? "question";
-      } else {
-        this.queue.push(value);
+        this.values.delete(field.key);
       }
     }
-    this.values = [...this.queue];
-    if (this.state === "opening") {
+    if (this.state === "opening" || this.state === "filled") {
       this.move("filling");
       void this.type();
     }
     return null;
   }
 
-  private box(field: Field): Locator | null {
+  private box(field: { key: string; domId: string | null }): Locator | null {
     const selector = field.domId === null ? `[data-axo-key=${quoted(field.key)}]` : `[id=${quoted(field.domId)}]`;
     return this.page?.locator(selector) ?? null;
   }
@@ -456,7 +573,8 @@ export class Fill {
         const next = this.queue[0];
         if (next === undefined) {
           await this.verify();
-          await this.finish();
+          if (this.hold) await this.reread();
+          else await this.finish();
           break;
         }
         if (await this.blocked()) {
@@ -464,7 +582,7 @@ export class Fill {
           return;
         }
         if (this.current() !== "filling") break;
-        await this.typeField(next);
+        await this.fillField(next);
         this.queue.shift();
       }
       if (this.current() === "pausing") this.move("paused");
@@ -475,46 +593,157 @@ export class Fill {
     if (this.current() === "filling") void this.type();
   }
 
-  private async typeField(value: Value): Promise<void> {
+  private async fillField(value: Value): Promise<void> {
     const field = this.fields.find((candidate) => candidate.key === value.key);
     const box = field === undefined ? null : this.box(field);
     if (field === undefined || box === null) return;
     field.status = "typing";
     try {
-      const held = await box.inputValue();
-      if (held !== "") {
-        field.status = same(value, held) ? "already_there" : "left_for_you";
-        field.note = field.status === "already_there" ? null : "has_other_text";
-        return;
-      }
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (attempt > 0) await box.fill("");
-        if (await this.typeOnce(box, value)) {
-          field.status = "filled";
-          return;
-        }
-      }
-      field.status = "could_not_fill";
+      if ("value" in value) await this.typeField(field, box, value);
+      else if ("choose" in value) await this.chooseField(field, box, value.choose);
+      else if ("search" in value) await this.searchField(field, box, value.search);
+      else await this.attachFile(field, box, value.file);
     } catch {
       field.status = "could_not_fill";
     }
   }
 
-  private async typeOnce(box: Locator, value: Value): Promise<boolean> {
-    await this.keys(box, oneLine(value.value));
+  private hasOtherText(field: Field): void {
+    field.status = "left_for_you";
+    field.note = "has_other_text";
+  }
+
+  private async typeField(field: Field, box: Locator, value: Text): Promise<void> {
+    const held = await box.inputValue();
+    if (held !== "") {
+      const ours = this.put.get(field.key)?.[0];
+      if (same(value, held)) {
+        field.status = ours === undefined ? "already_there" : "filled";
+        return;
+      }
+      if (ours === undefined || !same({ ...value, value: ours }, held)) {
+        this.hasOtherText(field);
+        return;
+      }
+      await box.fill("");
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (attempt > 0) await box.fill("");
+      this.put.set(field.key, [value.value]);
+      if (await this.typeOnce(field, box, value)) {
+        field.status = "filled";
+        return;
+      }
+    }
+    field.status = "could_not_fill";
+  }
+
+  private async typeOnce(field: Field, box: Locator, value: Text): Promise<boolean> {
+    // Lines are set at once: typing a line break would press Enter.
+    if (field.control === "textarea" && value.value.includes("\n")) await box.fill(value.value);
+    else await this.keys(box, oneLine(value.value));
     await sleep(this.setup.timings.readBack);
     return same(value, await box.inputValue());
   }
 
-  /** Reads every typed box once more: one that lost our text and is empty is typed once more. */
+  private async chosen(box: Locator, field: Field, known: readonly string[]): Promise<string[]> {
+    return box.evaluate(chosenIn, [...field.options, ...known], { timeout: this.setup.timings.actionLimit });
+  }
+
+  private async chooseField(field: Field, box: Locator, texts: readonly string[]): Promise<void> {
+    const page = this.page;
+    if (page === null) return;
+    const holds = (shown: string[]) => texts.every((text) => shown.includes(text));
+    const before = await this.chosen(box, field, texts);
+    const ours = this.put.get(field.key) ?? [];
+    if (before.some((text) => !ours.includes(text) && !texts.includes(text))) {
+      this.hasOtherText(field);
+      return;
+    }
+    if (before.length === texts.length && holds(before)) {
+      field.status = ours.length === 0 ? "already_there" : "filled";
+      return;
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      this.put.set(field.key, [...texts]);
+      let done: boolean;
+      if (field.control === "select") done = await chooseSelect(box, texts, this.waits());
+      else if (field.control === "combobox") done = await chooseMenu(box, texts, this.waits());
+      else done = await chooseGroup(page, box, texts, this.waits());
+      if (!done) break;
+      await sleep(this.setup.timings.readBack);
+      if (holds(await this.chosen(box, field, texts))) {
+        field.status = "filled";
+        return;
+      }
+    }
+    field.status = "could_not_fill";
+  }
+
+  private async searchField(
+    field: Field,
+    box: Locator,
+    wanted: { query: string; matches: string[][] },
+  ): Promise<void> {
+    const ours = this.put.get(field.key) ?? [];
+    if (ours.length > 0 && (await this.chosen(box, field, ours)).includes(ours[0] ?? "")) {
+      field.status = "filled";
+      return;
+    }
+    if ((await box.inputValue()) !== "") {
+      this.hasOtherText(field);
+      return;
+    }
+    const text = await search(box, wanted.matches, () => this.keys(box, oneLine(wanted.query)), this.waits());
+    if (text === null) {
+      field.status = "left_for_you";
+      field.note = "choice";
+      return;
+    }
+    this.put.set(field.key, [text]);
+    await sleep(this.setup.timings.readBack);
+    field.status = (await this.chosen(box, field, [text])).includes(text) ? "filled" : "could_not_fill";
+  }
+
+  /** Attaches the file, and waits for the upload the page starts, if it starts one. */
+  private async attachFile(field: Field, box: Locator, file: { name: string; data: string }): Promise<void> {
+    const held = await box.evaluate((input) => (input as HTMLInputElement).files?.[0]?.name ?? null);
+    if (held !== null) {
+      if (this.put.get(field.key)?.[0] === held) field.status = "filled";
+      else this.hasOtherText(field);
+      return;
+    }
+    const bytes = Buffer.from(file.data, "base64");
+    this.uploads = [];
+    this.upload.open(bytes);
+    await attach(box, file.name, bytes, this.waits());
+    this.put.set(field.key, [file.name]);
+    const { settle, uploadLimit } = this.setup.timings;
+    const deadline = Date.now() + uploadLimit;
+    await sleep(settle);
+    while (this.uploads.some((upload) => !upload.ended) && Date.now() < deadline && !this.isOver()) await sleep(100);
+    this.upload.close();
+    // A page that posts nothing keeps the file in the box, and sends it with the application.
+    const sent = this.uploads.length === 0 || this.uploads.some((upload) => upload.ended && !upload.failed);
+    field.status = sent ? "filled" : "left_for_you";
+    if (!sent) field.note = "file";
+  }
+
+  /** Reads every filled field once more: one that lost our value is filled once more. */
   private async verify(): Promise<void> {
-    for (const value of this.values) {
+    for (const value of this.values.values()) {
       if (this.current() !== "filling") return;
       const field = this.fields.find((candidate) => candidate.key === value.key);
       const box = field === undefined ? null : this.box(field);
       if (field?.status !== "filled" || box === null) continue;
       try {
-        if ((await box.inputValue()) === "" && !(await this.typeOnce(box, value))) field.status = "could_not_fill";
+        if ("value" in value) {
+          if ((await box.inputValue()) === "" && !(await this.typeOnce(field, box, value))) field.status = "could_not_fill";
+        } else if ("choose" in value || "search" in value) {
+          const texts = this.put.get(field.key) ?? [];
+          const shown = await this.chosen(box, field, texts);
+          if (!texts.every((text) => shown.includes(text))) field.status = "could_not_fill";
+        }
       } catch {
         field.status = "could_not_fill";
       }
@@ -522,16 +751,19 @@ export class Fill {
   }
 
   private async finish(): Promise<void> {
-    if (this.current() !== "filling") return;
+    if (this.current() !== "filling" && this.current() !== "filled") return;
     await this.stopStream();
-    await this.shoot();
+    await this.shoot(true);
     if (!this.move("done")) return;
     this.wake();
     this.closeTimer = setTimeout(() => void this.close(), this.setup.timings.closeAfterDone);
   }
 
   control(action: Action): boolean {
-    if (action === "stop") {
+    if (action === "finish") {
+      if (this.state !== "filled") return false;
+      void this.finish();
+    } else if (action === "stop") {
       if (this.isOver()) return false;
       void this.end("stopped");
     } else if (action === "pause") {
@@ -562,10 +794,13 @@ export class Fill {
     for (const resolve of this.waiting.splice(0)) resolve();
   }
 
-  private async shoot(): Promise<void> {
+  /** `whole` takes the whole page, which is the picture of the finished form. */
+  private async shoot(whole = false): Promise<void> {
     try {
       const page = this.page;
-      if (page !== null) this.keep(await page.screenshot({ type: "jpeg", quality: 70, timeout: 3000 }));
+      if (page !== null) {
+        this.keep(await page.screenshot({ type: "jpeg", quality: 70, timeout: whole ? 8000 : 3000, fullPage: whole }));
+      }
     } catch {
       // The last picture the stream sent stays.
     }

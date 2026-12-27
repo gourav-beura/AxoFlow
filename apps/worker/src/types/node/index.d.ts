@@ -3,6 +3,7 @@
 
 interface Buffer extends Uint8Array {
   toString(encoding?: string): string;
+  includes(value: Uint8Array | number, start?: number): boolean;
 }
 declare const Buffer: {
   from(data: string, encoding?: string): Buffer;

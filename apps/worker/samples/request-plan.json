@@ -2,7 +2,11 @@
   "formVersion": 1,
   "values": [
     { "key": "f1", "value": "Ada", "compare": "exact" },
-    { "key": "f5", "value": "5550100199", "compare": "digits" }
+    { "key": "f5", "value": "5550100199", "compare": "digits" },
+    { "key": "f6", "choose": ["Yes"] },
+    { "key": "f7", "search": { "query": "Chicago", "matches": [["Chicago"], ["IL", "Illinois"]] } },
+    { "key": "f8", "file": { "name": "invented.pdf", "data": "JVBERi0=" } }
   ],
-  "left": [{ "key": "f2", "note": "file" }]
+  "left": [{ "key": "f2", "note": "file" }],
+  "hold": true
 }

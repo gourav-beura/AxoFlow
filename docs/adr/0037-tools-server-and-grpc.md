@@ -25,6 +25,8 @@ Status: Accepted (2026-12-22)
 - **Stateless transport.** Each request is answered on its own, with a JSON body. Hermes needs no session.
 - **Timeouts.** A station may run 4 minutes. Hermes' default MCP timeout is 300 seconds ([ADR-0036](0036-job-leases.md)).
 
+[ADR-0062](0062-live-filling.md) (2026-12-26) changes the apply worker's connection: it runs on cephi-server, and the backend calls it over HTTP and JSON on loopback, not gRPC.
+
 ## Consequences
 
 - The tools server is the only way a loop changes a job. The database is not reachable from Hermes.

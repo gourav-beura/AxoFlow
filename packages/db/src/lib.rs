@@ -15,6 +15,7 @@ mod apply_queue;
 mod board;
 mod claim;
 mod error;
+mod fill;
 mod ingest;
 mod job;
 mod letters;
@@ -31,6 +32,7 @@ pub use answers::StoredAnswer;
 pub use board::{BOARD_LIST_LIMIT, Board, WaitingJob};
 pub use claim::{Claim, JobWork, Pickup};
 pub use error::{Error, InvalidJob, StoredProblem};
+pub use fill::FillJob;
 pub use ingest::{
     BoardResult, BoardSave, BoardTry, LeftOut, PullStatus, PullTimes, SavedCounts, SeenPosting,
     StartedPull,

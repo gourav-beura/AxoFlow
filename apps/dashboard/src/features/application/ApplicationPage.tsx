@@ -1,4 +1,4 @@
-import { useParams } from "react-router";
+import { useLocation, useParams, useSearchParams } from "react-router";
 import { getApplication, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { applicationView, type ApplicationView } from "../../api/load.ts";
@@ -25,6 +25,7 @@ import { useLiveResource } from "../../components/useLiveResource.ts";
 import { jobFields, text, when } from "./jobFields.ts";
 import { JobTabs, type Tab } from "./JobTabs.tsx";
 import { LetterSection } from "./Letter.tsx";
+import { LiveTab, useLiveFill, useNoFill, type LiveFill } from "./LiveTab.tsx";
 import { useLetterPresses, type LetterPresses } from "./letterPresses.ts";
 import { Progress } from "./Progress.tsx";
 
@@ -276,6 +277,21 @@ function latest(job: Job, answered: Job | undefined): Job {
   return answered !== undefined && Date.parse(answered.updatedAt) > Date.parse(job.updatedAt) ? answered : job;
 }
 
+// Live comes first on a job you applied to on a platform whose forms AxoFlow fills.
+const canBeFilled = (job: Job): boolean => job.platform.toLowerCase() === "greenhouse" && job.applyQueue === "started";
+
+// A sample build holds no code that sends, so it has no Live tab.
+const useFill = SAMPLE_DATA ? useNoFill : useLiveFill;
+const LiveSection = SAMPLE_DATA ? () => null : LiveTab;
+
+function opening({ state }: LiveFill, asked: boolean): string | null | undefined {
+  if (asked) return "live";
+  if (state.status === "loading") return undefined;
+  if (state.status === "failed") return null;
+  const session = state.value.session;
+  return session !== null && session.state !== "done" && session.state !== "ended" ? "live" : null;
+}
+
 export function ApplicationBody({
   application,
   sample,
@@ -288,25 +304,41 @@ export function ApplicationBody({
   const { posting } = application;
   const job = latest(application.job, presses?.done?.job);
   const shown = { ...application, job };
+  const filled = !sample && presses !== undefined && canBeFilled(job);
+  const live = useFill(filled ? job.id : undefined);
+  const asked = useSearchParams()[0].get("tab") === "live";
+  // Each visit to `?tab=live` asks again, so a notification opens the tab of a page that is already open.
+  const visit = useLocation().key;
+  const sections = applicationTabs(shown, sample, presses);
+  // Not applied, by the server's own account of it: no tab.
+  const none = live.state.status === "ready" && live.state.value.offer === "not_applied" && live.state.value.session === null;
+  const liveTab: Tab = {
+    id: "live",
+    label: "Live",
+    content: (visible) => <LiveSection jobId={job.id} live={live} shown={visible} postingUrl={posting.url} />,
+  };
+  const side = (
+    <>
+      {job.writing !== null ? <Progress writing={job.writing} brief={application.brief} /> : null}
+      <Details fields={jobFields(job, posting.salary, posting.postedAt)} />
+    </>
+  );
   return (
     <>
       {isQueued(job) && job.writing === null ? (
         <div className="pad queued-note">
           <p className="note">
-            Queued. AxoFlow can&apos;t fill in or submit applications yet, so nothing is being applied. You can take it
-            back on Home.
+            Queued. AxoFlow can&apos;t submit applications yet, so nothing is sent. You can take it back on Home.
           </p>
         </div>
       ) : null}
       <JobTabs
         key={job.id}
-        tabs={applicationTabs(shown, sample, presses)}
-        side={
-          <>
-            {job.writing !== null ? <Progress writing={job.writing} brief={application.brief} /> : null}
-            <Details fields={jobFields(job, posting.salary, posting.postedAt)} />
-          </>
-        }
+        tabs={filled && !none ? [liveTab, ...sections] : sections}
+        side={side}
+        first={sections[0]?.id}
+        open={filled ? opening(live, asked) : undefined}
+        ask={filled && asked ? { id: "live", key: visit } : undefined}
       />
     </>
   );

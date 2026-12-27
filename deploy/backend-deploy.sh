@@ -209,6 +209,24 @@ fi
 done
 say "running and checked"
 
+# The worker fills forms (docs/adr/0062-live-filling.md). It is started after the backend is checked, and a worker that
+# does not start leaves the new version running: only filling is off.
+if ! "$AXOFLOW_DOCKER" image inspect "$AXOFLOW_WORKER_REPO:$commit" >/dev/null 2>&1; then
+  warn "no worker image of this commit was received, so the worker is unchanged"
+elif [[ ! -f "$AXOFLOW_DIR/worker.env" ]]; then
+  warn "the worker has no worker.env, so it is not started and filling forms is off: run backend-setup.sh dev --apply"
+elif axoflow_compose "$image" --profile worker up -d --no-deps worker >/dev/null; then
+  say "the worker is started"
+  "$AXOFLOW_DOCKER" images --format '{{.Repository}}:{{.Tag}}' "$AXOFLOW_WORKER_REPO" | while IFS= read -r tag; do
+    case "$tag" in
+      "$AXOFLOW_WORKER_REPO:$commit" | "$AXOFLOW_WORKER_REPO:$next_previous") ;;
+      "$AXOFLOW_WORKER_REPO:"*) "$AXOFLOW_DOCKER" rmi "$tag" >/dev/null 2>&1 || true ;;
+    esac
+  done
+else
+  warn "the worker could not be started. The new version is running, and filling forms is off until the worker runs: docker logs $AXOFLOW_WORKER_CONTAINER"
+fi
+
 # After the check, so that a failed move leaves the site working. The command prints counts and row IDs only.
 if ! moved=$("$AXOFLOW_DOCKER" exec "$AXOFLOW_BACKEND_CONTAINER" axoflow-backend move-resumes 2>&1); then
   warn "$moved"

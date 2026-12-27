@@ -50,7 +50,7 @@ store_ready || { docker logs --tail 20 "$id-minio"; exit 1; }
 # downloaded packages and the Rust build between runs.
 AXOFLOW_EXTERNAL_TEST_DB="postgres://postgres:$password@127.0.0.1:5432/postgres" \
   AXOFLOW_EXTERNAL_TEST_STORAGE="http://axoflowcheck:$store_secret@127.0.0.1:9000" \
-  docker run --rm --name "$id-run" --network "container:$id-db" --cpus 8 --memory 16g \
+  docker run --rm --init --name "$id-run" --network "container:$id-db" --cpus 8 --memory 16g \
   --cap-drop ALL --security-opt no-new-privileges \
   --env AXOFLOW_EXTERNAL_TEST_DB \
   --env AXOFLOW_EXTERNAL_TEST_STORAGE \

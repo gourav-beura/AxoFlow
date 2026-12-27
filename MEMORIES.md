@@ -4,6 +4,16 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-27
 
+**Live filling: windows and closing**
+- A check set with `context.route` or an init script reaches a `noopener` popup after its script may have run. A `Fetch.enable` on a browser CDP session covers it from the first request.
+- A CSP header added with `Fetch.continueResponse` is not enforced. Only one given with `Fetch.fulfillRequest` is.
+- `--block-new-web-contents` and `supportsMultipleWindows=false` do not stop popups in this Chromium.
+- `Target.setAutoAttach` with `waitForDebuggerOnStart` on a browser CDP session holds a new window before it loads, even while Playwright lets its own session go on. Playwright reports no page for it. Every popup has an `openerId`, and the worker's own page has none. A window that keeps its opener stops the opener's script while held; `_blank` links and forms keep none.
+- A CSP `sandbox` on a page is inherited by its frames from other sites too.
+- A document answered with `Fetch.fulfillRequest` has no IP address space, so Local Network Access refuses its loopback requests. Only a test against loopback sees this.
+- Closing a browser gracefully sends what it was holding: a removed frame's `keepalive` POSTs arrived at every close.
+- Where PID 1 does not collect dead processes, browser tests fill the process limit with zombies, and every later launch fails (`EAGAIN`). Run them with `docker run --init` or under a shell that reaps.
+
 **Run now**
 - A pressed search is a `pulls` row whose `scheduled_at_ms` is the press time, so it is not a slot of the schedule. `begin_pull` tells the three apart by the database clock: a row newer than the clock is a clock that went back, one newer than the scheduled time is a press, and one at or before it is that time's own pull.
 - The sample build's bundle holds the bundled contract, which names every route, so a check for "/api/pull/start" finds it there. The request itself is the string with backticks followed by `,{}`; `vite-config.test.mjs` looks for that.
@@ -12,6 +22,11 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - The dashboard's `RunNow` reads `pull.againAt`. A fixture of the list that lacks `againAt` throws in the component, so a test fixture needs it and `newJobs` too.
 
 ## 2026-12-26
+
+**Live filling: what the request check does not see**
+- `context.route` and `routeWebSocket` miss `fetchLater`, `WebSocketStream`, sockets in workers, Reporting API and Network Error Logging posts, and everything from a `sandbox="allow-scripts"` frame, which got no init script either. Launch switches close these (`apps/worker/src/browser.ts`).
+- Chromium keeps only the last `--disable-features`, so a list of our own must repeat Playwright's.
+- The headless shell has no `fetchLater` and sends no report, so those tests show nothing under `AXOFLOW_TEST_HEADLESS=1`. The virtual screen uses full Chromium.
 
 **Letters**
 - The Reviewer reads redacted text, so a sentence that redaction would change is failed in code and never sent; a verdict on changed text would pass words nobody read.
@@ -120,6 +135,13 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 **Match scores**
 - The Claude API bills no errored, canceled or expired batch request. A `refusal` reports usage whether or not it is billed, so the reported usage is charged ([ADR-0058](docs/adr/0058-match-scores.md)).
 - `anthropic` 0.5 retries a call by default. The batch create sets `max_retries(0)`, or one reservation could pay for two batches.
+
+## 2026-12-26
+
+**Apply worker**
+- Chromium's own sandbox does not start in a container with every capability dropped and `no-new-privileges` ("Chromium sandboxing failed!"), so the worker launches it without one.
+- `cpus: 6` in Compose fails to start on a machine with fewer processors, so the container check sets `AXOFLOW_WORKER_CPUS` lower.
+- A service with a Compose `profiles` entry is left alone by a plain `up`, which is how a failing worker cannot fail the backend's deploy.
 
 ## 2026-12-23
 

@@ -89,7 +89,8 @@ The tools server, its Postgres and its file store (MinIO) run on cephi-server fo
 | Dashboard listener, on the server's loopback | `127.0.0.1:8131` |
 | Postgres, on the server's loopback | `127.0.0.1:8121` |
 | File store (MinIO), on the server's loopback ([ADR-0049](adr/0049-resume-files-in-minio.md)) | `127.0.0.1:8141`, console off, no Tailscale entry |
-| Containers | `axoflow-backend-dev`, `axoflow-db-dev`, `axoflow-minio-dev` |
+| Apply worker, on the server's loopback ([ADR-0062](adr/0062-live-filling.md)) | `127.0.0.1:8161`, no Tailscale entry |
+| Containers | `axoflow-backend-dev`, `axoflow-db-dev`, `axoflow-minio-dev`, `axoflow-worker-dev` |
 | Database volume (external, kept by `docker compose down -v`) | `axoflow-db-dev` |
 | File store volume (external) | `axoflow-minio-dev` |
 | Folder | `/home/cephi/axoflow/dev/backend/` |
@@ -140,7 +141,7 @@ Add these to the policy's `hosts` and `tests`, so the admin page refuses a later
 
 Setup stops, changing nothing, when:
 
-- 8111, 8121, 8131 or 8141 is used by anything but this backend;
+- 8111, 8121, 8131 or 8141 is used by anything but this backend, or 8161 by anything but the worker;
 - 8444 or 8446 is used by anything but an HTTPS Serve entry that goes only to the backend: a TCP forward, another path, Funnel, or a program listening on any address;
 - the login you type is missing or invalid (one `@`, no spaces, quotes, `$`, `#`, backslash, comma or `=`);
 - the file store's volume exists but `minio.env` is missing, because new credentials would not open it.
@@ -160,6 +161,31 @@ On a new server, copy `AXOFLOW_TOOLS_TOKEN` from `/home/cephi/axoflow/dev/backen
 #### 5. Run the server checks
 
 The [tables below](#server-checks-with-the-expected-answers), for both addresses.
+
+### Turning on live filling
+
+The worker fills employers' forms in Chromium ([ADR-0062](adr/0062-live-filling.md)). It runs as `axoflow-worker-dev` on its own network (`axoflow-worker-dev`, bridge `axoworker0`), published on `127.0.0.1:8161` only, with no Tailscale entry. Its folder is the backend's, and its only secret file is `worker.env`. It may use 6 processors and 8 GB. In this order, on cephi-server:
+
+1. From a checkout of the pull request's commit, run `bash deploy/backend-setup.sh dev`, read the plan, then run it with `--apply`. It makes `worker.env` (mode 600) with the worker's token and the server's tailnet address, and adds `AXOFLOW_WORKER_URL` and `AXOFLOW_WORKER_TOKEN` to `backend.env`. If it says that `tailscale ip -4` gave no address, check Tailscale and run it again with `--apply`: the later run adds the address and keeps the token.
+2. Install the firewall, once, from the same checkout:
+
+   ```bash
+   sudo bash deploy/worker-firewall.sh install
+   ```
+
+   Expected: `installed and applied`. It drops what the worker's network starts towards 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 and the server itself, and a systemd unit applies it again at every start. Without it the backend deploys and works, and the dashboard says filling is not set up.
+3. Merge the pull request into `dev`. CI builds and sends both images. The deploy starts the worker after the backend is checked; a worker that does not start leaves the new version running and prints a warning.
+4. Check, on cephi-server:
+
+   ```bash
+   sudo systemctl is-active axoflow-worker-firewall.service
+   docker inspect --format '{{.State.Running}}' axoflow-worker-dev
+   docker logs --tail 5 axoflow-worker-dev
+   ```
+
+   Expected: `active`, `true`, and `worker listening on 0.0.0.0:8161` with no `not ready` line after it. `not ready: walls` means the firewall is not applied or `AXOFLOW_WORKER_TAILNET_ADDRESS` in `worker.env` is empty. The worker checks again every 10 minutes, or at `docker restart axoflow-worker-dev`.
+
+To turn filling off, `docker stop axoflow-worker-dev` (the next deploy starts it again), or remove the two `AXOFLOW_WORKER_` lines from `backend.env` and recreate the backend. `sudo bash deploy/worker-firewall.sh remove` takes the rules away; the worker then refuses to fill.
 
 ### Turning on accounts
 
@@ -202,7 +228,7 @@ docker exec axoflow-backend-dev /usr/local/bin/axoflow-backend reset-code <their
 
 ### What CI does on a push to `dev`
 
-After all six check jobs pass, the `deploy-backend` job builds the image on the GitHub-hosted runner, joins the tailnet as `tag:ci`, and checks over the existing SSH connection that the server's setup marker and incoming folder exist. If they do not, the job fails and prints the command to run; if the SSH command itself fails, the job says so and shows SSH's message. Otherwise it sends the image (`docker save`, gzipped) and a SHA-256 manifest of the five deploy scripts, both named for the commit, with the host key checked strictly, and runs `backend-deploy.sh dev <commit>` on the server. That script:
+After all six check jobs pass, the `deploy-backend` job builds the backend and worker images on the GitHub-hosted runner, joins the tailnet as `tag:ci`, and checks over the existing SSH connection that the server's setup marker and incoming folder exist. If they do not, the job fails and prints the command to run; if the SSH command itself fails, the job says so and shows SSH's message. Otherwise it sends the image (`docker save`, gzipped) and a SHA-256 manifest of the five deploy scripts, both named for the commit, with the host key checked strictly, and runs `backend-deploy.sh dev <commit>` on the server. That script:
 
 - refuses to run when the setup is not applied, or when the installed scripts or Compose file differ from the commit's copies (it then says to run `deploy/backend-setup.sh dev --apply` from that commit);
 - loads the image and checks that it carries the commit;

@@ -1,0 +1,8 @@
+{
+  "formVersion": 1,
+  "values": [
+    { "key": "f1", "value": "Ada", "compare": "exact" },
+    { "key": "f5", "value": "5550100199", "compare": "digits" }
+  ],
+  "left": [{ "key": "f2", "note": "file" }]
+}

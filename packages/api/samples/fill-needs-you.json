@@ -1,0 +1,36 @@
+{
+  "offer": "can_start",
+  "host": "job-boards.greenhouse.io",
+  "session": {
+    "id": "1798286400000-1",
+    "state": "needs_you",
+    "reason": "captcha",
+    "startedAt": "2026-12-26T12:00:00.000Z",
+    "fields": [
+      {
+        "label": "First Name*",
+        "required": true,
+        "status": "filled",
+        "note": null
+      },
+      {
+        "label": "Email*",
+        "required": true,
+        "status": "typing",
+        "note": null
+      },
+      {
+        "label": "Country*",
+        "required": true,
+        "status": "left_for_you",
+        "note": "choice"
+      },
+      {
+        "label": "Why us?",
+        "required": false,
+        "status": "left_for_you",
+        "note": "question"
+      }
+    ]
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "fills": [
+    {
+      "jobId": "17",
+      "company": "Northwind Example",
+      "title": "Backend Engineer",
+      "state": "waiting",
+      "reason": null,
+      "position": 1,
+      "filled": 0,
+      "total": 0,
+      "startedAt": "2026-12-26T12:00:00.000Z"
+    },
+    {
+      "jobId": "12",
+      "company": "Example Labs",
+      "title": "Platform Engineer",
+      "state": "filling",
+      "reason": null,
+      "position": null,
+      "filled": 3,
+      "total": 5,
+      "startedAt": "2026-12-26T12:00:00.000Z"
+    },
+    {
+      "jobId": "9",
+      "company": null,
+      "title": null,
+      "state": "needs_you",
+      "reason": "captcha",
+      "position": null,
+      "filled": 0,
+      "total": 5,
+      "startedAt": "2026-12-26T12:00:00.000Z"
+    },
+    {
+      "jobId": "4",
+      "company": "Contoso Example",
+      "title": "Software Engineer",
+      "state": "done",
+      "reason": null,
+      "position": null,
+      "filled": 5,
+      "total": 5,
+      "startedAt": "2026-12-26T12:00:00.000Z"
+    }
+  ]
+}

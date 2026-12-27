@@ -1,4 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { getFills } from "../api/client.ts";
+import { SAMPLE_DATA } from "../api/config.ts";
+import { FillsWatch } from "../components/fillsWatch.tsx";
 import { ApplicationPage } from "../features/application/ApplicationPage.tsx";
 import { BoardPage } from "../features/board/BoardPage.tsx";
 import { HomePage } from "../features/home/HomePage.tsx";
@@ -8,6 +11,10 @@ import { Shell } from "../features/shell/Shell.tsx";
 import { FirstOpen } from "./FirstOpen.tsx";
 import { PageViews } from "./PageViews.tsx";
 import { SessionGate } from "./SessionGate.tsx";
+
+// A read that gets no answer ends, so that the next one can go.
+const loadFills = (signal: AbortSignal): ReturnType<typeof getFills> =>
+  getFills({ signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
 
 export function AppRoutes() {
   return (
@@ -39,6 +46,7 @@ export function App() {
       <SessionGate>
         <AppRoutes />
         <PageViews />
+        {SAMPLE_DATA ? null : <FillsWatch load={loadFills} />}
       </SessionGate>
     </BrowserRouter>
   );

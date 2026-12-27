@@ -193,3 +193,11 @@ test("the last step of deploy-backend passes only on a 302 to the dev app, and s
     assert.match(output, /deploy\/host-setup\.sh on cephi-server/);
   }
 });
+
+test("the check image and CI have the browser of the playwright-core version the worker names", () => {
+  const file = (relative) => readFileSync(new URL(`../../${relative}`, import.meta.url), "utf8");
+  const version = JSON.parse(file("apps/worker/package.json")).dependencies["playwright-core"];
+  assert.match(version, /^\d+\.\d+\.\d+$/, "an exact version");
+  assert.ok(file("deploy/check.Dockerfile").includes(`playwright-core@${version} install --with-deps chromium`));
+  assert.match(jobs["test-js"], /playwright-core install --with-deps chromium/);
+});

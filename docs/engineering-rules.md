@@ -25,7 +25,7 @@ These are the design rules for the Rust backend and the dashboard. [AGENTS.md](.
 
 ## TypeScript
 
-These rules also apply to `apps/worker`, whose tool setup belongs to its first code job.
+These rules also apply to `apps/worker` ([its rules](../apps/worker/AGENTS.md)). Its four-folder rule does not: that is the dashboard's layout.
 
 - **Strict types.** `strict`, `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` are on. No `any`. Source is `.ts` or `.tsx`, never `.js` or `.jsx`.
 - **Outside data is checked before use.** API responses and change notices are checked against their type before the code reads them.

@@ -7,6 +7,10 @@
 // Tailscale and crontab are stubs that record their calls. The backend runs in the database container's network, because
 // Docker Desktop's host networking is not the server's (docs/adr/0040-backend-on-cephi-server.md).
 //
+// The worker (docs/adr/0062-live-filling.md) is built and started by the deploy. The check reads its limits, starts five
+// browsers in it, and tries its network with and without deploy/worker-firewall.sh. The firewall is applied on the Docker
+// host under a bridge and a chain with random names, from a privileged container, and is removed at the end.
+//
 // Each container, volume, network and image has a random name made here, and carries the label axoflow-test=1 where
 // Docker allows one. The check refuses a Docker endpoint that is not on this machine. Commands run asynchronously, so an
 // interrupt is seen while a command is running, and the cleanup then runs with synchronous calls before the exit.
@@ -295,20 +299,26 @@ async function main() {
     minio: `axoflow-test-deploy-${id}-minio`,
     minioVolume: `axoflow-test-deploy-${id}-minio-vol`,
     repo: `axoflow-test-backend-${id}`,
+    worker: `axoflow-test-deploy-${id}-worker`,
+    workerRepo: `axoflow-test-worker-${id}`,
+    workerNetwork: `axoflow-test-deploy-${id}-worker-net`,
+    // A bridge name is at most 15 characters.
+    workerBridge: `axt${id}`.slice(0, 15),
   };
   const root = mkdtempSync(path.join(os.tmpdir(), "axoflow deploy check "));
   state.cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   state.cleanups.push(() => {
-    for (const name of [names.backend, names.db, names.minio]) runSync("docker", ["rm", "-f", name]);
+    for (const name of [names.backend, names.db, names.minio, names.worker]) runSync("docker", ["rm", "-f", name]);
     for (const name of [names.volume, names.minioVolume]) runSync("docker", ["volume", "rm", "-f", name]);
     runSync("docker", ["network", "rm", `${names.project}_default`]);
+    runSync("docker", ["network", "rm", names.workerNetwork]);
     for (const tag of [...state.images]) runSync("docker", ["image", "rm", "-f", tag]);
   });
 
   const bin = path.join(root, "bin");
   mkdirSync(bin);
   const tailscaleLog = path.join(root, "tailscale.log");
-  writeFileSync(path.join(bin, "tailscale"), `#!/usr/bin/env bash\necho "$@" >>"${tailscaleLog}"\n[[ "$*" == "serve status --json" ]] && echo "{}"\nexit 0\n`);
+  writeFileSync(path.join(bin, "tailscale"), `#!/usr/bin/env bash\necho "$@" >>"${tailscaleLog}"\n[[ "$*" == "serve status --json" ]] && echo "{}"\n[[ "$*" == "ip -4" ]] && echo 100.64.0.1\nexit 0\n`);
   chmodSync(path.join(bin, "tailscale"), 0o755);
   const cronFile = path.join(root, "crontab.txt");
   writeFileSync(cronFile, "");
@@ -342,6 +352,14 @@ async function main() {
     AXOFLOW_TAILSCALE: path.join(bin, "tailscale"),
     AXOFLOW_CRON_FILE: cronFile,
     AXOFLOW_PROBE_SECONDS: "60",
+    AXOFLOW_WORKER_REPO: names.workerRepo,
+    AXOFLOW_WORKER_CONTAINER: names.worker,
+    AXOFLOW_WORKER_NETWORK: names.workerNetwork,
+    AXOFLOW_WORKER_BRIDGE: names.workerBridge,
+    AXOFLOW_WORKER_PORT: String(await freePort()),
+    // A test machine may have fewer processors than the server.
+    AXOFLOW_WORKER_CPUS: String(Math.min(2, os.availableParallelism())),
+    AXOFLOW_SYSTEMCTL: path.join(root, "no-systemctl"),
   };
   delete env.DATABASE_URL;
   for (const name of Object.keys(env)) {
@@ -370,6 +388,15 @@ async function main() {
   const bundle = await docker(["run", "--rm", "--label", LABEL, "--entrypoint", "test", tag, "-s", "/etc/ssl/certs/ca-certificates.crt"]);
   check(bundle.status === 0, "the image holds a CA certificate bundle", bundle.stderr);
 
+  const workerTag = `${names.workerRepo}:${commit}`;
+  state.images.push(workerTag);
+  const workerBuilt = await docker(
+    ["build", "--label", LABEL, "--build-arg", `COMMIT=${commit}`, "--file", path.join(deployDir, "worker.Dockerfile"), "--tag", workerTag, repo],
+    { stdio: "inherit" },
+  );
+  check(workerBuilt.status === 0, "the worker image builds from deploy/worker.Dockerfile");
+  if (workerBuilt.status !== 0) throw new Error("the worker image did not build");
+
   // ---- what goes into the build: a trial context with secrets planted in the admitted folders ----------------------
   say("checking the build context");
   const context = path.join(root, "context");
@@ -387,6 +414,7 @@ async function main() {
   const entries = listing.stdout.split("\n");
   check(created.status === 0 && entries.some((entry) => entry === "ctx/Cargo.toml"), "the trial image holds the workspace files", listing.stderr);
   check(entries.some((entry) => entry === "ctx/packages/resume/Cargo.toml"), "the trial image holds the résumé adapter");
+  check(entries.some((entry) => entry === "ctx/packages/worker-client/Cargo.toml") && entries.some((entry) => entry === "ctx/apps/worker/src/main.ts"), "the trial image holds the worker and its client");
   for (const secret of planted) {
     check(!entries.some((entry) => entry === `ctx/${secret}`), `${secret} does not enter the build`);
   }
@@ -449,6 +477,8 @@ async function main() {
   check(JSON.stringify(toolNames) === JSON.stringify(["board", "step"]), "tools/list returns exactly board and step", JSON.stringify(tools));
   const unauthorized = await docker(["exec", names.backend, "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-H", "Host: cephilab.tail6bc98a.ts.net:8444", "-H", "Content-Type: application/json", "--data", "{}", `http://127.0.0.1:${backendPort}/mcp`]);
   check(unauthorized.stdout.trim() === "401", "without the token the endpoint answers 401");
+
+  await checkWorker({ names, installed, workerTag, port: Number(env.AXOFLOW_WORKER_PORT) });
 
   // ---- a job moves one stage, and survives a container removal ----------------------------------------------------
   const added = await docker(["exec", names.backend, "axoflow-backend", "add", "--platform", "greenhouse", "--company", "Acme", "--title", "Engineer", "--url", "https://example.com/jobs/1"]);
@@ -670,6 +700,195 @@ async function main() {
   const prod = await run("bash", [path.join(deployDir, "backend-setup.sh"), "prod"], { env: setupEnv });
   check(prod.status !== 0 && /prod is not set up yet/.test(prod.stderr), "prod is refused with a message that it is not set up yet");
   check(!existsSync(path.join(root, "prod")), "nothing for prod is created");
+}
+
+// ---- the worker -------------------------------------------------------------------------------------------------
+
+// Five browsers, each on a virtual screen of its own, as the worker starts them. They load no address.
+const FIVE_BROWSERS = `
+import { launch } from "/app/apps/worker/src/browser.ts";
+import { REAL_HOSTS } from "/app/apps/worker/src/hosts.ts";
+const launched = await Promise.all([1, 2, 3, 4, 5].map(() => launch(REAL_HOSTS, "virtual")));
+const sizes = await Promise.all(launched.map(async ({ browser }) => {
+  const page = await browser.newPage();
+  await page.setContent("<p>AxoFlow</p>");
+  return (await page.screenshot({ type: "jpeg" })).byteLength;
+}));
+await Promise.all(launched.map((one) => one.close()));
+console.log(sizes.filter((size) => size > 0).length);
+`;
+
+// Which of the given `host:port` pairs a raw connection from the worker's container reaches. No browser rule applies.
+const REACH = `
+import { connect } from "node:net";
+const reached = await Promise.all(process.argv.slice(1).map((target) => new Promise((resolve) => {
+  const [host, port] = target.split(":");
+  const socket = connect({ host, port: Number(port) });
+  const answer = (value) => { socket.destroy(); resolve(value); };
+  socket.setTimeout(3000, () => answer(false));
+  socket.on("connect", () => answer(true));
+  socket.on("error", () => answer(false));
+})));
+console.log(JSON.stringify(reached));
+`;
+
+// Addresses that answer behind each range the firewall drops, and one public address that must stay reachable.
+const BLOCKED = ["10.255.255.1", "172.16.255.1", "192.168.255.1", "169.254.200.1", "100.64.0.1"];
+const PUBLIC = "203.0.113.1";
+
+// A connection to one `host:port`, and a listener on every address. Both run under `node -e`.
+const LISTEN = `require("node:net").createServer((socket) => socket.destroy()).listen(80, "0.0.0.0");`;
+
+/**
+ * A network of the firewall's own, inside one container, so that every address it names really answers: the worker's
+ * side on a bridge-named link, this "server" in the middle, and a far host behind it that has an address in each blocked
+ * range. The script is deploy/worker-firewall.sh itself. It changes nothing outside the container. It prints what
+ * answered before the rules, with them, and after they are removed.
+ */
+export const FIREWALL_LAB = `
+set -euo pipefail
+ip netns add worker
+ip netns add far
+ip link add axoworker0 type veth peer name w0
+ip link set w0 netns worker
+ip link add f0 type veth peer name f1
+ip link set f1 netns far
+ip addr add 198.51.100.1/30 dev axoworker0
+ip link set axoworker0 up
+ip addr add 198.51.100.5/30 dev f0
+ip link set f0 up
+ip -n worker addr add 198.51.100.2/30 dev w0
+ip -n worker link set w0 up
+ip -n worker link set lo up
+ip -n worker route add default via 198.51.100.1
+ip -n far addr add 198.51.100.6/30 dev f1
+ip -n far link set f1 up
+ip -n far link set lo up
+ip -n far route add default via 198.51.100.5
+for address in ${BLOCKED.join(" ")} ${PUBLIC}; do
+  ip -n far addr add "$address/32" dev lo
+  ip route add "$address/32" via 198.51.100.6
+done
+echo 1 >/proc/sys/net/ipv4/ip_forward
+ip netns exec far node -e "$LISTEN" </dev/null &
+ip netns exec worker node -e "$LISTEN" </dev/null &
+node -e "$LISTEN" </dev/null &
+sleep 2
+from_worker() {
+  ip netns exec worker node --input-type=module -e "$REACH" -- ${[...BLOCKED, "198.51.100.1", PUBLIC].map((address) => `${address}:80`).join(" ")}
+}
+echo "open $(from_worker)"
+bash /firewall/worker-firewall.sh apply
+echo "walled $(from_worker)"
+echo "reply $(node --input-type=module -e "$REACH" -- 198.51.100.2:80)"
+bash /firewall/worker-firewall.sh remove
+echo "removed $(from_worker)"
+`;
+
+async function checkFirewall(toolsTag) {
+  const lab = await docker(
+    [
+      "run", "--rm", "-i", "--label", LABEL, "--privileged", "--network", "none", "--user", "root",
+      "--env", "LISTEN", "--env", "REACH", "--volume", `${deployDir}:/firewall:ro`, "--entrypoint", "bash", toolsTag, "-s",
+    ],
+    { input: FIREWALL_LAB, env: { ...process.env, LISTEN, REACH } },
+  );
+  const found = Object.fromEntries(
+    lab.stdout.split("\n").filter(Boolean).map((line) => [line.split(" ")[0], line.slice(line.indexOf(" ") + 1)]),
+  );
+  const all = (value) => JSON.stringify([...BLOCKED.map(() => value), value, true]);
+  check(found.open === all(true), "without the firewall every private, link-local and tailnet address answers", `${lab.stdout}${lab.stderr}`);
+  check(found.walled === all(false), "with the firewall only the public address answers: not the ranges, not the server itself", `${lab.stdout}${lab.stderr}`);
+  check(found.reply === "[true]", "the server's own connection to the worker still gets its replies", `${lab.stdout}${lab.stderr}`);
+  check(found.removed === all(true), "with the rules removed every address answers again", `${lab.stdout}${lab.stderr}`);
+}
+
+async function workerHealth(port, token, wanted) {
+  let last = null;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    try {
+      const reply = await fetch(`http://127.0.0.1:${port}/health`, { headers: { Authorization: `Bearer ${token}` } });
+      last = await reply.json();
+      // Until its first check has passed the worker says "walls" and no browser version.
+      if (last.problem === wanted && last.browser !== "") return last;
+    } catch {
+      // Not listening yet.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return last;
+}
+
+async function checkWorker({ names, installed, workerTag, port }) {
+  say("the worker");
+  const workerEnv = readFileSync(path.join(installed, "worker.env"), "utf8");
+  const token = workerEnv.match(/^AXOFLOW_WORKER_TOKEN=(.*)$/m)?.[1] ?? "";
+  check(token.length >= 32 && (statSync(path.join(installed, "worker.env")).mode & 0o777) === 0o600, "setup makes the worker's token in a mode 600 file");
+
+  const inspected = await docker(["inspect", names.worker]);
+  const container = inspected.status === 0 ? JSON.parse(inspected.stdout)[0] : null;
+  check(container?.State.Running === true, "the deploy starts the worker", inspected.stderr);
+  if (container === null) return;
+  const host = container.HostConfig;
+  check(!["", "root", "0"].includes(container.Config.User), `the worker runs as a non-root user (${container.Config.User})`);
+  check(host.ReadonlyRootfs === true, "the worker's root is read-only");
+  check((host.CapDrop ?? []).includes("ALL") && (host.CapAdd ?? []).length === 0 && !host.Privileged, "the worker has no capability");
+  check(host.Memory === 8 * 1024 ** 3 && host.NanoCpus > 0, "the worker's memory and processors are limited");
+  const published = Object.values(host.PortBindings ?? {}).flat();
+  check(published.length === 1 && published[0].HostIp === "127.0.0.1", "the worker publishes on 127.0.0.1 only");
+  check(!container.Config.Env.some((line) => /^(DATABASE_URL|ANTHROPIC_API_KEY|AXOFLOW_TOOLS_|AXOFLOW_STORAGE_|POSTGRES_|MINIO_)/.test(line)), "the worker holds no other secret");
+
+  const open = await workerHealth(port, token, "walls");
+  check(open?.ready === false && open?.problem === "walls", "without the firewall the worker is not ready", JSON.stringify(open));
+
+  const five = await docker(["exec", names.worker, "node", "--input-type=module", "-e", FIVE_BROWSERS]);
+  check(five.status === 0 && five.stdout.trim() === "5", "five browsers run at once on virtual screens", `${five.stdout}${five.stderr}`);
+
+  // A listener on this machine, reached from the container by the network's gateway and by this machine's own address.
+  const listener = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve) => listener.listen(0, "0.0.0.0", resolve));
+  listener.unref();
+  state.cleanups.push(() => listener.close());
+  const gateway = (await docker(["network", "inspect", names.workerNetwork, "--format", "{{(index .IPAM.Config 0).Gateway}}"])).stdout.trim();
+  const own = Object.values(os.networkInterfaces()).flat().find((one) => one.family === "IPv4" && !one.internal)?.address;
+  const targets = [gateway, own].filter(Boolean).map((address) => `${address}:${listener.address().port}`);
+  const reach = async () => {
+    const result = await docker(["exec", names.worker, "node", "--input-type=module", "-e", REACH, "--", ...targets]);
+    return result.status === 0 ? JSON.parse(result.stdout) : [result.stderr];
+  };
+  // Docker Desktop's gateway is its own virtual machine and not this one, so only Linux can show what is reached first.
+  if (process.platform === "linux") {
+    const before = await reach();
+    check(before.every((value) => value === true), "without the firewall the container reaches this machine", JSON.stringify(before));
+  }
+
+  const toolsTag = `${names.workerRepo}-firewall:${randomHex(6)}`;
+  state.images.push(toolsTag);
+  const tools = await docker(["build", "--label", LABEL, "--tag", toolsTag, "-"], {
+    input: `FROM ${workerTag}\nUSER root\nRUN apt-get update && apt-get install -y --no-install-recommends iptables iproute2\n`,
+  });
+  check(tools.status === 0, "an image with iptables builds", tools.stderr);
+  await checkFirewall(toolsTag);
+
+  const chain = `AXT-${names.workerBridge}`;
+  const script = readFileSync(path.join(deployDir, "worker-firewall.sh"), "utf8");
+  const firewall = [
+    "run", "--rm", "-i", "--label", LABEL, "--privileged", "--network", "host", "--user", "root",
+    "--env", `AXOFLOW_WORKER_BRIDGE=${names.workerBridge}`, "--env", `AXOFLOW_FIREWALL_CHAIN=${chain}`,
+    "--entrypoint", "bash", toolsTag, "-s",
+  ];
+  // Registered after the images' removal, so it runs before it.
+  state.cleanups.push(() => runSync("docker", [...firewall, "remove"], { input: script }));
+  const applied = await docker([...firewall, "apply"], { input: script });
+  check(applied.status === 0, "deploy/worker-firewall.sh applies", applied.stderr);
+  const twice = await docker([...firewall, "apply"], { input: script });
+  check(twice.status === 0, "applying it again succeeds", twice.stderr);
+
+  const after = await reach();
+  check(after.every((value) => value === false), "with the firewall the network alone blocks the gateway and this machine", JSON.stringify(after));
+  await docker(["restart", names.worker]);
+  const walled = await workerHealth(port, token, null);
+  check(walled?.ready === true, "with both walls the worker is ready, and this machine still reaches it", JSON.stringify(walled));
 }
 
 function cleanupAll() {

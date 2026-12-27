@@ -288,6 +288,40 @@ impl StorageSettings {
     }
 }
 
+/// The apply worker that fills forms: its address and token, from `AXOFLOW_WORKER_URL` and `AXOFLOW_WORKER_TOKEN`
+/// (docs/adr/0062-live-filling.md). Its `Debug` output holds neither.
+#[derive(Debug, Clone)]
+pub struct WorkerSettings(axoflow_worker_client::Worker);
+
+/// The variables of the apply worker.
+const WORKER_NAMES: [&str; 2] = ["AXOFLOW_WORKER_URL", "AXOFLOW_WORKER_TOKEN"];
+
+impl WorkerSettings {
+    /// None when neither is set, and nothing is then filled. When one is set alone, the other is named.
+    pub fn from_lookup(
+        get: &impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<WorkerSettings>, ConfigError> {
+        let values = WORKER_NAMES.map(|name| get(name).filter(|value| !value.trim().is_empty()));
+        if values.iter().all(Option::is_none) {
+            return Ok(None);
+        }
+        let [address, token] = values;
+        let address = address.ok_or(ConfigError::Missing(WORKER_NAMES[0]))?;
+        let token = token.ok_or(ConfigError::Missing(WORKER_NAMES[1]))?;
+        axoflow_worker_client::Worker::new(address.trim(), token.trim())
+            .map(|worker| Some(WorkerSettings(worker)))
+            .map_err(|_| ConfigError::Invalid {
+                name: WORKER_NAMES[0],
+                reason: "must be http:// with a loopback IP address and a port, and AXOFLOW_WORKER_TOKEN at least 32 visible characters",
+            })
+    }
+
+    /// The client of the worker these settings name. Nothing has been sent.
+    pub fn worker(self) -> axoflow_worker_client::Worker {
+        self.0
+    }
+}
+
 /// A secret key. Its `Debug` output does not hold it, and no message does.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ApiKey(String);
@@ -409,6 +443,15 @@ impl Config {
     )]
     pub fn from_env() -> Result<Config, ConfigError> {
         Config::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// Reads the apply worker's settings, for `serve`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the settings are read here and nowhere else in the app"
+    )]
+    pub fn worker_from_env() -> Result<Option<WorkerSettings>, ConfigError> {
+        WorkerSettings::from_lookup(&|name: &str| std::env::var(name).ok())
     }
 
     /// Reads only the object store's settings, for the commands that use it. They must be set.

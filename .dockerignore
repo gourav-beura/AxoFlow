@@ -8,6 +8,8 @@
 !packages
 !packages/pipeline
 !packages/pipeline/**
+!packages/worker-client
+!packages/worker-client/**
 !packages/feeds
 !packages/feeds/**
 !packages/db
@@ -27,6 +29,8 @@
 !apps/dashboard/**
 !apps/worker
 !apps/worker/package.json
+!apps/worker/src
+!apps/worker/src/**
 !package.json
 !package-lock.json
 !packages/api

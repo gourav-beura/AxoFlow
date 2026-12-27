@@ -356,6 +356,26 @@ test("a job that is not held has its status and no button", async () => {
   await page.unmount();
 });
 
+const UNLISTED = "Your last search didn't list it. The posting may have closed, or your answers changed.";
+
+test("Home warns only a queued job the last search did not list", async () => {
+  const others = [
+    queued("1"),
+    job("2", { stage: "shortlisted", applyQueue: "started" }),
+    job("3", { applyQueue: "can_add" }),
+    job("4", { applyQueue: "not_offered" }),
+  ];
+  const page = await open(others);
+  assert.equal(cards(page).length, 4);
+  assert.equal(content(page).split(UNLISTED).length - 1, 0);
+  await page.unmount();
+
+  const warned = await open([...others, queued("5", { applyQueue: "queued_unlisted" })]);
+  assert.equal(cards(warned).length, 5);
+  assert.equal(content(warned).split(UNLISTED).length - 1, 1);
+  await warned.unmount();
+});
+
 test("a queued job does not count as a match of the latest search", async () => {
   const page = await open([queued("1")]);
   assert.match(content(page), /No open jobs match your answers\./);

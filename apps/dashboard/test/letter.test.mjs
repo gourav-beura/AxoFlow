@@ -449,6 +449,20 @@ test("a job the last search did not list warns above the tabs, and Write the let
   await view.unmount();
 });
 
+test("the warning stays visible on every tab of a job the last search did not list", async () => {
+  const view = await open(page("queued_before", { job: { applyQueue: "queued_unlisted" } }));
+  const tabs = [...view.doc.body.querySelector('[aria-label="Job sections"]').querySelectorAll("button")];
+  assert.ok(tabs.length > 1);
+  for (const tab of tabs) {
+    await view.click(tab);
+    const note = view.doc.body.querySelectorAll("p.note").find((p) => p.textContent === UNLISTED);
+    assert.ok(note, tab.textContent);
+    assert.equal(note.closest("[data-tab]"), null, tab.textContent);
+    assert.equal(note.closest("[hidden]"), null, tab.textContent);
+  }
+  await view.unmount();
+});
+
 test("a job the last search did not list shows its queued note and the warning, each once and in that order", async () => {
   const view = await open(page("queued_before", { job: { writing: null, applyQueue: "queued_unlisted" } }));
   const text = content(view);

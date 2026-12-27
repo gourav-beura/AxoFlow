@@ -1959,8 +1959,8 @@ textarea.inp {
   font-size: 13px;
   line-height: 18px;
 }
-/* Run now: one button beside the search line, with the reason it is off. It keeps the line's place, and its button
-   keeps its colour when it is off, so "Searching…" reads as the state and not as a dead control. */
+/* Run now: one button beside the search line, with the reason it is off. While a search runs the button says
+   "Searching…" at full strength (aria-busy); a wait for the next search keeps the dimmed look of a button that is off. */
 .run-now {
   display: flex;
   flex-wrap: wrap;
@@ -1972,8 +1972,16 @@ textarea.inp {
   font-size: 13px;
   line-height: 18px;
 }
+.run-now .btn[aria-busy="true"],
+.run-now .btn[aria-busy="true"]:active {
+  opacity: 1;
+}
 .run-now .small {
   margin: 0;
+}
+/* Home's stack puts 12px above the button, which reads as the line below it. Pulled up, it groups with the search line. */
+.home .run-now {
+  margin-top: -8px;
 }
 @media (max-width: 899px) {
   .hbar .search.big::after {

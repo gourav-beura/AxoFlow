@@ -1082,7 +1082,7 @@ async fn a_press_waits_thirty_minutes_after_a_search_and_twenty_before_a_schedul
     let ten = utc(&pool, "2026-12-27 16:00:00Z").await;
     store.press_pull_at(&ada, 3, Some(ten)).await.unwrap();
     let finished = utc(&pool, "2026-12-27 16:10:00Z").await;
-    store.close_open_pulls(finished).await.unwrap();
+    finish_open(&options, finished).await;
 
     // Refused until 30 minutes after the finish.
     let inside = utc(&pool, "2026-12-27 16:39:00Z").await;
@@ -1102,7 +1102,7 @@ async fn a_press_waits_thirty_minutes_after_a_search_and_twenty_before_a_schedul
     let after = utc(&pool, "2026-12-27 16:40:00Z").await;
     store.press_pull_at(&ada, 3, Some(after)).await.unwrap();
     assert_eq!(count(&options, "pulls").await, 2);
-    store.close_open_pulls(after + 60_000).await.unwrap();
+    finish_open(&options, after + 60_000).await;
 
     // Accepted 21 minutes before the scheduled search.
     let early = utc(&pool, "2026-12-27 17:39:00Z").await;
@@ -1192,5 +1192,203 @@ async fn a_finished_search_counts_only_the_new_jobs_of_each_account() {
         store.pull_status(carol.account_id).await.unwrap().new_jobs,
         None,
         "Carol's titles came after the search began"
+    );
+}
+
+/// Finishes every open pull at `at_ms`, as a search that ended would. A test uses this to end a search it pressed.
+async fn finish_open(options: &sqlx::postgres::PgConnectOptions, at_ms: i64) {
+    let pool = server_pool(options.clone()).await;
+    sqlx::query("UPDATE pulls SET finished_at_ms = $1 WHERE finished_at_ms IS NULL")
+        .bind(at_ms)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+/// The key of the adapter's `PULL_LOCK` (packages/db/src/ingest.rs), taken here to hold it on another connection.
+const PULL_LOCK_KEY: i64 = 0x4158_4f52_554e_4e57;
+
+/// Waits until a connection waits for an advisory lock of this database. Gives up after ten seconds, so a call that does
+/// not wait fails the test instead of hanging it.
+async fn waits_for_an_advisory_lock(holder: &mut sqlx::Transaction<'_, sqlx::Postgres>) {
+    for _ in 0..1000 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+        )
+        .fetch_one(&mut **holder)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("no call waited for the pull lock");
+}
+
+/// "Run now" and the pull share one lock: while another connection holds it, a press and the start of a pull both wait,
+/// and neither records anything until it is released.
+#[tokio::test]
+async fn a_press_and_the_start_of_a_pull_wait_for_the_pull_lock() {
+    let (store, options) = fresh("run now lock").await;
+    let pool = server_pool(options.clone()).await;
+    let ada = candidate(&store).await;
+    let nine = utc(&pool, "2026-12-27 15:00:00Z").await;
+    let due = utc(&pool, "2026-12-27 12:00:00Z").await;
+
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PULL_LOCK_KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let press = tokio::spawn({
+        let (store, ada) = (store.clone(), ada.clone());
+        async move { store.press_pull_at(&ada, 3, Some(nine)).await }
+    });
+    waits_for_an_advisory_lock(&mut holder).await;
+    assert_eq!(count(&options, "pulls").await, 0, "the press waits");
+    holder.commit().await.unwrap();
+    press.await.unwrap().unwrap();
+    assert_eq!(count(&options, "pulls").await, 1);
+
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PULL_LOCK_KEY)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let taking = tokio::spawn({
+        let (store, ids) = (store.clone(), vec![ada.account_id]);
+        async move { store.begin_pull(due, nine + 1_000, 3, &ids).await }
+    });
+    waits_for_an_advisory_lock(&mut holder).await;
+    holder.commit().await.unwrap();
+    let taken = taking.await.unwrap().unwrap().unwrap();
+    assert_eq!(
+        taken.scheduled_at_ms, nine,
+        "the start takes up the press after the lock"
+    );
+}
+
+/// "Run now" (AC7): a scheduled search starts inside the 30 minutes after a pressed search finished, and the press does
+/// not stop it.
+#[tokio::test]
+async fn a_scheduled_search_starts_inside_the_thirty_minute_wait_after_a_press() {
+    let (store, options) = fresh("run now scheduled in wait").await;
+    let pool = server_pool(options.clone()).await;
+    let ada = candidate(&store).await;
+
+    let pressed = utc(&pool, "2026-12-27 17:20:00Z").await;
+    store.press_pull_at(&ada, 3, Some(pressed)).await.unwrap();
+    let finished = utc(&pool, "2026-12-27 17:40:00Z").await;
+    finish_open(&options, finished).await;
+
+    // A press 25 minutes after the finish is refused: it is inside the wait.
+    let inside = utc(&pool, "2026-12-27 18:05:00Z").await;
+    assert!(matches!(
+        store.press_pull_at(&ada, 3, Some(inside)).await,
+        Err(Error::SearchNotStarted)
+    ));
+    // The 12 PM Chicago search (18:00 UTC) is inside the same wait, and it starts.
+    let noon = utc(&pool, "2026-12-27 18:00:00Z").await;
+    let scheduled = store
+        .begin_pull(noon, noon + 60_000, 3, &[ada.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(scheduled.scheduled_at_ms, noon);
+    assert_eq!(count(&options, "pulls").await, 2);
+}
+
+/// "Run now": a press made after the next scheduled time is left for that time's check. The 6 AM check that read its
+/// times before 12 PM does not take it up, so the 12 PM search still starts and this press is that search.
+#[tokio::test]
+async fn a_press_after_a_scheduled_time_is_left_for_that_times_check() {
+    let (store, options) = fresh("run now after schedule").await;
+    let pool = server_pool(options.clone()).await;
+    let ada = candidate(&store).await;
+    let due = utc(&pool, "2026-12-27 12:00:00Z").await;
+    let noon = utc(&pool, "2026-12-27 18:00:00Z").await;
+
+    let pressed = noon + 10_000;
+    store.press_pull_at(&ada, 3, Some(pressed)).await.unwrap();
+    // The check read the times before 12 PM and runs after it.
+    assert_eq!(
+        store
+            .begin_pull(due, noon + 20_000, 3, &[ada.account_id])
+            .await
+            .unwrap(),
+        None,
+        "the 6 AM check leaves the press alone"
+    );
+    let started = store
+        .begin_pull(noon, noon + 30_000, 3, &[ada.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(started.scheduled_at_ms, pressed);
+    assert_eq!(count(&options, "pulls").await, 1, "one search, not two");
+}
+
+/// "Run now": a pulled search keeps a row only for the accounts it searches. An account that is no candidate when the
+/// pull task takes the search up has no row, so its jobs are not counted as searched.
+#[tokio::test]
+async fn a_pulled_search_drops_the_accounts_that_are_no_longer_candidates() {
+    let (store, options) = fresh("run now candidates").await;
+    let pool = server_pool(options.clone()).await;
+    let ada = candidate(&store).await;
+    let bob = account(&store, "bob@example.com", [2; 32]).await;
+    titles(&store, &bob, None, Some("Engineer")).await;
+    let nine = utc(&pool, "2026-12-27 15:00:00Z").await;
+    store.press_pull_at(&ada, 3, Some(nine)).await.unwrap();
+    assert_eq!(count(&options, "pull_accounts").await, 2);
+
+    let due = utc(&pool, "2026-12-27 12:00:00Z").await;
+    store
+        .begin_pull(due, nine + 1_000, 3, &[ada.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        count(&options, "pull_accounts").await,
+        1,
+        "Bob is not searched"
+    );
+}
+
+/// "Run now": closing open pulls keeps a search while an account that can be searched has saved titles, and closes it
+/// once every titled account is one the rules leave out.
+#[tokio::test]
+async fn closing_open_pulls_keeps_a_search_that_an_account_can_use() {
+    let (store, options) = fresh("run now close").await;
+    let pool = server_pool(options.clone()).await;
+    let ada = candidate(&store).await;
+    let nine = utc(&pool, "2026-12-27 15:00:00Z").await;
+    store.press_pull_at(&ada, 3, Some(nine)).await.unwrap();
+
+    // Ada is titled and not refused: the search stays open.
+    store.close_open_pulls(nine + 1_000, &[]).await.unwrap();
+    assert!(
+        store
+            .pull_status(ada.account_id)
+            .await
+            .unwrap()
+            .running
+            .is_some()
+    );
+    // Every titled account is refused: the search is closed.
+    store
+        .close_open_pulls(nine + 2_000, &[ada.account_id])
+        .await
+        .unwrap();
+    assert!(
+        store
+            .pull_status(ada.account_id)
+            .await
+            .unwrap()
+            .running
+            .is_none()
     );
 }

@@ -62,8 +62,10 @@ test("Run now is shown beside the search line, sends one press with {}, and says
   await page.click(button);
   assert.equal(posts(page).length, 1, "a press while it is off sends nothing");
 
-  // Accepted: the list is read again at once, and it shows the search that runs.
+  // Accepted: the list is read again at once, and it shows the search that runs. Until that list comes, the start is
+  // said in the live region, once.
   await page.answer("/api/pull/start", 204);
+  assert.equal(runNow(page).querySelector('[aria-live="polite"]').textContent, "Searching for jobs.");
   await page.answer("/api/jobs", 200, {
     jobs: [],
     pull: PULL({ running: { boardsRead: 0, boards: 1068 } }),
@@ -74,7 +76,8 @@ test("Run now is shown beside the search line, sends one press with {}, and says
   assert.match(runNow(page).textContent, /This takes about 20 minutes\. You can leave this page\./);
   assert.match(page.doc.getElementById("content").querySelector(".pull-line").textContent, /Looking for jobs: 0 of 1,068 company boards read\./);
   assert.equal(page.doc.activeElement, button);
-  assert.equal(runNow(page).querySelector('[aria-live="polite"]').textContent, "Searching for jobs.");
+  // The list that shows the search settles the start, so the live region is empty from then on.
+  assert.equal(runNow(page).querySelector('[aria-live="polite"]').textContent, "");
   await page.unmount();
 });
 
@@ -125,9 +128,40 @@ test("a press that fails says so, is announced, and the list is read again", asy
   await page.answer("/api/pull/start", 500, { code: "internal", message: "no" });
   assert.match(runNow(page).querySelector('[role="alert"]').textContent, /^Couldn’t start the search\. Try again\.$/);
   assert.equal(button.getAttribute("aria-disabled"), "false", "the button is on again");
-  // The list is read again after the failure, and it still says the search is not running.
+  // The list is read again after the failure, and it still says the search is not running: the failure stays.
   await page.answer("/api/jobs", 200, { jobs: [], pull: PULL(), scoring: IDLE, writing: { on: true } });
   assert.equal(page.button("Run now"), button);
+  assert.match(runNow(page).querySelector('[role="alert"]').textContent, /^Couldn’t start the search\. Try again\.$/);
+  await page.unmount();
+});
+
+test("a failed press is forgotten once a list shows a search running, so no alert comes back when it finishes", async () => {
+  const page = await open();
+  const button = page.button("Run now");
+  await page.click(button);
+  await page.answer("/api/pull/start", 500, { code: "internal", message: "no" });
+  assert.ok(runNow(page).querySelector('[role="alert"]'));
+  // A scheduled search started after the failed press, and the list shows it running: no alert while it runs.
+  await page.answer("/api/jobs", 200, {
+    jobs: [],
+    pull: PULL({ running: { boardsRead: 4, boards: 1068 } }),
+    scoring: IDLE,
+    writing: { on: true },
+  });
+  assert.ok(runNow(page).querySelector('[role="alert"]') === null, "no alert while the search runs");
+  assert.equal(page.button("Searching…"), button);
+  // The search finished: the list shows its result, and no alert comes back with it.
+  await page.tick(30_000);
+  await page.answer("/api/jobs", 200, {
+    jobs: [],
+    pull: PULL({ lastFinished: { at: LATER, boardsRead: 1068, boards: 1068, newJobs: 2 } }),
+    scoring: IDLE,
+    writing: { on: true },
+  });
+  assert.ok(runNow(page).querySelector('[role="alert"]') === null, "no alert with the finished search");
+  assert.equal(page.button("Run now").getAttribute("aria-disabled"), "false");
+  assert.match(page.doc.getElementById("content").querySelector(".pull-line").textContent, /2 new jobs matched\./);
+  assert.equal(runNow(page).querySelector('[aria-live="polite"]').textContent, "");
   await page.unmount();
 });
 

@@ -73,7 +73,8 @@ export function PullStatus({ pull, matches }: { readonly pull: SearchState; read
   const { running, lastFinished, leftOutByLocation } = pull;
   // No search has used the answers this account has now on every board, so nothing is said about what they match.
   const unsearched = !pull.searched && (running !== null || lastFinished !== null);
-  const none = !unsearched && running === null && lastFinished !== null && !matches;
+  // A search that added jobs for this account says so, and the jobs are not listed as no match.
+  const none = !unsearched && running === null && lastFinished !== null && !matches && (lastFinished.newJobs ?? 0) === 0;
   return (
     <div className="small pull-line">
       {running !== null ? (

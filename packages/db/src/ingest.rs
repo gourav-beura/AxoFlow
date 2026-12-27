@@ -302,9 +302,11 @@ impl Store {
 
     /// Starts the pull of the time `due_ms`, or takes up the one that was left unfinished. None when it has finished.
     /// A pull of an earlier time that is still open is closed. A pull that was pressed ("Run now") after the last
-    /// scheduled time is taken up in the same way, and no pull is started for that time then. The candidates are
-    /// recorded when a pull starts, each with the mark of its answers that decide a match. One that is taken up again
-    /// records nobody: only some boards are left to read.
+    /// scheduled time is taken up in the same way, and no pull is started for that time then. A press at or after the
+    /// next scheduled time after `due_ms` is left for that time's check, so this one does not end it. The candidates
+    /// are recorded when a pull starts, each with the mark of its answers that decide a match. One that is taken up
+    /// again records no candidate it did not have, and drops those no longer among `candidates`: only some boards are
+    /// left to read.
     pub async fn begin_pull(
         &self,
         due_ms: i64,
@@ -338,9 +340,15 @@ impl Store {
                 ))
             })
             .transpose()?;
+        // The next scheduled time after `due_ms`. The check that runs for it takes up a press made after `due_ms`.
+        let next = times_in(&mut *tx, due_ms).await?.next_ms;
         let started = match latest {
             // A clock that has gone back asks for a time after the database clock: that pull ran already.
             Some((_, scheduled, _)) if scheduled > now_ms => None,
+            // A press at or after the next scheduled time was made after this check's times were read. Taking it up
+            // here would end it at a time already past, and the scheduled search for that time would then find it
+            // finished, so both would be lost. The next check takes it up.
+            Some((_, scheduled, _)) if scheduled >= next => None,
             // The scheduled time's pull, or one pressed after it: taken up again while it is open.
             Some((id, scheduled, finished)) if scheduled >= due_ms => {
                 if finished.is_none() {
@@ -349,6 +357,14 @@ impl Store {
                         .bind(boards)
                         .execute(&mut *tx)
                         .await?;
+                    // An account that is not a candidate now is not searched, so its row does not say it was.
+                    sqlx::query(
+                        "DELETE FROM pull_accounts WHERE pull_id = $1 AND NOT (account_id = ANY($2))",
+                    )
+                    .bind(id)
+                    .bind(candidates.to_vec())
+                    .execute(&mut *tx)
+                    .await?;
                 }
                 finished.is_none().then_some(StartedPull {
                     id,
@@ -367,13 +383,24 @@ impl Store {
         Ok(started)
     }
 
-    /// Closes every pull that is still open. Used when no account has saved job titles, so a search that waits to go on
-    /// is not left open.
-    pub async fn close_open_pulls(&self, now_ms: i64) -> Result<(), Error> {
-        sqlx::query("UPDATE pulls SET finished_at_ms = $1 WHERE finished_at_ms IS NULL")
-            .bind(now_ms)
-            .execute(&self.pool)
+    /// Closes every pull that is still open, when no account is left that could be searched: each account with saved
+    /// job titles must be in `refused`, the ones the rules leave out. So a search that waits to go on is not left open
+    /// when nobody can be searched. The check and the close take the lock, so a press that commits meanwhile is not
+    /// closed unsearched, and an account that saves titles after `refused` was read keeps the search open.
+    pub async fn close_open_pulls(&self, now_ms: i64, refused: &[i64]) -> Result<(), Error> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(PULL_LOCK)
+            .execute(&mut *tx)
             .await?;
+        let titled: Vec<i64> = sqlx::query_scalar(CANDIDATES).fetch_all(&mut *tx).await?;
+        if titled.iter().all(|account| refused.contains(account)) {
+            sqlx::query("UPDATE pulls SET finished_at_ms = $1 WHERE finished_at_ms IS NULL")
+                .bind(now_ms)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 

@@ -148,8 +148,12 @@ pub async fn pull_at(
 ) -> Result<bool, Error> {
     let candidates = wanted_by_account(store).await?;
     if candidates.is_empty() {
-        // No account has job titles, so a search that waits to go on is closed rather than left open.
-        store.close_open_pulls(store.now_ms().await?).await?;
+        // No account can be searched, so a search that waits to go on is closed rather than left open. The accounts with
+        // saved titles are then all ones the rules leave out, and a title saved meanwhile keeps the search open.
+        let titled = store.candidates().await?;
+        store
+            .close_open_pulls(store.now_ms().await?, &titled)
+            .await?;
         return Ok(false);
     }
     let now = store.now_ms().await?;

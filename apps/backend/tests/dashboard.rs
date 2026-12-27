@@ -1723,7 +1723,7 @@ async fn press(addr: SocketAddr, headers: &[(&str, &str)], body: &str) -> Answer
 /// `search_not_started` while no search can start. Any account with a session may press, not only the first.
 #[tokio::test]
 async fn run_now_passes_the_checks_of_a_write_and_is_409_while_no_search_can_start() {
-    let (store, _options) = fresh("dashboard run now").await;
+    let (store, options) = fresh("dashboard run now").await;
     let first = sign_in(&store).await;
     let second = support::db::account(
         &store,
@@ -1841,8 +1841,10 @@ async fn run_now_passes_the_checks_of_a_write_and_is_409_while_no_search_can_sta
         );
         // A press while it runs starts nothing, and is answered as the same press.
         assert_eq!(press(addr, &theirs, "{}").await.status, 204);
-        store
-            .close_open_pulls(store.now_ms().await.unwrap())
+        // The search ends here, as a finished one would.
+        sqlx::query("UPDATE pulls SET finished_at_ms = $1 WHERE finished_at_ms IS NULL")
+            .bind(store.now_ms().await.unwrap())
+            .execute(&server_pool(options.clone()).await)
             .await
             .unwrap();
     } else {

@@ -29,5 +29,5 @@ void worker.check();
 const stop = () => {
   void worker.close().then(() => process.exit(0));
 };
-process.once("SIGINT", stop);
-process.once("SIGTERM", stop);
+// Handled every time they come: a worker that dies leaves its browsers to close themselves.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, stop);

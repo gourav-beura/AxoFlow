@@ -2,6 +2,15 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-27
+
+**Live filling: windows and closing**
+- A check set with `context.route` or an init script reaches a `noopener` popup after its script may have run. A `Fetch.enable` on a browser CDP session covers it from the first request.
+- A CSP header added with `Fetch.continueResponse` is not enforced. Only one given with `Fetch.fulfillRequest` is.
+- `--block-new-web-contents` and `supportsMultipleWindows=false` do not stop popups in this Chromium.
+- Closing a browser gracefully sends what it was holding: a removed frame's `keepalive` POSTs arrived at every close.
+- Where PID 1 does not collect dead processes, browser tests fill the process limit with zombies, and every later launch fails (`EAGAIN`). Run them with `docker run --init` or under a shell that reaps.
+
 ## 2026-12-26
 
 **Live filling: what the request check does not see**

@@ -20,8 +20,8 @@ Status: Accepted (2026-12-26)
 All of these are on from before the page opens until the browser closes, and no setting turns them off:
 
 1. The worker has no code that clicks a button or presses Enter. A test reads the source for it.
-2. Every request other than `GET`, `HEAD` and `OPTIONS` is aborted, except to the CAPTCHA providers. Service workers are blocked. Outside CAPTCHA frames the page gets a `Worker` that runs nothing; a page that needs one does not work here.
-3. After the form is read, every navigation of the page and of its frames is aborted, except a CAPTCHA frame's to a CAPTCHA host. New windows are closed.
+2. Every request other than `GET`, `HEAD` and `OPTIONS` is aborted, except to the CAPTCHA providers. The check is set on the whole browser before any page exists (`apps/worker/src/gate.ts`), as well as on the page, so no window or frame has a moment without it. Service workers are blocked. Outside CAPTCHA frames the page gets a `Worker` that runs nothing; a page that needs one does not work here.
+3. After the form is read, every navigation of the page and of its frames is aborted, except a CAPTCHA frame's to a CAPTCHA host. No window opens: every document is served with `Content-Security-Policy: sandbox` without `allow-popups`, which the browser enforces itself and every frame inherits. Closing a window after it opened was too late.
 4. In the page and its frames, `submit` events are stopped and `form.submit` and `form.requestSubmit` do nothing.
 5. WebRTC, WebTransport and shared workers are removed from every window.
 6. What the request check never sees is switched off where the browser starts (`apps/worker/src/browser.ts`), so no new frame or popup brings it back:
@@ -29,7 +29,9 @@ All of these are on from before the page opens until the browser closes, and no 
    - deferred fetches (`fetchLater`), `WebSocketStream`, shared workers, background fetch and push are off;
    - the browser sends no report of its own (Reporting API and Network Error Logging);
    - a sandboxed frame stays in its page's process. In a process of its own it got neither the page's script nor the request check;
-   - prerendering and the browser's federated sign-in are off.
+   - prerendering and the browser's federated sign-in are off;
+   - payment and picture-in-picture windows, which the sandbox does not reach, are off.
+7. The browser is never asked to close. Its whole process group is stopped and then killed, because a closing browser takes the checks off while the page's script still runs, and lets go requests it was holding. So no `pagehide` or `unload` script runs.
 
 WebRTC and WebTransport have no switch in this Chromium, so they rest on item 5 alone. Speculation rules and `<link rel="prefetch">` have no switch either: they can send a `GET` with no body that skips the request check, to a name that resolves. A test tries each of these ways against a local server (`apps/worker/test/escapes.test.mjs`). A new Chromium can add another way, so read that list again when the pinned `playwright-core` changes.
 
@@ -61,5 +63,7 @@ A contact-details fill is the smallest step that shows several real forms being 
 ## Consequences
 
 - Sites that refuse automated browsers will refuse this one. The person then applies in their own browser. Expect more of this when submitting is built.
+- A worker that is itself killed cannot kill its browsers: each one sees its control pipe close and shuts down by itself. The container's init then ends every process. That no request leaves in between is not proven.
+- Killed browsers leave dead processes for PID 1 to collect, so the container must keep `init: true`.
 - A backend or worker restart loses the open pages. Nothing starts again by itself.
 - Not verified when this was written: no real employer's form was opened by the build (the form address was checked by hand on 2026-12-26 for two employers, with no personal data); the firewall script has not been run on cephi-server; memory and processor use of five browsers on real pages is not measured; and the CAPTCHA rules are tested on fixture pages only.

@@ -12,7 +12,9 @@ declare const Buffer: {
 
 declare const process: {
   env: Record<string, string | undefined>;
-  once(signal: "SIGINT" | "SIGTERM", listener: () => void): void;
+  on(signal: "SIGINT" | "SIGTERM" | "SIGHUP", listener: () => void): void;
+  /** A negative number is a process group. */
+  kill(pid: number, signal: "SIGSTOP" | "SIGKILL"): boolean;
   exit(code: number): never;
 };
 

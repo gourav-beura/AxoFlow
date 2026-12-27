@@ -1,0 +1,1039 @@
+//! The rules of filling a whole form (docs/adr/0064-fill-the-whole-form.md): where each field's answer comes from, what
+//! code places by itself, how a saved answer picks an option, and what a model's answer must pass before it is typed.
+//! Code holds every value and decides every choice. A model only says what a field asks and writes text or picks an
+//! option with evidence. Nothing here calls a model or reads a clock.
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::answers::{Key, Kind as AnswerKind, QUESTIONS, Question, Reply, Scope};
+use crate::fill::{Compare, FormField, Kind, plan};
+use crate::letter::{Sentence, code_findings};
+use crate::profile::Details;
+use crate::scoring::{plain, stands};
+
+/// The most fields of a form that is filled. A longer one needs you.
+pub const MAX_FIELDS: usize = 200;
+/// The most options of one menu.
+pub const MAX_OPTIONS: usize = 300;
+/// The most characters of a written answer, unless the box takes fewer.
+pub const MAX_ANSWER_CHARS: usize = 600;
+/// The most rounds of writing and checking.
+pub const MAX_ROUNDS: u32 = 2;
+/// The most readings of a form in one round.
+pub const MAX_READINGS: u32 = 3;
+
+/// The questions a form may ask that no model is told to answer: the rest of `QUESTIONS` are search settings.
+const ASKABLE: [&str; 14] = [
+    "work_authorized",
+    "work_permit",
+    "sponsorship_now",
+    "sponsorship_future",
+    "pay_expectation",
+    "work_arrangement",
+    "employment_type",
+    "relocate",
+    "start_availability",
+    "gender",
+    "hispanic_or_latino",
+    "race",
+    "veteran_status",
+    "disability",
+];
+
+/// Sponsorship asked for now or in the future: both saved answers together.
+pub const EITHER_SPONSORSHIP: &str = "sponsorship_either";
+
+/// What kind of control holds the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    Input,
+    Textarea,
+    Select,
+    Radio,
+    Checkbox,
+    /// A menu that opens. One with no options searches as you type.
+    Combobox,
+    File,
+}
+
+/// One field of the form, as the worker read it. Its texts are the employer's and are data only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub key: String,
+    pub id: Option<String>,
+    pub label: String,
+    pub kind: Kind,
+    pub control: Control,
+    pub options: Vec<String>,
+    pub required: bool,
+    pub max_length: Option<usize>,
+    pub multiple: bool,
+    /// False when a file box takes no PDF.
+    pub accepts_pdf: bool,
+}
+
+/// Where an answer comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Profile,
+    SavedAnswer,
+    Write,
+    Resume,
+    /// A rule of AxoFlow's own: the company's site, or "no" to marketing.
+    Rule,
+    You,
+}
+
+impl Source {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Source::Profile => "profile",
+            Source::SavedAnswer => "saved_answer",
+            Source::Write => "write",
+            Source::Resume => "resume",
+            Source::Rule => "rule",
+            Source::You => "you",
+        }
+    }
+}
+
+/// What goes into a field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    Text {
+        text: String,
+        compare: Compare,
+    },
+    /// The texts of the options to choose.
+    Choose(Vec<String>),
+    /// A search box: type `query`, and choose the one result whose comma-separated parts hold one of each group.
+    Search {
+        query: String,
+        matches: Vec<Vec<String>>,
+    },
+    Resume,
+}
+
+impl Value {
+    /// The answer as words, for the person. A file has no words here.
+    pub fn words(&self) -> String {
+        match self {
+            Value::Text { text, .. } => text.clone(),
+            Value::Choose(options) => options.join(", "),
+            Value::Search { matches, .. } => matches
+                .iter()
+                .filter_map(|group| group.first())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+            Value::Resume => String::new(),
+        }
+    }
+}
+
+/// Why a field has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    OnlyYou,
+    NoAnswer,
+    NoOption,
+    NoResume,
+    FileType,
+    NoLetter,
+    TooManyOptions,
+}
+
+impl Why {
+    pub fn words(self) -> &'static str {
+        match self {
+            Why::OnlyYou => "Only you can answer this.",
+            Why::NoAnswer => "Your profile and saved answers do not answer this.",
+            Why::NoOption => "No option clearly means your answer.",
+            Why::NoResume => "No résumé file is stored.",
+            Why::FileType => "The form does not take a PDF here.",
+            Why::NoLetter => "No checked cover letter is ready.",
+            Why::TooManyOptions => "The menu has too many options to read.",
+        }
+    }
+}
+
+/// What code does with a field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    /// Code places it.
+    Place {
+        source: Source,
+        value: Value,
+    },
+    /// The Writer answers it from the profile.
+    Write {
+        source: Source,
+    },
+    /// The cover letter box: it takes a letter that passed the checks.
+    Letter,
+    Leave {
+        source: Source,
+        why: Why,
+    },
+    /// No rule covers it, so the Reviewer says what it asks.
+    Ask,
+}
+
+/// What decisions are made from. It is taken once when a fill starts.
+#[derive(Debug, Clone, Copy)]
+pub struct Context<'a> {
+    pub details: &'a Details,
+    pub answers: &'a [(Key, Reply)],
+    pub company: Option<&'a str>,
+    pub has_resume: bool,
+}
+
+fn lower_label(label: &str) -> String {
+    let trimmed = label.trim().trim_end_matches('*');
+    plain(trimmed)
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    stands(word, text)
+}
+
+fn any_word(text: &str, words: &[&str]) -> bool {
+    words.iter().any(|word| has_word(text, word))
+}
+
+fn contains_any(text: &str, parts: &[&str]) -> bool {
+    parts.iter().any(|part| text.contains(part))
+}
+
+/// A box that asks you to consent, acknowledge or sign: always yours.
+fn is_consent(item: &Item, label: &str) -> bool {
+    contains_any(
+        label,
+        &[
+            "consent",
+            "acknowledg",
+            "signature",
+            "i agree",
+            "i certify",
+            "i confirm",
+            "i understand",
+            "privacy policy",
+            "privacy notice",
+            "terms of",
+            "attest",
+        ],
+    ) || (item.control == Control::Checkbox && !item.multiple)
+}
+
+/// The voluntary self-identification question a label asks, if it is one. None of these is ever written by a model.
+fn voluntary(label: &str) -> Option<Option<&'static str>> {
+    if contains_any(label, &["transgender", "sexual orientation", "pronoun"]) {
+        return Some(None);
+    }
+    let question = if label.contains("gender") {
+        "gender"
+    } else if contains_any(label, &["hispanic", "latino", "latina", "latinx"]) {
+        "hispanic_or_latino"
+    } else if any_word(label, &["race", "ethnicity", "racial"]) {
+        "race"
+    } else if label.contains("veteran") {
+        "veteran_status"
+    } else if label.contains("disability") {
+        "disability"
+    } else if contains_any(label, &["self-identif", "self identif"]) {
+        return Some(None);
+    } else {
+        return None;
+    };
+    Some(Some(question))
+}
+
+/// The countries a label can name, each with the words that name it. `us` alone is read from the label as written, so
+/// that the word "us" in "work with us" names nothing.
+const COUNTRY_WORDS: [(&str, &[&str]); 15] = [
+    (
+        "US",
+        &["united states", "u.s.", "usa", "u.s.a", "the states"],
+    ),
+    ("CA", &["canada"]),
+    ("GB", &["united kingdom", "uk", "great britain"]),
+    ("IN", &["india"]),
+    ("DE", &["germany"]),
+    ("FR", &["france"]),
+    ("IE", &["ireland"]),
+    ("AU", &["australia"]),
+    ("NL", &["netherlands"]),
+    ("SG", &["singapore"]),
+    ("ES", &["spain"]),
+    ("PL", &["poland"]),
+    ("BR", &["brazil"]),
+    ("MX", &["mexico"]),
+    ("JP", &["japan"]),
+];
+
+/// The one country the label names. None when it names none or more than one.
+pub fn country_named(label: &str) -> Option<&'static str> {
+    let lower = plain(label);
+    let upper_us = label
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| word == "US");
+    let mut found = COUNTRY_WORDS
+        .iter()
+        .filter(|(code, names)| {
+            (*code == "US" && upper_us) || names.iter().any(|name| stands(name, &lower))
+        })
+        .map(|(code, _)| *code);
+    match (found.next(), found.next()) {
+        (Some(code), None) => Some(code),
+        _ => None,
+    }
+}
+
+enum Authority {
+    Authorized,
+    Sponsorship(&'static str),
+    /// Two things joined, or in the negative: yours.
+    Unclear,
+}
+
+fn authority(label: &str) -> Option<Authority> {
+    let sponsor = contains_any(label, &["sponsor", "visa"])
+        && contains_any(
+            label,
+            &[
+                "require",
+                "need",
+                "sponsorship",
+                "will you",
+                "now or in the future",
+            ],
+        );
+    let authorized = contains_any(
+        label,
+        &[
+            "authorized to work",
+            "authorised to work",
+            "authorization to work",
+            "authorisation to work",
+            "legally able to work",
+            "legally eligible",
+            "eligible to work",
+            "right to work",
+            "work authorization",
+        ],
+    );
+    let negative = any_word(label, &["not", "without", "unable"]);
+    match (authorized, sponsor) {
+        (false, false) => None,
+        (true, true) => Some(Authority::Unclear),
+        _ if negative => Some(Authority::Unclear),
+        (true, false) => Some(Authority::Authorized),
+        (false, true) => {
+            let now = has_word(label, "now") || has_word(label, "currently");
+            let future = has_word(label, "future") || has_word(label, "will");
+            Some(Authority::Sponsorship(match (now, future) {
+                (true, false) => "sponsorship_now",
+                (false, true) if !has_word(label, "now") => "sponsorship_future",
+                _ => EITHER_SPONSORSHIP,
+            }))
+        }
+    }
+}
+
+fn is_marketing(label: &str) -> bool {
+    contains_any(
+        label,
+        &[
+            "newsletter",
+            "marketing",
+            "job alerts",
+            "talent community",
+            "receive updates",
+            "promotional",
+        ],
+    )
+}
+
+fn is_how_heard(label: &str) -> bool {
+    contains_any(
+        label,
+        &[
+            "how did you hear",
+            "how did you initially hear",
+            "how did you find",
+            "how did you learn about",
+            "where did you hear",
+        ],
+    )
+}
+
+/// The option that means the company's own careers site, when exactly one does.
+fn careers_option(options: &[String], company: Option<&str>) -> Option<String> {
+    let company = plain(company.unwrap_or_default());
+    let mut found = options.iter().filter(|option| {
+        let text = plain(option);
+        let careers =
+            text.contains("career") && !contains_any(&text, &["fair", "advisor", "coach"]);
+        let site = contains_any(&text, &["website", "web site", " site", ".com"])
+            && (contains_any(&text, &["company", "our "])
+                || (!company.is_empty() && stands(&company, &text)));
+        careers || site
+    });
+    match (found.next(), found.next()) {
+        (Some(option), None) => Some(option.clone()),
+        _ => None,
+    }
+}
+
+/// What an option of a saved question means, when its words say so plainly. `declined` is "prefer not to say".
+pub fn code_meaning(question: &str, option: &str) -> Option<&'static str> {
+    let text = plain(option);
+    if contains_any(
+        &text,
+        &[
+            "decline",
+            "prefer not",
+            "wish to answer",
+            "want to answer",
+            "not to answer",
+            "not to disclose",
+            "not to say",
+        ],
+    ) {
+        return Some("declined");
+    }
+    let first = text.split(|c: char| !c.is_alphanumeric()).next();
+    match question {
+        "gender" => {
+            if contains_any(&text, &["non-binary", "nonbinary", "non binary"]) {
+                Some("non_binary")
+            } else if any_word(&text, &["female", "woman"]) {
+                Some("female")
+            } else if any_word(&text, &["male", "man"]) {
+                Some("male")
+            } else {
+                None
+            }
+        }
+        "race" => [
+            ("american_indian_or_alaska_native", "american indian"),
+            ("black_or_african_american", "black"),
+            (
+                "native_hawaiian_or_other_pacific_islander",
+                "native hawaiian",
+            ),
+            ("two_or_more", "two or more"),
+            ("asian", "asian"),
+            ("white", "white"),
+        ]
+        .into_iter()
+        .find(|(_, words)| has_word(&text, words))
+        .map(|(value, _)| value),
+        "veteran_status" => {
+            if contains_any(&text, &["not a protected veteran", "not a veteran"]) {
+                Some("no")
+            } else if text.contains("identify as one or more") || first == Some("yes") {
+                Some("yes")
+            } else if first == Some("no") {
+                Some("no")
+            } else {
+                None
+            }
+        }
+        _ => match first {
+            Some("yes") => Some("yes"),
+            Some("no") => Some("no"),
+            _ => None,
+        },
+    }
+}
+
+fn question_of(id: &str) -> Option<&'static Question> {
+    QUESTIONS.iter().find(|question| question.id == id)
+}
+
+fn reply_of<'a>(context: &Context<'a>, question: &str, country: Option<&str>) -> Option<&'a Reply> {
+    context
+        .answers
+        .iter()
+        .find(|(key, _)| key.question.id == question && key.country == country)
+        .map(|(_, reply)| reply)
+}
+
+/// The saved reply a question needs. Sponsorship for now or later is "yes" if either saved answer is yes, "no" only if
+/// both are no, and declined only if both are declined.
+fn saved_reply(context: &Context<'_>, question: &str, country: Option<&str>) -> Option<Reply> {
+    if question != EITHER_SPONSORSHIP {
+        return reply_of(context, question, country).cloned();
+    }
+    let now = reply_of(context, "sponsorship_now", country);
+    let future = reply_of(context, "sponsorship_future", country);
+    let says = |reply: Option<&Reply>, word: &str| matches!(reply, Some(Reply::Answered { values }) if values.iter().any(|v| v == word));
+    if says(now, "yes") || says(future, "yes") {
+        Some(Reply::Answered {
+            values: vec!["yes".to_string()],
+        })
+    } else if says(now, "no") && says(future, "no") {
+        Some(Reply::Answered {
+            values: vec!["no".to_string()],
+        })
+    } else if matches!(now, Some(Reply::Declined {})) && matches!(future, Some(Reply::Declined {}))
+    {
+        Some(Reply::Declined {})
+    } else {
+        None
+    }
+}
+
+/// What a model said each option means: the option's index from 0 and a value.
+pub type Meanings<'a> = &'a [(usize, String)];
+
+/// Picks what a saved question's answer comes to in this field (docs/adr/0046-application-answers.md). Code's own reading
+/// of an option wins over a model's. No answer for one country or question fills another.
+pub fn saved(
+    item: &Item,
+    context: &Context<'_>,
+    question: &str,
+    country: Option<&str>,
+    meanings: Meanings<'_>,
+) -> Decision {
+    let leave = |why| Decision::Leave {
+        source: Source::SavedAnswer,
+        why,
+    };
+    let either = question == EITHER_SPONSORSHIP;
+    let listed = question_of(if either { "sponsorship_now" } else { question });
+    let Some(listed) = listed else {
+        return leave(Why::NoAnswer);
+    };
+    let Some(reply) = saved_reply(context, question, country) else {
+        return leave(Why::NoAnswer);
+    };
+    let text_answer = matches!(listed.kind, AnswerKind::Text | AnswerKind::List);
+    if item.options.is_empty() {
+        // Only a text answer may be typed, and a yes or no question with a box stays yours.
+        return match reply {
+            Reply::Answered { values }
+                if text_answer
+                    && matches!(item.control, Control::Input | Control::Textarea)
+                    && values.len() == 1 =>
+            {
+                Decision::Place {
+                    source: Source::SavedAnswer,
+                    value: Value::Text {
+                        text: values.into_iter().next().unwrap_or_default(),
+                        compare: Compare::Exact,
+                    },
+                }
+            }
+            _ => leave(Why::NoOption),
+        };
+    }
+    let base = if either { "sponsorship_now" } else { question };
+    let means = |index: usize, option: &str| -> Option<String> {
+        if text_answer {
+            return None;
+        }
+        code_meaning(base, option)
+            .map(ToString::to_string)
+            .or_else(|| {
+                meanings
+                    .iter()
+                    .find(|(at, _)| *at == index)
+                    .map(|(_, value)| value.clone())
+            })
+    };
+    let only = |wanted: &str| -> Option<String> {
+        let mut found = item.options.iter().enumerate().filter(|(index, option)| {
+            if text_answer {
+                plain(option) == plain(wanted)
+            } else {
+                means(*index, option).as_deref() == Some(wanted)
+            }
+        });
+        match (found.next(), found.next()) {
+            (Some((_, option)), None) => Some(option.clone()),
+            _ => None,
+        }
+    };
+    let chosen = match reply {
+        Reply::Declined {} => {
+            let mut found = item.options.iter().enumerate().filter(|(index, option)| {
+                code_meaning(base, option) == Some("declined")
+                    || means(*index, option).as_deref() == Some("declined")
+            });
+            match (found.next(), found.next()) {
+                (Some((_, option)), None) => Some(vec![option.clone()]),
+                _ => None,
+            }
+        }
+        Reply::Answered { values } => {
+            if values.len() > 1 && !item.multiple {
+                None
+            } else {
+                values.iter().map(|value| only(value)).collect()
+            }
+        }
+    };
+    match chosen {
+        Some(options) if !options.is_empty() => Decision::Place {
+            source: Source::SavedAnswer,
+            value: Value::Choose(options),
+        },
+        _ => leave(Why::NoOption),
+    }
+}
+
+/// US state codes and names, so that "IL" and "Illinois" are one place.
+const STATES: [(&str, &str); 51] = [
+    ("al", "alabama"),
+    ("ak", "alaska"),
+    ("az", "arizona"),
+    ("ar", "arkansas"),
+    ("ca", "california"),
+    ("co", "colorado"),
+    ("ct", "connecticut"),
+    ("de", "delaware"),
+    ("dc", "district of columbia"),
+    ("fl", "florida"),
+    ("ga", "georgia"),
+    ("hi", "hawaii"),
+    ("id", "idaho"),
+    ("il", "illinois"),
+    ("in", "indiana"),
+    ("ia", "iowa"),
+    ("ks", "kansas"),
+    ("ky", "kentucky"),
+    ("la", "louisiana"),
+    ("me", "maine"),
+    ("md", "maryland"),
+    ("ma", "massachusetts"),
+    ("mi", "michigan"),
+    ("mn", "minnesota"),
+    ("ms", "mississippi"),
+    ("mo", "missouri"),
+    ("mt", "montana"),
+    ("ne", "nebraska"),
+    ("nv", "nevada"),
+    ("nh", "new hampshire"),
+    ("nj", "new jersey"),
+    ("nm", "new mexico"),
+    ("ny", "new york"),
+    ("nc", "north carolina"),
+    ("nd", "north dakota"),
+    ("oh", "ohio"),
+    ("ok", "oklahoma"),
+    ("or", "oregon"),
+    ("pa", "pennsylvania"),
+    ("ri", "rhode island"),
+    ("sc", "south carolina"),
+    ("sd", "south dakota"),
+    ("tn", "tennessee"),
+    ("tx", "texas"),
+    ("ut", "utah"),
+    ("vt", "vermont"),
+    ("va", "virginia"),
+    ("wa", "washington"),
+    ("wv", "west virginia"),
+    ("wi", "wisconsin"),
+    ("wy", "wyoming"),
+];
+
+/// The names one country may be written as.
+fn country_names(country: &str) -> Vec<String> {
+    let lower = plain(country);
+    let us = [
+        "us",
+        "usa",
+        "u.s.",
+        "u.s.a.",
+        "united states",
+        "united states of america",
+    ];
+    if us.contains(&lower.as_str()) {
+        us.iter().map(ToString::to_string).collect()
+    } else if ["uk", "gb", "united kingdom"].contains(&lower.as_str()) {
+        vec!["united kingdom".to_string(), "uk".to_string()]
+    } else {
+        vec![lower]
+    }
+}
+
+fn region_names(region: &str) -> Vec<String> {
+    let lower = plain(region);
+    let mut names = vec![lower.clone()];
+    for (code, name) in STATES {
+        if lower == code {
+            names.push(name.to_string());
+        } else if lower == name {
+            names.push(code.to_string());
+        }
+    }
+    names
+}
+
+fn part(value: &Option<String>) -> Option<&str> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+fn location(item: &Item, details: &Details) -> Decision {
+    let leave = Decision::Leave {
+        source: Source::Profile,
+        why: Why::NoAnswer,
+    };
+    let address = &details.address;
+    let Some(city) = part(&address.city) else {
+        return leave;
+    };
+    let region = part(&address.region);
+    let country = part(&address.country);
+    let mut groups = vec![vec![city.to_string()]];
+    if let Some(region) = region {
+        groups.push(region_names(region));
+    }
+    if let Some(country) = country {
+        let mut names = country_names(country);
+        names.insert(0, country.to_string());
+        names.dedup();
+        groups.push(names);
+    }
+    let value = if item.control == Control::Combobox {
+        if !item.options.is_empty() {
+            return Decision::Ask;
+        }
+        Value::Search {
+            query: city.to_string(),
+            matches: groups,
+        }
+    } else if matches!(item.control, Control::Input) {
+        let parts: Vec<&str> = [Some(city), region, country]
+            .into_iter()
+            .flatten()
+            .collect();
+        Value::Text {
+            text: parts.join(", "),
+            compare: Compare::Exact,
+        }
+    } else {
+        return leave;
+    };
+    Decision::Place {
+        source: Source::Profile,
+        value,
+    }
+}
+
+fn country_menu(item: &Item, details: &Details) -> Decision {
+    let leave = Decision::Leave {
+        source: Source::Profile,
+        why: Why::NoAnswer,
+    };
+    let Some(country) = part(&details.address.country) else {
+        return leave;
+    };
+    let names = country_names(country);
+    let mut found = item.options.iter().filter(|option| {
+        // A phone country menu writes "United States +1".
+        let name = option.split(['+', '(']).next().unwrap_or_default();
+        names.contains(&plain(name))
+    });
+    match (found.next(), found.next()) {
+        (Some(option), None) => Decision::Place {
+            source: Source::Profile,
+            value: Value::Choose(vec![option.clone()]),
+        },
+        _ => Decision::Leave {
+            source: Source::Profile,
+            why: Why::NoOption,
+        },
+    }
+}
+
+fn is_location(item: &Item, label: &str) -> bool {
+    item.id.as_deref() == Some("candidate-location")
+        || ["location", "location (city)", "city", "current location"].contains(&label)
+}
+
+/// What code does with each field, in page order.
+pub fn decide(items: &[Item], context: &Context<'_>) -> Vec<Decision> {
+    let fields: Vec<FormField<'_>> = items
+        .iter()
+        .map(|item| FormField {
+            key: &item.key,
+            id: item.id.as_deref(),
+            label: &item.label,
+            kind: item.kind,
+        })
+        .collect();
+    let contacts = plan(&fields, context.details);
+    items
+        .iter()
+        .map(|item| {
+            if let Some(value) = contacts.values.iter().find(|value| value.key == item.key) {
+                return Decision::Place {
+                    source: Source::Profile,
+                    value: Value::Text {
+                        text: value.value.clone(),
+                        compare: value.compare,
+                    },
+                };
+            }
+            decide_one(item, context)
+        })
+        .collect()
+}
+
+fn decide_one(item: &Item, context: &Context<'_>) -> Decision {
+    let label = lower_label(&item.label);
+    let yours = |source| Decision::Leave {
+        source,
+        why: Why::OnlyYou,
+    };
+    if item.options.len() > MAX_OPTIONS {
+        return Decision::Leave {
+            source: Source::You,
+            why: Why::TooManyOptions,
+        };
+    }
+    if item.kind == Kind::File {
+        let resume =
+            item.id.as_deref() == Some("resume") || any_word(&label, &["resume", "résumé", "cv"]);
+        return if !resume {
+            yours(Source::You)
+        } else if !context.has_resume {
+            Decision::Leave {
+                source: Source::Resume,
+                why: Why::NoResume,
+            }
+        } else if !item.accepts_pdf {
+            Decision::Leave {
+                source: Source::Resume,
+                why: Why::FileType,
+            }
+        } else {
+            Decision::Place {
+                source: Source::Resume,
+                value: Value::Resume,
+            }
+        };
+    }
+    // A contact box that the contact rules did not fill stays with the profile.
+    if matches!(
+        item.id.as_deref(),
+        Some("first_name" | "last_name" | "email" | "phone")
+    ) {
+        return Decision::Leave {
+            source: Source::Profile,
+            why: Why::NoAnswer,
+        };
+    }
+    if item.kind == Kind::LongText && label.contains("cover letter") {
+        return Decision::Letter;
+    }
+    if is_consent(item, &label) {
+        return yours(Source::You);
+    }
+    if is_how_heard(&label) {
+        return match careers_option(&item.options, context.company) {
+            Some(option) => Decision::Place {
+                source: Source::Rule,
+                value: Value::Choose(vec![option]),
+            },
+            None => yours(Source::You),
+        };
+    }
+    if is_marketing(&label) {
+        let mut no = item
+            .options
+            .iter()
+            .filter(|option| code_meaning("relocate", option) == Some("no"));
+        return match (no.next(), no.next()) {
+            (Some(option), None) => Decision::Place {
+                source: Source::Rule,
+                value: Value::Choose(vec![option.clone()]),
+            },
+            _ => yours(Source::You),
+        };
+    }
+    if let Some(question) = voluntary(&label) {
+        return match question {
+            Some(question) => saved(item, context, question, Some("US"), &[]),
+            None => yours(Source::SavedAnswer),
+        };
+    }
+    match authority(&label) {
+        Some(Authority::Unclear) => return yours(Source::SavedAnswer),
+        Some(found) => {
+            let Some(country) = country_named(&item.label) else {
+                return yours(Source::SavedAnswer);
+            };
+            let question = match found {
+                Authority::Sponsorship(question) => question,
+                Authority::Authorized | Authority::Unclear => "work_authorized",
+            };
+            return saved(item, context, question, Some(country), &[]);
+        }
+        None => {}
+    }
+    if is_location(item, &label) {
+        return location(item, context.details);
+    }
+    if label == "country" && !item.options.is_empty() {
+        return country_menu(item, context.details);
+    }
+    if item.control == Control::Combobox && item.options.is_empty() {
+        return yours(Source::You);
+    }
+    Decision::Ask
+}
+
+/// What the Reviewer said a field asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    Profile,
+    SavedAnswer,
+    Write,
+    You,
+}
+
+/// The Reviewer's reading of one field. It names no value, address or action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    pub key: String,
+    pub asked: Asked,
+    pub question: Option<String>,
+    pub country: Option<String>,
+    pub meanings: Vec<(usize, String)>,
+}
+
+/// What code does with a field the Reviewer read. A country a question needs must be named in the label.
+pub fn after_reading(item: &Item, context: &Context<'_>, reading: Option<&Reading>) -> Decision {
+    let yours = |source| Decision::Leave {
+        source,
+        why: Why::OnlyYou,
+    };
+    let Some(reading) = reading else {
+        return yours(Source::You);
+    };
+    match reading.asked {
+        Asked::You => yours(Source::You),
+        Asked::Profile | Asked::Write => Decision::Write {
+            source: if reading.asked == Asked::Profile {
+                Source::Profile
+            } else {
+                Source::Write
+            },
+        },
+        Asked::SavedAnswer => {
+            let Some(question) = reading
+                .question
+                .as_deref()
+                .filter(|question| ASKABLE.contains(question))
+                .and_then(question_of)
+            else {
+                return yours(Source::SavedAnswer);
+            };
+            let country = match question.scope {
+                Scope::Anywhere => None,
+                // Voluntary categories are read by code only, and are for the United States.
+                Scope::UnitedStates => return yours(Source::SavedAnswer),
+                Scope::EachCountry => match country_named(&item.label) {
+                    Some(country) if reading.country.as_deref() == Some(country) => Some(country),
+                    _ => return yours(Source::SavedAnswer),
+                },
+            };
+            saved(item, context, question.id, country, &reading.meanings)
+        }
+    }
+}
+
+/// The Writer's answer to one field: options by index from 0, or a text, with the profile phrases behind it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Written {
+    pub key: String,
+    pub options: Vec<usize>,
+    pub text: Option<String>,
+    pub evidence: Vec<String>,
+}
+
+/// The most characters a text for this field may have.
+pub fn text_limit(item: &Item) -> usize {
+    item.max_length
+        .map_or(MAX_ANSWER_CHARS, |max| max.min(MAX_ANSWER_CHARS))
+}
+
+/// The checks code makes on a Writer's answer before anything is typed. A text is never cut. Missing evidence never
+/// means "no": an answer with none is refused.
+pub fn check_written(
+    item: &Item,
+    written: &Written,
+    profile: &[&str],
+    company: Option<&str>,
+) -> Result<Value, Vec<String>> {
+    let refused = |reason: &str| Err(vec![reason.to_string()]);
+    if written.evidence.is_empty() {
+        return refused("No phrase of your profile supports it.");
+    }
+    if item.options.is_empty() {
+        let Some(text) = written
+            .text
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        else {
+            return refused("No text was written.");
+        };
+        if !matches!(item.control, Control::Input | Control::Textarea) {
+            return refused("This field takes no text.");
+        }
+        let limit = text_limit(item);
+        if text.chars().count() > limit {
+            return Err(vec![format!("The text is longer than {limit} characters.")]);
+        }
+        let sentence = Sentence {
+            text: text.to_string(),
+            evidence: written.evidence.clone(),
+            starts_paragraph: true,
+        };
+        let findings = code_findings(&[sentence], profile, &item.label, company);
+        if !findings.is_empty() {
+            return Err(findings);
+        }
+        // A single-line box gets one line.
+        let text = if item.control == Control::Input {
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        } else {
+            text.to_string()
+        };
+        return Ok(Value::Text {
+            text,
+            compare: Compare::Exact,
+        });
+    }
+    let profile: Vec<String> = profile.iter().map(|text| plain(text)).collect();
+    let stands_in_profile = |phrase: &String| {
+        let sought = plain(phrase);
+        !sought.is_empty() && profile.iter().any(|text| stands(&sought, text))
+    };
+    if !written.evidence.iter().all(stands_in_profile) {
+        return refused("Its evidence is not word for word in your profile.");
+    }
+    if written.options.is_empty() || (written.options.len() > 1 && !item.multiple) {
+        return refused("It does not name one option of the menu.");
+    }
+    let chosen: Option<Vec<String>> = written
+        .options
+        .iter()
+        .map(|index| item.options.get(*index).cloned())
+        .collect();
+    match chosen {
+        Some(options) => Ok(Value::Choose(options)),
+        None => refused("It names an option that is not in the menu."),
+    }
+}

@@ -1,0 +1,290 @@
+//! The rules of filling a whole form (docs/adr/0064-fill-the-whole-form.md). Every value is invented.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test unwraps its setup and fails with the message if the setup is wrong"
+)]
+
+use axoflow_pipeline::answers::{Key, Reply, check_key};
+use axoflow_pipeline::fill::Kind;
+use axoflow_pipeline::formfill::{
+    Asked, Context, Control, Decision, Item, Reading, Source, Value, Why, Written, after_reading,
+    check_written, country_named, decide,
+};
+use axoflow_pipeline::profile::Details;
+
+fn item(label: &str, control: Control, options: &[&str]) -> Item {
+    Item {
+        key: "f1".to_string(),
+        id: None,
+        label: label.to_string(),
+        kind: match control {
+            Control::Input => Kind::Text,
+            Control::Textarea => Kind::LongText,
+            Control::File => Kind::File,
+            _ => Kind::Choice,
+        },
+        control,
+        options: options.iter().map(ToString::to_string).collect(),
+        required: true,
+        max_length: None,
+        multiple: false,
+        accepts_pdf: true,
+    }
+}
+
+fn details() -> Details {
+    let mut details = Details {
+        name: Some("Zoe Example".to_string()),
+        email: Some("zoe@example.com".to_string()),
+        phone: Some("5550100199".to_string()),
+        skills: vec!["SQL".to_string(), "Python".to_string()],
+        ..Details::default()
+    };
+    details.address.city = Some("Chicago".to_string());
+    details.address.region = Some("IL".to_string());
+    details.address.country = Some("United States".to_string());
+    details
+}
+
+fn answered(question: &str, country: Option<&str>, value: &str) -> (Key, Reply) {
+    (
+        check_key(question, country).unwrap(),
+        Reply::Answered {
+            values: vec![value.to_string()],
+        },
+    )
+}
+
+fn declined(question: &str, country: Option<&str>) -> (Key, Reply) {
+    (check_key(question, country).unwrap(), Reply::Declined {})
+}
+
+fn one(item: &Item, answers: &[(Key, Reply)]) -> Decision {
+    let details = details();
+    let context = Context {
+        details: &details,
+        answers,
+        company: Some("Acme"),
+        has_resume: true,
+    };
+    decide(core::slice::from_ref(item), &context).remove(0)
+}
+
+fn chosen(decision: Decision) -> Vec<String> {
+    match decision {
+        Decision::Place {
+            value: Value::Choose(options),
+            ..
+        } => options,
+        other => panic!("not chosen: {other:?}"),
+    }
+}
+
+fn left(decision: &Decision) -> Why {
+    match decision {
+        Decision::Leave { why, .. } => *why,
+        other => panic!("not left: {other:?}"),
+    }
+}
+
+const AUTHORIZED: &str = "Are you legally authorized to work in the United States?*";
+const SPONSOR: &str = "Will you now or in the future require sponsorship to work in the US?";
+
+#[test]
+fn ac5_saved_answers_pick_only_what_clearly_means_them() {
+    let yes_no = item(AUTHORIZED, Control::Combobox, &["Yes", "No"]);
+    let us = [answered("work_authorized", Some("US"), "yes")];
+    assert_eq!(chosen(one(&yes_no, &us)), ["Yes"]);
+    // Another country's answer fills nothing.
+    let canada = [answered("work_authorized", Some("CA"), "yes")];
+    assert_eq!(left(&one(&yes_no, &canada)), Why::NoAnswer);
+    assert_eq!(left(&one(&yes_no, &[])), Why::NoAnswer);
+    // Declined: "prefer not to say" or nothing.
+    let gender = item(
+        "Gender",
+        Control::Combobox,
+        &["Male", "Female", "Decline To Self Identify"],
+    );
+    assert_eq!(
+        chosen(one(&gender, &[declined("gender", Some("US"))])),
+        ["Decline To Self Identify"]
+    );
+    assert_eq!(
+        chosen(one(&gender, &[answered("gender", Some("US"), "female")])),
+        ["Female"]
+    );
+    let without = item("Gender", Control::Combobox, &["Male", "Female"]);
+    assert_eq!(
+        left(&one(&without, &[declined("gender", Some("US"))])),
+        Why::NoOption
+    );
+    let unmatched = item(AUTHORIZED, Control::Combobox, &["Sometimes", "Never"]);
+    assert_eq!(left(&one(&unmatched, &us)), Why::NoOption);
+}
+
+#[test]
+fn ac5_sponsorship_for_either_time_needs_a_yes_or_two_noes() {
+    let field = item(SPONSOR, Control::Radio, &["Yes", "No"]);
+    let now = |v| answered("sponsorship_now", Some("US"), v);
+    let later = |v| answered("sponsorship_future", Some("US"), v);
+    assert_eq!(chosen(one(&field, &[now("no"), later("yes")])), ["Yes"]);
+    assert_eq!(chosen(one(&field, &[now("no"), later("no")])), ["No"]);
+    assert_eq!(left(&one(&field, &[now("no")])), Why::NoAnswer);
+}
+
+#[test]
+fn a_joined_negated_or_countryless_question_is_yours() {
+    let us = [
+        answered("work_authorized", Some("US"), "yes"),
+        answered("sponsorship_now", Some("US"), "no"),
+    ];
+    for label in [
+        "Are you authorized to work in the US and will you not need sponsorship?",
+        "Are you authorized to work in the United States without sponsorship?",
+        "Are you legally authorized to work in the country in which you are applying?",
+        "Are you authorized to work in the United States or Canada?",
+    ] {
+        let field = item(label, Control::Combobox, &["Yes", "No"]);
+        assert_eq!(left(&one(&field, &us)), Why::OnlyYou, "{label}");
+    }
+    assert_eq!(country_named("Do you want to work with us?"), None);
+}
+
+#[test]
+fn rules_answer_how_heard_and_marketing_and_leave_consent() {
+    let heard = item(
+        "How did you initially hear about this job?*",
+        Control::Combobox,
+        &["LinkedIn", "Acme Careers Page", "Referral"],
+    );
+    assert_eq!(chosen(one(&heard, &[])), ["Acme Careers Page"]);
+    let no_site = item(
+        "How did you hear about us?",
+        Control::Combobox,
+        &["LinkedIn", "Referral"],
+    );
+    assert_eq!(left(&one(&no_site, &[])), Why::OnlyYou);
+    let news = item(
+        "Would you like to receive our newsletter?",
+        Control::Radio,
+        &["Yes", "No"],
+    );
+    assert_eq!(chosen(one(&news, &[])), ["No"]);
+    for label in [
+        "I consent to the privacy policy",
+        "Signature",
+        "I acknowledge the above",
+    ] {
+        let field = item(label, Control::Checkbox, &[label]);
+        assert_eq!(left(&one(&field, &[])), Why::OnlyYou, "{label}");
+    }
+}
+
+#[test]
+fn location_is_placed_from_the_address_with_each_part_to_match() {
+    let field = item("Location (City)*", Control::Combobox, &[]);
+    let Decision::Place {
+        value: Value::Search { query, matches },
+        source,
+    } = one(&field, &[])
+    else {
+        panic!("not searched");
+    };
+    assert_eq!((query.as_str(), source), ("Chicago", Source::Profile));
+    assert!(matches[1].contains(&"illinois".to_string()));
+    assert!(matches[2].contains(&"united states".to_string()));
+    let country = item(
+        "Country",
+        Control::Combobox,
+        &["Canada +1", "United States +1"],
+    );
+    assert_eq!(chosen(one(&country, &[])), ["United States +1"]);
+}
+
+#[test]
+fn a_model_reading_is_checked_against_the_label() {
+    let details = details();
+    let answers = [answered("relocate", None, "yes")];
+    let context = Context {
+        details: &details,
+        answers: &answers,
+        company: None,
+        has_resume: true,
+    };
+    let field = item("Open to moving?", Control::Combobox, &["Sure", "Nope"]);
+    let reading = Reading {
+        key: "f1".to_string(),
+        asked: Asked::SavedAnswer,
+        question: Some("relocate".to_string()),
+        country: None,
+        meanings: vec![(0, "yes".to_string()), (1, "no".to_string())],
+    };
+    assert_eq!(
+        chosen(after_reading(&field, &context, Some(&reading))),
+        ["Sure"]
+    );
+    // A country the label does not name is not taken from the model.
+    let permit = Reading {
+        question: Some("work_authorized".to_string()),
+        country: Some("US".to_string()),
+        ..reading.clone()
+    };
+    assert_eq!(
+        left(&after_reading(&field, &context, Some(&permit))),
+        Why::OnlyYou
+    );
+    assert_eq!(left(&after_reading(&field, &context, None)), Why::OnlyYou);
+}
+
+#[test]
+fn ac6_a_written_answer_needs_evidence_the_profile_holds() {
+    let text = item("What do you work with?", Control::Textarea, &[]);
+    let profile = ["SQL", "Python"];
+    let written = |text: &str, evidence: &[&str], options: &[usize]| Written {
+        key: "f1".to_string(),
+        options: options.to_vec(),
+        text: Some(text.to_string()),
+        evidence: evidence.iter().map(ToString::to_string).collect(),
+    };
+    assert!(
+        check_written(
+            &text,
+            &written("I work with SQL.", &["SQL"], &[]),
+            &profile,
+            None
+        )
+        .is_ok()
+    );
+    assert!(
+        check_written(
+            &text,
+            &written("I work with Go.", &["Go"], &[]),
+            &profile,
+            None
+        )
+        .is_err()
+    );
+    assert!(check_written(&text, &written("I work.", &[], &[]), &profile, None).is_err());
+    let long = "a ".repeat(400);
+    assert!(check_written(&text, &written(&long, &["SQL"], &[]), &profile, None).is_err());
+    let mut short = text.clone();
+    short.max_length = Some(5);
+    assert!(
+        check_written(
+            &short,
+            &written("I work with SQL.", &["SQL"], &[]),
+            &profile,
+            None
+        )
+        .is_err()
+    );
+    let menu = item("Main language?", Control::Combobox, &["Python", "Go"]);
+    assert_eq!(
+        check_written(&menu, &written("", &["Python"], &[0]), &profile, None),
+        Ok(Value::Choose(vec!["Python".to_string()]))
+    );
+    assert!(check_written(&menu, &written("", &["Python"], &[7]), &profile, None).is_err());
+    assert!(check_written(&menu, &written("", &[], &[1]), &profile, None).is_err());
+}

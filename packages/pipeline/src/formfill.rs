@@ -233,44 +233,6 @@ fn is_consent(item: &Item, label: &str) -> bool {
     ) || (item.control == Control::Checkbox && !item.multiple)
 }
 
-/// A label written as a question or request ("Have you ...?", "Do you ...", "Please select ..."). A question names the
-/// candidate's own situation, so a word of one of the standard boxes in it does not make the box.
-fn is_question(label: &str) -> bool {
-    label.contains('?')
-        || label.split_whitespace().next().is_some_and(|word| {
-            matches!(
-                word,
-                "do" | "does"
-                    | "did"
-                    | "will"
-                    | "would"
-                    | "are"
-                    | "is"
-                    | "have"
-                    | "has"
-                    | "had"
-                    | "can"
-                    | "could"
-                    | "should"
-                    | "were"
-                    | "was"
-                    | "may"
-                    | "please"
-                    | "what"
-                    | "which"
-                    | "how"
-                    | "when"
-                    | "where"
-                    | "who"
-                    | "if"
-                    | "select"
-                    | "check"
-                    | "indicate"
-                    | "choose"
-            )
-        })
-}
-
 /// The voluntary self-identification question a label asks, if it is one. None of these is ever written by a model. A
 /// question that only mentions one of these words is not the standard box: it is left for you.
 fn voluntary(label: &str) -> Option<Option<&'static str>> {
@@ -442,57 +404,127 @@ fn authority(label: &str) -> Option<Authority> {
     }
 }
 
-/// A subscription box: a newsletter, job alerts, a talent community or marketing email that the candidate is asked to
-/// take. A question about the candidate's own history or skill ("Have you managed email marketing programs?") is never
-/// one, and a marketing or update word counts only with a request to receive or subscribe.
+/// Ways a label asks the candidate to take what is sent. One may come first.
+const ASKS: [&str; 13] = [
+    "would you like to ",
+    "would you like ",
+    "would you be interested in ",
+    "are you interested in ",
+    "do you want to ",
+    "do you want ",
+    "do you wish to ",
+    "i would like to ",
+    "i want to ",
+    "yes, ",
+    "may we ",
+    "can we ",
+    "could we ",
+];
+
+/// The words of taking or sending it. One may follow.
+const TAKES: [&str; 19] = [
+    "receive ",
+    "receiving ",
+    "subscribe to ",
+    "subscribe for ",
+    "sign up for ",
+    "sign up to ",
+    "sign me up for ",
+    "opt in to ",
+    "opt-in to ",
+    "opt into ",
+    "join ",
+    "joining ",
+    "be added to ",
+    "send you ",
+    "send me ",
+    "contact you with ",
+    "contact you about ",
+    "email you ",
+    "email you about ",
+];
+
+/// Words that may stand between those and what is sent.
+const FILLERS: [&str; 15] = [
+    "our ",
+    "the ",
+    "a ",
+    "an ",
+    "occasional ",
+    "future ",
+    "regular ",
+    "weekly ",
+    "monthly ",
+    "email ",
+    "company ",
+    "marketing and ",
+    "marketing or ",
+    "news and ",
+    "news, ",
+];
+
+/// What a subscription sends.
+const SENT: [&str; 18] = [
+    "newsletter",
+    "job alert",
+    "talent community",
+    "marketing email",
+    "marketing e-mail",
+    "marketing communication",
+    "marketing message",
+    "marketing material",
+    "marketing update",
+    "marketing information",
+    "promotional email",
+    "promotional communication",
+    "promotional message",
+    "promotional material",
+    "job updates",
+    "career updates",
+    "updates about future job opportunities",
+    "updates about future openings",
+];
+
+/// What may follow the thing sent. Any other word makes it part of something else ("our newsletter team").
+const AFTER: [&str; 12] = [
+    "about",
+    "and",
+    "or",
+    "by",
+    "for",
+    "from",
+    "of",
+    "on",
+    "so",
+    "subscription",
+    "to",
+    "via",
+];
+
+fn after_one_of<'a>(text: &'a str, leads: &[&str]) -> Option<&'a str> {
+    leads.iter().find_map(|lead| text.strip_prefix(lead))
+}
+
+/// A request to send the candidate marketing, a newsletter, job alerts or a subscription. The label must read as that
+/// request from its first word: what is asked, then the words of taking it, then the thing. A question about the
+/// candidate's experience, skills, ability or willingness that names one of these things reads otherwise, and so does any
+/// wording not listed here: both are left.
 fn is_marketing(label: &str) -> bool {
-    let history_word = label
-        .split_whitespace()
-        .next()
-        .is_some_and(|word| matches!(word, "have" | "has" | "had" | "did" | "were" | "was"));
-    if history_word
-        || contains_any(
-            label,
-            &[
-                "experience",
-                "skill",
-                "background",
-                "worked",
-                "built",
-                "campaign",
-                "managed",
-                "proficient",
-            ],
-        )
-    {
+    let mut rest = label.strip_prefix("please ").unwrap_or(label);
+    rest = after_one_of(rest, &ASKS).unwrap_or(rest);
+    rest = after_one_of(rest, &TAKES).unwrap_or(rest);
+    while let Some(shorter) = after_one_of(rest, &FILLERS) {
+        rest = shorter;
+    }
+    let Some(tail) = after_one_of(rest, &SENT) else {
         return false;
+    };
+    // The rest of the word, such as a plural's "s" or "opportunities".
+    let tail = tail.trim_start_matches(char::is_alphabetic);
+    match tail.trim_start().split(' ').next() {
+        None | Some("") => true,
+        Some(next) => AFTER.contains(&next) || !next.starts_with(char::is_alphanumeric),
     }
-    let receives = contains_any(
-        label,
-        &["receive", "subscribe", "sign up", "opt in", "opt-in"],
-    );
-    let offers = contains_any(label, &["would you like", "do you want", "interested in"]);
-    if receives
-        && contains_any(
-            label,
-            &[
-                "newsletter",
-                "job alerts",
-                "talent community",
-                "marketing",
-                "promotional",
-                "updates",
-            ],
-        )
-    {
-        return true;
-    }
-    if (receives || offers)
-        && contains_any(label, &["newsletter", "job alerts", "talent community"])
-    {
-        return true;
-    }
-    contains_any(label, &["newsletter", "job alerts", "talent community"]) && !is_question(label)
 }
 
 fn is_how_heard(label: &str) -> bool {

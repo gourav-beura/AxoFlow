@@ -222,6 +222,10 @@ test("the state line shines while the Writer writes, and not while the cover let
   assert.match(live(writing).textContent, /Writing the answers, round 1 of 2/);
   assert.equal(writing.doc.body.querySelectorAll(".shiny-text").length, 1);
   await writing.unmount();
+  const opening = await open(fill("opening", null, "can_start", { step: null }));
+  assert.match(live(opening).textContent, /Opening the form/);
+  assert.equal(opening.doc.body.querySelectorAll(".shiny-text").length, 1);
+  await opening.unmount();
   const letter = await open(fill("opening", null, "can_start", { step: "waiting_for_letter", round: 1 }));
   assert.match(live(letter).textContent, /Waiting for your cover letter, round 1 of 2/);
   assert.equal(letter.doc.body.querySelectorAll(".shiny-text").length, 0);

@@ -98,7 +98,7 @@ test("a letter that waits is shown with its claims, its checks and the three act
     "Reviewer: pass",
     "Fact check: 1 claim, 1 found in your profile",
     "Experience: Engineer, Northwind",
-    "Only you can approve. AxoFlow can't fill in or send applications yet.",
+    "Only you can approve. AxoFlow can't send applications yet.",
     "Waiting for you",
   ]) assert.ok(text.includes(words), words);
   for (const name of ["Approve the letter", "Ask again", "Take back", "Copy"]) assert.ok(view.button(name), name);
@@ -343,24 +343,24 @@ test("with nothing to approve the field does not start with Or", async () => {
 
 test("a failed press takes the place of the message about the one before it", async () => {
   const view = await open(page("waiting_approval"));
+  await view.click(view.button("Approve the letter"));
+  const approved = page("approved", { minute: 3 });
+  await view.answer("/api/approvals", 200, { results: [{ jobId: "j_040", result: "approved", job: approved.job }] });
+  await view.answer(URL, 200, approved);
+  assert.equal(toasts(view).length, 1);
   await view.click(view.button("Ask again"));
-  const writing = page("writing", { minute: 3 });
-  await view.answer(`${URL}/send-back`, 200, writing.job);
-  await view.answer(URL, 200, writing);
+  await view.answer(`${URL}/send-back`, 500, {});
   assert.equal(toasts(view).length, 1);
-  await view.click(view.button("Take back"));
-  await view.answer(`${URL}/take-back`, 500, {});
-  assert.equal(toasts(view).length, 1);
-  assert.ok(toasts(view)[0].startsWith("Couldn't take the job back."));
+  assert.ok(toasts(view)[0].startsWith("Couldn't ask again."));
   await view.click(view.button("Dismiss"));
   assert.deepEqual(toasts(view), []);
 });
 
 test("a reload that removes the focused button keeps the focus in the letter", async () => {
-  const view = await open(page("writing"));
-  await view.act(() => { view.button("Take back").focus(); });
-  await view.tick(5_000);
-  await view.answer(URL, 200, page("waiting_approval", { minute: 2 }));
+  const view = await open(page("waiting_approval"));
+  await view.act(() => { view.button("Approve the letter").focus(); });
+  await view.tick(30_000);
+  await view.answer(URL, 200, page("writing", { minute: 2 }));
   // Not assert.equal: printing two fake DOM elements that differ takes about a minute.
   assert.ok(view.doc.activeElement === head(view));
 });
@@ -420,13 +420,13 @@ test("after Take back the toolbar and the mascot follow the answer, also when th
   assert.equal(toolbar(view).includes("Waiting for your approval"), false);
 });
 
-test("a taken back job offers Apply on Home only when Home has Apply for it", async () => {
+test("a taken back job points to Apply above only when the page has it", async () => {
   for (const [applyQueue, offered] of [["can_add", true], ["not_offered", false]]) {
     const view = await open(page("waiting_approval"));
     await view.click(view.button("Take back"));
     await view.answer(`${URL}/take-back`, 200, taken(applyQueue));
     assert.equal(content(view).includes("No letter is being written."), true);
-    assert.equal(content(view).includes("Apply on Home queues the job again."), offered);
+    assert.equal(content(view).includes("Apply, above, queues the job again."), offered);
     await view.unmount();
   }
 });
@@ -478,4 +478,36 @@ test("the job page shows the warning for no other queued state", async () => {
     assert.ok(!content(view).includes(UNLISTED));
     await view.unmount();
   }
+});
+
+test("the job page has one Take back at every step of the letter", async () => {
+  for (const state of Object.keys(STAGES)) {
+    const view = await open(page(state));
+    const found = view.doc.body.querySelectorAll("button").filter((button) => button.textContent === "Take back");
+    assert.equal(found.length, 1, state);
+    await view.unmount();
+  }
+});
+
+const above = (view) => view.doc.body.querySelectorAll("button").find((button) => button.textContent === "Take back");
+const heading = (view) => view.doc.getElementById("toolbar").querySelector("h1");
+
+test("when a press removes the button above the tabs, the focus goes to the page heading", async () => {
+  const view = await open(page("writing"));
+  const button = above(view);
+  await view.act(() => { button.focus(); });
+  await view.click(button);
+  await view.answer(`${URL}/take-back`, 200, taken("not_offered"));
+  assert.equal(above(view), undefined);
+  // Not assert.equal: printing two fake DOM elements that differ takes about a minute.
+  assert.ok(view.doc.activeElement === heading(view));
+  await view.unmount();
+});
+
+test("a press above the tabs on a job that has changed says that the page was updated", async () => {
+  const view = await open(page("writing"));
+  await view.click(above(view));
+  await view.answer(`${URL}/take-back`, 409, { error: { code: "wrong_stage", message: "No." } });
+  assert.match(toast(view), /Lumen Pay's job has changed\. The page was updated\./);
+  await view.unmount();
 });

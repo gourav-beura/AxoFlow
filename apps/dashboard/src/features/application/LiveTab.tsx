@@ -211,10 +211,11 @@ function Session({
   const primary = primaryButton(session, fill.offer === "can_start");
   const needs = state === "needs_you" && session.reason !== null ? NEEDS[session.reason] : undefined;
   const words = live.sending === undefined ? stateText(session, position) : pressedText(live.sending, session.reason);
-  // The effect shows a wait that is still going: reading, writing (a model), filling and checking. Waiting for the
+  // The effect shows a wait that is still going: opening, reading, writing (a model), filling and checking. Waiting for the
   // cover letter is the person's wait, so it stays still.
+  // With no step yet the page is still being opened.
   const moving = live.sending === undefined && (state === "opening" || state === "filling") &&
-    session.step !== null && SHINY_STEPS.includes(session.step);
+    (session.step === null || SHINY_STEPS.includes(session.step));
   return (
     <>
       <div className="row wrap liverow">

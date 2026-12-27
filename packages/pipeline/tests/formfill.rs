@@ -390,3 +390,44 @@ fn a_history_or_skill_question_about_marketing_is_never_answered_by_rule() {
     );
     assert_eq!(chosen(one(&subscribe, &[])), ["No"]);
 }
+
+#[test]
+fn a_request_to_send_marketing_or_alerts_is_answered_no() {
+    for label in [
+        "Would you like to receive our newsletter?",
+        "Would you like our newsletter?",
+        "May we send you marketing emails?",
+        "Can we contact you with marketing communications?",
+        "Would you like to receive marketing emails from partners?",
+        "Do you want to receive job alerts?",
+        "Would you like to join our talent community?",
+        "Subscribe to our newsletter",
+        "Sign up for job alerts",
+        "Job alerts",
+        "Would you like to receive updates about future job opportunities?",
+    ] {
+        let field = item(label, Control::Radio, &["Yes", "No"]);
+        assert_eq!(chosen(one(&field, &[])), ["No"], "{label}");
+    }
+}
+
+#[test]
+fn a_question_about_the_candidate_that_names_updates_or_marketing_is_left() {
+    for label in [
+        "Are you willing to receive regular feedback and updates from your manager?",
+        "Are you able to receive on-call updates at night?",
+        "Would you like to receive on-call updates at night?",
+        "Have you managed email marketing programs?",
+        "Do you have experience sending marketing communications?",
+        "Are you able to send marketing emails to customers?",
+        "Would you like to join our newsletter team?",
+        "Can we contact you with questions about your marketing experience?",
+    ] {
+        let field = item(label, Control::Radio, &["Yes", "No"]);
+        let decision = one(&field, &[]);
+        assert!(
+            !matches!(decision, Decision::Place { .. }),
+            "{label} was placed by rule: {decision:?}"
+        );
+    }
+}

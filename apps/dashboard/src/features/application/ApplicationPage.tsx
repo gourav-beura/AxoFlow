@@ -181,11 +181,12 @@ function applicationTabs(
   { job, posting, brief, replies, history, proof }: Application,
   sample: boolean,
   presses: LetterPresses | undefined,
+  takeBackAbove: boolean,
 ): readonly Tab[] {
   const tabs: Tab[] = [];
   // A job taken back, here or elsewhere, has no writing. After a press the section stays, so that it says so.
   if (presses !== undefined && (job.writing !== null || presses.tried)) {
-    tabs.push({ id: "brief", label: "Brief", content: <LetterSection job={job} brief={brief} presses={presses} /> });
+    tabs.push({ id: "brief", label: "Brief", content: <LetterSection job={job} brief={brief} presses={presses} takeBackAbove={takeBackAbove} /> });
   } else if (brief !== null) {
     tabs.push({ id: "brief", label: job.guided ? "Answer sheet" : "Brief", content: <BriefSection brief={brief} job={job} /> });
   }
@@ -307,8 +308,11 @@ function opening({ state }: LiveFill, asked: boolean): string | null | undefined
 }
 
 // Apply and Take back as Home has them, with what a failed press says (docs/adr/0064-fill-the-whole-form.md).
+// The line has a button for a job that can be added or taken back. A letter that waits for you has its own.
+const hasActions = (job: Job): boolean => (job.applyQueue === "can_add" || inApplyQueue(job)) && !waitsForReview(job);
+
 function JobActions({ job, queue, note }: { readonly job: Job; readonly queue: ApplyQueue<Job>; readonly note: ReactNode }) {
-  if ((job.applyQueue !== "can_add" && !inApplyQueue(job)) || waitsForReview(job)) return null;
+  if (!hasActions(job)) return null;
   return (
     <div className="pad job-acts">
       <ApplyActions
@@ -363,7 +367,7 @@ export function ApplicationBody({
   const asked = useSearchParams()[0].get("tab") === "live";
   // Each visit to `?tab=live` asks again, so a notification opens the tab of a page that is already open.
   const visit = useLocation().key;
-  const sections = applicationTabs(shown, sample, presses);
+  const sections = applicationTabs(shown, sample, presses, queue !== undefined && hasActions(job) && inApplyQueue(job));
   // Not applied, by the server's own account of it: no tab.
   const none = live.state.status === "ready" && live.state.value.offer === "not_applied" && live.state.value.session === null;
   const liveTab: Tab = {

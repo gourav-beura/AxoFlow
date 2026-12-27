@@ -654,8 +654,8 @@ export class Fill {
   private async chooseField(field: Field, box: Locator, texts: readonly string[]): Promise<void> {
     const page = this.page;
     if (page === null) return;
-    const before = await this.chosen(box, field, texts);
     const ours = this.put.get(field.key) ?? [];
+    const before = await this.chosen(box, field, [...texts, ...ours]);
     // What the worker chose before and no longer wants is unticked or unchosen, so a changed answer does not keep both:
     // a choice still shown after that is not filled.
     const previous = ours.filter((text) => !texts.includes(text));
@@ -669,16 +669,21 @@ export class Fill {
       field.status = ours.length === 0 ? "already_there" : "filled";
       return;
     }
-    const stale = previous.filter((text) => before.includes(text));
+    let now = before;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       this.put.set(field.key, [...texts]);
+      // A click on an option that is already chosen can unchoose it, so each try acts only on what differs now.
+      const stale = previous.filter((text) => now.includes(text));
       let done: boolean;
       if (field.control === "select") done = await chooseSelect(box, texts, this.waits());
-      else if (field.control === "combobox") done = await chooseMenu(box, texts, this.waits(), stale);
-      else done = await chooseGroup(page, box, texts, this.waits(), previous);
+      else if (field.control === "combobox") {
+        const missing = texts.filter((text) => !now.includes(text));
+        done = await chooseMenu(box, missing, this.waits(), stale);
+      } else done = await chooseGroup(page, box, texts, this.waits(), previous);
       if (!done) break;
       await sleep(this.setup.timings.readBack);
-      if (holds(await this.chosen(box, field, texts))) {
+      now = await this.chosen(box, field, [...texts, ...previous]);
+      if (holds(now)) {
         field.status = "filled";
         return;
       }

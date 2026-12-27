@@ -1821,6 +1821,7 @@ textarea.inp {
   padding-bottom: 0;
 }
 .job-acts .jc-acts {
+  margin-left: 0;
   justify-content: flex-start;
 }
 .job-acts .apply-note {

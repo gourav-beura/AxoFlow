@@ -1810,7 +1810,6 @@ textarea.inp {
 .jc-unlisted {
   flex-basis: 100%;
 }
-/* The job page's line above the tabs, as far from them as the tabs are from what is under them. */
 /* The job page's Apply and Take back, at the start of the line above the tabs. */
 .job-acts {
   flex: none;
@@ -1827,6 +1826,7 @@ textarea.inp {
 .job-acts .apply-note {
   flex: 1 1 260px;
 }
+/* The job page's line above the tabs, as far from them as the tabs are from what is under them. */
 .queued-note {
   flex: none;
   padding-bottom: 0;
@@ -2442,12 +2442,16 @@ textarea.inp {
   padding: 2px 0;
   border-bottom: 0;
 }
-/* The whole form is taller than the frame, so the frame scrolls. */
+/* The whole form is taller than the frame, so the frame scrolls. The browser frame clips at its corners, so the focus
+ * ring of this region is drawn inside it. */
 .bview.whole {
   aspect-ratio: auto;
   align-items: flex-start;
   max-height: 70vh;
   overflow-y: auto;
+}
+.bview.whole:focus-visible {
+  outline-offset: -3px;
 }
 .filling .chead {
   flex-wrap: wrap;

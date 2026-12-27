@@ -69,9 +69,10 @@ export function LivePicture({
         )}
       </div>
       {/* The last picture is the whole form, taller than the frame: the frame then scrolls, by keyboard too. */}
+      {/* Without a picture the frame keeps its shape and its text is centred, as while the fill is open. */}
       <div
-        className={saved ? "bview whole" : "bview"}
-        {...(saved ? { tabIndex: 0, role: "region", "aria-label": "Picture of the filled form" } : {})}
+        className={saved && picture !== undefined ? "bview whole" : "bview"}
+        {...(saved && picture !== undefined ? { tabIndex: 0, role: "region", "aria-label": "Picture of the filled form" } : {})}
       >
         {picture === undefined ? (
           <p className="small">No picture yet.</p>

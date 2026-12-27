@@ -4,6 +4,12 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-27
 
+**Filling the whole form**
+- A file upload's bytes show in CDP's `postDataEntries` and Playwright's `postDataBuffer`, so a check can require them. A refused upload must not close the upload window.
+- The job page's sections each have an `aria-live` region, and the dashboard tests read the first one, so a new region goes after the sections.
+- `useLiveResource` keeps the old key's state until the new key's answer, so the Live tab comes a moment after Apply on the job page.
+- A second `vite` for one project refuses to start while the first runs, and killing `npx` can leave the first running.
+
 **Live filling: windows and closing**
 - A check set with `context.route` or an init script reaches a `noopener` popup after its script may have run. A `Fetch.enable` on a browser CDP session covers it from the first request.
 - A CSP header added with `Fetch.continueResponse` is not enforced. Only one given with `Fetch.fulfillRequest` is.

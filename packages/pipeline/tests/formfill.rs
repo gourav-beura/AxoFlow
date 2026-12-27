@@ -405,6 +405,8 @@ fn a_request_to_send_marketing_or_alerts_is_answered_no() {
         "Sign up for job alerts",
         "Job alerts",
         "Would you like to receive updates about future job opportunities?",
+        "Would you like to receive our newsletter? (optional)",
+        "Newsletter subscription",
     ] {
         let field = item(label, Control::Radio, &["Yes", "No"]);
         assert_eq!(chosen(one(&field, &[])), ["No"], "{label}");
@@ -422,6 +424,18 @@ fn a_question_about_the_candidate_that_names_updates_or_marketing_is_left() {
         "Are you able to send marketing emails to customers?",
         "Would you like to join our newsletter team?",
         "Can we contact you with questions about your marketing experience?",
+        "Marketing communications: do you have 3+ years of experience?",
+        "Marketing communications - do you have experience?",
+        "Marketing communications & PR experience",
+        "Marketing communications and PR experience",
+        "Marketing communication (marcom) experience",
+        "Newsletter/content writing experience",
+        "Newsletter-writing experience",
+        "Marketing materials, have you designed them?",
+        "Are you interested in marketing communications and sales?",
+        "A marketing communications and brand role is on site. Are you able to work there?",
+        "Job alerts (PagerDuty) - are you willing to be on call?",
+        "Would you like to join marketing communications and sales?",
     ] {
         let field = item(label, Control::Radio, &["Yes", "No"]);
         let decision = one(&field, &[]);

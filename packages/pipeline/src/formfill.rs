@@ -505,26 +505,60 @@ fn after_one_of<'a>(text: &'a str, leads: &[&str]) -> Option<&'a str> {
     leads.iter().find_map(|lead| text.strip_prefix(lead))
 }
 
+/// Whether nothing but punctuation and these words is left of a label.
+fn is_end(tail: &str) -> bool {
+    tail.split(|c: char| !c.is_alphabetic())
+        .all(|word| matches!(word, "" | "optional" | "subscription"))
+}
+
 /// A request to send the candidate marketing, a newsletter, job alerts or a subscription. The label must read as that
 /// request from its first word: what is asked, then the words of taking it, then the thing. A question about the
 /// candidate's experience, skills, ability or willingness that names one of these things reads otherwise, and so does any
 /// wording not listed here: both are left.
 fn is_marketing(label: &str) -> bool {
-    let mut rest = label.strip_prefix("please ").unwrap_or(label);
-    rest = after_one_of(rest, &ASKS).unwrap_or(rest);
-    rest = after_one_of(rest, &TAKES).unwrap_or(rest);
+    let start = label.strip_prefix("please ").unwrap_or(label);
+    let asked = after_one_of(start, &ASKS);
+    let start = asked.unwrap_or(start);
+    let joins = start.starts_with("join");
+    let taken = after_one_of(start, &TAKES);
+    let mut rest = taken.unwrap_or(start);
     while let Some(shorter) = after_one_of(rest, &FILLERS) {
         rest = shorter;
     }
     let Some(tail) = after_one_of(rest, &SENT) else {
         return false;
     };
-    // The rest of the word, such as a plural's "s" or "opportunities".
-    let tail = tail.trim_start_matches(char::is_alphabetic);
-    match tail.trim_start().split(' ').next() {
-        None | Some("") => true,
-        Some(next) => AFTER.contains(&next) || !next.starts_with(char::is_alphanumeric),
+    // What only a subscription is called. "Marketing communications" is also the name of a kind of work.
+    let subscription =
+        after_one_of(rest, &["newsletter", "job alert", "talent community"]).is_some();
+    if (joins && !rest.starts_with("talent community"))
+        || (asked.is_some() && taken.is_none() && !subscription)
+    {
+        return false;
     }
+    // The rest of the word, such as a plural's "s".
+    let tail = tail.trim_start_matches(char::is_alphabetic).trim_start();
+    if is_end(tail) {
+        return true;
+    }
+    // More may follow a request, but never a second question or a word about the candidate.
+    (asked.is_some() || taken.is_some())
+        && AFTER.contains(&tail.split(' ').next().unwrap_or_default())
+        && !contains_any(
+            tail,
+            &[
+                "experience",
+                "skill",
+                "willing",
+                "comfortable",
+                " able",
+                "are you",
+                "do you",
+                "have you",
+                "can you",
+                "will you",
+            ],
+        )
 }
 
 fn is_how_heard(label: &str) -> bool {

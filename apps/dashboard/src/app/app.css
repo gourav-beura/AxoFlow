@@ -1811,6 +1811,21 @@ textarea.inp {
   flex-basis: 100%;
 }
 /* The job page's line above the tabs, as far from them as the tabs are from what is under them. */
+/* The job page's Apply and Take back, at the start of the line above the tabs. */
+.job-acts {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-bottom: 0;
+}
+.job-acts .jc-acts {
+  justify-content: flex-start;
+}
+.job-acts .apply-note {
+  flex: 1 1 260px;
+}
 .queued-note {
   flex: none;
   padding-bottom: 0;
@@ -2407,6 +2422,31 @@ textarea.inp {
 .filling li[data-state="needs_you"] .fstate {
   color: var(--orange-fg);
   font-weight: 600;
+}
+/* A field's answer, where it comes from and why it failed each take a line. An answer is as long as it is. */
+.livefields .fanswer,
+.livefields .freason,
+.livefields .fsource,
+.filling li > .ffail {
+  flex-basis: 100%;
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.livefields .freason,
+.livefields li[data-failed] > span:first-child {
+  color: var(--orange-fg);
+}
+.filling .ffail li {
+  display: block;
+  padding: 2px 0;
+  border-bottom: 0;
+}
+/* The whole form is taller than the frame, so the frame scrolls. */
+.bview.whole {
+  aspect-ratio: auto;
+  align-items: flex-start;
+  max-height: 70vh;
+  overflow-y: auto;
 }
 .filling .chead {
   flex-wrap: wrap;

@@ -4,7 +4,12 @@ import type { Visibility } from "./refresh.ts";
 
 // What the list itself reads of a row of `GET /api/fills`. The whole row is the contract's (`FillRow` in
 // src/api/types.ts), which this folder may not import: it passes through to the features that show it.
-export type Watched = { readonly jobId: string; readonly state: string; readonly startedAt: string };
+export type Watched = {
+  readonly jobId: string;
+  readonly state: string;
+  readonly startedAt: string;
+  readonly verdict?: string | null;
+};
 
 // Reads the list this often while a fill waits or runs, and after a press, even with the page hidden.
 export const BUSY_MS = 2_000;
@@ -24,6 +29,10 @@ export function ordinal(place: number): string {
   return `${String(place)}${suffix}`;
 }
 
+// A form that stopped for the person, or one that was filled and did not pass its checks.
+export const needsYou = (row: { readonly state: string; readonly verdict?: string | null }): boolean =>
+  row.state === "needs_you" || row.verdict === "needs_you";
+
 export type Alert =
   | { readonly kind: "needs-you"; readonly row: Watched }
   | { readonly kind: "finished" };
@@ -34,9 +43,9 @@ const key = (row: Watched): string => `${row.jobId}@${row.startedAt}`;
 // last fill ending. Nothing is said about the first read.
 export function alertsBetween(before: readonly Watched[] | undefined, after: readonly Watched[]): readonly Alert[] {
   if (before === undefined) return [];
-  const needed = new Set(before.filter((row) => row.state === "needs_you").map(key));
+  const needed = new Set(before.filter(needsYou).map(key));
   const alerts: Alert[] = after
-    .filter((row) => row.state === "needs_you" && !needed.has(key(row)))
+    .filter((row) => needsYou(row) && !needed.has(key(row)))
     .map((row) => ({ kind: "needs-you", row }));
   // Finished is said when a fill has ended and nothing waits or runs, though another may still be paused or need them.
   const open = new Set(after.filter((row) => isOpenFill(row.state)).map(key));

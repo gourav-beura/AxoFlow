@@ -11,6 +11,10 @@ export type FillField = {
   required: boolean;
   status: "waiting" | "typing" | "filled" | "already_there" | "left_for_you" | "could_not_fill";
   note: "choice" | "file" | "question" | "not_in_profile" | "name_unclear" | "has_other_text" | null;
+  source: "profile" | "saved_answer" | "write" | "resume" | "rule" | "you" | null;
+  answer: string | null;
+  round: number | null;
+  reason: string | null;
 };
 
 export type FillSession = {
@@ -19,6 +23,10 @@ export type FillSession = {
   reason: FillReason;
   startedAt: Time;
   fields: readonly FillField[];
+  step: "reading" | "writing" | "waiting_for_letter" | "filling" | "checking" | null;
+  round: number;
+  verdict: "approved" | "needs_you" | null;
+  problem: "no_key" | "limit_reached" | "model_failed" | "too_many_fields" | "keeps_changing" | null;
 };
 
 export type Fill = {
@@ -37,6 +45,14 @@ export type FillRow = {
   filled: number;
   total: number;
   startedAt: Time;
+  step: "reading" | "writing" | "waiting_for_letter" | "filling" | "checking" | null;
+  round: number;
+  verdict: "approved" | "needs_you" | null;
+  problem: "no_key" | "limit_reached" | "model_failed" | "too_many_fields" | "keeps_changing" | null;
+  failed: readonly {
+    label: string;
+    reason: string;
+  }[];
 };
 
 export type FillList = {

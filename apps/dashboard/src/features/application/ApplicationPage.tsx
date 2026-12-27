@@ -1,14 +1,27 @@
+import type { ReactNode } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router";
-import { getApplication, type Failure } from "../../api/client.ts";
+import { getApplication, getFill, queueJob, takeBackJob, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { applicationView, type ApplicationView } from "../../api/load.ts";
 import type { Application, Job } from "../../api/load.ts";
 import type { Answer, Brief, Flag } from "../../api/types.ts";
+import { ApplyActions } from "../../components/ApplyActions.tsx";
+import { ApplyNote } from "../../components/ApplyNote.tsx";
+import { useApplyQueue, type ApplyQueue } from "../../components/applyQueue.ts";
 import { Chip } from "../../components/Chip.tsx";
 import { FieldList, type Field } from "../../components/FieldList.tsx";
+import { platformName } from "../../components/homeFilter.ts";
 import { jobHeading } from "../../components/jobHeading.ts";
 import { useReportJobHeading, type JobReport } from "../../components/JobHeadingContext.tsx";
-import { isBeingWritten, isQueued, isSubmitting, isUnlisted, UNLISTED_WARNING } from "../../components/jobStatus.ts";
+import {
+  inApplyQueue,
+  isBeingWritten,
+  isQueued,
+  isSubmitting,
+  isUnlisted,
+  UNLISTED_WARNING,
+  waitsForReview,
+} from "../../components/jobStatus.ts";
 import { REFRESH_INTERVAL_MS, WRITING_INTERVAL_MS } from "../../components/liveResource.ts";
 import { percent, reasons } from "../../components/matchText.ts";
 import { useMood, type Mood } from "../../components/MoodContext.tsx";
@@ -21,6 +34,7 @@ import {
   usePageStatus,
 } from "../../components/LoadStatus.tsx";
 import type { LoadState } from "../../components/refresh.ts";
+import { Toast } from "../../components/Toast.tsx";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { jobFields, text, when } from "./jobFields.ts";
 import { JobTabs, type Tab } from "./JobTabs.tsx";
@@ -292,14 +306,54 @@ function opening({ state }: LiveFill, asked: boolean): string | null | undefined
   return session !== null && session.state !== "done" && session.state !== "ended" ? "live" : null;
 }
 
+// Apply and Take back as Home has them, with what a failed press says (docs/adr/0064-fill-the-whole-form.md).
+function JobActions({ job, queue, note }: { readonly job: Job; readonly queue: ApplyQueue<Job>; readonly note: ReactNode }) {
+  if ((job.applyQueue !== "can_add" && !inApplyQueue(job)) || waitsForReview(job)) return null;
+  return (
+    <div className="pad job-acts">
+      <ApplyActions
+        job={job}
+        name={job.company ?? platformName(job.platform)}
+        title={job.title ?? "this job"}
+        queue={queue}
+        to={`/jobs/${job.id}`}
+      />
+      {note}
+    </div>
+  );
+}
+
+// What a press says, after the page's sections, so a letter's own announcement stays the first of the page.
+function PressNotices({ queue }: { readonly queue: ApplyQueue<Job> }) {
+  return (
+    <>
+      <p className="sr" data-queue-said aria-live="polite">
+        {queue.said.text === "" ? null : <span key={queue.said.turn}>{queue.said.text}</span>}
+      </p>
+      <Toast
+        messages={queue.failures}
+        onDismiss={(id, keyboard) => {
+          if (keyboard) document.querySelector<HTMLElement>(`button[data-job="${id}"]`)?.focus();
+          queue.dismiss();
+        }}
+      />
+    </>
+  );
+}
+
 export function ApplicationBody({
   application,
   sample,
   presses,
+  queue,
+  applyNote,
 }: {
   readonly application: Application;
   readonly sample: boolean;
   readonly presses?: LetterPresses | undefined;
+  // Apply and Take back, from the live page only, so a sample build holds no code that sends.
+  readonly queue?: ApplyQueue<Job> | undefined;
+  readonly applyNote?: ReactNode;
 }) {
   const { posting } = application;
   const job = latest(application.job, presses?.done?.job);
@@ -325,11 +379,12 @@ export function ApplicationBody({
   );
   return (
     <>
+      {queue === undefined ? null : <JobActions job={job} queue={queue} note={applyNote} />}
       {(isQueued(job) && job.writing === null) || isUnlisted(job) ? (
         <div className="pad queued-note">
           {isQueued(job) && job.writing === null ? (
             <p className="note">
-              Queued. AxoFlow can&apos;t submit applications yet, so nothing is sent. You can take it back on Home.
+              Queued. AxoFlow can&apos;t submit applications yet, so nothing is sent. You can take it back.
             </p>
           ) : null}
           {isUnlisted(job) ? <p className="note">{UNLISTED_WARNING}</p> : null}
@@ -343,6 +398,7 @@ export function ApplicationBody({
         open={filled ? opening(live, asked) : undefined}
         ask={filled && asked ? { id: "live", key: visit } : undefined}
       />
+      {queue === undefined ? null : <PressNotices queue={queue} />}
     </>
   );
 }
@@ -415,6 +471,9 @@ function SampleContent({
   );
 }
 
+const NO_JOBS: readonly Job[] = [];
+const SENDS = { queue: queueJob, "take-back": takeBackJob };
+
 // The job for the id in the address. The page is keyed by the id, so one job's data never shows under another address.
 function LiveApplication({ id }: { readonly id: string }) {
   const { state, retry, reload } = useLiveResource<Application, Failure>({
@@ -426,8 +485,18 @@ function LiveApplication({ id }: { readonly id: string }) {
   const ready = state.status === "ready" ? state.value : undefined;
   // Held here, so that the toolbar and the mascot follow a press as the page does.
   const presses = useLetterPresses(id, reload);
-  useJob(ready === undefined ? undefined : latest(ready.job, presses.done?.job), ready?.posting.url);
-  return <ApplicationStateView state={state} retry={retry} presses={presses} />;
+  const { jobs, queue } = useApplyQueue(ready === undefined ? NO_JOBS : [ready.job], reload, SENDS);
+  const job = jobs[0];
+  useJob(job === undefined ? undefined : latest(job, presses.done?.job), ready?.posting.url);
+  return (
+    <ApplicationStateView
+      state={state.status !== "ready" || job === undefined ? state : { ...state, value: { ...state.value, job } }}
+      retry={retry}
+      presses={presses}
+      queue={queue}
+      applyNote={<ApplyNote jobs={jobs} ask={getFill} />}
+    />
+  );
 }
 
 // The job page's loading, failed and loaded states. Loading and the refresh line are reported to the shell's status
@@ -436,18 +505,29 @@ export function ApplicationStateView({
   state,
   retry,
   presses,
+  queue,
+  applyNote,
 }: {
   readonly state: LoadState<Application, Failure>;
   readonly retry: () => void;
   // The sample site sends nothing, so it has none.
   readonly presses?: LetterPresses | undefined;
+  readonly queue?: ApplyQueue<Job> | undefined;
+  readonly applyNote?: ReactNode;
 }) {
   usePageStatus(loadStatusText(state));
   useMood(state.status === "loading" ? "recall" : undefined);
   return (
     <KeepFocus ready={state.status === "ready"}>
       {state.status === "ready" ? (
-        <ApplicationBody key={state.value.job.id} application={state.value} sample={false} presses={presses} />
+        <ApplicationBody
+          key={state.value.job.id}
+          application={state.value}
+          sample={false}
+          presses={presses}
+          queue={queue}
+          applyNote={applyNote}
+        />
       ) : (
         <div className="pad stack">
           {state.status === "failed" ? (

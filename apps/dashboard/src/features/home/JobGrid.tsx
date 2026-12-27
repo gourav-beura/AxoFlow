@@ -6,8 +6,8 @@ import { homeJobHref, type HomeFilters } from "../../components/homeFilter.ts";
 import { cardReason } from "../../components/matchText.ts";
 import { isUnlisted, UNLISTED_WARNING } from "../../components/jobStatus.ts";
 import { ScoreRing } from "../../components/ScoreRing.tsx";
-import { ApplyActions } from "./ApplyActions.tsx";
-import type { ApplyQueue } from "./applyQueue.ts";
+import { ApplyActions } from "../../components/ApplyActions.tsx";
+import type { ApplyQueue } from "../../components/applyQueue.ts";
 import { jobText } from "./jobText.ts";
 
 // The prototype's cards. The coloured top is one link to the job, and "Read description" is text inside it. The footer
@@ -22,7 +22,7 @@ export function JobGrid({
   readonly filters: HomeFilters;
   readonly added: readonly string[];
   // Passed in by the live page only, so a sample build has no button and sends nothing.
-  readonly queue: ApplyQueue | undefined;
+  readonly queue: ApplyQueue<Job> | undefined;
 }) {
   return (
     <div className="jg">

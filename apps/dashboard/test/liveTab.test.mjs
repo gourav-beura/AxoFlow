@@ -16,15 +16,18 @@ const application = (job = {}) => ({
   job: { ...applicationFound.job, platform: "greenhouse", stage: "shortlisted", applyQueue: "started", ...job },
 });
 const FIELDS = [
-  { label: "First Name*", required: true, status: "filled", note: null },
-  { label: "LinkedIn", required: false, status: "already_there", note: null },
-  { label: "Why us?", required: false, status: "left_for_you", note: "question" },
-  { label: "<b>Resume</b>", required: true, status: "left_for_you", note: "file" },
+  { label: "First Name*", required: true, status: "filled", note: null, source: null, answer: null, round: null, reason: null },
+  { label: "LinkedIn", required: false, status: "already_there", note: null, source: null, answer: null, round: null, reason: null },
+  { label: "Why us?", required: false, status: "left_for_you", note: "question", source: null, answer: null, round: null, reason: null },
+  { label: "<b>Resume</b>", required: true, status: "left_for_you", note: "file", source: null, answer: null, round: null, reason: null },
 ];
-const fill = (state, reason = null, offer = "can_start") => ({
+const fill = (state, reason = null, offer = "can_start", more = {}) => ({
   offer,
   host: "job-boards.greenhouse.io",
-  session: state === null ? null : { id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z", fields: FIELDS },
+  session: state === null ? null : {
+    id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1, verdict: null, problem: null,
+    fields: FIELDS, ...more,
+  },
 });
 
 async function open(answer, { job, url = `/jobs/${ID}` } = {}) {
@@ -59,7 +62,7 @@ test("a finished fill does not take the page, says what is left, and offers Fill
   const page = await open(fill("done"));
   assert.equal(chosen(page), "Job description");
   const text = live(page).textContent;
-  assert.match(text, /Your contact details are in\. Nothing was sent\. 2 fields are left for you\./);
+  assert.match(text, /Nothing was sent\. 2 fields are left for you\./);
   assert.match(text, /Saved view/);
   assert.ok(page.button("Fill again"));
   assert.equal(page.button("Stop"), undefined);
@@ -128,5 +131,63 @@ test("pictures are asked for only while the tab is chosen and the page is visibl
   assert.equal(frames(page)[1].init.signal.aborted, true);
   await page.tick(20_000);
   assert.equal(frames(page).length, 2);
+  await page.unmount();
+});
+
+test("an open fill says its step and round, and only typing can pause", async () => {
+  const page = await open(fill("filling", null, "can_start", { step: "checking", round: 2 }));
+  assert.match(live(page).textContent, /Checking the answers, round 2 of 2/);
+  assert.equal(page.button("Pause"), undefined);
+  assert.ok(page.button("Stop"));
+  await page.unmount();
+});
+
+const answered = (label, source, answer, reason = null) =>
+  ({ label, required: true, status: "filled", note: null, source, answer, round: 1, reason });
+
+test("a fill that passed says Filled and approved, with each answer, its source and round, and no Submit", async () => {
+  const fields = [answered("First Name*", "profile", "Sam"), answered("Resume*", "resume", "sam.pdf")];
+  const page = await open(fill("done", null, "can_start", { verdict: "approved", fields }), { url: `/jobs/${ID}?tab=live` });
+  const text = live(page).textContent;
+  assert.match(text, /Filled and approved/);
+  assert.match(text, /Every filled field was checked and approved\. Nothing was sent\./);
+  assert.match(text, /First Name\*FilledSamYour profile, round 1/);
+  assert.match(text, /sam\.pdfYour résumé, round 1/);
+  assert.equal(page.doc.body.querySelectorAll("button").filter((b) => /submit/i.test(b.textContent)).length, 0);
+  await page.unmount();
+});
+
+test("a fill that needs you lists the failed fields first, each with its reason, and says what stopped the check", async () => {
+  const fields = [
+    answered("First Name*", "profile", "Sam"),
+    answered("Why us?*", "write", "<b>Because</b>", "It does not say why this company."),
+  ];
+  const session = { verdict: "needs_you", round: 2, problem: "limit_reached", fields };
+  const page = await open(fill("done", null, "can_start", session), { url: `/jobs/${ID}?tab=live` });
+  const text = live(page).textContent;
+  assert.match(text, /Needs you/);
+  assert.match(text, /today's writing limit is reached/);
+  assert.ok(text.indexOf("Why us?") < text.indexOf("First Name"));
+  assert.match(text, /<b>Because<\/b>Written by Claude, round 1It does not say why this company\./);
+  await page.unmount();
+});
+
+test("the job page has Apply and Take back, and the Live tab follows the press", async () => {
+  const page = await open(undefined, { job: { applyQueue: "can_add", stage: "found" } });
+  const button = page.doc.body.querySelectorAll("button").find((b) => b.textContent === "Apply");
+  button.focus();
+  await page.click(button);
+  await page.click(button);
+  const sent = page.requests.filter((r) => r.url === `/api/jobs/${ID}/queue`);
+  assert.equal(sent.length, 1);
+  const queued = { ...application().job, updatedAt: "2027-01-01T00:00:00.000Z" };
+  await page.answer(`/api/jobs/${ID}/queue`, 200, queued);
+  assert.ok(button.textContent === "Take back");
+  assert.ok(page.doc.activeElement === button);
+  await page.answer(`/api/jobs/${ID}/fill`, 200, fill("opening"));
+  assert.equal(tabs(page)[0].textContent, "Live");
+  await page.click(button);
+  await page.answer(`/api/jobs/${ID}/take-back`, 500);
+  assert.match(page.doc.body.querySelector(".toast").textContent, /Couldn't take back/);
   await page.unmount();
 });

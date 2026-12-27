@@ -14,12 +14,14 @@ import { LivePicture } from "./LivePicture.tsx";
 import {
   doneText,
   endedText,
+  failedFirst,
   fieldText,
   filledCount,
   NEEDS,
   pressedText,
   primaryButton,
   refusesBrowsers,
+  sourceText,
   stateText,
   type Press,
 } from "./liveText.ts";
@@ -162,6 +164,7 @@ function NoFill({ offer, live, postingUrl }: { readonly offer: FillOffer; readon
 
 function Fields({ session }: { readonly session: FillSession }) {
   if (session.fields.length === 0) return null;
+  const over = session.state === "done" || session.state === "ended";
   return (
     <section className="card">
       <div className="chead">
@@ -169,11 +172,14 @@ function Fields({ session }: { readonly session: FillSession }) {
         <span className="sp small">{filledCount(session.fields)}</span>
       </div>
       <ul className="livefields">
-        {session.fields.map((field, index) => (
-          // Two fields of a form can have one label. The list keeps the page's order.
-          <li key={index} data-status={field.status}>
+        {(over ? failedFirst(session.fields) : session.fields).map((field, index) => (
+          // Two fields of a form can have one label.
+          <li key={index} data-status={field.status} data-failed={field.reason === null ? undefined : true}>
             <span>{field.label}</span>
-            <span className="small">{fieldText(field, session.state === "done" || session.state === "ended")}</span>
+            <span className="small">{fieldText(field, over)}</span>
+            {field.answer === null ? null : <p className="plain fanswer">{field.answer}</p>}
+            {field.source === null ? null : <span className="small fsource">{sourceText(field)}</span>}
+            {field.reason === null ? null : <p className="small freason">{field.reason}</p>}
           </li>
         ))}
       </ul>
@@ -201,8 +207,9 @@ function Session({
   const over = state === "done" || state === "ended";
   const primary = primaryButton(session, fill.offer === "can_start");
   const needs = state === "needs_you" && session.reason !== null ? NEEDS[session.reason] : undefined;
-  const words = live.sending === undefined ? stateText(state, position) : pressedText(live.sending, session.reason);
-  const moving = live.sending === undefined && (state === "opening" || state === "filling");
+  const words = live.sending === undefined ? stateText(session, position) : pressedText(live.sending, session.reason);
+  const moving = live.sending === undefined && (state === "opening" || (state === "filling" &&
+    session.step !== "writing" && session.step !== "waiting_for_letter"));
   return (
     <>
       <div className="row wrap liverow">
@@ -224,7 +231,7 @@ function Session({
           </div>
         </div>
       )}
-      {state === "done" ? <p className="card cardp">{doneText(session.fields)}</p> : null}
+      {state === "done" ? <p className="card cardp">{doneText(session)}</p> : null}
       {state === "ended" ? (
         <section className="card cardp stack">
           <p>{endedText(session.reason)} Nothing was sent.</p>

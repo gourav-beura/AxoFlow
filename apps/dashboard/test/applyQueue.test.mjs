@@ -398,7 +398,7 @@ test("the list view, the board and the job page say Queued and that nothing is a
 
   const page = await app.mount("/jobs/1");
   await page.answer("/api/jobs/1", 200, { ...applicationFound, job: queued("1") });
-  assert.match(content(page), new RegExp(`Queued\\. ${WARNING} You can take it back on Home\\.`));
+  assert.match(content(page), new RegExp(`Queued\\. ${WARNING} You can take it back\\.`));
   assert.match(page.doc.getElementById("toolbar").textContent, /Queued/);
   assert.doesNotMatch(page.doc.getElementById("toolbar").textContent, /Shortlisted/);
   await page.unmount();

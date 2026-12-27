@@ -1,7 +1,7 @@
 // Watches the fills on every page of the app, and tells the person when one needs them or all are over.
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "react-router";
-import { fillRows, watchFills, type WatchOptions } from "./fills.ts";
+import { fillRows, needsYou, watchFills, type WatchOptions } from "./fills.ts";
 import { announce, clearMark, markTitle, NOTICES, readySound } from "./fillsAlerts.ts";
 
 export function FillsWatch({ load }: { readonly load: WatchOptions["load"] }) {
@@ -13,7 +13,7 @@ export function FillsWatch({ load }: { readonly load: WatchOptions["load"] }) {
       load,
       onAlert: (alert) => {
         // A form that still waits for the person outranks the news that the others are over.
-        const waits = fillRows()?.some((row) => row.state === "needs_you") === true;
+        const waits = fillRows()?.some(needsYou) === true;
         markTitle(NOTICES[waits ? "needs-you" : alert.kind].mark);
         announce(alert, (path) => { void latest.current(path); });
       },

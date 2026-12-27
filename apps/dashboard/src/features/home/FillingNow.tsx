@@ -1,23 +1,19 @@
-// Home's list of the forms being filled, the switch for the sound and the notification, and the line beside Apply that
-// says what a press does. The live page passes them in, so a sample build holds none of them.
-import { useEffect, useState, useSyncExternalStore } from "react";
+// Home's list of the forms being filled, and the switch for the sound and the notification. The live page passes it in,
+// so a sample build holds none of it.
+import { useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
-import { controlFill, getFill } from "../../api/client.ts";
-import type { FillRow, Job } from "../../api/types.ts";
-import { isOpenFill, kickFills } from "../../components/fills.ts";
+import { controlFill } from "../../api/client.ts";
+import type { FillRow } from "../../api/types.ts";
+import { isOpenFill, kickFills, needsYou } from "../../components/fills.ts";
 import { alertsChoice, chooseAlerts, subscribeAlerts, type AlertsChoice } from "../../components/fillsAlerts.ts";
 import { useKeptPress } from "../../components/fillsFocus.ts";
 import { useFillRows } from "../../components/fillsHooks.ts";
 import { homeFilters, homeJobHref } from "../../components/homeFilter.ts";
 import { Counter } from "../../components/react-bits/Counter.tsx";
-import { needsFirst, rowText, SHOWN_ROWS } from "./fillingRows.ts";
-
-export const APPLY_NOTE =
-  "Writes your letter and types your name, email, phone and links into the employer's form. Nothing is submitted. " +
-  "The employer's page may see what is typed.";
+import { needsFirst, rowText, SHOWN_ROWS, stepText } from "./fillingRows.ts";
 
 function State({ row }: { readonly row: FillRow }) {
-  if (row.state !== "filling") return <>{rowText(row)}</>;
+  if (row.state !== "filling" || stepText(row) !== undefined) return <>{rowText(row)}</>;
   return (
     <>
       Filling <Counter value={row.filled} /> of {row.total}
@@ -28,8 +24,6 @@ function State({ row }: { readonly row: FillRow }) {
 // One fill of one job: a new fill of the same job is another.
 const fillKey = (row: FillRow): string => `${row.jobId}@${row.startedAt}`;
 const nameOf = (row: FillRow): string => [row.company, row.title].filter((part) => part !== null).join(", ") || "A job";
-// How long after a failed read the line beside Apply is asked for again.
-const ASK_AGAIN_MS = 5_000;
 
 export function FillingList({
   rows,
@@ -92,7 +86,7 @@ export function FillingList({
           const name = nameOf(row);
           const pressed = stopping.has(fillKey(row));
           return (
-            <li key={row.jobId} data-state={row.state}>
+            <li key={row.jobId} data-state={needsYou(row) ? "needs_you" : row.state}>
               <Link className="lnk" data-fill={row.jobId} to={`${homeJobHref(row.jobId, filters)}&tab=live`}>{name}</Link>
               <span className="small fstate"><State row={row} /></span>
               {isOpenFill(row.state) ? (
@@ -106,6 +100,14 @@ export function FillingList({
                 >
                   {pressed ? "Stopping" : "Stop"}
                 </button>
+              ) : null}
+              {row.verdict === "needs_you" && row.failed.length > 0 ? (
+                <ul className="ffail small">
+                  {row.failed.map((field, index) => (
+                    // Two fields of a form can have one label. The list keeps the page's order.
+                    <li key={index}><b>{field.label}</b> {field.reason}</li>
+                  ))}
+                </ul>
               ) : null}
             </li>
           );
@@ -155,34 +157,4 @@ export function FillingNow({ search }: { readonly search: string }) {
       onStop={(row) => { void stop(row); }}
     />
   );
-}
-
-// Shown only where the server would fill this account's forms: the offer of a job not applied to yet says so. A read
-// that failed is tried again, and a job that cannot be filled is passed over for the next one.
-export function ApplyNote({ jobs }: { readonly jobs: readonly Job[] }) {
-  const watched = useFillRows() !== undefined;
-  const [passed, setPassed] = useState<readonly string[]>([]);
-  const sample = jobs.find(
-    (job) => job.platform.toLowerCase() === "greenhouse" && job.applyQueue === "can_add" && !passed.includes(job.id),
-  )?.id;
-  const [fills, setFills] = useState(false);
-  const [asked, setAsked] = useState(0);
-  useEffect(() => {
-    if (!watched || fills || sample === undefined) return undefined;
-    const abort = new AbortController();
-    let again: number | undefined;
-    void getFill(sample, { signal: abort.signal }).then((outcome) => {
-      if (abort.signal.aborted) return;
-      if (!outcome.ok) again = window.setTimeout(() => { setAsked((count) => count + 1); }, ASK_AGAIN_MS);
-      else if (outcome.value.offer === "not_supported") setPassed((ids) => [...ids, sample]);
-      else setFills(outcome.value.offer === "not_applied" || outcome.value.offer === "can_start");
-    });
-    return () => {
-      abort.abort();
-      window.clearTimeout(again);
-    };
-  }, [watched, fills, sample, asked]);
-  // With no job left that could be added, a press of Apply would type nothing.
-  if (!fills || sample === undefined) return null;
-  return <p className="small apply-note">{APPLY_NOTE}</p>;
 }

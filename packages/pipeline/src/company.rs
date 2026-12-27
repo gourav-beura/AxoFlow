@@ -17,33 +17,54 @@ pub const MAX_SENT_CHARS: usize = 200;
 /// A name a board sent, cleaned for saving. Control characters and byte-order marks are dropped, so `Ada\u{1}ptive`
 /// reads `Adaptive`; white space is a break, and runs of it become one space; the ends are trimmed. None when nothing
 /// is left, when the name is longer than the limit, or when the letter's code checks stop it (`letter::code_findings`):
-/// a character that does not show, a link, an email address, a phone number or a placeholder. The name is shown as
+/// a character that does not show, a link, an email address, a phone number or a placeholder. A name of one word that
+/// is itself a host, such as `Booking.com`, is a brand and not a link. A longer name holding a host, such as
+/// `Acme evil.example`, is refused, so feed text cannot add a host to the letter's link check. The name is shown as
 /// plain text only, and the letter's greeting takes it as it is, so it must not carry any of those.
 pub fn sent_name(text: &str) -> Option<String> {
-    let cleaned: String = text
-        .chars()
-        .filter_map(|ch| {
-            if ch.is_whitespace() {
-                Some(' ')
-            } else if ch.is_control() || ch == '\u{feff}' {
-                // A byte-order mark is no white space in Rust, but a feed can put one in a name, and JavaScript trims it.
-                None
-            } else {
-                Some(ch)
-            }
-        })
-        .collect();
-    // The letter's own code checks decide: a name that holds a character that does not show, a link, an email address,
-    // a phone number or a placeholder is no name for a letter. The name is its own posting text, so its numbers pass.
+    let name = clean(text)?;
+    // The name is its own posting text, so its numbers pass the number check.
     let sentence = Sentence {
-        text: cleaned.clone(),
+        text: name.clone(),
         ..Sentence::default()
     };
-    if !code_findings(&[sentence], &[], &cleaned, None).is_empty() {
+    // One word with no path, query, port or address mark is judged as a company named that way. A longer name, or one
+    // with such a mark, gets no exemption, because the company's words would count as known names in the link check.
+    let plain_word = !name.contains(|c: char| c.is_whitespace() || "/?#=&:@".contains(c));
+    let company = plain_word.then_some(name.as_str());
+    if !code_findings(&[sentence], &[], &name, company).is_empty() {
         return None;
     }
-    let name = cleaned.split_whitespace().collect::<Vec<&str>>().join(" ");
-    (!name.is_empty() && name.chars().count() <= MAX_SENT_CHARS).then_some(name)
+    Some(name)
+}
+
+/// The cleaned name, or None when nothing is left or it is longer than `MAX_SENT_CHARS`. It stops reading as soon as
+/// the limit is passed, so a very long reply costs no more than the limit.
+fn clean(text: &str) -> Option<String> {
+    let mut name = String::new();
+    let mut count = 0;
+    let mut pending_space = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            pending_space = !name.is_empty();
+            continue;
+        }
+        // A byte-order mark is no white space in Rust, but a feed can put one in a name, and JavaScript trims it.
+        if ch.is_control() || ch == '\u{feff}' {
+            continue;
+        }
+        if pending_space {
+            name.push(' ');
+            count += 1;
+            pending_space = false;
+        }
+        name.push(ch);
+        count += 1;
+        if count > MAX_SENT_CHARS {
+            return None;
+        }
+    }
+    (!name.is_empty()).then_some(name)
 }
 
 /// A web name made readable: split at `-`, `_` and white space, drop empty parts, capitalise the first letter of each

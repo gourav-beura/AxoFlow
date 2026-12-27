@@ -138,3 +138,64 @@ fn a_sent_name_that_holds_a_character_that_does_not_show_is_not_used() {
         "Acme Labs"
     );
 }
+
+#[test]
+fn a_dotted_brand_the_board_sent_is_kept_as_its_name() {
+    // A brand written like a domain is a name, not a link: the board sent it, and the letter shows it.
+    for name in [
+        "monday.com",
+        "Booking.com",
+        "Apollo.io",
+        "Character.AI",
+        "C3.ai",
+        "Mistral.ai",
+        "Scale.ai",
+    ] {
+        assert_eq!(sent_name(name).as_deref(), Some(name), "{name:?}");
+    }
+    assert_eq!(
+        shown(sent_name("monday.com").as_deref(), "mondaycom", true),
+        "monday.com",
+        "the job shows the board's name, not the tidied web name"
+    );
+}
+
+#[test]
+fn an_excluded_dotted_brand_leaves_out_a_job_whose_web_name_differs() {
+    // AC7: board `apolloinc`, sent "Apollo.io", excluded "Apollo.io" (and the board name, which also works).
+    let job = Job {
+        title: "Engineer".into(),
+        company: "apolloinc".into(),
+        company_name: sent_name("Apollo.io"),
+        url: "https://example.test/apollo".into(),
+        ..Job::default()
+    };
+    let profile = Profile::default();
+    let excluded = |name: &str| Criteria {
+        exclude_companies: Some(vec![name.into()]),
+        ..Criteria::default()
+    };
+    assert!(hard_filter(&job, &excluded("Apollo.io"), &profile, 0.0).is_some());
+    assert!(hard_filter(&job, &excluded("apolloinc"), &profile, 0.0).is_some());
+    assert!(hard_filter(&job, &excluded("Globex"), &profile, 0.0).is_none());
+}
+
+#[test]
+fn a_single_word_that_is_a_link_or_has_a_path_is_still_refused() {
+    // A brand is a host with no path; a host with a path, a scheme or `www.` is a link.
+    for name in [
+        "evil.example/login",
+        "https://evil.example",
+        "www.evil.example",
+        "ops@acme.example",
+    ] {
+        assert_eq!(sent_name(name), None, "{name:?}");
+    }
+}
+
+#[test]
+fn a_very_long_name_is_refused_without_reading_it_all() {
+    let long = format!("Acme {}", "1.2.3 ".repeat(200_000));
+    assert_eq!(sent_name(&long), None);
+    assert_eq!(sent_name(&" ".repeat(1_000_000)), None);
+}

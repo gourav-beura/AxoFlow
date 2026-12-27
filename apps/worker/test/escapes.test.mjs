@@ -137,6 +137,9 @@ describe("nothing gets past the request check", () => {
     it(`ac9: the server receives nothing from ${where}`, async () => {
       for (const [name, send] of Object.entries(SENDS)) {
         const id = await filled("escape", page());
+        // The page's own block makes this window null, so each send below errors before it sends. That null is the
+        // premise of the row: a window that came back would be a real popup, and the row would test nothing about it.
+        if (where === "a popup") assert.equal(await run.page(id).evaluate(`${window} === null`), true, "the page's block");
         const from = site.requests.length;
         raw.splice(0);
         await run.page(id).evaluate(attempt(window, send)).catch(() => undefined);
@@ -146,6 +149,13 @@ describe("nothing gets past the request check", () => {
       }
     });
   }
+
+  it("ac9: the page's three-argument document.open gives no window", async () => {
+    const id = await filled("open", page());
+    // A window it would have made is a Window, not null, and this reads false.
+    assert.equal(await run.page(id).evaluate(() => document.open("", "popup", "popup") === null), true);
+    await stop(id);
+  });
 
   it("ac9: a sandboxed frame with scripts of its own is held like the page", async () => {
     const framed = own();

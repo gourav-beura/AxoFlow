@@ -62,6 +62,8 @@ describe("a CAPTCHA", () => {
         await fetch("/recaptcha/frame-posted", { method: "POST", body: "solving" });
         const opened = window.open("/frame-window");
         await fetch("/frame-went-on?opened=" + (opened !== null));
+        await new Promise((done) => setTimeout(done, 500));
+        await fetch("/frame-window-state?closed=" + (opened?.closed === true));
       })();
     </script>`;
     const source = site.address("solving", script).replace("form.test", "captcha.test");
@@ -69,6 +71,10 @@ describe("a CAPTCHA", () => {
     const id = await planned(run, site.address("solved-in-frame", page(`<iframe src="${source}" style="width:300px;height:80px"></iframe>`)));
     const seen = () => site.requests.slice(from).map((request) => request.url);
     await until(() => seen().includes(`${host}/frame-went-on?opened=true`), "the frame's script");
+    // The window was opened, and it is closed while still held, so it never loads and the frame sees it closed. A window
+    // let go would load here, and one only detached would not be closed.
+    await until(() => seen().includes(`${host}/frame-window-state?closed=true`), "the window to be closed");
+    assert.ok(!seen().includes(`${host}/frame-window`), "the window the frame opened was loaded");
     assert.ok(seen().includes(`${host}/frame-got`));
     assert.ok(seen().includes(`${host}/recaptcha/frame-posted`));
     await stop(id);

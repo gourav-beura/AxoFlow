@@ -49,7 +49,7 @@ const NO_SOCKETS = `function FindProxyForURL(url) { return /^wss?:/.test(url) ? 
 export const SWITCHES: readonly string[] = [
   `--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(NO_SOCKETS).toString("base64")}`,
   // Deferred fetches, a second kind of socket, and workers that outlive or serve more than one page.
-  // The last opens a window of the browser's own, which the page's sandbox does not reach.
+  // The last opens a window of the browser's own. The page is not sandboxed, so nothing in the page stops it.
   "--disable-blink-features=FetchLaterAPI,WebSocketStream,SharedWorker,BackgroundFetch,PushMessaging,DocumentPictureInPictureAPI",
   `--disable-features=${[
     ...PLAYWRIGHT_DISABLES,
@@ -62,7 +62,7 @@ export const SWITCHES: readonly string[] = [
     // Pages that run before anyone opens them, and a sign-in that posts by itself.
     "Prerender2",
     "FedCm",
-    // A payment's own window, which the browser opens and the page's sandbox does not reach.
+    // A payment's own window, which the browser opens. The page is not sandboxed, so nothing in the page stops it.
     "WebPayments",
   ].join(",")}`,
 ];

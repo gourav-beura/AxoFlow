@@ -10,7 +10,7 @@
 
 mod support;
 
-use axoflow_db::{CallOutcome, Claim, Error, Store, WritingStation};
+use axoflow_db::{CallOutcome, Claim, Error, FormStation, Store, WritingStation};
 use axoflow_pipeline::stage::Step;
 use sqlx::postgres::PgPool;
 use support::{act, fresh, new_job, server_pool, station};
@@ -132,4 +132,27 @@ async fn ac10_nothing_is_reserved_without_the_claim() {
         )
         .await;
     assert!(matches!(result, Err(Error::ClaimLost { .. })), "{result:?}");
+}
+
+/// A form call takes from the same day and the same limit as a letter call, and settles the same way.
+#[tokio::test]
+async fn ac10_form_calls_share_the_writing_day() {
+    let (store, _pool) = setup("form calls").await;
+    let claim = claimed(&store, "form").await;
+    let id = claim.job.id;
+    reserve(&store, &claim, LIMIT - 1_000).await.unwrap();
+    let form = |nano| store.reserve_form(id, 1, FormStation::Writer, nano, Some(NOON));
+    assert_eq!(form(1_001).await.unwrap(), None);
+    assert!(store.writing_day(Some(NOON)).await.unwrap().is_full);
+    let call = form(1_000).await.unwrap().unwrap();
+    store
+        .settle_form(call, Some(10), CallOutcome::Ok)
+        .await
+        .unwrap();
+    store
+        .settle_form(call, Some(900), CallOutcome::Ok)
+        .await
+        .unwrap();
+    let day = store.writing_day(Some(NOON)).await.unwrap();
+    assert_eq!(day.committed_nano, LIMIT - 990);
 }

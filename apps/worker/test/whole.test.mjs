@@ -252,6 +252,20 @@ describe("a whole form", () => {
     await run.call("DELETE", `/fills/${id}`, { reason: "stopped" });
   });
 
+  it("a page that starts its post a while after the attach still gets the file", async () => {
+    site.requests.length = 0;
+    const id = await run.start(
+      site.address("late", (port) => page("", `<input id="email" type="email">${upload(port, "await new Promise((done) => setTimeout(done, 1800));")}`)),
+    );
+    const report = await read(id);
+    await send(id, report, { resume: { file } }, { hold: true });
+    const done = await run.reaches(id, "filled");
+    assert.equal(by(done, "resume").status, "filled");
+    assert.equal(posts().length, 1, JSON.stringify(posts().map((p) => p.url)));
+    assert.ok(posts()[0].body.includes(PDF.toString()));
+    await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
+  });
+
   it("ac4: with no rule the upload is aborted and the résumé is left for you", async () => {
     const { upload: _, ...without } = FORM_HOSTS;
     const own = await startWorker({ hosts: { ...without, allowed: [...FORM_HOSTS.allowed, "upload.test"] } });

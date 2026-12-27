@@ -721,10 +721,17 @@ export class Fill {
     this.upload.open(bytes);
     await attach(box, file.name, bytes, this.waits());
     this.put.set(field.key, [file.name]);
-    const { settle, uploadLimit } = this.setup.timings;
+    const { uploadLimit } = this.setup.timings;
     const deadline = Date.now() + uploadLimit;
-    await sleep(settle);
-    while (this.uploads.some((upload) => !upload.ended) && Date.now() < deadline && !this.isOver()) await sleep(100);
+    // The window stays open until a post of the file has ended, or the limit passes: a page may start its post later
+    // than a moment after the attach.
+    while (
+      (this.uploads.length === 0 || this.uploads.some((upload) => !upload.ended)) &&
+      Date.now() < deadline &&
+      !this.isOver()
+    ) {
+      await sleep(100);
+    }
     this.upload.close();
     // A page that posts nothing keeps the file in the box, and sends it with the application.
     const sent = this.uploads.length === 0 || this.uploads.some((upload) => upload.ended && !upload.failed);

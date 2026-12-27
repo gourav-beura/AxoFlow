@@ -1,6 +1,6 @@
 // The board's cards, strip, search and the flash and live border that report a change.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import { createApp, jobCards } from "./render.mjs";
@@ -267,4 +267,39 @@ test("the sample board's cards each carry a status chip with an icon", async () 
   } finally {
     await samples.close();
   }
+});
+
+// The sentence of the warning a queued job the last search did not list gets (jobStatus.ts). Each card shows it once.
+const UNLISTED = "Your last search didn't list it. The posting may have closed, or your answers changed.";
+
+test("a board card warns once for a job the last search did not list, and no other queued state", async () => {
+  for (const [applyQueue, warned] of [["queued_unlisted", true], ["queued", false], ["started", false], ["can_add", false], ["not_offered", false]]) {
+    const page = await app.mount("/jobs");
+    await page.answer("/api/jobs", 200, board(job("a", { stage: "shortlisted", applyQueue })));
+    const card = page.doc.querySelector("a.kc");
+    assert.equal(card.textContent.split(UNLISTED).length - 1, warned ? 1 : 0);
+    if (warned) {
+      assert.ok(card.textContent.includes("Queued"));
+      assert.ok(card.textContent.includes("Not applied yet"));
+    }
+    await page.unmount();
+  }
+});
+
+test("a board card loses the warning when a refresh answers another state", async () => {
+  const page = await app.mount("/jobs");
+  await page.answer("/api/jobs", 200, board(job("a", { stage: "shortlisted", applyQueue: "queued_unlisted" })));
+  assert.ok(page.doc.querySelector("a.kc").textContent.includes(UNLISTED));
+  await page.tick(30_000);
+  await page.answer("/api/jobs", 200, board(job("a", { stage: "shortlisted", applyQueue: "queued" })));
+  assert.ok(!page.doc.querySelector("a.kc").textContent.includes(UNLISTED));
+  await page.unmount();
+});
+
+test("the warning's sentence is written once in src, in components", () => {
+  const root = new URL("../src/", import.meta.url);
+  const hits = readdirSync(root, { recursive: true })
+    .filter((name) => /\.tsx?$/.test(name))
+    .filter((name) => /last search didn(?:'|&apos;|’)t list it/i.test(readFileSync(new URL(name, root), "utf8")));
+  assert.deepEqual(hits, ["components/jobStatus.ts"]);
 });

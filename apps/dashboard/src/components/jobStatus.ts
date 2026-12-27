@@ -54,6 +54,14 @@ export function isQueued(job: { readonly applyQueue?: string | undefined }): boo
   return job.applyQueue === "queued" || job.applyQueue === "queued_unlisted";
 }
 
+// A queued job that the last search did not list. It only warns: nothing is removed, moved or blocked. Home's card, the
+// board's card and the job page all say this same sentence.
+export const UNLISTED_WARNING = "Your last search didn't list it. The posting may have closed, or your answers changed.";
+
+export function isUnlisted(job: { readonly applyQueue?: string | undefined }): boolean {
+  return job.applyQueue === "queued_unlisted";
+}
+
 // Where a job's letter stands, in the card's words (docs/adr/0061-writer-and-reviewer.md). A job queued before letters
 // were written stays "Queued". One that something stops says it waits, not that it is being written.
 function writingLook(writing: Writing): Look | undefined {

@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { Link } from "react-router";
 import { Chip, StatusChip } from "./Chip.tsx";
 import { CompanyMark } from "./CompanyMark.tsx";
-import { inApplyQueue, isSubmitting, jobStatus, type Writing } from "./jobStatus.ts";
+import { inApplyQueue, isSubmitting, isUnlisted, jobStatus, UNLISTED_WARNING, type Writing } from "./jobStatus.ts";
 import { StarBorder } from "./react-bits/StarBorder.tsx";
 
 // "Dec 24", in the reader's local time.
@@ -78,6 +78,7 @@ export function JobCard({
         {inApplyQueue({ applyQueue }) ? <span className="small">Not applied yet</span> : null}
         {found !== undefined ? <span className="found">Found {shortDate(found.foundAt)}</span> : null}
       </span>
+      {isUnlisted({ applyQueue }) ? <span className="small">{UNLISTED_WARNING}</span> : null}
     </Link>
   );
   return live ? <StarBorder>{card}</StarBorder> : card;

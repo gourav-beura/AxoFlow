@@ -11,8 +11,11 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, channel};
 
-use axoflow_pipeline::fill::{Compare, LeftField, Note, Plan, PlannedValue};
-use axoflow_worker_client::{Action, End, Error, Reason, State, Status, Worker};
+use axoflow_pipeline::fill::{Compare, LeftField, Note};
+use axoflow_pipeline::formfill::Value as Entry;
+use axoflow_worker_client::{
+    Action, Attachment, End, Error, FormPlan, Planned, Reason, State, Status, Worker,
+};
 use serde_json::Value;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -145,23 +148,42 @@ async fn each_answer_of_the_samples_is_read() {
 #[tokio::test]
 async fn each_request_is_the_samples() {
     let (worker, received) = answering("204 No Content", "", "");
-    let plan = Plan {
+    let text = |key: &str, value: &str, compare| Planned {
+        key: key.into(),
+        value: Entry::Text {
+            text: value.into(),
+            compare,
+        },
+    };
+    let plan = FormPlan {
         values: vec![
-            PlannedValue {
-                key: "f1".into(),
-                value: "Ada".into(),
-                compare: Compare::Exact,
+            text("f1", "Ada", Compare::Exact),
+            text("f5", "5550100199", Compare::Digits),
+            Planned {
+                key: "f6".into(),
+                value: Entry::Choose(vec!["Yes".into()]),
             },
-            PlannedValue {
-                key: "f5".into(),
-                value: "5550100199".into(),
-                compare: Compare::Digits,
+            Planned {
+                key: "f7".into(),
+                value: Entry::Search {
+                    query: "Chicago".into(),
+                    matches: vec![vec!["Chicago".into()], vec!["IL".into(), "Illinois".into()]],
+                },
+            },
+            Planned {
+                key: "f8".into(),
+                value: Entry::Resume,
             },
         ],
         left: vec![LeftField {
             key: "f2".into(),
             note: Note::File,
         }],
+        file: Some(Attachment {
+            name: "invented.pdf".into(),
+            bytes: b"%PDF-".to_vec(),
+        }),
+        hold: true,
     };
     worker.plan("a1", 1, &plan).await.unwrap();
     let (line, body) = sent_body(&received);

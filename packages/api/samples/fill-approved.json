@@ -1,0 +1,66 @@
+{
+  "offer": "can_start",
+  "host": "job-boards.greenhouse.io",
+  "session": {
+    "id": "1798286400000-1",
+    "state": "done",
+    "reason": null,
+    "startedAt": "2026-12-26T12:00:00.000Z",
+    "step": null,
+    "round": 2,
+    "verdict": "approved",
+    "problem": null,
+    "fields": [
+      {
+        "label": "First Name*",
+        "required": true,
+        "status": "filled",
+        "note": null,
+        "source": "profile",
+        "answer": "Sam",
+        "round": 1,
+        "reason": null
+      },
+      {
+        "label": "Resume/CV*",
+        "required": true,
+        "status": "filled",
+        "note": null,
+        "source": "resume",
+        "answer": "sam-example.pdf",
+        "round": 1,
+        "reason": null
+      },
+      {
+        "label": "Are you authorized to work in the United States?*",
+        "required": true,
+        "status": "filled",
+        "note": null,
+        "source": "saved_answer",
+        "answer": "Yes",
+        "round": 1,
+        "reason": null
+      },
+      {
+        "label": "Why do you want to work here?*",
+        "required": true,
+        "status": "filled",
+        "note": null,
+        "source": "write",
+        "answer": "I have built payment services in Go, which is what this team does. I want to keep doing that work where reliability matters.",
+        "round": 2,
+        "reason": null
+      },
+      {
+        "label": "Website",
+        "required": false,
+        "status": "left_for_you",
+        "note": "not_in_profile",
+        "source": "profile",
+        "answer": null,
+        "round": 1,
+        "reason": null
+      }
+    ]
+  }
+}

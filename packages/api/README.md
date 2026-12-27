@@ -57,10 +57,10 @@ The apply queue ([ADR-0060](../../docs/adr/0060-apply-queue.md)):
 - A `Job` says where its letter stands in `writing`, and an `Application` holds the letter in `brief.letter`. `applyQueue` is `started` while a letter is being written, waits, is approved or needs you.
 - Each `Job` says where it stands in `applyQueue`: `can_add`, `queued`, `queued_unlisted` (queued, but the last search no longer listed it as a match) or `not_offered`. A queued job stays in the list while it is queued, and does not count towards the 300 found jobs.
 
-Filling a form ([ADR-0062](../../docs/adr/0062-live-filling.md)). Apply starts the fill; no route submits anything, and no JSON answer holds a typed value:
+Filling a form ([ADR-0062](../../docs/adr/0062-live-filling.md), [ADR-0064](../../docs/adr/0064-fill-the-whole-form.md)). Apply starts the fill; no route submits anything. The answers typed into the form are returned to the job's own account:
 
 - `GET /api/fills` returns `{"fills": [FillRow]}`, newest press first: what waits, is open or finished in the last 24 hours. `position` is the place in the waiting list, or null.
-- `GET /api/jobs/{id}/fill` returns `{offer, host, session}`. `offer` says whether the job can be filled, or the first reason why not. `session` is null, or the job's fill with each field's status.
+- `GET /api/jobs/{id}/fill` returns `{offer, host, session}`. `offer` says whether the job can be filled, or the first reason why not. `session` is null, or the job's fill: its `step` and `round` while open, and each field's status, source, answer and round. A done fill has a `verdict`, `approved` or `needs_you`; with `needs_you` the failed fields have a `reason`, and `problem` says when it could not be checked at all. A `FillRow` has the same five and the `failed` fields with their reasons.
 - `GET /api/jobs/{id}/fill/frame?after=N` returns `image/jpeg` with the header `AxoFlow-Frame`, waiting up to 10 seconds for a picture newer than `N`; 204 when there is none, 404 with no fill.
 - `POST /api/jobs/{id}/fill` takes `{}` and fills the form (again). 409 `fill_not_offered`, 503 `fill_unavailable`.
 - `POST /api/jobs/{id}/fill/control` takes `{"action": "pause" | "continue" | "carry_on" | "stop"}`. 409 `fill_changed` when the state does not allow it.

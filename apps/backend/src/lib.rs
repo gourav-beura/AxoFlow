@@ -14,6 +14,7 @@ pub mod commands;
 pub mod dashboard;
 pub mod files;
 pub mod fill;
+mod form_loop;
 pub mod http;
 mod list_answer;
 pub mod move_resumes;

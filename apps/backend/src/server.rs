@@ -178,6 +178,15 @@ where
         let _ = stop_scoring.send(true);
         let _ = signalled.send(Some(tokio::time::Instant::now()));
     };
+    let fill_helpers = fill::Helpers {
+        claude: config
+            .anthropic_api_key
+            .as_ref()
+            .and_then(|key| ClaudeLetters::new(key.expose())),
+        tracer: tracer.clone(),
+        storage: storage.clone(),
+        writing: writing.clone(),
+    };
     let dashboard = DashboardEndpoint {
         listener: dashboard_listener,
         access: Access::new(&config.dashboard),
@@ -200,9 +209,10 @@ where
         ))
     });
     let filling = worker.map_or_else(Filling::default, |settings| {
-        Filling::start(
+        Filling::start_with(
             store.clone(),
             settings.worker(),
+            fill_helpers,
             fill::Timing::default(),
             fill::monotonic(),
         )

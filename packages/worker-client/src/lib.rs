@@ -6,7 +6,8 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
-use axoflow_pipeline::fill::{Compare, Kind, Note, Plan};
+use axoflow_pipeline::fill::{Compare, Kind, LeftField, Note};
+use axoflow_pipeline::formfill::{Control, Value as Entry};
 use reqwest::{Client, Method, Response, StatusCode, Url, redirect};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -16,8 +17,10 @@ use serde_json::{Value, json};
 const CALL_LIMIT: Duration = Duration::from_secs(8);
 const FRAME_LIMIT: Duration = Duration::from_secs(15);
 const CONNECT_LIMIT: Duration = Duration::from_secs(2);
-/// The largest answer read: a picture of 1280 by 800 is far smaller.
-const MAX_BYTES: usize = 4 * 1024 * 1024;
+/// The largest answer read: a picture of a whole form, or a report with every menu's options, is smaller.
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+/// How long a plan, which carries the résumé file, may take.
+const PLAN_LIMIT: Duration = Duration::from_secs(20);
 /// The fewest characters of a token.
 pub const MIN_TOKEN_CHARS: usize = 32;
 
@@ -70,6 +73,8 @@ pub enum State {
     Pausing,
     Paused,
     NeedsYou,
+    /// The plan is filled and the fill waits for its review.
+    Filled,
     Done,
     Ended,
 }
@@ -177,6 +182,24 @@ pub struct Field {
     pub required: bool,
     pub status: Status,
     pub note: Option<Note>,
+    pub control: Control,
+    /// The texts of the options, as read from the page.
+    pub options: Vec<String>,
+    pub max_length: Option<usize>,
+    pub multiple: bool,
+    pub accepts_pdf: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WireControl {
+    Input,
+    Textarea,
+    Select,
+    Radio,
+    Checkbox,
+    Combobox,
+    File,
 }
 
 #[derive(Deserialize)]
@@ -189,6 +212,11 @@ struct WireField {
     required: bool,
     status: Status,
     note: Option<WireNote>,
+    control: WireControl,
+    options: Vec<String>,
+    max_length: Option<usize>,
+    multiple: bool,
+    accepts_pdf: bool,
 }
 
 impl From<WireField> for Field {
@@ -217,6 +245,19 @@ impl From<WireField> for Field {
                 WireNote::NameUnclear => Note::NameUnclear,
                 WireNote::HasOtherText => Note::HasOtherText,
             }),
+            control: match field.control {
+                WireControl::Input => Control::Input,
+                WireControl::Textarea => Control::Textarea,
+                WireControl::Select => Control::Select,
+                WireControl::Radio => Control::Radio,
+                WireControl::Checkbox => Control::Checkbox,
+                WireControl::Combobox => Control::Combobox,
+                WireControl::File => Control::File,
+            },
+            options: field.options,
+            max_length: field.max_length,
+            multiple: field.multiple,
+            accepts_pdf: field.accepts_pdf,
         }
     }
 }
@@ -269,6 +310,79 @@ impl Health {
     }
 }
 
+/// What goes into one field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Planned {
+    pub key: String,
+    pub value: Entry,
+}
+
+/// The file that a `Resume` value attaches.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Attachment {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+impl core::fmt::Debug for Attachment {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Attachment(..)")
+    }
+}
+
+/// The values for one reading of the form.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormPlan {
+    pub values: Vec<Planned>,
+    pub left: Vec<LeftField>,
+    /// Needed when a value is `Resume`; such a value is left out when there is no file.
+    pub file: Option<Attachment>,
+    /// The worker reads the form again after filling and waits, rather than finishes.
+    pub hold: bool,
+}
+
+/// Standard base64 with padding, for the file in a plan.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = (0..3).fold(0u32, |group, at| {
+            (group << 8) | u32::from(chunk.get(at).copied().unwrap_or(0))
+        });
+        for place in 0..4 {
+            if place <= chunk.len() {
+                let index = (group >> (18 - 6 * place)) & 63;
+                let letter = usize::try_from(index).ok().and_then(|i| ALPHABET.get(i));
+                out.push(letter.map_or('=', |letter| char::from(*letter)));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn wire_value(planned: &Planned, file: Option<&Attachment>) -> Option<Value> {
+    let key = &planned.key;
+    Some(match &planned.value {
+        Entry::Text { text, compare } => {
+            let compare = match compare {
+                Compare::Exact => "exact",
+                Compare::Digits => "digits",
+            };
+            json!({ "key": key, "value": text, "compare": compare })
+        }
+        Entry::Choose(options) => json!({ "key": key, "choose": options }),
+        Entry::Search { query, matches } => {
+            json!({ "key": key, "search": { "query": query, "matches": matches } })
+        }
+        Entry::Resume => {
+            let file = file?;
+            json!({ "key": key, "file": { "name": file.name, "data": base64(&file.bytes) } })
+        }
+    })
+}
+
 /// What the person asks of an open fill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -276,6 +390,8 @@ pub enum Action {
     Continue,
     CarryOn,
     Stop,
+    /// The review is over: take the picture and be done.
+    Finish,
 }
 
 impl Action {
@@ -285,6 +401,7 @@ impl Action {
             Action::Continue => "continue",
             Action::CarryOn => "carry_on",
             Action::Stop => "stop",
+            Action::Finish => "finish",
         }
     }
 }
@@ -486,26 +603,23 @@ impl Worker {
     }
 
     /// Sends the values for one reading of the form.
-    pub async fn plan(&self, id: &str, form_version: u32, plan: &Plan) -> Result<(), Error> {
+    pub async fn plan(&self, id: &str, form_version: u32, plan: &FormPlan) -> Result<(), Error> {
         let path = format!("fills/{}/plan", checked_id(id)?);
         let values: Vec<Value> = plan
             .values
             .iter()
-            .map(|value| {
-                let compare = match value.compare {
-                    Compare::Exact => "exact",
-                    Compare::Digits => "digits",
-                };
-                json!({ "key": value.key, "value": value.value, "compare": compare })
-            })
+            .filter_map(|value| wire_value(value, plan.file.as_ref()))
             .collect();
         let left: Vec<Value> = plan
             .left
             .iter()
             .map(|field| json!({ "key": field.key, "note": wire_note(field.note) }))
             .collect();
-        let body = json!({ "formVersion": form_version, "values": values, "left": left });
-        self.send(Method::PUT, &path, Some(body), CALL_LIMIT)
+        let mut body = json!({ "formVersion": form_version, "values": values, "left": left });
+        if let Some(members) = body.as_object_mut().filter(|_| plan.hold) {
+            members.insert("hold".to_string(), Value::Bool(true));
+        }
+        self.send(Method::PUT, &path, Some(body), PLAN_LIMIT)
             .await?;
         Ok(())
     }

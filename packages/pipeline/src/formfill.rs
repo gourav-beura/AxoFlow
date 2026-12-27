@@ -143,6 +143,7 @@ pub enum Why {
     NoResume,
     FileType,
     NoLetter,
+    LetterTooLong,
     TooManyOptions,
 }
 
@@ -155,6 +156,7 @@ impl Why {
             Why::NoResume => "No résumé file is stored.",
             Why::FileType => "The form does not take a PDF here.",
             Why::NoLetter => "No checked cover letter is ready.",
+            Why::LetterTooLong => "The cover letter is longer than the box takes.",
             Why::TooManyOptions => "The menu has too many options to read.",
         }
     }

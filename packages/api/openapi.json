@@ -980,7 +980,7 @@
       "get": {
         "operationId": "getFill",
         "summary": "Read a job's fill.",
-        "description": "Whether the job can be filled, and its fill if it has one. No answer holds a typed value (ADR-0062).",
+        "description": "Whether the job can be filled, and its fill if it has one. The answers are returned to the job's own account only (ADR-0064).",
         "parameters": [
           { "$ref": "#/components/parameters/AccountOfRead" },
           { "$ref": "#/components/parameters/JobId" }
@@ -994,7 +994,9 @@
                 "examples": {
                   "fill-can-start": { "externalValue": "samples/fill-can-start.json" },
                   "fill-filling": { "externalValue": "samples/fill-filling.json" },
-                  "fill-needs-you": { "externalValue": "samples/fill-needs-you.json" }
+                  "fill-needs-you": { "externalValue": "samples/fill-needs-you.json" },
+                  "fill-approved": { "externalValue": "samples/fill-approved.json" },
+                  "fill-not-approved": { "externalValue": "samples/fill-not-approved.json" }
                 }
               }
             }
@@ -2188,10 +2190,24 @@
       "FillField": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["label", "required", "status", "note"],
+        "required": [
+          "label",
+          "required",
+          "status",
+          "note",
+          "source",
+          "answer",
+          "round",
+          "reason"
+        ],
         "properties": {
-          "label": { "type": "string", "maxLength": 200 },
-          "required": { "type": "boolean" },
+          "label": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "required": {
+            "type": "boolean"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -2204,7 +2220,10 @@
             ]
           },
           "note": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "choice",
               "file",
@@ -2214,20 +2233,129 @@
               "has_other_text",
               null
             ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "profile",
+              "saved_answer",
+              "write",
+              "resume",
+              "rule",
+              "you",
+              null
+            ],
+            "description": "Where the answer comes from. `rule` is AxoFlow's own: the company's site, or no to marketing."
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text typed, the options chosen or the file's name, for the job's own account."
+          },
+          "round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the field keeps the form from being approved."
           }
         },
-        "description": "One field of the employer's form. It never holds what is in the box."
+        "description": "One field of the employer's form, with its answer."
       },
       "FillSession": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "state", "reason", "startedAt", "fields"],
+        "required": [
+          "id",
+          "state",
+          "reason",
+          "startedAt",
+          "fields",
+          "step",
+          "round",
+          "verdict",
+          "problem"
+        ],
         "properties": {
-          "id": { "type": "string", "minLength": 1 },
-          "state": { "$ref": "#/components/schemas/FillState" },
-          "reason": { "$ref": "#/components/schemas/FillReason" },
-          "startedAt": { "$ref": "#/components/schemas/Time" },
-          "fields": { "type": "array", "items": {"$ref": "#/components/schemas/FillField"} }
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "$ref": "#/components/schemas/FillState"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/FillReason"
+          },
+          "startedAt": {
+            "$ref": "#/components/schemas/Time"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FillField"
+            }
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "reading",
+              "writing",
+              "waiting_for_letter",
+              "filling",
+              "checking",
+              null
+            ],
+            "description": "What the open fill is doing."
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "approved",
+              "needs_you",
+              null
+            ],
+            "description": "Set when the fill is done: whether the filled form passed every check."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "no_key",
+              "limit_reached",
+              "model_failed",
+              "too_many_fields",
+              "keeps_changing",
+              null
+            ],
+            "description": "Why a finished fill could not be checked."
+          }
         }
       },
       "Fill": {
@@ -2252,22 +2380,121 @@
           "position",
           "filled",
           "total",
-          "startedAt"
+          "startedAt",
+          "step",
+          "round",
+          "verdict",
+          "problem",
+          "failed"
         ],
         "properties": {
-          "jobId": { "type": "string" },
-          "company": { "type": ["string", "null"] },
-          "title": { "type": ["string", "null"] },
-          "state": { "$ref": "#/components/schemas/FillState" },
-          "reason": { "$ref": "#/components/schemas/FillReason" },
+          "jobId": {
+            "type": "string"
+          },
+          "company": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/FillState"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/FillReason"
+          },
           "position": {
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 1,
             "description": "The place in the waiting list."
           },
-          "filled": { "type": "integer", "minimum": 0 },
-          "total": { "type": "integer", "minimum": 0 },
-          "startedAt": { "$ref": "#/components/schemas/Time" }
+          "filled": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "startedAt": {
+            "$ref": "#/components/schemas/Time"
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "reading",
+              "writing",
+              "waiting_for_letter",
+              "filling",
+              "checking",
+              null
+            ],
+            "description": "What the open fill is doing."
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "approved",
+              "needs_you",
+              null
+            ],
+            "description": "Set when the fill is done: whether the filled form passed every check."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "no_key",
+              "limit_reached",
+              "model_failed",
+              "too_many_fields",
+              "keeps_changing",
+              null
+            ],
+            "description": "Why a finished fill could not be checked."
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "label",
+                "reason"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         }
       },
       "FillList": {

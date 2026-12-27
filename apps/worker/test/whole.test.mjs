@@ -160,12 +160,18 @@ describe("a whole form", () => {
     ${list("button", `<button type="submit" role="option" onclick="window.hit = 1">Yes</button>`)}
     ${list("linked", `<a href="/away"><div role="option" onclick="window.hit = 2">Yes</div></a>`)}
     <div style="position:relative">${list("covered", `<div role="option" onclick="window.hit = 3">Yes</div>`)}
-    <button type="submit" onclick="window.hit = 4" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.01">Send</button></div>`;
+    <button type="submit" onclick="window.hit = 4" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.01">Send</button></div>
+    ${list("labelled", `<label for="go"><div role="option" onclick="window.hit = 5">Yes</div></label>`)}
+    <button id="go" type="submit" onclick="window.hit = 5">Go</button>
+    ${list("labelled_wrap", `<label><div role="option" onclick="window.hit = 6">Yes</div><button type="submit" onclick="window.hit = 6">Go</button></label>`)}
+    ${list("shadowed", `<div role="option" id="shadow_option" onclick="window.hit = 7"></div>
+    <script>document.getElementById("shadow_option").attachShadow({ mode: "open" }).innerHTML = '<button type="submit" onclick="window.hit = 7">Go</button>';</script>`)}`;
     const id = await run.start(site.address("traps", page("", fields)));
     const report = await read(id);
-    await send(id, report, { button: { choose: ["Yes"] }, linked: { choose: ["Yes"] }, covered: { choose: ["Yes"] } }, { hold: true });
+    const traps = ["button", "linked", "covered", "labelled", "labelled_wrap", "shadowed"];
+    await send(id, report, Object.fromEntries(traps.map((domId) => [domId, { choose: ["Yes"] }])), { hold: true });
     const filled = await run.reaches(id, "filled");
-    for (const domId of ["button", "linked", "covered"]) assert.equal(by(filled, domId).status, "could_not_fill", domId);
+    for (const domId of traps) assert.equal(by(filled, domId).status, "could_not_fill", domId);
     assert.equal(await run.page(id).evaluate(() => window.hit), undefined);
     assert.deepEqual(posts(), []);
     await run.call("DELETE", `/fills/${id}`, { reason: "stopped" });

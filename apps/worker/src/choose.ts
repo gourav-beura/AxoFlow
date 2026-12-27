@@ -12,10 +12,29 @@ export interface Waits {
   action: number;
 }
 
+const ACTING = "button, a, area, summary, input[type=submit], input[type=image], input[type=button], input[type=reset]";
+
+/** Whether the element is, or is inside, a button or a link, or a label that a click on would pass to one. Shadow roots
+ * are crossed, because a click on a shadow host reaches its own shadow tree. */
+function inside(element: Element): boolean {
+  let node: Element | null = element;
+  while (node !== null) {
+    if (node.matches(ACTING)) return true;
+    if (node instanceof HTMLLabelElement && node.control?.matches(ACTING)) return true;
+    node = node.parentElement ?? (node.getRootNode() instanceof ShadowRoot ? (node.getRootNode() as ShadowRoot).host : null);
+  }
+  return false;
+}
+
+/** Whether a button or link is in the element's tree, its open shadow roots included. */
+function holds(root: ParentNode): boolean {
+  if (root.querySelector(ACTING) !== null) return true;
+  return [...root.querySelectorAll("*")].some((node) => node.shadowRoot !== null && holds(node.shadowRoot));
+}
+
 /** Whether a click on this element can only reach the element: it is no button or link, and holds and is in none. */
 function harmless(element: Element): boolean {
-  const acting = "button, a, area, summary, input[type=submit], input[type=image], input[type=button], input[type=reset]";
-  return element.closest(acting) === null && element.querySelector(acting) === null;
+  return !inside(element) && !holds(element);
 }
 
 async function click(target: ElementHandle<Element>, limit: number): Promise<boolean> {

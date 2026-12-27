@@ -48,6 +48,8 @@ struct Form {
     reveals: Vec<Value>,
     state: &'static str,
     version: u32,
+    /// How many plans the worker refuses with a server error before it takes one.
+    plan_failures: u32,
     plans: Vec<Value>,
     ended: Option<String>,
 }
@@ -114,6 +116,10 @@ async fn end(State(page): State<Page>, Path(_): Path<String>, body: Bytes) -> Re
 async fn plan(State(page): State<Page>, Path(_): Path<String>, body: Bytes) -> Response {
     let body: Value = serde_json::from_slice(&body).unwrap();
     let mut form = page.0.lock().unwrap();
+    if form.plan_failures > 0 {
+        form.plan_failures -= 1;
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     for entry in &mut form.fields {
         let key = entry["key"].clone();
         if body["values"]
@@ -626,6 +632,17 @@ async fn ac7_a_failed_field_is_written_again_once() {
         .map(|v| &v["key"])
         .collect();
     assert_eq!(keys, ["f7"], "only the failed field is filled again");
+}
+
+#[tokio::test]
+async fn a_plan_the_worker_refused_is_sent_again_not_planned_from_an_empty_reading() {
+    let app = app("loop plan retried", form(), good(), true).await;
+    app.page.0.lock().unwrap().plan_failures = 1;
+    let session = app.finished().await;
+    assert_eq!(session["verdict"], "approved", "{session}");
+    let plans = app.page.0.lock().unwrap().plans.clone();
+    assert_eq!(plans.len(), 1, "the refused plan is sent again, once");
+    assert_eq!(plans[0]["values"].as_array().unwrap().len(), form().len());
 }
 
 #[tokio::test]

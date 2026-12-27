@@ -750,6 +750,7 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
     let watch = Watched { inner, session };
     let mut parked_since = None;
     let mut heard = started;
+    let mut pending: Option<(u32, Next)> = None;
     loop {
         tokio::time::sleep(inner.timing.poll).await;
         if inner.stopping.load(Ordering::SeqCst) {
@@ -823,30 +824,41 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
         }
         let readable = matches!(report.state, WorkerState::Opening | WorkerState::Filled);
         if readable && report.form_version > planned {
-            let first = report.state == WorkerState::Opening;
-            let next = looped
-                .read(&inner.store, &inner.helpers, &watch, &report.fields, first)
-                .await;
-            // A model call may have taken long: the worker was not silent.
-            heard = inner.now();
-            let next = match next {
-                Ok(next) => next,
-                Err(_) => {
-                    eprintln!("fill: job {job_id} could not be read from the store");
-                    continue;
+            // A plan or finish that did not reach the worker is sent again for the same version, not read again: the
+            // reading already took its values and checks, so a second one would plan nothing.
+            let (version, next) = match pending.take() {
+                Some((version, next)) if version == report.form_version => (version, next),
+                _ => {
+                    let first = report.state == WorkerState::Opening;
+                    let next = looped
+                        .read(&inner.store, &inner.helpers, &watch, &report.fields, first)
+                        .await;
+                    // A model call may have taken long: the worker was not silent.
+                    heard = inner.now();
+                    let next = match next {
+                        Ok(next) => next,
+                        Err(_) => {
+                            eprintln!("fill: job {job_id} could not be read from the store");
+                            continue;
+                        }
+                    };
+                    (report.form_version, next)
                 }
             };
             if !watch.wanted() {
                 return;
             }
-            let sent = match next {
+            let sent = match &next {
                 Next::Stopped => return,
-                Next::Plan(plan) => inner.worker.plan(id, report.form_version, &plan).await,
+                Next::Plan(plan) => inner.worker.plan(id, version, plan).await,
                 Next::Finish => inner.worker.control(id, Action::Finish).await.map(|_| ()),
             };
             match sent {
-                Ok(()) | Err(WorkerError::AlreadyPlanned) => planned = report.form_version,
-                Err(error) => eprintln!("fill: job {job_id} was not planned: {error}"),
+                Ok(()) | Err(WorkerError::AlreadyPlanned) => planned = version,
+                Err(error) => {
+                    eprintln!("fill: job {job_id} was not planned: {error}");
+                    pending = Some((version, next));
+                }
             }
         }
     }

@@ -9,19 +9,40 @@ use alloc::{
     vec::Vec,
 };
 
+use crate::letter::{Sentence, code_findings};
+
 /// Longest sent name in characters. The company column takes the same.
 pub const MAX_SENT_CHARS: usize = 200;
 
-/// A name a board sent, cleaned for saving: control characters are dropped, runs of white space become one space, and
-/// the ends are trimmed. None when nothing is left or the name is longer than the limit. The text is never run or
-/// used to build a link: it is shown as plain text.
+/// A name a board sent, cleaned for saving. Control characters and byte-order marks are dropped, so `Ada\u{1}ptive`
+/// reads `Adaptive`; white space is a break, and runs of it become one space; the ends are trimmed. None when nothing
+/// is left, when the name is longer than the limit, or when the letter's code checks stop it (`letter::code_findings`):
+/// a character that does not show, a link, an email address, a phone number or a placeholder. The name is shown as
+/// plain text only, and the letter's greeting takes it as it is, so it must not carry any of those.
 pub fn sent_name(text: &str) -> Option<String> {
-    let words: Vec<&str> = text
-        // A byte-order mark is no white space in Rust, but a feed can put one in a name and JavaScript trims it.
-        .split(|ch: char| ch.is_whitespace() || ch.is_control() || ch == '\u{feff}')
-        .filter(|word| !word.is_empty())
+    let cleaned: String = text
+        .chars()
+        .filter_map(|ch| {
+            if ch.is_whitespace() {
+                Some(' ')
+            } else if ch.is_control() || ch == '\u{feff}' {
+                // A byte-order mark is no white space in Rust, but a feed can put one in a name, and JavaScript trims it.
+                None
+            } else {
+                Some(ch)
+            }
+        })
         .collect();
-    let name = words.join(" ");
+    // The letter's own code checks decide: a name that holds a character that does not show, a link, an email address,
+    // a phone number or a placeholder is no name for a letter. The name is its own posting text, so its numbers pass.
+    let sentence = Sentence {
+        text: cleaned.clone(),
+        ..Sentence::default()
+    };
+    if !code_findings(&[sentence], &[], &cleaned, None).is_empty() {
+        return None;
+    }
+    let name = cleaned.split_whitespace().collect::<Vec<&str>>().join(" ");
     (!name.is_empty() && name.chars().count() <= MAX_SENT_CHARS).then_some(name)
 }
 

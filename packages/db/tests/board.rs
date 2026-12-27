@@ -88,3 +88,34 @@ async fn the_waiting_list_is_in_pickup_order_and_pickups_follow_it() {
         other => panic!("expected a claim, got {other:?}"),
     }
 }
+
+/// The tools server's board names a pulled job as its board sent it, or the web name tidied
+/// (docs/adr/0064-readable-company-names.md, AC6), and the stored company is left as it is.
+#[tokio::test]
+async fn the_board_names_a_pulled_job_as_the_name_its_board_sent() {
+    let (store, _options) = fresh("board names").await;
+    let mut pulled = new_job("https://example.com/board-sent-name");
+    pulled.posting.source = "company board".into();
+    pulled.posting.company = Some("adaptivesecurity".into());
+    pulled.posting.company_name = Some("Adaptive Security".into());
+    store.add(pulled).await.unwrap();
+    let mut untidied = new_job("https://example.com/board-web-name");
+    untidied.posting.source = "company board".into();
+    untidied.posting.company = Some("abby-care".into());
+    store.add(untidied).await.unwrap();
+
+    let board = store.board(Queue::Prepare).await.unwrap();
+    let mut names: Vec<Option<String>> = board
+        .first_waiting
+        .iter()
+        .map(|job| job.company.clone())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            Some("Abby Care".to_string()),
+            Some("Adaptive Security".to_string())
+        ]
+    );
+}

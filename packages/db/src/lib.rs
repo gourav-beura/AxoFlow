@@ -35,7 +35,7 @@ pub use ingest::{
     BoardResult, BoardSave, BoardTry, LeftOut, PullStatus, PullTimes, SavedCounts, SeenPosting,
     StartedPull,
 };
-pub use job::{Job, PULLED_SOURCE, Posting};
+pub use job::{Job, Posting};
 pub use letters::{Letter, LetterRefusal, LetterReview, NewLetter};
 pub use listing::{HistoryRow, JobDetail, JobView, Listing, PULLED_LIMIT};
 pub use profile::{ResumeFile, ResumePlace, StoredFile, StoredProfile, StoredResume};

@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, reason = "a test unwraps its setup")]
 
 use axoflow_pipeline::company::{sent_name, shown, tidy};
+use axoflow_pipeline::letter::{Sentence, code_findings};
 use axoflow_pipeline::{Criteria, Job, Profile, hard_filter};
 
 #[test]
@@ -85,4 +86,55 @@ fn an_excluded_company_is_left_out_by_either_of_its_names() {
     assert!(hard_filter(&acme, &excluded("Acme"), &profile, 0.0).is_some());
     assert!(hard_filter(&acme, &excluded("acmeinc"), &profile, 0.0).is_some());
     assert!(hard_filter(&acme, &excluded("Globex"), &profile, 0.0).is_none());
+}
+
+#[test]
+fn a_control_character_inside_a_word_is_dropped_and_does_not_split_it() {
+    // docs/adr/0064-readable-company-names.md: control characters are removed, white space is a break.
+    assert_eq!(sent_name("Ada\u{1}ptive").as_deref(), Some("Adaptive"));
+    assert_eq!(sent_name("Ada\tptive").as_deref(), Some("Ada ptive"));
+}
+
+#[test]
+fn a_sent_name_that_holds_a_link_an_address_a_phone_or_a_placeholder_is_not_used() {
+    // A name the letter would stop, or a link the letter's check would not see in its greeting, is not kept: the
+    // shown name is the tidied web name then.
+    for name in [
+        "Acme evil.example",
+        "Acme https://evil.example",
+        "ops@acme.example",
+        "Acme [Company]",
+        "Acme {role}",
+        "Acme +1 (555) 123-4567",
+    ] {
+        assert_eq!(sent_name(name), None, "{name:?}");
+    }
+    assert_eq!(
+        shown(sent_name("Acme evil.example").as_deref(), "acme", true),
+        "Acme"
+    );
+    // The letter's link check takes the shown name, so a host the feed's name held cannot pass it.
+    let sentence = Sentence {
+        text: "Our team at evil.example is hiring.".into(),
+        ..Sentence::default()
+    };
+    let named = shown(sent_name("Acme evil.example").as_deref(), "acme", true);
+    assert!(
+        code_findings(&[sentence], &[], "", Some(&named))
+            .iter()
+            .any(|finding| finding.contains("link")),
+    );
+}
+
+#[test]
+fn a_sent_name_that_holds_a_character_that_does_not_show_is_not_used() {
+    // Bidirectional overrides, zero-width characters and other format characters are not drawn, so a name holding
+    // one is not used, and a name made of them alone is no name.
+    assert_eq!(sent_name("Acme\u{202e}Labs"), None);
+    assert_eq!(sent_name("\u{200b}\u{200b}"), None);
+    assert_eq!(sent_name("Acme\u{200d}Labs"), None);
+    assert_eq!(
+        shown(sent_name("\u{200b}").as_deref(), "acme-labs", true),
+        "Acme Labs"
+    );
 }

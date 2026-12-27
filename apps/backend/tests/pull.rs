@@ -1094,3 +1094,46 @@ async fn the_pull_wants_details_only_of_postings_that_can_match() {
         ["Engineer Here", "Engineer Counted"]
     );
 }
+
+/// Readable company names (docs/adr/0064-readable-company-names.md, AC2): the name a board sent is saved with the
+/// posting, and the job shows it, while the stored company stays the board's web name.
+#[tokio::test]
+async fn a_pulled_job_saves_and_shows_the_name_its_board_sent() {
+    let (store, _) = fresh("pull sent name").await;
+    let me = candidate(&store).await;
+    let sent = Job {
+        company_name: Some("Adaptive Security".to_string()),
+        ..job("adaptivesecurity", "Engineer")
+    };
+    let read: ReadFeed = Arc::new(
+        move |_platform, _board: &str, _now, _wants: &dyn Fn(&Job) -> bool| {
+            Ok(Feed {
+                postings: vec![sent.clone()],
+                skipped: 0,
+                truncated: false,
+            })
+        },
+    );
+
+    pull_now(
+        &store,
+        &[board(Platform::Greenhouse, "adaptivesecurity")],
+        &read,
+    )
+    .await;
+
+    let jobs = store.list_jobs(me.account_id).await.unwrap().jobs;
+    assert_eq!(jobs.len(), 1);
+    let detail = store
+        .job_detail(me.account_id, jobs[0].job.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let posting = detail.view.job.posting;
+    assert_eq!(posting.company.as_deref(), Some("adaptivesecurity"));
+    assert_eq!(posting.company_name.as_deref(), Some("Adaptive Security"));
+    assert_eq!(
+        posting.shown_company().as_deref(),
+        Some("Adaptive Security")
+    );
+}

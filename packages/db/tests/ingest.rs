@@ -1052,3 +1052,60 @@ async fn a_sent_company_name_is_kept_until_another_board_takes_the_posting() {
         "the new board sent no name, so its web name is tidied"
     );
 }
+
+/// A posting saved before any name was sent gains the name at a read that sends one
+/// (docs/adr/0064-readable-company-names.md, AC4): no posting or job is added, and no match score turns older.
+#[tokio::test]
+async fn an_existing_nameless_row_gains_the_sent_name_and_no_score_is_older() {
+    let (store, options) = fresh("ingest name gain").await;
+    let ada = candidate(&store).await;
+    let pulled = |name: Option<&str>| {
+        let mut posting = seen(A, &[&ada]);
+        posting.posting.source = "company board".into();
+        posting.posting.company = Some("acme".into());
+        posting.posting.company_name = name.map(str::to_string);
+        posting
+    };
+    read(&store, BoardResult::Read, &[&ada], vec![pulled(None)]).await;
+    let job_id = store.list_jobs(ada.account_id).await.unwrap().jobs[0]
+        .job
+        .id;
+    let mark = |store: &Store| {
+        let store = store.clone();
+        let who = ada.account_id;
+        async move {
+            store
+                .score_jobs(who, Some(job_id), true)
+                .await
+                .unwrap()
+                .remove(0)
+                .posting_mark
+        }
+    };
+    let mark_before = mark(&store).await;
+    let postings_before = count(&options, "postings").await;
+    let jobs_before = count(&options, "jobs").await;
+
+    read(
+        &store,
+        BoardResult::Read,
+        &[&ada],
+        vec![pulled(Some("Acme Corp"))],
+    )
+    .await;
+
+    let shown = store.list_jobs(ada.account_id).await.unwrap().jobs;
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        shown[0].job.posting.shown_company().as_deref(),
+        Some("Acme Corp"),
+        "the row gains the name its board sent"
+    );
+    assert_eq!(count(&options, "postings").await, postings_before);
+    assert_eq!(count(&options, "jobs").await, jobs_before);
+    assert_eq!(
+        mark(&store).await,
+        mark_before,
+        "a sent name is not in the score's digest, so no score is older"
+    );
+}

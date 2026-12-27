@@ -1080,3 +1080,45 @@ async fn ac19_a_job_that_is_not_held_is_worked_by_the_stand_ins() {
     assert!(model.asked.lock().unwrap().is_empty(), "no Claude call");
     assert_eq!(setup.committed().await, 0);
 }
+
+/// Readable company names in a letter (docs/adr/0064-readable-company-names.md, AC6): the greeting, the posting block
+/// the Writer reads and the link check use the name the job shows, and not the board's web name.
+#[tokio::test]
+async fn ac6_a_letter_names_the_company_as_the_job_shows_it() {
+    let setup = Setup::new("letters names").await;
+    let id = setup.applied("names").await;
+    sqlx::query(
+        "UPDATE postings SET source = 'company board', company = 'booking.com', \
+         company_name = 'Booking Holdings' WHERE id = (SELECT posting_id FROM jobs WHERE id = $1)",
+    )
+    .bind(id)
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    // The web name's host is no link in the shown name, so the check stops a letter that names it.
+    let mention = || writes("I admire booking.com and use Rust.");
+    let model = Model::answering(vec![mention(), mention(), mention()]);
+
+    setup.work(&model, &Writing::new(true)).await;
+
+    let asked = model
+        .asked
+        .lock()
+        .unwrap()
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    assert!(asked.to_string().contains("Booking Holdings"), "{asked}");
+    assert!(!asked.to_string().contains("booking.com"), "{asked}");
+    assert_eq!(setup.stage(id).await, Stage::NeedsYou);
+    let letter = setup.store.letter(id).await.unwrap().unwrap();
+    assert_eq!(letter.greeting, "Dear Booking Holdings team,");
+    assert!(
+        letter
+            .code_findings
+            .iter()
+            .any(|finding| finding.contains("link")),
+        "{:?}",
+        letter.code_findings
+    );
+}

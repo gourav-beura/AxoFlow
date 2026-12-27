@@ -19,8 +19,9 @@ pub(crate) const MAX_ID_CHARS: usize = 200;
 /// The JavaScript date range in milliseconds: a posting date outside it is not a possible date.
 const MAX_DATE_MS: f64 = 8.64e15;
 
-/// The source of a posting that the company boards' pull found (the backend's `PULLED_SOURCE`).
-pub const PULLED_SOURCE: &str = "company board";
+/// The source of a posting that the company boards' pull found. The backend's `PULLED_SOURCE` holds the same text; a
+/// backend test shows a pulled job's sent name, which fails when the two differ.
+pub(crate) const PULLED_SOURCE: &str = "company board";
 
 /// The posting fields of a job, as the feeds and the links give them. Company and title may be missing for a link
 /// that has not been read yet.

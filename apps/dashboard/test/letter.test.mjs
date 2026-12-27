@@ -467,7 +467,7 @@ test("a job the last search did not list shows its queued note and the warning, 
   const view = await open(page("queued_before", { job: { writing: null, applyQueue: "queued_unlisted" } }));
   const text = content(view);
   assert.equal(text.split(UNLISTED).length - 1, 1);
-  assert.equal(text.split("Queued. AxoFlow can't fill in").length - 1, 1);
+  assert.equal(text.split("Queued. AxoFlow can't submit").length - 1, 1);
   assert.ok(text.indexOf("Queued. AxoFlow") < text.indexOf(UNLISTED));
   await view.unmount();
 });

@@ -1,6 +1,6 @@
 # ADR-0003: CloakBrowser
 
-Status: Accepted (2026-12-21)
+Status: Superseded by [ADR-0062](0062-live-filling.md) (2026-12-26). The browser is now plain Chromium.
 
 ## Decision
 

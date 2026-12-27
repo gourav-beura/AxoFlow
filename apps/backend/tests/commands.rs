@@ -10,7 +10,7 @@
 mod support;
 
 use axoflow_backend::commands::{Command, Target, execute, parse};
-use axoflow_backend::settings::{Config, ConfigError};
+use axoflow_backend::settings::{Config, ConfigError, WorkerSettings};
 use axoflow_pipeline::claim::Queue;
 use support::{TOKEN, fresh};
 
@@ -480,6 +480,35 @@ fn ac3_the_host_list_is_read_strictly_and_a_bad_entry_names_the_setting_only() {
         assert!(
             !error.contains(value),
             "the message must not print the value: {error}"
+        );
+    }
+}
+
+/// The apply worker's two settings: none, one alone, an address off loopback and a short token.
+#[test]
+fn the_worker_settings_come_as_a_pair_for_a_loopback_worker() {
+    let read = |pairs: &[(&str, &str)]| WorkerSettings::from_lookup(&env(pairs));
+    let url = ("AXOFLOW_WORKER_URL", "http://127.0.0.1:8161");
+    let token = ("AXOFLOW_WORKER_TOKEN", TOKEN);
+    assert!(read(&[]).unwrap().is_none());
+    assert!(read(&[("AXOFLOW_WORKER_URL", " ")]).unwrap().is_none());
+    assert!(read(&[url, token]).unwrap().is_some());
+    for (given, missing) in [(url, "AXOFLOW_WORKER_TOKEN"), (token, "AXOFLOW_WORKER_URL")] {
+        let error = read(&[given]).unwrap_err();
+        assert!(
+            matches!(error, ConfigError::Missing(name) if name == missing),
+            "{error}"
+        );
+    }
+    for pairs in [
+        [("AXOFLOW_WORKER_URL", "http://10.0.0.1:8161"), token],
+        [url, ("AXOFLOW_WORKER_TOKEN", "too-short-token")],
+    ] {
+        let error = read(&pairs).unwrap_err().to_string();
+        assert!(error.starts_with("AXOFLOW_WORKER_URL "), "{error}");
+        assert!(
+            !error.contains("10.0.0.1") && !error.contains("too-short-token"),
+            "{error}"
         );
     }
 }

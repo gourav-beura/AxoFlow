@@ -14,13 +14,14 @@ use tokio::sync::watch;
 use crate::access::Access;
 use crate::dashboard;
 use crate::files::Files;
+use crate::fill::{self, Filling};
 use crate::http::router;
 use crate::pull::{self, ReadFeed};
 use crate::reports;
 use crate::resume::ResumeParser;
 use crate::runner::STATION_LIMIT;
 use crate::scoring::{self, Scoring};
-use crate::settings::Config;
+use crate::settings::{Config, WorkerSettings};
 use crate::stations::stand_in::StandIns;
 use crate::stations::{Letters, Live, Stations};
 use crate::tools::Tools;
@@ -50,9 +51,18 @@ pub struct DashboardEndpoint<P = ClaudeReader> {
     pub writing: Writing,
 }
 
-/// Runs the server with the stand-ins until a stop signal, with the grace above.
+/// Runs the server with the stand-ins until a stop signal, with the grace above, and fills forms when an apply worker
+/// is set up.
 pub async fn serve(config: Config) -> Result<(), String> {
-    serve_with(config, StandIns, shutdown_signal()).await
+    let worker = Config::worker_from_env().map_err(|error| error.to_string())?;
+    serve_filling(
+        config,
+        StandIns,
+        pull::live_reader(),
+        worker,
+        shutdown_signal(),
+    )
+    .await
 }
 
 /// As `serve_reading`, with the reader of the real job boards.
@@ -71,6 +81,21 @@ pub async fn serve_reading<S, F>(
     config: Config,
     stations: S,
     read: ReadFeed,
+    shutdown: F,
+) -> Result<(), String>
+where
+    S: Stations,
+    F: Future<Output = ()> + Send + 'static,
+{
+    serve_filling(config, stations, read, None, shutdown).await
+}
+
+/// As `serve_reading`, and with the apply worker that fills forms, when one is given (docs/adr/0062-live-filling.md).
+pub async fn serve_filling<S, F>(
+    config: Config,
+    stations: S,
+    read: ReadFeed,
+    worker: Option<WorkerSettings>,
     shutdown: F,
 ) -> Result<(), String>
 where
@@ -174,17 +199,33 @@ where
             reporter,
         ))
     });
-    let outcome = run_all(
+    let filling = worker.map_or_else(Filling::default, |settings| {
+        Filling::start(
+            store.clone(),
+            settings.worker(),
+            fill::Timing::default(),
+            fill::monotonic(),
+        )
+    });
+    let outcome = run_filling(
         store,
         listener,
         config.token,
         config.hosts,
         Some(dashboard),
+        filling.clone(),
         stations,
         shutdown,
         SHUTDOWN_GRACE,
     )
     .await;
+    // No browser is left with a form open behind the server.
+    if tokio::time::timeout(SHUTDOWN_GRACE, filling.stop_all())
+        .await
+        .is_err()
+    {
+        eprintln!("fill: the worker did not stop its fills in time");
+    }
     if let Some(task) = scoring_task {
         let since = *signal_time.borrow_and_update();
         finish_scoring(task, since, SHUTDOWN_GRACE).await;
@@ -268,6 +309,41 @@ where
     F: Future<Output = ()> + Send + 'static,
     P: ResumeParser,
 {
+    run_filling(
+        store,
+        listener,
+        token,
+        hosts,
+        dashboard,
+        Filling::default(),
+        stations,
+        shutdown,
+        grace,
+    )
+    .await
+}
+
+/// As `run_all`, with the fill list the dashboard reads and Apply adds to.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a separate setting of the server, and a struct would only carry them to this one call"
+)]
+async fn run_filling<S, F, P>(
+    store: Store,
+    listener: tokio::net::TcpListener,
+    token: String,
+    hosts: Vec<String>,
+    dashboard: Option<DashboardEndpoint<P>>,
+    filling: Filling,
+    stations: S,
+    shutdown: F,
+    grace: Duration,
+) -> Result<(), String>
+where
+    S: Stations,
+    F: Future<Output = ()> + Send + 'static,
+    P: ResumeParser,
+{
     let addr = listener
         .local_addr()
         .map_err(|_| "the listener has no address".to_string())?;
@@ -309,7 +385,8 @@ where
             )
             .layer(axum::Extension(endpoint.tracer.clone()))
             .layer(axum::Extension(endpoint.scoring))
-            .layer(axum::Extension(endpoint.writing));
+            .layer(axum::Extension(endpoint.writing))
+            .layer(axum::Extension(filling));
             let app = reports::with_reporter(app, endpoint.reporter);
             tracer = endpoint.tracer;
             println!("dashboard listening on {dashboard_addr}");

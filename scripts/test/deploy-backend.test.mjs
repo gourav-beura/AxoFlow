@@ -152,12 +152,17 @@ function setupEnv(root, extra = {}) {
     AXOFLOW_MINIO_CONTAINER: "unit-minio",
     AXOFLOW_MINIO_VOLUME: "unit-minio-volume",
     AXOFLOW_MINIO_PORT: String(STORE_PORT),
+    AXOFLOW_WORKER_CONTAINER: "unit-worker",
+    AXOFLOW_WORKER_PORT: String(WORKER_PORT),
+    // No service is installed, whatever the machine of the test has.
+    AXOFLOW_SYSTEMCTL: path.join(root, "no-systemctl"),
   };
   return { ...base, ...extra };
 }
 
 // A port nothing listens on, for the file store of every setup run.
 const STORE_PORT = await freePort();
+const WORKER_PORT = await freePort();
 
 // The dashboard's one login is typed on standard input when setup asks for it, so every run gets one. `input` replaces it.
 const LOGIN = "dev@example.com";
@@ -225,6 +230,7 @@ test("the Compose file, rendered for dev, resolves to loopback ports, host netwo
     writeFileSync(path.join(folder, "db.env"), "");
     writeFileSync(path.join(folder, "backend.env"), "");
     writeFileSync(path.join(folder, "minio.env"), "");
+    writeFileSync(path.join(folder, "worker.env"), "");
     // Nothing is typed in here: the values are the defaults axoflow_backend_load gives dev, as on the server. Only the
     // folder is moved, so the test renders a copy.
     const rendered = spawnSync(
@@ -267,6 +273,24 @@ test("the Compose file, rendered for dev, resolves to loopback ports, host netwo
     assert.equal(config.volumes["axoflow-minio"].external, true);
     assert.deepEqual(store.cap_drop, ["ALL"]);
     assert.equal(store.environment.MINIO_BROWSER, "off", "the console is off");
+    assert.equal(config.services.worker, undefined, "a plain up leaves the worker alone");
+    const withWorker = spawnSync(
+      "bash",
+      [
+        "-c",
+        `source "$0"; axoflow_backend_load dev || exit 1; axoflow_compose "axoflow-backend:${"0".repeat(40)}" --profile worker config --format json`,
+        path.join(deploy, "backend-env.sh"),
+      ],
+      { encoding: "utf8", timeout: LIMIT_MS, env: { PATH: process.env.PATH, HOME: process.env.HOME, AXOFLOW_DIR: folder } },
+    );
+    assert.equal(withWorker.status, 0, withWorker.stderr);
+    const rendering = JSON.parse(withWorker.stdout);
+    const worker = rendering.services.worker;
+    assert.equal(worker.image, `axoflow-worker:${"0".repeat(40)}`);
+    assert.deepEqual(worker.ports.map((port) => [port.host_ip, port.published, String(port.target)]), [["127.0.0.1", "8161", "8161"]]);
+    assert.deepEqual(Object.keys(worker.networks), ["worker"]);
+    assert.equal(rendering.networks.worker.driver_opts["com.docker.network.bridge.name"], "axoworker0");
+    assert.equal(rendering.networks.worker.enable_ipv6, false);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -492,15 +516,17 @@ test("the Compose file publishes Postgres on loopback only, and the backend publ
   assert.doesNotMatch(backendBlock, /^\s+ports:/m, "the backend publishes no port");
   assert.match(backendBlock, /AXOFLOW_TOOLS_ADDR: "127\.0\.0\.1:\$\{AXOFLOW_BACKEND_PORT\}"/);
   assert.match(backendBlock, /network_mode: \$\{AXOFLOW_BACKEND_NETWORK_MODE\}/);
-  assert.equal(compose.match(/restart: unless-stopped/g).length, 3);
-  assert.equal(compose.match(/no-new-privileges:true/g).length, 3);
+  assert.equal(compose.match(/restart: unless-stopped/g).length, 4);
+  assert.equal(compose.match(/no-new-privileges:true/g).length, 4);
   assert.match(backendBlock, /read_only: true/);
   assert.match(backendBlock, /cap_drop:\n\s+- ALL/);
   assert.match(backendBlock, /stop_grace_period: 20s/);
-  assert.equal(compose.match(/max-size: "10m"/g).length, 3, "every container limits its log size");
+  assert.equal(compose.match(/max-size: "10m"/g).length, 4, "every container limits its log size");
   assert.match(compose, /volumes:\n\s+axoflow-db:\n\s+external: true\n\s+name: \$\{AXOFLOW_DB_VOLUME\}/);
   assert.match(compose, /image: \$\{AXOFLOW_DB_IMAGE\}/);
-  assert.doesNotMatch(compose, /forgejo_forgejo|^\s+networks:/m, "no container joins the Forgejo network");
+  assert.doesNotMatch(compose, /forgejo_forgejo/, "no container joins the Forgejo network");
+  assert.equal(compose.match(/^ {4}networks:/gm).length, 1, "only the worker names a network");
+  assert.doesNotMatch(backendBlock, /^ {4}networks:/m);
   assert.doesNotMatch(compose, /AXOFLOW_TOOLS_TOKEN|POSTGRES_PASSWORD|MINIO_ROOT/);
   assert.match(compose, /"127\.0\.0\.1:\$\{AXOFLOW_MINIO_PORT\}:9000"/);
 });
@@ -790,6 +816,7 @@ case "$1" in
     if [[ -f "$state/compose-error" ]]; then cat "$state/compose-error" >&2; exit 1; fi
     if [[ "\${@: -1}" == check-storage ]]; then [[ ! -f "$state/fail-check-storage" ]]; exit; fi
     if [[ "\${@: -1}" == minio ]]; then exit 0; fi
+    if [[ "\${@: -1}" == worker ]]; then [[ ! -f "$state/fail-worker" ]] || exit 1; touch "$state/worker"; exit 0; fi
     if [[ "\${@: -1}" == db ]]; then
       if [[ -f "$state/db-config-changed" && -f "$state/db-container" && "$*" != *--no-recreate* ]]; then
         touch "$state/db-replaced"
@@ -1971,5 +1998,140 @@ test("setup stops before any change when something else holds the file store's p
     const { env } = await freeSetup(root);
     const result = await holdPort(STORE_PORT, () => runSetup(["dev", "--apply"], env));
     refused(root, result, new RegExp(`port ${STORE_PORT} \\(the file store`));
+  });
+});
+
+test("the worker is in a profile of its own, non-root, read-only, limited, on loopback, with no other secret", () => {
+  const compose = read("deploy/backend.compose.yml");
+  const worker = compose.split(/^  worker:/m)[1].split(/^  backend:/m)[0];
+  assert.match(worker, /profiles: \["worker"\]/);
+  assert.match(worker, /env_file:\n\s+- path: worker\.env\n/);
+  assert.doesNotMatch(worker, /backend\.env|db\.env|minio\.env/);
+  assert.match(worker, /"127\.0\.0\.1:\$\{AXOFLOW_WORKER_PORT\}:8161"/);
+  assert.match(worker, /read_only: true/);
+  assert.match(worker, /cap_drop:\n\s+- ALL/);
+  assert.doesNotMatch(worker, /cap_add|privileged|network_mode/);
+  assert.match(worker, /cpus: \$\{AXOFLOW_WORKER_CPUS\}\n\s+mem_limit: 8g/);
+  assert.match(read("deploy/backend-env.sh"), /AXOFLOW_WORKER_CPUS:-6\}/);
+  const image = read("deploy/worker.Dockerfile");
+  assert.match(image, /^USER axoflow$/m);
+  assert.match(image, /@sha256:[0-9a-f]{64}/);
+  const { version } = { version: JSON.parse(read("apps/worker/package.json")).dependencies["playwright-core"] };
+  assert.ok(image.includes(`playwright-core@${version} install --with-deps chromium`));
+});
+
+// The rules worker-firewall.sh makes, from stand-in iptables commands that only record them.
+function firewallRules(root, action) {
+  const bin = path.join(root, `firewall-${action}`);
+  mkdirSync(bin, { recursive: true });
+  const log = path.join(bin, "rules.log");
+  for (const name of ["iptables", "ip6tables"]) {
+    writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\necho "${name} $*" >>"${log}"\n[[ "$*" != *" -C "* ]]\n`);
+    chmodSync(path.join(bin, name), 0o755);
+  }
+  const result = spawnSync("bash", [path.join(deploy, "worker-firewall.sh"), action], { encoding: "utf8", env: { PATH: `${bin}:${SAFE_PATH}` } });
+  assert.equal(result.status, 0, result.stderr);
+  return readFileSync(log, "utf8").trim().split("\n").map((line) => line.replace(/ -w -t mangle/, ""));
+}
+
+const addressNumber = (address) => address.split(".").reduce((sum, part) => sum * 256 + Number(part), 0);
+
+// What the recorded IPv4 rules do with a packet that arrives on the worker's bridge. `own` are the server's addresses.
+function verdict(rules, destination, { established = false, own = [] } = {}) {
+  const added = rules.filter((rule) => rule.startsWith("iptables "));
+  const jump = added.find((rule) => rule.startsWith("iptables -I PREROUTING 1 -i axoworker0 -j "));
+  if (jump === undefined) return "pass";
+  const chain = jump.split(" ").at(-1);
+  for (const rule of added.filter((line) => line.startsWith(`iptables -A ${chain} `))) {
+    const [matcher, target] = rule.slice(`iptables -A ${chain} `.length).split(" -j ");
+    let matches;
+    if (matcher === "-m conntrack --ctstate ESTABLISHED,RELATED") matches = established;
+    else if (matcher === "-m addrtype --dst-type LOCAL") matches = own.includes(destination);
+    else {
+      const [net, bits] = /^-d (\S+)$/.exec(matcher)[1].split("/");
+      const size = 2 ** (32 - Number(bits));
+      matches = Math.floor(addressNumber(destination) / size) === Math.floor(addressNumber(net) / size);
+    }
+    if (matches) return target === "DROP" ? "drop" : "pass";
+  }
+  return "pass";
+}
+
+test("the firewall drops the private, link-local and tailnet ranges and the server itself", async () => {
+  await withRoot((root) => {
+    const rules = firewallRules(root, "apply");
+    const own = ["198.51.100.1", "203.0.113.9"];
+    for (const address of ["10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.254", "192.168.0.1", "169.254.169.254", "100.64.0.1", "100.127.255.254", ...own]) {
+      assert.equal(verdict(rules, address, { own }), "drop", address);
+    }
+    for (const address of ["1.1.1.1", "172.32.0.1", "100.128.0.1", "192.169.0.1"]) {
+      assert.equal(verdict(rules, address, { own }), "pass", address);
+    }
+    assert.equal(verdict(rules, "10.0.0.1", { established: true }), "pass", "a reply to the server's own connection");
+    assert.ok(rules.includes("ip6tables -I PREROUTING 1 -i axoworker0 -j DROP"));
+    assert.ok(firewallRules(root, "remove").includes("iptables -D PREROUTING -i axoworker0 -j AXOFLOW-WORKER"));
+  });
+});
+
+test("setup says when it has no tailnet address for the worker, and a later run adds it and keeps the token", async () => {
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const env = setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend) });
+    const workerEnv = () => readFileSync(path.join(root, "dev", "backend", "worker.env"), "utf8");
+    const first = runSetup(["dev", "--apply"], env);
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /the worker will not fill.*tailscale ip -4/);
+    assert.match(workerEnv(), /^AXOFLOW_WORKER_TAILNET_ADDRESS=$/m);
+    const token = workerEnv().match(/^AXOFLOW_WORKER_TOKEN=.+$/m)[0];
+    const addressed = stub(
+      root,
+      "tailscale-addressed",
+      `if [[ "$*" == "ip -4" ]]; then echo 100.101.102.103; exit 0; fi
+if [[ "$*" == "serve status --json" ]]; then echo '{}'; fi
+exit 0`,
+      "tailscale",
+    );
+    const second = runSetup(["dev", "--apply"], { ...env, AXOFLOW_TAILSCALE: addressed, AXOFLOW_DOCKER: dockerStub(root, { volumeExists: true }) }, "");
+    assert.equal(second.status, 0, second.stderr);
+    assert.doesNotMatch(second.stdout, /the worker will not fill/);
+    assert.equal(workerEnv(), `${token}\nAXOFLOW_WORKER_TAILNET_ADDRESS=100.101.102.103\n`);
+    assert.equal(statSync(path.join(root, "dev", "backend", "worker.env")).mode & 0o777, 0o600);
+  });
+});
+
+test("setup makes one worker token for both sides, prints it nowhere and says how to install the firewall", async () => {
+  await withRoot(async (root) => {
+    const { db, backend } = await ports();
+    const env = setupEnv(root, { AXOFLOW_DB_PORT: String(db), AXOFLOW_BACKEND_PORT: String(backend) });
+    const first = runSetup(["dev", "--apply"], env);
+    assert.equal(first.status, 0, first.stderr);
+    const installed = path.join(root, "dev", "backend");
+    assert.equal(statSync(path.join(installed, "worker.env")).mode & 0o777, 0o600);
+    const workerEnv = readFileSync(path.join(installed, "worker.env"), "utf8");
+    const token = workerEnv.match(/^AXOFLOW_WORKER_TOKEN=([A-Za-z0-9]{48})$/m)[1];
+    const backendEnv = readFileSync(path.join(installed, "backend.env"), "utf8");
+    assert.ok(backendEnv.includes(`AXOFLOW_WORKER_TOKEN=${token}\n`));
+    assert.ok(backendEnv.includes(`AXOFLOW_WORKER_URL=http://127.0.0.1:${WORKER_PORT}\n`));
+    assert.doesNotMatch(workerEnv, /DATABASE|ANTHROPIC|TOOLS|STORAGE|PASSWORD/);
+    assert.ok(!`${first.stdout}${first.stderr}`.includes(token), "the token is not printed");
+    assert.match(first.stdout, /sudo bash .*worker-firewall\.sh install/);
+    const second = runSetup(["dev", "--apply"], { ...env, AXOFLOW_DOCKER: dockerStub(root, { volumeExists: true }) }, "");
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(readFileSync(path.join(installed, "worker.env"), "utf8"), workerEnv);
+    assert.equal(readFileSync(path.join(installed, "backend.env"), "utf8"), backendEnv);
+  });
+});
+
+test("a worker that cannot start does not fail or roll back the backend", async () => {
+  await withRoot((root) => {
+    const commit = "c".repeat(40);
+    const fixture = deployFixture(root, { images: [commit], healthy: [commit] });
+    mark(fixture, "fail-worker");
+    writeFileSync(path.join(fixture.installed, "worker.env"), "AXOFLOW_WORKER_TOKEN=unit\n", { mode: 0o600 });
+    const result = deploy_(fixture, commit);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /the worker could not be started/);
+    assert.equal(recorded(fixture), commit);
+    assert.ok(backendIsUp(fixture));
   });
 });

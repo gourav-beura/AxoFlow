@@ -8,6 +8,9 @@ import type {
   AnswersResponse,
   Application,
   ApprovalResponse,
+  Fill,
+  FillControlRequest,
+  FillList,
   Job,
   JobsResponse,
   LoginRequest,
@@ -93,7 +96,7 @@ type Reuse<T> = {
 // means the value that was sent with it.
 async function getJson<T>(
   path: string,
-  schemaName: "JobsResponse" | "Application" | "ProfileResponse" | "AnswersResponse",
+  schemaName: "JobsResponse" | "Application" | "ProfileResponse" | "AnswersResponse" | "Fill" | "FillList",
   options: RequestOptions,
   reuse?: Reuse<T>,
 ): Promise<Outcome<T>> {
@@ -416,6 +419,63 @@ export function approveJob(
 // Asks for the letter again, with a comment or none.
 export function sendBackJob(id: string, comment: string, options: RequestOptions): Promise<SaveOutcome<Job>> {
   return save<Job>(`/api/jobs/${encodeURIComponent(id)}/send-back`, { comment }, "Job", options);
+}
+
+// The forms being filled and, for one job, its fill (docs/adr/0062-live-filling.md).
+export function getFills(options: RequestOptions): Promise<Outcome<FillList>> {
+  return getJson<FillList>("/api/fills", "FillList", options);
+}
+
+const fillPath = (id: string): string => `/api/jobs/${encodeURIComponent(id)}/fill`;
+
+export function getFill(id: string, options: RequestOptions): Promise<Outcome<Fill>> {
+  return getJson<Fill>(fillPath(id), "Fill", options);
+}
+
+export type FrameOutcome =
+  | { readonly kind: "frame"; readonly number: number; readonly picture: Blob }
+  // Nothing newer came.
+  | { readonly kind: "none" }
+  // The job has no fill.
+  | { readonly kind: "gone" }
+  | { readonly kind: "failed" };
+
+// The server holds a request for up to 10 seconds, so the browser waits a little longer.
+const FRAME_TIMEOUT_MS = 15_000;
+
+// The newest picture of the employer's page after the one numbered `after`.
+export async function getFillFrame(id: string, after: number, options: RequestOptions): Promise<FrameOutcome> {
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(FRAME_TIMEOUT_MS)]);
+  try {
+    const response = await send(`${fillPath(id)}/frame?after=${String(after)}`, {
+      method: "GET",
+      headers: { Accept: "image/jpeg" },
+      cache: "no-store",
+      signal,
+    }, options);
+    if (response.status === 204) return { kind: "none" };
+    if (response.status === 404) return { kind: "gone" };
+    const number = Number(response.headers.get("AxoFlow-Frame"));
+    if (response.status !== 200 || !Number.isInteger(number) || number < 1 ||
+      !response.headers.get("Content-Type")?.startsWith("image/jpeg")) return { kind: "failed" };
+    return { kind: "frame", number, picture: await response.blob() };
+  } catch {
+    return { kind: "failed" };
+  }
+}
+
+// Fills the job's form. 409 means that the job can't be filled now.
+export function fillJob(id: string, options: RequestOptions): Promise<SaveOutcome<Fill>> {
+  return save<Fill>(fillPath(id), {}, "Fill", options);
+}
+
+// Pause, continue, carry on or stop. 409 means that the fill has moved on.
+export function controlFill(
+  id: string,
+  action: FillControlRequest["action"],
+  options: RequestOptions,
+): Promise<SaveOutcome<Fill>> {
+  return save<Fill>(`${fillPath(id)}/control`, { action }, "Fill", options);
 }
 
 // A report that gets no answer ends.

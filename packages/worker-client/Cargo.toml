@@ -1,0 +1,24 @@
+[package]
+name = "axoflow-worker-client"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Apply worker adapter: calls the browser worker that fills an employer's form."
+
+# An adapter: it talks to the one worker and nothing else (docs/adr/0062-live-filling.md). The core
+# (axoflow-pipeline) is the only workspace crate it depends on.
+[dependencies]
+axoflow-pipeline = { path = "../pipeline" }
+reqwest = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The tests answer the client from a socket on loopback.
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
+
+[package.metadata.axoflow]
+layer = "adapter"

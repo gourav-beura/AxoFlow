@@ -33,7 +33,7 @@ The numbers here are estimates until measured.
 | About 85 prepared applications a day | If 7 of 10 are approved and sent | R2, R13 |
 | Enough openings on platforms we fill | Guided jobs are filled by hand and will not scale. Supply on Greenhouse and Ashby for your criteria is unknown | R4 |
 | Batch review | At 30 seconds each, 60 approvals take 30 minutes, in 3 to 6 batches | R14 |
-| About 5 hours of browser time | One session, 5 minutes a job | R20, R24 |
+| About 5 hours of browser time | 5 minutes a job; five browsers at once would shorten it, not yet measured on real forms | R20, R24 |
 | Model capacity for about 85 jobs through three stations, and more for the Scout | Likely needs API keys rather than subscriptions | R12 |
 
 ## Requirements

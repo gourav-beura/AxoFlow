@@ -1,5 +1,22 @@
 {
   "name": "@axoflow/worker",
   "version": "0.0.0",
-  "private": true
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "check": "npm run lint && npm run test",
+    "lint": "tsc --noEmit && eslint .",
+    "test": "node --test --test-concurrency=2 'test/*.test.mjs'",
+    "coverage": "node --test --test-concurrency=2 --experimental-test-coverage 'test/*.test.mjs'"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0"
+  }
 }

@@ -80,7 +80,7 @@ Feature: Preparing and approving applications
     When I press Apply on it
     Then a letter is written, checked in code and reviewed
     And it waits for me on the job page
-    And nothing is filled in or sent
+    And nothing is sent
 
   @R14
   Scenario: I approve the letter I read

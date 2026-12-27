@@ -1,5 +1,52 @@
 // Generated from packages/api/openapi.json. Do not edit by hand.
 
+export type FillOffer = "not_set_up" | "not_yours" | "not_supported" | "not_applied" | "not_listed" | "no_profile" | "full" | "can_start";
+
+export type FillState = "waiting" | "opening" | "filling" | "pausing" | "paused" | "needs_you" | "done" | "ended";
+
+export type FillReason = "captcha" | "check_blocked" | "unknown_page" | "stopped" | "job_changed" | "parked" | "time_limit" | "restarted" | "not_open" | "closed" | "browser_unavailable" | "browser_crashed" | null;
+
+export type FillField = {
+  label: string;
+  required: boolean;
+  status: "waiting" | "typing" | "filled" | "already_there" | "left_for_you" | "could_not_fill";
+  note: "choice" | "file" | "question" | "not_in_profile" | "name_unclear" | "has_other_text" | null;
+};
+
+export type FillSession = {
+  id: string;
+  state: FillState;
+  reason: FillReason;
+  startedAt: Time;
+  fields: readonly FillField[];
+};
+
+export type Fill = {
+  offer: FillOffer;
+  host: string | null;
+  session: FillSession | null;
+};
+
+export type FillRow = {
+  jobId: string;
+  company: string | null;
+  title: string | null;
+  state: FillState;
+  reason: FillReason;
+  position: number | null;
+  filled: number;
+  total: number;
+  startedAt: Time;
+};
+
+export type FillList = {
+  fills: readonly FillRow[];
+};
+
+export type FillControlRequest = {
+  action: "pause" | "continue" | "carry_on" | "stop";
+};
+
 export type Stage = "found" | "shortlisted" | "drafted" | "awaiting_approval" | "ready" | "submitting" | "waiting_code" | "filled" | "with_you" | "submitted" | "confirmed" | "needs_you" | "saved" | "skipped" | "failed";
 
 export type Outcome = "pending" | "callback" | "interview" | "offer" | "rejected" | null;

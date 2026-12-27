@@ -15,7 +15,7 @@ You are a candidate who needs help finding jobs.
 5. **It keeps track.** It follows every application's replies in your mailbox. You can open a reply and read it. Each day it tells you where the search stands.
 6. **It writes cold emails.** Paste the text of a LinkedIn profile and get a draft email written from your own profile. You send it. Your own LinkedIn profile is saved from its PDF export.
 
-All browser work runs in [CloakBrowser](adr/0003-cloakbrowser.md), a browser built to avoid bot detection.
+Forms are filled in plain Chromium on the server ([ADR-0062](adr/0062-live-filling.md)). Nothing hides that it is automated, so some sites may refuse it, and you then apply in your own browser.
 
 ## Where each part stands
 
@@ -26,6 +26,7 @@ All browser work runs in [CloakBrowser](adr/0003-cloakbrowser.md), a browser bui
 | Applies daily at a set time | Apply loop | Designed |
 | Cover letter written, checked and approved by you | [ADR-0061](adr/0061-writer-and-reviewer.md) | Built |
 | Kanban board, live card | Dashboard | Designed |
+| Contact details filled into a Greenhouse form while you watch | [ADR-0062](adr/0062-live-filling.md) | Built. Nothing is submitted |
 | Fill together, guided for other platforms | [ADR-0010](adr/0010-guided-mode.md) | Proposed |
 | Tracks replies, daily digest | Reply watch, Tracker, Digest | Designed |
 | Cold-email drafts, saved profile | [ADR-0011](adr/0011-outreach-drafts.md) | Proposed |

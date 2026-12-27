@@ -1,0 +1,10 @@
+{
+  "id": "0f0e0d0c0b0a09080706050403020100",
+  "state": "needs_you",
+  "reason": "captcha",
+  "formVersion": 1,
+  "fields": [
+    { "key": "f1", "domId": "first_name", "label": "First Name*", "kind": "text", "required": true, "status": "waiting", "note": null },
+    { "key": "f2", "domId": null, "label": "Resume/CV*", "kind": "file", "required": true, "status": "left_for_you", "note": "file" }
+  ]
+}

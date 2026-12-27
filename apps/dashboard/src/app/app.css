@@ -2284,3 +2284,154 @@ textarea.inp {
 .textLayer[data-main-rotation="270"] {
   transform: rotate(270deg) translateX(-100%);
 }
+
+/* The Live tab and Filling now (docs/adr/0062-live-filling.md). The browser frame is the prototype's. */
+.liverow p {
+  margin: 0;
+}
+.browser {
+  background: #fbfbfd;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  color: #1d1d1f;
+}
+.btitle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  height: 40px;
+  background: #f0f0f4;
+  border-bottom: 1px solid #e0e0e6;
+}
+.lights {
+  display: flex;
+  gap: 6px;
+}
+.lights i {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background: #ff5f57;
+}
+.lights i:nth-child(2) {
+  background: #febc2e;
+}
+.lights i:nth-child(3) {
+  background: #28c840;
+}
+.url {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+}
+.url span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 380px;
+  width: 100%;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: #e3e3e8;
+  color: #4f4f54;
+  font-size: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* The picture keeps its shape at every width. */
+.bview {
+  aspect-ratio: 1280 / 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bview img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.bview .small {
+  color: #4f4f54;
+}
+.livefields,
+.filling ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.livefields li,
+.filling li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.livefields li:last-child,
+.filling li:last-child {
+  border-bottom: 0;
+}
+.livefields li > span:first-child,
+.filling li > a {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+/* On a narrow screen the name has the state under it, and Stop stays beside both. */
+@media (max-width: 599px) {
+  .filling li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .filling li > a,
+  .filling li > .fstate {
+    grid-column: 1;
+  }
+  .filling li > .btn {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}
+/* A link inside a sentence: the underline tells it apart from the words around it. */
+.textlink {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.filling li[data-state="needs_you"] .fstate {
+  color: var(--orange-fg);
+  font-weight: 600;
+}
+.filling .chead {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.filling .refused {
+  margin: 0;
+  padding: 10px 14px 0;
+}
+/* With no "Show all" under it, the line is the last thing in the card. */
+.filling .refused:last-child {
+  padding-bottom: 10px;
+}
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.apply-note {
+  margin: 0;
+}
+/* A fill that needs you: the note is orange. */
+.note.warn {
+  background: var(--orange-bg);
+  border-color: transparent;
+  color: var(--orange-fg);
+}

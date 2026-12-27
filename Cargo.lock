@@ -170,6 +170,7 @@ dependencies = [
  "axoflow-reporting",
  "axoflow-resume",
  "axoflow-storage",
+ "axoflow-worker-client",
  "axum",
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -258,6 +259,17 @@ dependencies = [
  "reqwest",
  "rusty-s3",
  "sha2",
+ "tokio",
+]
+
+[[package]]
+name = "axoflow-worker-client"
+version = "0.0.0"
+dependencies = [
+ "axoflow-pipeline",
+ "reqwest",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

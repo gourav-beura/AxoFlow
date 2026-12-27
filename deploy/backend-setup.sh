@@ -12,7 +12,8 @@
 # entry, the Forgejo nginx or the two site containers. It prints no secret. A second --apply keeps the existing secrets and volumes and adds no second
 # cron entry. It also makes the file store's secrets (minio.env) and volume, adds the storage lines that backend.env does
 # not have, and pulls the store's image, so that a deploy needs no registry. See docs/deploy.md and
-# docs/adr/0049-resume-files-in-minio.md.
+# docs/adr/0049-resume-files-in-minio.md. It makes the worker's token (worker.env) and tells the backend where the
+# worker is, and says how to install the worker's firewall when it is missing (docs/adr/0062-live-filling.md).
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -198,6 +199,9 @@ fi
 if ! container_running "$AXOFLOW_MINIO_CONTAINER" && ! port_is_free "$AXOFLOW_MINIO_PORT"; then
   stop "port $AXOFLOW_MINIO_PORT (the file store on 127.0.0.1) is used by something else"
 fi
+if ! container_running "$AXOFLOW_WORKER_CONTAINER" && ! port_is_free "$AXOFLOW_WORKER_PORT"; then
+  stop "port $AXOFLOW_WORKER_PORT (the worker on 127.0.0.1) is used by something else"
+fi
 # The dashboard port: a running backend from before the dashboard does not hold it, so a running container is no proof.
 # The port is ours only when it answers with the dashboard's own refusal.
 if ! port_is_free "$AXOFLOW_DASHBOARD_PORT" && ! dashboard_port_is_ours; then
@@ -273,6 +277,30 @@ if "$AXOFLOW_DOCKER" image inspect "$AXOFLOW_MINIO_IMAGE" >/dev/null 2>&1; then
   have_image=1
 fi
 
+# The worker's token is in worker.env, and backend.env names the worker and holds the same token.
+have_worker_env=0
+[[ -f "$AXOFLOW_DIR/worker.env" ]] && have_worker_env=1
+need_worker_lines=0
+for name in AXOFLOW_WORKER_URL AXOFLOW_WORKER_TOKEN; do
+  if (( have_worker_env == 0 || have_backend_env == 0 )) || ! grep -q "^$name=" "$AXOFLOW_DIR/backend.env"; then
+    need_worker_lines=1
+  fi
+done
+# The worker tries to reach the server's tailnet address, and refuses to fill if it can. With no address it refuses too,
+# so a worker.env that has none gets one on a later run.
+tailnet_address=$("$AXOFLOW_TAILSCALE" ip -4 2>/dev/null | head -n 1 || true)
+[[ "$tailnet_address" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || tailnet_address=""
+add_tailnet_address=0
+if (( have_worker_env == 1 )) && [[ -n "$tailnet_address" ]] &&
+  ! grep -q '^AXOFLOW_WORKER_TAILNET_ADDRESS=.' "$AXOFLOW_DIR/worker.env"; then
+  add_tailnet_address=1
+fi
+firewall_installed=0
+if command -v "$AXOFLOW_SYSTEMCTL" >/dev/null 2>&1 &&
+  "$AXOFLOW_SYSTEMCTL" is-active --quiet axoflow-worker-firewall.service >/dev/null 2>&1; then
+  firewall_installed=1
+fi
+
 # The dashboard login: asked for only when backend.env has no valid one, and checked before any change. Only --apply
 # reads it.
 need_login=0
@@ -320,6 +348,21 @@ if (( minio_volume_exists == 1 )); then
   echo "  volume    keep $AXOFLOW_MINIO_VOLUME (it exists)"
 else
   echo "  volume    create the external volume $AXOFLOW_MINIO_VOLUME"
+fi
+if (( have_worker_env == 0 )); then
+  echo "  worker    generate worker.env (mode 600) with the worker's token"
+else
+  echo "  worker    keep the existing worker.env"
+fi
+if (( add_tailnet_address == 1 )); then
+  echo "  worker    add the server's tailnet address to worker.env, which has none"
+fi
+if (( need_worker_lines == 1 )); then
+  echo "  worker    add the worker's address and token to backend.env"
+fi
+echo "  port      the worker on 127.0.0.1:$AXOFLOW_WORKER_PORT only, with no Tailscale entry"
+if (( firewall_installed == 0 )); then
+  echo "  firewall  missing: filling stays off until you run, once: sudo bash $script_dir/worker-firewall.sh install"
 fi
 echo "  files     copy backend-deploy.sh, backend-backup.sh, backend-restore.sh, backend-env.sh and backend.compose.yml"
 if (( volume_exists == 1 )); then
@@ -437,6 +480,36 @@ if (( need_storage_lines == 1 )); then
   echo "added the storage lines to backend.env"
 fi
 
+if (( have_worker_env == 0 )); then
+  worker_token=$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(48)))')
+  printf '%s\n' "AXOFLOW_WORKER_TOKEN=$worker_token" "AXOFLOW_WORKER_TAILNET_ADDRESS=$tailnet_address" \
+    >"$AXOFLOW_DIR/worker.env.tmp"
+  chmod 600 "$AXOFLOW_DIR/worker.env.tmp"
+  mv "$AXOFLOW_DIR/worker.env.tmp" "$AXOFLOW_DIR/worker.env"
+  unset worker_token
+  echo "generated worker.env"
+fi
+if (( add_tailnet_address == 1 )); then
+  # The token stays, and goes from file to file.
+  sed '/^AXOFLOW_WORKER_TAILNET_ADDRESS=/d' "$AXOFLOW_DIR/worker.env" >"$AXOFLOW_DIR/worker.env.tmp"
+  echo "AXOFLOW_WORKER_TAILNET_ADDRESS=$tailnet_address" >>"$AXOFLOW_DIR/worker.env.tmp"
+  chmod 600 "$AXOFLOW_DIR/worker.env.tmp"
+  mv "$AXOFLOW_DIR/worker.env.tmp" "$AXOFLOW_DIR/worker.env"
+  echo "added the tailnet address to worker.env"
+fi
+if (( need_worker_lines == 1 )); then
+  # Every other line is kept as it is. The token goes from file to file, so it is in no argument.
+  sed '/^AXOFLOW_WORKER_/d' "$AXOFLOW_DIR/backend.env" >"$AXOFLOW_DIR/backend.env.tmp"
+  if [[ -s "$AXOFLOW_DIR/backend.env.tmp" && -n "$(tail -c 1 "$AXOFLOW_DIR/backend.env.tmp")" ]]; then
+    echo >>"$AXOFLOW_DIR/backend.env.tmp"
+  fi
+  echo "AXOFLOW_WORKER_URL=http://127.0.0.1:$AXOFLOW_WORKER_PORT" >>"$AXOFLOW_DIR/backend.env.tmp"
+  sed -n '/^AXOFLOW_WORKER_TOKEN=/p' "$AXOFLOW_DIR/worker.env" >>"$AXOFLOW_DIR/backend.env.tmp"
+  chmod 600 "$AXOFLOW_DIR/backend.env.tmp"
+  mv "$AXOFLOW_DIR/backend.env.tmp" "$AXOFLOW_DIR/backend.env"
+  echo "added the worker lines to backend.env"
+fi
+
 install -m 755 "$script_dir/backend-deploy.sh" "$AXOFLOW_DIR/backend-deploy.sh"
 install -m 755 "$script_dir/backend-backup.sh" "$AXOFLOW_DIR/backend-backup.sh"
 install -m 755 "$script_dir/backend-restore.sh" "$AXOFLOW_DIR/backend-restore.sh"
@@ -486,6 +559,22 @@ if [[ "$dashboard_use" != ours ]]; then
 fi
 
 date -u +%Y-%m-%dT%H:%M:%SZ >"$AXOFLOW_DIR/setup-done"
+
+if ! grep -q '^AXOFLOW_WORKER_TAILNET_ADDRESS=.' "$AXOFLOW_DIR/worker.env"; then
+  cat <<EOW
+
+Filling forms is off: the worker will not fill without this server's tailnet address, and 'tailscale ip -4' gave none.
+Check that Tailscale is up, then run this setup again with --apply, before the next deploy.
+EOW
+fi
+
+if (( firewall_installed == 0 )); then
+  cat <<EOW
+
+Filling forms is off: the worker's firewall is not installed. The backend deploys and works without it. Run once:
+  sudo bash $script_dir/worker-firewall.sh install
+EOW
+fi
 
 cat <<EOI
 

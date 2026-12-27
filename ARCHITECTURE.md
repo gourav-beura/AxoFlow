@@ -1,6 +1,6 @@
 # Architecture
 
-Status: design. Job screening, the four company feeds, the stage rules and the Postgres adapter are built, in `packages/pipeline`, `packages/feeds` and `packages/db` ([ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md)).
+Status: design. Job screening, the four company feeds, the stage rules and the Postgres adapter are built, in `packages/pipeline`, `packages/feeds` and `packages/db` ([ADR-0033](docs/adr/0033-postgres-adapter-and-stage-rules.md)). The first part of the apply worker is built too: it fills the contact details of a Greenhouse form and cannot submit ([ADR-0062](docs/adr/0062-live-filling.md)).
 
 AxoFlow finds jobs and applies to them, on a schedule or when given a link. It is run like a software factory: Hermes drives the loops, each station does one job, and Postgres holds every application's stage.
 
@@ -12,7 +12,7 @@ flowchart TD
     T <--> DB
     T --> A[Scout, Writer, Reviewer, Tracker, Outreach: LLM agents]
     T --> W[Apply worker: form reader, filler, gate, code lookup]
-    W --> B[CloakBrowser]
+    W --> B[Chromium]
     D[Dashboard: approve and watch] <--> DB
     DB --> S[Google Sheet]
     MAIL[Your mailbox] -->|reply watch, read only| DB
@@ -32,7 +32,7 @@ Only the backend writes to the stage. The dashboard and the worker go through it
 
 Stage rules live in the core crate, `packages/pipeline` (`axoflow-pipeline`), and the backend calls them ([ADR-0027](docs/adr/0027-engineering-rules.md)). Every Rust crate is one of three kinds: `core` holds rules and types, does no input or output, and is built without the standard library ([ADR-0028](docs/adr/0028-core-without-std.md)); `adapter` talks to one outside thing, such as Postgres or a job feed; `app` is a program that connects them. Core depends on no workspace crate, an adapter on the core only, and an app on the core and adapters. The rules are in [engineering-rules.md](docs/engineering-rules.md). New crates are added when a job needs them, not in advance.
 
-In dev the backend serves the dashboard API and the built dashboard on tailnet port 8446 ([ADR-0041](docs/adr/0041-dashboard-address-and-login.md)). Tailscale is the outer check, and an account with a password and a session cookie decides who is asking ([ADR-0047](docs/adr/0047-accounts.md)). A profile, résumé, answer or job belongs to one account; a posting is saved once and shared. The job routes only read. The account, session, profile and answers routes are the only writes to what is stored. `POST /api/reports` passes the same checks as a write and stores nothing. The upload is the only call to the Claude API ([ADR-0044](docs/adr/0044-resume-reading-and-profile.md)). The web app and its backend run on cephi-server behind Nginx, a load balancer and a reverse proxy, and the apply worker reaches the backend over gRPC, which is built with the worker job. Backend services will talk to each other over gRPC once there is a second one ([ADR-0037](docs/adr/0037-tools-server-and-grpc.md)). The dev tools server runs on cephi-server in its own container with its own Postgres, reached by Hermes on tailnet port 8444 ([ADR-0040](docs/adr/0040-backend-on-cephi-server.md)). Postgres is there too, and a MinIO of AxoFlow's own that holds the résumé files ([ADR-0049](docs/adr/0049-resume-files-in-minio.md)): Postgres holds who owns each one, its name, size and SHA-256, and only the backend reads the store. Hermes, Magnitude, the other AI services, the apply worker and CloakBrowser run on the ZBook. The web app is reachable only through Tailscale ([ADR-0025](docs/adr/0025-two-hosts-grpc-nginx.md)). Dev is the app on port 8446, built from the `dev` branch; `https://cephilab.tail6bc98a.ts.net/job-dev/` redirects to it ([ADR-0050](docs/adr/0050-job-dev-redirects-to-the-dev-app.md)). Prod is the sample-data React dashboard at `https://cephilab.tail6bc98a.ts.net/jobs/` from `main` ([ADR-0030](docs/adr/0030-axoflow-path-urls.md), [ADR-0039](docs/adr/0039-both-sites-react-dashboard.md)). The dashboard only reads the state and sends your actions, so closing it stops nothing. Each call to the Claude API is traced to a Langfuse on cephi-server, at `https://cephilab.tail6bc98a.ts.net/llmops`, with the contact details removed from the instruction and the answer; a trace that cannot be sent is dropped and changes nothing else ([ADR-0055](docs/adr/0055-langfuse-traces.md)). The trace of a signed-in person's call names their email as the user ID and their sign-in as the session ([ADR-0056](docs/adr/0056-trace-users-and-sessions.md)). The backend's failures and the dashboard's errors go to GlitchTip, and the dashboard's page views to Umami, always through the backend, with no message, address or account in them; a report that cannot be sent is dropped ([ADR-0057](docs/adr/0057-reporting-through-the-backend.md)).
+In dev the backend serves the dashboard API and the built dashboard on tailnet port 8446 ([ADR-0041](docs/adr/0041-dashboard-address-and-login.md)). Tailscale is the outer check, and an account with a password and a session cookie decides who is asking ([ADR-0047](docs/adr/0047-accounts.md)). A profile, résumé, answer or job belongs to one account; a posting is saved once and shared. The job routes only read. The account, session, profile and answers routes are the only writes to what is stored. `POST /api/reports` passes the same checks as a write and stores nothing. The upload is the only call to the Claude API ([ADR-0044](docs/adr/0044-resume-reading-and-profile.md)). The web app and its backend run on cephi-server behind Nginx, a load balancer and a reverse proxy, and the backend calls the apply worker over HTTP on the server's loopback ([ADR-0062](docs/adr/0062-live-filling.md)). Backend services will talk to each other over gRPC once there is a second one ([ADR-0037](docs/adr/0037-tools-server-and-grpc.md)). The dev tools server runs on cephi-server in its own container with its own Postgres, reached by Hermes on tailnet port 8444 ([ADR-0040](docs/adr/0040-backend-on-cephi-server.md)). Postgres is there too, and a MinIO of AxoFlow's own that holds the résumé files ([ADR-0049](docs/adr/0049-resume-files-in-minio.md)): Postgres holds who owns each one, its name, size and SHA-256, and only the backend reads the store. Hermes, Magnitude and the other AI services run on the ZBook; the apply worker and its browsers run on cephi-server. The web app is reachable only through Tailscale ([ADR-0025](docs/adr/0025-two-hosts-grpc-nginx.md)). Dev is the app on port 8446, built from the `dev` branch; `https://cephilab.tail6bc98a.ts.net/job-dev/` redirects to it ([ADR-0050](docs/adr/0050-job-dev-redirects-to-the-dev-app.md)). Prod is the sample-data React dashboard at `https://cephilab.tail6bc98a.ts.net/jobs/` from `main` ([ADR-0030](docs/adr/0030-axoflow-path-urls.md), [ADR-0039](docs/adr/0039-both-sites-react-dashboard.md)). The dashboard only reads the state and sends your actions, so closing it stops nothing. Each call to the Claude API is traced to a Langfuse on cephi-server, at `https://cephilab.tail6bc98a.ts.net/llmops`, with the contact details removed from the instruction and the answer; a trace that cannot be sent is dropped and changes nothing else ([ADR-0055](docs/adr/0055-langfuse-traces.md)). The trace of a signed-in person's call names their email as the user ID and their sign-in as the session ([ADR-0056](docs/adr/0056-trace-users-and-sessions.md)). The backend's failures and the dashboard's errors go to GlitchTip, and the dashboard's page views to Umami, always through the backend, with no message, address or account in them; a report that cannot be sent is dropped ([ADR-0057](docs/adr/0057-reporting-through-the-backend.md)).
 
 ## Who decides what
 
@@ -172,11 +172,13 @@ Hermes itself runs on the local model that Magnitude serves on the host ([ADR-00
 
 ## The browser
 
-One CloakBrowser does every browser job: reading forms, filling them, the live view and pages that have no feed ([ADR-0003](docs/adr/0003-cloakbrowser.md)). The ingest script uses public feeds first, so listing jobs does not need it.
+The apply worker fills forms in plain Chromium ([ADR-0062](docs/adr/0062-live-filling.md)), up to five at once, each with its own browser process, profile folder and virtual screen. It runs on cephi-server in a container beside the backend, which calls it over HTTP on loopback with a token. The ingest script uses public feeds first, so listing jobs does not need a browser.
 
-- The free key allows one session, so the worker holds one browser lease and runs one job at a time. The daily run, a link you are filling together and a guided page read all wait for it. A job you sent gets the next turn.
-- Sites still block it, and it failed on more than half of one independent test's sites. A blocked page goes to `needs_you`, where you take over in the live view or fill the job from its answer sheet.
+- Nothing can submit: no code clicks a button, every request that sends data is aborted, navigation is aborted once the form is read, and submit events are stopped.
+- Two walls keep a page off the private network: only listed hosts resolve in the browser, and a firewall on the server drops the container's traffic towards private addresses. The worker refuses to fill when either is missing.
+- A CAPTCHA stops that form and tells the person. The worker never touches it. Sites may refuse an automated browser.
 - Nothing in it logs into LinkedIn ([ADR-0011](docs/adr/0011-outreach-drafts.md)).
+- Submitting, take-over, reading unfamiliar pages for a guided job and other platforms are not built.
 
 ## When things go wrong
 
@@ -216,7 +218,7 @@ Below the saved profile, the page holds your application answers: the questions 
 
 Home, the board and the job page read `GET /api/jobs` and `GET /api/jobs/{id}`, and reload every 30 seconds while the tab is visible. The list is compressed, and an unchanged one is not sent again ([ADR-0059](docs/adr/0059-faster-job-list.md)). The Tailscale prod site at `/jobs/` has no API and shows labelled sample data ([ADR-0042](docs/adr/0042-dashboard-reads-the-api.md), [ADR-0050](docs/adr/0050-job-dev-redirects-to-the-dev-app.md)).
 
-The first page is Home, at `/`: every job found, best match first or newest first, as cards or a list, with search and filters by source, location and remote ([ADR-0054](docs/adr/0054-home-opens-first.md)). A backend task scores the found jobs against the candidate's profile with Claude in batches, within 1 US dollar a day that the database enforces, and the score only orders and explains ([ADR-0058](docs/adr/0058-match-scores.md)). Apply on a found job's card moves it to `shortlisted`, keeps it held and releases it to the Writer and Reviewer; you read the cover letter on the job page and approve it, and nothing is filled in or sent until an apply worker exists ([ADR-0060](docs/adr/0060-apply-queue.md), [ADR-0061](docs/adr/0061-writer-and-reviewer.md)). A side panel for details comes later. The Jobs page, at `/jobs`, is a Kanban board where a card moves as its stage changes.
+The first page is Home, at `/`: every job found, best match first or newest first, as cards or a list, with search and filters by source, location and remote ([ADR-0054](docs/adr/0054-home-opens-first.md)). A backend task scores the found jobs against the candidate's profile with Claude in batches, within 1 US dollar a day that the database enforces, and the score only orders and explains ([ADR-0058](docs/adr/0058-match-scores.md)). Apply on a found job's card moves it to `shortlisted`, keeps it held and releases it to the Writer and Reviewer; you read the cover letter on the job page and approve it, and nothing is sent, because AxoFlow cannot submit yet ([ADR-0060](docs/adr/0060-apply-queue.md), [ADR-0061](docs/adr/0061-writer-and-reviewer.md)). On a Greenhouse job, Apply also starts filling the employer's form with your contact details; the job page's Live tab and Home's "Filling now" show it ([ADR-0062](docs/adr/0062-live-filling.md)). A side panel for details comes later. The Jobs page, at `/jobs`, is a Kanban board where a card moves as its stage changes.
 
 | Column | Stages |
 |---|---|
@@ -231,7 +233,7 @@ The first page is Home, at `/`: every job found, best match first or newest firs
 
 Click a card to open the application:
 
-- **Live:** the form being filled, with take-over for CAPTCHAs and questions. Afterwards, the screenshots and what was entered.
+- **Live:** the form being filled, the state of each field, and Pause and Stop. Take-over for CAPTCHAs and questions, and the screenshots kept afterwards, are not built.
 - **Brief:** the answers, the review and the approve button.
 - **Answer sheet:** for a guided job, each field with a copy button, and Mark submitted.
 - **Replies:** the emails for this application, readable here.
@@ -249,7 +251,7 @@ Other pages:
 
 Paste a link and Run now are on the Home and Jobs pages. Ask Axo opens a chat with Hermes from any page.
 
-The host runs Ubuntu, so the live view uses CloakBrowser Manager's web viewer, which runs on Linux (Docker). This is not yet tried. Taking over needs the browser lease, so the worker pauses its own steps while you type.
+The live view is a series of pictures of the worker's page, which the dashboard reads through the backend ([ADR-0062](docs/adr/0062-live-filling.md)). Fills and pictures are kept in the backend's memory only. Taking over is not built.
 
 ## Résumé and memory
 

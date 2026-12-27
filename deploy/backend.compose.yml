@@ -4,6 +4,10 @@
 # port. Its two listeners are on loopback: the tools endpoint, and the dashboard (the API and the built page) that
 # Tailscale Serve reaches on the tailnet address. Postgres and MinIO publish on 127.0.0.1 only. No container joins the
 # Forgejo network.
+#
+# The worker (docs/adr/0062-live-filling.md) has a profile of its own, so no other `up` starts or stops it: a worker
+# that fails leaves the backend as it is. It is on a network of its own, whose bridge deploy/worker-firewall.sh walls
+# off, and it publishes on 127.0.0.1 only.
 
 services:
   db:
@@ -50,6 +54,49 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  worker:
+    profiles: ["worker"]
+    image: ${AXOFLOW_WORKER_IMAGE}
+    container_name: ${AXOFLOW_WORKER_CONTAINER}
+    restart: unless-stopped
+    # Its token and the server's tailnet address, and no other secret.
+    # Not required, so that a folder from before the worker still loads; a worker without its token does not start.
+    env_file:
+      - path: worker.env
+        required: false
+    environment:
+      AXOFLOW_WORKER_HOST: "0.0.0.0"
+      AXOFLOW_WORKER_PORT: "8161"
+    ports:
+      - "127.0.0.1:${AXOFLOW_WORKER_PORT}:8161"
+    networks:
+      - worker
+    # Public resolvers, so that no name lookup needs an address the firewall drops.
+    dns:
+      - 1.1.1.1
+      - 9.9.9.9
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+    # Reaps the browsers' and screens' processes.
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=1g
+    shm_size: 1g
+    cpus: ${AXOFLOW_WORKER_CPUS}
+    mem_limit: 8g
+    pids_limit: 2048
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   backend:
     image: ${AXOFLOW_BACKEND_IMAGE}
     container_name: ${AXOFLOW_BACKEND_CONTAINER}
@@ -83,3 +130,10 @@ volumes:
   axoflow-minio:
     external: true
     name: ${AXOFLOW_MINIO_VOLUME}
+
+networks:
+  worker:
+    name: ${AXOFLOW_WORKER_NETWORK}
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: ${AXOFLOW_WORKER_BRIDGE}

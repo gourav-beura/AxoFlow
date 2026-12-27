@@ -25,3 +25,4 @@ A letter is the one part of an application that can be written and checked befor
 - The apply worker must decide what releases an approved job.
 - A name that is also a common word, such as Will, makes every sentence with that word fail the check. The job ends in `needs_you` and you write that letter yourself.
 - Form answers, the résumé order and editing by hand are later parts.
+- [ADR-0062](0062-live-filling.md) adds filling: Apply also types the contact details into a Greenhouse form. It does not wait for the letter or the approval, and nothing is submitted.

@@ -2103,6 +2103,11 @@ textarea.inp {
 [data-reduced-motion="reduce"] .btn[aria-disabled="true"]:active {
   opacity: 0.5;
 }
+/* The busy button is aria-disabled too, so the rule above dims it on a press. This one, after it and with one more
+   class, keeps "Searching…" at full strength (see .run-now above). */
+[data-reduced-motion="reduce"] .run-now .btn[aria-busy="true"]:active {
+  opacity: 1;
+}
 [data-reduced-motion="reduce"] .star-border:active {
   transform: none;
 }

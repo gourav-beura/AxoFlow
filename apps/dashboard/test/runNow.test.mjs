@@ -1,6 +1,7 @@
 // "Run now" on Home (docs/adr/0063-run-now.md): the press, the searching state, the wait, the result and the failure.
 // Every job and company here is invented.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { createApp } from "./render.mjs";
 
@@ -202,4 +203,15 @@ test("a finished search says how many new jobs matched this account, and nothing
   const unknown = await open(PULL({ lastFinished: { at: LATER, boardsRead: 1068, boards: 1068, newJobs: null } }));
   assert.doesNotMatch(unknown.doc.getElementById("content").querySelector(".pull-line").textContent, /matched\./);
   await unknown.unmount();
+});
+
+test("under reduced motion, a press on Searching… keeps the button at full strength", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  // The dimmed rule for a button that is off also matches the busy button (aria-disabled), with the same specificity,
+  // so the busy one needs its own rule after it.
+  const dimmed = css.indexOf('[data-reduced-motion="reduce"] .btn[aria-disabled="true"]:active');
+  const busy = css.indexOf('[data-reduced-motion="reduce"] .run-now .btn[aria-busy="true"]:active');
+  assert.ok(dimmed > 0, "the reduced-motion dimmed rule is there");
+  assert.ok(busy > dimmed, "the busy rule comes after it");
+  assert.match(css.slice(busy, css.indexOf("}", busy)), /opacity: 1;/);
 });

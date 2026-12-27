@@ -386,7 +386,8 @@ impl Store {
     /// Closes every pull that is still open, when no account is left that could be searched: each account with saved
     /// job titles must be in `refused`, the ones the rules leave out. So a search that waits to go on is not left open
     /// when nobody can be searched. The check and the close take the lock, so a press that commits meanwhile is not
-    /// closed unsearched, and an account that saves titles after `refused` was read keeps the search open.
+    /// closed unsearched, and an account that saves titles after `refused` was read keeps the search open. A search
+    /// closed before it read a board loses its accounts' rows, so none is marked as searched by it.
     pub async fn close_open_pulls(&self, now_ms: i64, refused: &[i64]) -> Result<(), Error> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -395,6 +396,13 @@ impl Store {
             .await?;
         let titled: Vec<i64> = sqlx::query_scalar(CANDIDATES).fetch_all(&mut *tx).await?;
         if titled.iter().all(|account| refused.contains(account)) {
+            // A search that read no board searched no one, so its accounts' rows go: none is marked as searched by it.
+            sqlx::query(
+                "DELETE FROM pull_accounts WHERE pull_id IN \
+                 (SELECT id FROM pulls WHERE finished_at_ms IS NULL AND boards_read = 0)",
+            )
+            .execute(&mut *tx)
+            .await?;
             sqlx::query("UPDATE pulls SET finished_at_ms = $1 WHERE finished_at_ms IS NULL")
                 .bind(now_ms)
                 .execute(&mut *tx)

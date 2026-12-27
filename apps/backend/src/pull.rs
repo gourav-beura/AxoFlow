@@ -146,13 +146,14 @@ pub async fn pull_at(
     open: &OpenReads,
     times: PullTimes,
 ) -> Result<bool, Error> {
-    let candidates = wanted_by_account(store).await?;
+    // The titled accounts are read once, so the ones left out are exactly the ones judged here.
+    let titled = store.candidates().await?;
+    let (candidates, left_out) = wanted_by_account(store, &titled).await?;
     if candidates.is_empty() {
-        // No account can be searched, so a search that waits to go on is closed rather than left open. The accounts with
-        // saved titles are then all ones the rules leave out, and a title saved meanwhile keeps the search open.
-        let titled = store.candidates().await?;
+        // No account can be searched, so a search that waits to go on is closed rather than left open. A title saved
+        // after `titled` was read is not one of the left-out accounts, so it keeps the search open.
         store
-            .close_open_pulls(store.now_ms().await?, &titled)
+            .close_open_pulls(store.now_ms().await?, &left_out)
             .await?;
         return Ok(false);
     }
@@ -176,11 +177,15 @@ pub async fn pull_at(
     Ok(true)
 }
 
-/// What each candidate is looking for. One whose stored answers or profile the rules refuse is left out, and only the
-/// account's ID is logged.
-async fn wanted_by_account(store: &Store) -> Result<Vec<(i64, Wanted)>, Error> {
+/// What each titled account is looking for. The accounts the rules leave out are returned as the second list: one with no
+/// title in its answers, or one whose stored answers or profile the rules refuse. Only the account's ID is logged.
+async fn wanted_by_account(
+    store: &Store,
+    titled: &[i64],
+) -> Result<(Vec<(i64, Wanted)>, Vec<i64>), Error> {
     let mut all = Vec::new();
-    for account in store.candidates().await? {
+    let mut left_out = Vec::new();
+    for &account in titled {
         let read = async {
             let answers = store.answers(account).await?;
             let profile = store.profile(account).await?;
@@ -191,14 +196,17 @@ async fn wanted_by_account(store: &Store) -> Result<Vec<(i64, Wanted)>, Error> {
         };
         match read.await {
             Ok(Some(found)) => all.push((account, found)),
-            Ok(None) => {}
-            Err(Error::StoredAnswers | Error::StoredProfile) => eprintln!(
-                "pull: left out account {account}: its stored answers or profile are not ones the rules accept"
-            ),
+            Ok(None) => left_out.push(account),
+            Err(Error::StoredAnswers | Error::StoredProfile) => {
+                eprintln!(
+                    "pull: left out account {account}: its stored answers or profile are not ones the rules accept"
+                );
+                left_out.push(account);
+            }
             Err(error) => return Err(error),
         }
     }
-    Ok(all)
+    Ok((all, left_out))
 }
 
 /// Boards read one after the other, with a pause between them.

@@ -1853,3 +1853,106 @@ async fn run_now_passes_the_checks_of_a_write_and_is_409_while_no_search_can_sta
     // Once a search finished, the 30 minutes (or a scheduled search) refuse a press.
     assert_eq!(press(addr, &theirs, "{}").await.status, 409);
 }
+
+/// Run now (docs/adr/0063-run-now.md): on a server whose search is off, a press is answered 409 `search_not_started`
+/// even for an owner with saved titles, and starts nothing.
+#[tokio::test]
+async fn run_now_is_409_on_a_server_whose_search_is_off() {
+    let (store, _) = fresh("dashboard run now off").await;
+    let me = sign_in(&store).await;
+    store
+        .save_answers(
+            &me,
+            vec![Change {
+                question: "target_titles".into(),
+                country: None,
+                from: None,
+                to: Some(Reply::Answered {
+                    values: vec!["Engineer".into()],
+                }),
+            }],
+        )
+        .await
+        .unwrap();
+    let app = router(
+        store.clone(),
+        None,
+        access_for(Vec::new()),
+        None::<ClaudeReader>,
+        None,
+        false,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let origin = format!("http://{addr}");
+    let own = [
+        ("Cookie", SESSION_COOKIE),
+        SESSION_ACCOUNT,
+        ("Origin", origin.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+
+    let refused = press(addr, &own, "{}").await;
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    validates("Error", &refused.body);
+    assert!(
+        refused.body.contains("search_not_started"),
+        "{}",
+        refused.body
+    );
+    assert!(
+        store
+            .pull_status(me.account_id)
+            .await
+            .unwrap()
+            .running
+            .is_none()
+    );
+}
+
+/// Run now: after a finished search the list gives the jobs it added (`lastFinished.newJobs`) and the time a search can
+/// be pressed again (`againAt`). Both are set, not null, for an account the search read.
+#[tokio::test]
+async fn the_list_gives_the_new_jobs_and_the_next_press_after_a_finished_search() {
+    let (store, _) = fresh("dashboard finished search").await;
+    let me = sign_in(&store).await;
+    let now = store.now_ms().await.unwrap();
+    let pull = store
+        .begin_pull(1_000, now, 3, &[me.account_id])
+        .await
+        .unwrap()
+        .unwrap();
+    store.finish_pull(pull.id, now + 1).await.unwrap();
+    let app = router(
+        store.clone(),
+        None,
+        access_for(Vec::new()),
+        None::<ClaudeReader>,
+        None,
+        true,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let answer = as_owner(addr, "GET", "/api/jobs").await;
+    validates("JobsResponse", &answer.body);
+    let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap();
+    assert_eq!(
+        body["pull"]["lastFinished"]["newJobs"], 0,
+        "{}",
+        answer.body
+    );
+    assert!(
+        body["pull"]["againAt"]
+            .as_str()
+            .is_some_and(|at| at.ends_with('Z')),
+        "{}",
+        answer.body
+    );
+}

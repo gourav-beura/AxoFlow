@@ -1248,3 +1248,74 @@ async fn a_pressed_search_is_closed_when_no_account_has_titles_any_more() {
         None
     );
 }
+
+/// "Run now": a pressed search that no account can use is closed unread, and it marks no account as searched.
+#[tokio::test]
+async fn a_pressed_search_closed_unread_marks_no_account_searched() {
+    let (store, options) = fresh("pull pressed unread").await;
+    let pool = server_pool(options).await;
+    let me = candidate(&store).await;
+    let bob = support::db::account(&store, "bob@example.com", [2; 32]).await;
+    save_title(&store, &bob).await;
+    // Both accounts' stored answers are ones the rules refuse, so no account can be searched.
+    for who in [me.account_id, bob.account_id] {
+        sqlx::query(
+            "INSERT INTO application_answers (account_id, question, state, answer, saved_at_ms) \
+             VALUES ($1, 'not_a_question', 'answered', ARRAY['x'], 1)",
+        )
+        .bind(who)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let pressed = utc(&pool, "2026-12-26 16:00:00Z").await;
+    store.press_pull_at(&me, 2, Some(pressed)).await.unwrap();
+    assert!(store.pull_status(bob.account_id).await.unwrap().searched);
+
+    let boards = [board(Platform::Greenhouse, "acme")];
+    let (read, calls) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
+    assert!(
+        !check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
+    assert!(called(&calls).is_empty());
+    for who in [&me, &bob] {
+        let status = store.pull_status(who.account_id).await.unwrap();
+        assert_eq!(status.running, None);
+        assert!(!status.searched, "no board was read for this account");
+        assert_eq!(status.new_jobs, None);
+    }
+}
+
+/// "Run now": a pressed search is closed once every titled account is left out, and one that is still titled and
+/// usable keeps it open. The accounts left out are the ones this pull judged, not a later read of the titled list.
+#[tokio::test]
+async fn a_pressed_search_is_closed_when_every_titled_account_is_left_out() {
+    let (store, options) = fresh("pull pressed left out").await;
+    let pool = server_pool(options).await;
+    let me = candidate(&store).await;
+    let pressed = utc(&pool, "2026-12-26 16:00:00Z").await;
+    store.press_pull_at(&me, 2, Some(pressed)).await.unwrap();
+    sqlx::query(
+        "INSERT INTO application_answers (account_id, question, state, answer, saved_at_ms) \
+         VALUES ($1, 'not_a_question', 'answered', ARRAY['x'], 1)",
+    )
+    .bind(me.account_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let boards = [board(Platform::Greenhouse, "acme")];
+    let (read, calls) = recording(Duration::ZERO, |_, name| Ok(one_engineer(name)));
+    assert!(
+        !check(&store, &boards, &read, &OpenReads::default())
+            .await
+            .unwrap()
+    );
+    assert!(called(&calls).is_empty());
+    assert_eq!(
+        store.pull_status(me.account_id).await.unwrap().running,
+        None
+    );
+}

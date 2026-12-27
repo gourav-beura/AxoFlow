@@ -305,6 +305,24 @@ describe("a whole form", () => {
     }
   });
 
+  it("a choice the page clears before the review is not counted as filled", async () => {
+    // The page clears the menu's shown choice when the email box is typed in, after the choice was read back.
+    const extra = `<script>
+    addEventListener("input", (event) => {
+      if (event.target.id !== "email" || window.cleared) return;
+      window.cleared = true;
+      document.getElementById("clr").closest(".control").querySelector(".single").textContent = "";
+    }, true);</script>`;
+    const fields = `${menu("clr", "Clear me?*", ["Yes", "No"])}<input id="email" type="email">`;
+    const id = await run.start(site.address("clears", page(extra, fields)));
+    const report = await read(id);
+    await send(id, report, { clr: { choose: ["Yes"] }, email: text("zoe@example.com") }, { hold: true });
+    const done = await run.reaches(id, "filled");
+    assert.equal(by(done, "clr").status, "could_not_fill");
+    assert.equal(await shown(id, "clr"), "");
+    await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
+  });
+
   it("ac7 and ac8: a new field is read after filling, only ours is filled again, and finish ends it", async () => {
     const extra = `<script>window.chose = (id, value) => {
       if (value === "Yes" && !document.getElementById("specify")) {

@@ -245,7 +245,7 @@ test("Home offers Review for a letter that waits, and says Apply started writing
   const view = await app.mount("/");
   const list = (jobs) => ({
     jobs,
-    pull: { on: true, titlesSaved: true, searched: true, running: null, lastFinished: { at: "2026-12-24T18:31:00.000Z", boardsRead: 1, boards: 1 }, nextAt: "2026-12-25T00:00:00.000Z", leftOutByLocation: 0, leftOutByOther: 0, notShown: 0 },
+    pull: { on: true, titlesSaved: true, searched: true, running: null, lastFinished: { at: "2026-12-24T18:31:00.000Z", boardsRead: 1, boards: 1, newJobs: null }, againAt: null, nextAt: "2026-12-25T00:00:00.000Z", leftOutByLocation: 0, leftOutByOther: 0, notShown: 0 },
     scoring: { state: "idle", sent: 0, waiting: 0, stale: 0, nextAt: null },
     writing: { on: true },
   });

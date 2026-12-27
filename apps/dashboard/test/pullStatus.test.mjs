@@ -30,7 +30,8 @@ const PULL = {
   titlesSaved: true,
   searched: true,
   running: null,
-  lastFinished: { at: "2026-12-24T18:31:00.000Z", boardsRead: 1021, boards: 1068 },
+  lastFinished: { at: "2026-12-24T18:31:00.000Z", boardsRead: 1021, boards: 1068, newJobs: null },
+  againAt: null,
   nextAt: "2026-12-25T00:00:00.000Z",
   leftOutByLocation: 0,
   leftOutByOther: 0,
@@ -73,6 +74,15 @@ test("an empty result and a location left out say so, with one link to the answe
   assert.match(visibleText(some), /214 jobs with your titles were left out by location\./);
   assert.equal([...some.matchAll(/Edit answers/g)].length, 1);
   assert.match(await text({ leftOutByLocation: 1 }), /1 job with your titles was left out by location\./);
+});
+
+test("a search that added jobs does not also say that no open job matches, and one that added none still does", async () => {
+  const added = await board({ lastFinished: { ...PULL.lastFinished, newJobs: 3 } }, []);
+  assert.match(visibleText(added), /3 new jobs matched\./);
+  assert.doesNotMatch(visibleText(added), /No open jobs match your answers/);
+  const none = await board({ lastFinished: { ...PULL.lastFinished, newJobs: 0 } }, []);
+  assert.match(visibleText(none), /No new jobs matched\./);
+  assert.match(visibleText(none), /No open jobs match your answers\./);
 });
 
 test("answers saved after the last search began get no verdict, since no search has used them", async () => {

@@ -37,3 +37,5 @@ The feed readers, the screen rules, the list of company boards and each candidat
 [ADR-0058](0058-match-scores.md) added model scoring of found jobs. It moves no stage, and held jobs stay held.
 
 [ADR-0060](0060-apply-queue.md) lets a person move a held job to `shortlisted`. It stays held, and it stays in the list when it is delisted or stops matching.
+
+[ADR-0063](0063-run-now.md) adds "Run now" on Home. A press records a search at its own time in `pulls`, and the pull task takes it up with the same reader, the same rules and the same saves.

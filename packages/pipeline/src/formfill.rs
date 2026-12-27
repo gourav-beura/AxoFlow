@@ -672,43 +672,72 @@ fn names_job_country(label: &str) -> bool {
     !names_country && plain_words
 }
 
-/// The country a job's location is in: the one country that every place of it is in. A place that joins two places
-/// ("or", "and", "&", "/") or names two countries has none. A two-letter code that is also a country's code is no sign
-/// of a country, unless the place's city is one of the saved target locations.
+/// The characters that join the parts of a location: a place's own separators, and the signs "/", "&" and "+".
+const LOCATION_JOINS: [char; 8] = ['/', '&', '+', '·', ';', '|', '\n', '\r'];
+
+/// The job's country: the one country that every part of its location is in. A part is a place or one of the places a
+/// sign or a word joins, and a part is read only when it is positively in that country: a part whose country no word or
+/// region names, such as a town after a state, is left to the person. A part joined by a comma after its first one must
+/// name its own country or state. A two-letter code that is also a country's code is no sign of a country, unless the
+/// place's city is one of the saved target locations.
 pub fn job_country(location: &str, targets: &[String]) -> Option<&'static str> {
-    let places: Vec<PlaceCountry> = place_countries(location);
-    if places.is_empty() {
-        return None;
-    }
     let mut found: Option<&'static str> = None;
-    for place in places {
-        let joined = place
-            .text
-            .split(' ')
-            .any(|word| matches!(word, "or" | "and" | "&"));
-        if joined {
+    for piece in location.split(LOCATION_JOINS) {
+        if piece.trim().is_empty() {
+            continue;
+        }
+        // The first comma part may be a town that no list names: "London, United Kingdom". Each later part names a
+        // state, a province or a country, or the place is not read.
+        if piece
+            .split(',')
+            .skip(1)
+            .any(|part| !part.trim().is_empty() && !names_a_place(part))
+        {
             return None;
         }
-        let targeted = targets.iter().any(|target| {
-            let city = plain(target.split(',').next().unwrap_or_default());
-            !city.is_empty() && (place.text == city || place.text.starts_with(&format!("{city} ")))
-        });
-        if place.code_only && !targeted {
+        let spots: Vec<PlaceCountry> = place_countries(piece);
+        if spots.is_empty() {
             return None;
         }
-        let named = countries_in(&place.text);
-        let country = match (place.country, named.as_slice()) {
-            (Some(code), []) => code,
-            (None, [code]) => *code,
-            (Some(code), [named]) if code == *named => code,
-            _ => return None,
-        };
-        match found {
-            Some(prev) if prev != country => return None,
-            _ => found = Some(country),
+        for spot in spots {
+            let targeted = targets.iter().any(|target| {
+                let city = plain(target.split(',').next().unwrap_or_default());
+                !city.is_empty()
+                    && (spot.text == city || spot.text.starts_with(&format!("{city} ")))
+            });
+            if spot.code_only && !targeted {
+                return None;
+            }
+            if spot.both
+                || spot
+                    .text
+                    .split(' ')
+                    .any(|word| matches!(word, "or" | "and"))
+            {
+                return None;
+            }
+            let named = countries_in(&spot.text);
+            let country = match (spot.country, named.as_slice()) {
+                (Some(code), []) => code,
+                (None, [code]) => *code,
+                (Some(code), [named]) if code == *named => code,
+                _ => return None,
+            };
+            match found {
+                Some(prev) if prev != country => return None,
+                _ => found = Some(country),
+            }
         }
     }
     found
+}
+
+/// Whether a part of a location names its own country or state: a region, a country word or a code that is one.
+fn names_a_place(part: &str) -> bool {
+    place_countries(part)
+        .iter()
+        .any(|spot| spot.country.is_some() || spot.code_only)
+        || !countries_in(&plain(part)).is_empty()
 }
 
 /// The countries whose names stand in the text, each once.

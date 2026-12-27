@@ -50,6 +50,8 @@ struct Form {
     version: u32,
     /// How many plans the worker refuses with a server error before it takes one.
     plan_failures: u32,
+    /// Keys the worker plans but leaves unfilled: they read as a question the worker kept, not as filled.
+    unfilled: Vec<String>,
     plans: Vec<Value>,
     ended: Option<String>,
 }
@@ -120,16 +122,25 @@ async fn plan(State(page): State<Page>, Path(_): Path<String>, body: Bytes) -> R
         form.plan_failures -= 1;
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
+    let unfilled = form.unfilled.clone();
     for entry in &mut form.fields {
         let key = entry["key"].clone();
-        if body["values"]
+        if body["values"].as_array().unwrap().iter().any(|v| {
+            v["key"] == key
+                && !unfilled
+                    .iter()
+                    .any(|k| k == key.as_str().unwrap_or_default())
+        }) {
+            entry["status"] = json!("filled");
+            entry["note"] = Value::Null;
+        } else if body["values"]
             .as_array()
             .unwrap()
             .iter()
             .any(|v| v["key"] == key)
         {
-            entry["status"] = json!("filled");
-            entry["note"] = Value::Null;
+            entry["status"] = json!("left_for_you");
+            entry["note"] = json!("question");
         } else if let Some(left) = body["left"]
             .as_array()
             .unwrap()
@@ -866,6 +877,35 @@ async fn ac1_the_job_country_answers_an_authority_question_that_names_no_country
     let authority = of(&session, "Are you legally");
     assert_eq!(authority["answer"], Value::Null, "{session}");
     assert_eq!(authority["status"], json!("left_for_you"), "{session}");
+}
+
+/// A follow-up box whose earlier field the worker could not fill is no longer not needed: it is counted as left, and it
+/// reads as a question.
+#[tokio::test]
+async fn a_follow_up_box_whose_earlier_field_is_left_is_counted_as_left() {
+    let fields = vec![
+        field("f1", "First Name*", "input", &[], true),
+        field(
+            "f5",
+            "How did you hear about this job?*",
+            "combobox",
+            &["LinkedIn", "Acme careers page", "Other"],
+            true,
+        ),
+        field(
+            "f9",
+            "If you chose LinkedIn, Other, please specify here:",
+            "input",
+            &[],
+            false,
+        ),
+    ];
+    let first = app("follow up left", fields, good(), true).await;
+    first.page.0.lock().unwrap().unfilled = vec!["f5".to_string()];
+    let session = first.finished().await;
+    let follow = of(&session, "If you chose");
+    assert_eq!(follow["note"], json!("question"), "{session}");
+    assert_eq!(follow["status"], json!("left_for_you"), "{session}");
 }
 
 /// A follow-up box that does not apply is planned as not needed: the box reads so, and it is in neither count.

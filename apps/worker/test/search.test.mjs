@@ -20,10 +20,10 @@ after(async () => {
 /**
  * A search box that shows, for each typed text, the results the map gives it. Nothing is shown for any other text.
  * `delay` shows the results that long after the typing, and `busy` never shows them, with the box saying it is still
- * searching. `linked` puts each result inside a link, which a click may not reach, and `drop` empties the box a moment
+ * searching. `silent` never shows them and never says it is searching, as a box that has not answered. `linked` puts each result inside a link, which a click may not reach, and `drop` empties the box a moment
  * after a result is chosen, as a page may.
  */
-const search = (id, results, { delay = 0, busy = false, linked = false, drop = false } = {}) => `<label for="${id}">Search*</label>
+const search = (id, results, { delay = 0, busy = false, silent = false, linked = false, drop = false } = {}) => `<label for="${id}">Search*</label>
   <div class="control"><div class="value"><span class="single"></span><input id="${id}" role="combobox" autocomplete="off"></div></div>
   <script>(() => {
     const results = ${JSON.stringify(results)};
@@ -46,6 +46,7 @@ const search = (id, results, { delay = 0, busy = false, linked = false, drop = f
       input.closest(".control").append(list); input.setAttribute("aria-controls", list.id);
     };
     input.addEventListener("input", () => {
+      if (${silent}) return;
       if (${busy}) { input.setAttribute("aria-busy", "true"); return; }
       if (${delay} > 0) {
         input.setAttribute("aria-busy", "true");
@@ -141,6 +142,15 @@ describe("a search box", () => {
     assert.equal(field.status, "could_not_fill", JSON.stringify(field));
   });
 
+  it("says that no result came in time for a box that never says it is searching", async () => {
+    const { field, shown } = await fill("silent", cities.none, {
+      search: { query: "Chicago", retry: null, matches: [["Chicago"], ["IL", "Illinois"]] },
+    }, { silent: true });
+    assert.equal(field.status, "left_for_you");
+    assert.equal(field.note, "no_result_in_time", JSON.stringify(field));
+    assert.equal(shown, "");
+  });
+
   it("says that more than one result matches, and leaves the box empty", async () => {
     const { field, shown } = await fill("several", cities.several, {
       search: { query: "Chicago", retry: "Chicago IL", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] },
@@ -173,6 +183,13 @@ describe("a search box", () => {
     assert.equal(partial.field.status, "left_for_you");
     assert.equal(partial.field.note, "school");
     assert.equal(partial.shown, "");
+  });
+
+  it("does not count a chosen school that is gone when the form is checked", async () => {
+    const schools = { "university of michigan - ann arbor": ["University of Michigan - Ann Arbor"] };
+    const name = "University of Michigan - Ann Arbor";
+    const { field } = await fill("school_drop", schools, { exact: { query: name, name } }, { drop: true });
+    assert.equal(field.status, "could_not_fill", JSON.stringify(field));
   });
 
   it("says that two options have the school's name, and that a school search came to no result in time", async () => {

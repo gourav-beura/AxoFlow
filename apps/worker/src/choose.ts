@@ -40,11 +40,16 @@ async function click(target: ElementHandle<Element>, limit: number): Promise<boo
   return true;
 }
 
-/** The options of the list the input names, as they are now, and whether the input says it is still searching. */
-function listed(input: Element): { texts: string[]; multiple: boolean; busy: boolean } {
+/**
+ * The options of the list the input names, as they are now; whether the input says it is still searching; and whether
+ * the box has answered: its list is shown, or it has opened, and it is not still searching.
+ */
+function listed(input: Element): { texts: string[]; multiple: boolean; busy: boolean; answered: boolean } {
   const names = (input.getAttribute("aria-controls") ?? input.getAttribute("aria-owns") ?? "").split(/\s+/);
   const lists = names.map((id) => document.getElementById(id)).filter((list) => list !== null);
   const options = lists.flatMap((list) => [...list.querySelectorAll("[role=option]")]);
+  const busy = input.getAttribute("aria-busy") === "true";
+  const shown = lists.some((list) => list instanceof HTMLElement && list.offsetParent !== null);
   return {
     texts: options.slice(0, 301).map((option) => option.textContent.replace(/\s+/g, " ").trim().slice(0, 200)),
     multiple: lists.some(
@@ -52,7 +57,8 @@ function listed(input: Element): { texts: string[]; multiple: boolean; busy: boo
         list.getAttribute("aria-multiselectable") === "true" ||
         list.querySelector("[aria-multiselectable=true]") !== null,
     ),
-    busy: input.getAttribute("aria-busy") === "true",
+    busy,
+    answered: !busy && (shown || input.getAttribute("aria-expanded") === "true"),
   };
 }
 
@@ -164,7 +170,8 @@ export type Outcome = { chosen: string } | { failed: "no_match" | "several" | "n
 /**
  * Types the query into a search box and chooses the only result that passes. Without one, the box is left empty and
  * the outcome says why: no result passed, more than one did, no result came within the wait, or the one result could
- * not be clicked. A search that answered with an empty list, and is not still searching, is no match.
+ * not be clicked. A search that answered with an empty list is no match; a box that has shown no list by the wait's end,
+ * or is still searching, had no result in time.
  */
 export async function search(
   box: Locator,
@@ -182,7 +189,8 @@ export async function search(
     if (found.length > 1) return { failed: "several" };
     const index = found[0];
     if (index === undefined) {
-      return { failed: shown.texts.length === 0 && shown.busy ? "no_result" : "no_match" };
+      // A list with no option that has not answered is a search that came to no result in time.
+      return { failed: shown.texts.length === 0 && !shown.answered ? "no_result" : "no_match" };
     }
     if (!(await clickOption(box, index, waits))) return { failed: "not_clicked" };
     chosen = shown.texts[index] ?? null;

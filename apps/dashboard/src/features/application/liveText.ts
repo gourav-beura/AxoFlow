@@ -150,10 +150,20 @@ export const failedFirst = (fields: readonly FillField[]): readonly FillField[] 
   ...fields.filter((field) => field.reason === null),
 ];
 
-// The notes whose reason the API sends as a sentence of its own, under the field: the state then says only that it is left.
+// The notes whose reason the API sends as a sentence of its own, under the field: the state then says only that it is
+// left. Without that sentence (before the check, in a second round, or when the fill ends without a check), the state
+// says the reason itself.
 type Reasoned = "no_match" | "several_matches" | "no_result_in_time" | "school" | "school_several";
 const reasoned = (note: Note): note is Reasoned =>
   ["no_match", "several_matches", "no_result_in_time", "school", "school_several"].includes(note);
+
+const REASONS: { readonly [note in Reasoned]: string } = {
+  no_match: "no search result is your city, region and country",
+  several_matches: "more than one search result is your city, region and country",
+  no_result_in_time: "the search gave no result in time",
+  school: "no school in the list has exactly your school's name",
+  school_several: "more than one school in the list has exactly your school's name",
+};
 
 const NOTES: { readonly [note in Exclude<Note, Reasoned>]: string } = {
   choice: "a menu or a choice",
@@ -166,7 +176,7 @@ const NOTES: { readonly [note in Exclude<Note, Reasoned>]: string } = {
 };
 
 // `over` says that the fill is done or ended: a status from its last report then no longer goes on.
-export function fieldText({ status, note }: FillField, over: boolean): string {
+export function fieldText({ status, note, reason }: FillField, over: boolean): string {
   if (status === "filled") return "Filled";
   if (status === "already_there") return "Already there";
   if (status === "could_not_fill") return "Couldn't fill";
@@ -174,6 +184,7 @@ export function fieldText({ status, note }: FillField, over: boolean): string {
   if (status === "typing") return "Typing";
   if (status === "waiting") return "Waiting";
   if (note === "not_needed") return "Not needed";
-  if (note === null || reasoned(note)) return "Left for you";
+  if (note === null) return "Left for you";
+  if (reasoned(note)) return reason === null ? `Left for you: ${REASONS[note]}` : "Left for you";
   return `Left for you: ${NOTES[note]}`;
 }

@@ -6,7 +6,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 **Filling fixes (Braze form)**
 - A worker test page for a search box needs the contact fields too (`First Name`, `Email`): without them the worker never reads the form, and the test waits for its reading until the limit.
-- A search that finds results but none that pass is `no_match`, and so is one that answers with an empty list. `no_result_in_time` is a search still busy (`aria-busy` on the box) when its wait ends. A fixture for `no_result_in_time` must keep the box busy, not return an empty list.
+- A search that finds results but none that pass is `no_match`, and so is one that answers with an empty list. `no_result_in_time` is a search still busy (`aria-busy` on the box), or with no list shown (`aria-expanded` or a visible list), when its wait ends. An empty list that is shown is `no_match`. A fixture for `no_result_in_time` must keep the box busy or never show a list, not return an empty list.
 - The Braze probe: the city search answered in 121 ms and its list was there within the 2 s wait, so the first failure's cause is not established. The school list names campuses, so "University of Michigan" alone matches nothing exactly.
 - Two-letter codes that are also country codes (DE, IN, IL, CA) read as a place's country only with a saved target location for its city. "Berlin, DE" is left.
 

@@ -844,6 +844,52 @@ fn a_job_that_names_two_countries_or_a_choice_of_them_has_no_country() {
 }
 
 #[test]
+fn a_location_with_any_part_outside_one_known_country_has_no_country() {
+    let answers = [
+        answered("work_authorized", Some("US"), "yes"),
+        answered("sponsorship_now", Some("US"), "no"),
+        answered("work_authorized", Some("CA"), "no"),
+        answered("sponsorship_now", Some("CA"), "yes"),
+    ];
+    let item = keyed("a", WORK_IN_COUNTRY, Control::Combobox, &["Yes", "No"]);
+    for location in [
+        "US/Canada",
+        "US, Canada",
+        "Canada / US",
+        "Remote - US/Canada",
+        "New York / London",
+        "New York, NY / London",
+        "London / New York, NY",
+        "NYC / London",
+        "New York, NY & Paris",
+        "Toronto, ON / London",
+        "New York, London",
+        "New York, London, USA",
+        "Austin, TX · London",
+        "New York or London",
+        "New York and London",
+        "Remote, London",
+    ] {
+        let decided = decide_at(
+            core::slice::from_ref(&item),
+            &answers,
+            Some("Acme"),
+            Some(location),
+        );
+        assert_eq!(left(&decided[0]), Why::OnlyYou, "location {location:?}");
+    }
+    for location in ["Austin, TX", "New York, NY, USA", "Remote - US"] {
+        let decided = decide_at(
+            core::slice::from_ref(&item),
+            &answers,
+            Some("Acme"),
+            Some(location),
+        );
+        assert_eq!(chosen(decided[0].clone()), ["Yes"], "location {location:?}");
+    }
+}
+
+#[test]
 fn a_saved_target_city_counts_only_as_its_own_city_and_a_code_only_place_only_when_targeted() {
     let answers = [
         answered("work_authorized", Some("US"), "yes"),

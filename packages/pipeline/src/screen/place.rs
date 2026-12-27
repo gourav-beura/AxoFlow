@@ -803,29 +803,36 @@ pub struct PlaceCountry {
     pub country: Option<&'static str>,
     /// The place's only sign of a country is a two-letter code that is also a country's code, such as DE of "Berlin, DE".
     pub code_only: bool,
+    /// Its words name both the United States and Canada, such as "US, Canada".
+    pub both: bool,
 }
 
-/// Each place of a job's location, read for its country alone.
+/// Each spot of a job's location, read for its country alone. A spot is a place or a part of one that the reader
+/// keeps apart: a comma-parted list is read as its own spots, so a town with no state or country is a spot of its own.
 pub fn place_countries(location: &str) -> Vec<PlaceCountry> {
     places(location)
-        .map(|place| {
+        .flat_map(|place| {
             let reading = read(place);
-            let (mut us, mut canada, mut code_only) = (false, false, false);
-            for spot in &reading.spots {
-                us |= spot.united_states;
-                canada |= spot.canada;
-                code_only |= spot.code_only;
-            }
-            let country = match (us, canada) {
-                (true, false) => Some("US"),
-                (false, true) => Some("CA"),
-                _ => None,
-            };
-            PlaceCountry {
-                text: lows(&reading.words).join(" "),
-                country,
-                code_only,
-            }
+            let words = &reading.words;
+            reading
+                .spots
+                .iter()
+                .map(|spot| {
+                    let country = match (spot.united_states, spot.canada) {
+                        (true, false) => Some("US"),
+                        (false, true) => Some("CA"),
+                        _ => None,
+                    };
+                    let both = spot.united_states && spot.canada;
+                    let text = words.get(spot.start..spot.end).unwrap_or_default();
+                    PlaceCountry {
+                        text: lows(text).join(" "),
+                        country,
+                        code_only: spot.code_only,
+                        both,
+                    }
+                })
+                .collect::<Vec<_>>()
         })
         .collect()
 }

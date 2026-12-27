@@ -132,7 +132,7 @@ struct Memo {
     findings: Vec<String>,
     /// Whether the Writer answers this field.
     written: bool,
-    /// A follow-up box that was "not needed" when planned, and is left for the person: its earlier field did not chose
+    /// A follow-up box that was "not needed" when planned, and is left for the person: its earlier field did not choose
     /// what its condition names, once the form was checked.
     demoted: bool,
     /// The box holds the text of an earlier round, which failed, and the Writer did not give a new one. It is never
@@ -1002,6 +1002,8 @@ impl Loop {
                     ..FormPlan::default()
                 }));
             }
+            // The form is not checked, but a box judged from the form as it stands is still judged.
+            self.settle_follow_ups(fields, &BTreeMap::new());
             return Ok(self.finish(watch, &BTreeMap::new()));
         }
         let new = self.answer_new(store, helpers, watch, fields).await;

@@ -93,8 +93,11 @@ export const refusesBrowsers = (reason: FillSession["reason"]): boolean =>
 
 const inForm = (field: FillField): boolean => field.status === "filled" || field.status === "already_there";
 
+// A follow-up box that does not apply is in neither count: it is not asked for.
+const asked = (field: FillField): boolean => field.note !== "not_needed";
+
 export const filledCount = (fields: readonly FillField[]): string =>
-  `${String(fields.filter(inForm).length)} of ${String(fields.length)} filled`;
+  `${String(fields.filter((field) => asked(field) && inForm(field)).length)} of ${String(fields.filter(asked).length)} filled`;
 
 const PROBLEMS: { readonly [problem in NonNullable<FillSession["problem"]>]: string } = {
   no_key: "The form wasn't checked, because this server has no Claude key.",
@@ -109,7 +112,7 @@ const failed = (field: FillField): boolean => inForm(field) && field.reason !== 
 
 // The fields left for you: not in the form, or filled but failed the check.
 export function leftCount(fields: readonly FillField[]): number {
-  return fields.filter((field) => !inForm(field) || failed(field)).length;
+  return fields.filter((field) => asked(field) && (!inForm(field) || failed(field))).length;
 }
 
 export function doneText({ fields, verdict, problem }: Pick<FillSession, "fields" | "verdict" | "problem">): string {
@@ -154,6 +157,11 @@ const NOTES: { readonly [note in Note]: string } = {
   not_in_profile: "not in your profile",
   name_unclear: "your name isn't two words",
   has_other_text: "the box has other text",
+  no_match: "no search result is your city, region and country",
+  several_matches: "more than one search result is your city, region and country",
+  no_result_in_time: "the search gave no result in time",
+  school: "no school in the list has exactly your school's name",
+  not_needed: "not needed",
 };
 
 // `over` says that the fill is done or ended: a status from its last report then no longer goes on.
@@ -164,5 +172,6 @@ export function fieldText({ status, note }: FillField, over: boolean): string {
   if (over && (status === "typing" || status === "waiting")) return "Not filled";
   if (status === "typing") return "Typing";
   if (status === "waiting") return "Waiting";
+  if (note === "not_needed") return "Not needed";
   return note === null ? "Left for you" : `Left for you: ${NOTES[note]}`;
 }

@@ -151,25 +151,38 @@ export function isPlace(option: string, matches: readonly (readonly string[])[])
   return matches.every((group) => names(group).some((name) => parts.includes(name)));
 }
 
+/** Whether an option is the name: letter case and repeated spaces aside, the whole text is the same. */
+export function isName(option: string, name: string): boolean {
+  const words = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+  return words(option) === words(name);
+}
+
+/** What a search came to: the text chosen, or why none was. `no_result` is a search with no result within the wait. */
+export type Outcome = { chosen: string } | { failed: "no_match" | "several" | "no_result" };
+
 /**
- * Types the query into a search box and chooses the only result that is the place. The text chosen, or null when there
- * is no such result, and the box is then left empty.
+ * Types the query into a search box and chooses the only result that passes. Without one, the box is left empty and
+ * the outcome says why: no result passed, more than one did, or no result came within the wait.
  */
 export async function search(
   box: Locator,
-  matches: readonly (readonly string[])[],
+  passes: (text: string) => boolean,
   type: () => Promise<void>,
   waits: Waits,
-): Promise<string | null> {
+): Promise<Outcome> {
   let chosen: string | null = null;
   try {
     const input = await box.elementHandle({ timeout: waits.action });
     if (await input.evaluate((element) => element.matches("[role=combobox]"))) await open(box, waits);
     await type();
-    const shown = await options(box, waits, (all) => all.some((text) => isPlace(text, matches)));
-    const index = only(shown.texts, (text) => isPlace(text, matches));
-    if (index >= 0 && (await clickOption(box, index, waits))) chosen = shown.texts[index] ?? null;
-    return chosen;
+    const shown = await options(box, waits, (all) => all.some(passes));
+    const found = shown.texts.flatMap((text, index) => (passes(text) ? [index] : []));
+    if (found.length > 1) return { failed: "several" };
+    const index = found[0];
+    if (index === undefined) return { failed: shown.texts.length === 0 ? "no_result" : "no_match" };
+    if (!(await clickOption(box, index, waits))) return { failed: "no_match" };
+    chosen = shown.texts[index] ?? null;
+    return chosen === null ? { failed: "no_match" } : { chosen };
   } finally {
     if (chosen === null) await box.fill("", { timeout: waits.action }).catch(() => undefined);
     await shut(box, waits);

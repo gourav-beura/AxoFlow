@@ -2231,6 +2231,11 @@
               "not_in_profile",
               "name_unclear",
               "has_other_text",
+              "no_match",
+              "several_matches",
+              "no_result_in_time",
+              "school",
+              "not_needed",
               null
             ]
           },

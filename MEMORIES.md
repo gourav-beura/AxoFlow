@@ -4,6 +4,12 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-27
 
+**Filling fixes (Braze form)**
+- A worker test page for a search box needs the contact fields too (`First Name`, `Email`): without them the worker never reads the form, and the test waits for its reading until the limit.
+- A search that finds results but none that pass is `no_match`; one with no result in time is `no_result_in_time`. An empty list is the second, so a fixture that wants `no_match` must return a non-matching option.
+- The Braze probe: the city search answered in 121 ms and its list was there within the 2 s wait, so the first failure's cause is not established. The school list names campuses, so "University of Michigan" alone matches nothing exactly.
+- Two-letter codes that are also country codes (DE, IN, IL, CA) read as a place's country only with a saved target location for its city. "Berlin, DE" is left.
+
 **Filling the whole form**
 - A worker test's `DELETE` with `finished` closes only a `done` fill. One left `filled` keeps a browser place, and the sixth start later in the file answers 409. Use `stopped`.
 - `an_event_has_only_the_listed_fields_and_the_key_is_in_a_header` in `packages/reporting` failed once in a full check with no `release` in the event, and passed on the next run.

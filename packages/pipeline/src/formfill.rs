@@ -13,6 +13,7 @@ use crate::fill::{Compare, FormField, Kind, plan};
 use crate::letter::{Sentence, code_findings};
 use crate::profile::Details;
 use crate::scoring::{plain, stands};
+use crate::screen::{PlaceCountry, place_countries};
 
 /// The most fields of a form that is filled. A longer one needs you.
 pub const MAX_FIELDS: usize = 200;
@@ -109,10 +110,17 @@ pub enum Value {
     },
     /// The texts of the options to choose.
     Choose(Vec<String>),
-    /// A search box: type `query`, and choose the one result whose comma-separated parts hold one of each group.
+    /// A search box: type `query`, and choose the one result whose comma-separated parts hold one of each group. When
+    /// no result passes, `retry` is typed instead, once.
     Search {
         query: String,
+        retry: Option<String>,
         matches: Vec<Vec<String>>,
+    },
+    /// A search box: type `query`, and choose the one result whose whole text is `name`, letter case and spaces aside.
+    Exact {
+        query: String,
+        name: String,
     },
     Resume,
 }
@@ -129,6 +137,7 @@ impl Value {
                 .cloned()
                 .collect::<Vec<_>>()
                 .join(", "),
+            Value::Exact { name, .. } => name.clone(),
             Value::Resume => String::new(),
         }
     }
@@ -147,6 +156,8 @@ pub enum Why {
     NoLetter,
     LetterTooLong,
     TooManyOptions,
+    /// A follow-up box whose condition does not hold: an earlier answer shows it does not apply.
+    NotNeeded,
 }
 
 impl Why {
@@ -161,6 +172,7 @@ impl Why {
             Why::NoLetter => "No checked cover letter is ready.",
             Why::LetterTooLong => "The cover letter is longer than the box takes.",
             Why::TooManyOptions => "The menu has too many options to read.",
+            Why::NotNeeded => "Not needed: your earlier answer means this box does not apply.",
         }
     }
 }
@@ -193,6 +205,8 @@ pub struct Context<'a> {
     pub details: &'a Details,
     pub answers: &'a [(Key, Reply)],
     pub company: Option<&'a str>,
+    /// The job's location, as the feed states it.
+    pub location: Option<&'a str>,
     pub has_resume: bool,
 }
 
@@ -264,6 +278,12 @@ fn voluntary(label: &str) -> Option<Option<&'static str>> {
 /// Hispanic/Latino?", "Please identify your race", "Disability status"). A question about the candidate's situation
 /// that names one of these words ("Will you require an accommodation for a disability?") is not the standard box.
 fn is_standard_voluntary(label: &str) -> bool {
+    /// The three headings that a form puts before its voluntary questions. Their topic is what the question asks.
+    const HEADINGS: [&str; 3] = [
+        "voluntary self-identification of race/ethnicity",
+        "voluntary self-identification of gender and gender identity",
+        "voluntary self-identification of veteran status",
+    ];
     const LEADS: [&str; 14] = [
         "please identify if you ",
         "please identify your ",
@@ -301,6 +321,9 @@ fn is_standard_voluntary(label: &str) -> bool {
     let mut text = label.trim().trim_end_matches('?').trim();
     if let Some(open) = text.strip_suffix(')').and_then(|_| text.rfind('(')) {
         text = text[..open].trim();
+    }
+    if HEADINGS.contains(&text) {
+        return true;
     }
     for lead in LEADS {
         if let Some(rest) = text.strip_prefix(lead) {
@@ -559,6 +582,202 @@ fn is_marketing(label: &str) -> bool {
                 "will you",
             ],
         )
+}
+
+/// The request to join a company's talent community, as the form words it: "Select 'Yes' to join Acme's Talent Community
+/// ...". Returns the words after "Select 'Yes' to", which `is_marketing` reads. A talent community of another company is
+/// not this job's, so it is None.
+fn yes_to_join(label: &str, company: Option<&str>) -> Option<String> {
+    let text = label
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['\u{201c}', '\u{201d}'], "\"");
+    let rest = ["select 'yes' to ", "select \"yes\" to ", "select yes to "]
+        .iter()
+        .find_map(|lead| text.strip_prefix(lead))?;
+    let rest = rest.strip_prefix("join ")?;
+    let Some(at) = rest.find("'s talent community") else {
+        return Some(format!("join {rest}"));
+    };
+    let owner = plain(company?);
+    if rest.get(..at)? != owner {
+        return None;
+    }
+    Some(format!("join {}", rest.get(at + 3..)?))
+}
+
+/// The words that name the job's own country, which need no name: "in the country where this job is located" and the like.
+const JOB_COUNTRY_WORDS: [&str; 6] = [
+    "in the country where this job is located",
+    "in the country where this role is located",
+    "in the country of this job",
+    "in the country of this role",
+    "where this job is located",
+    "where this role is located",
+];
+
+/// Whether a label names no country, in its words or by a code, except the job's own country. "in" stands for any other
+/// place, so "in Switzerland" is not accepted.
+fn names_job_country(label: &str) -> bool {
+    let mut rest = label.to_string();
+    for phrase in JOB_COUNTRY_WORDS {
+        rest = rest.replace(phrase, " ");
+    }
+    rest = rest.replace("in the future", " ");
+    let names_country = COUNTRY_WORDS
+        .iter()
+        .any(|(_, names)| names.iter().any(|name| stands(name, label)));
+    !any_word(&rest, &["in"]) && !names_country
+}
+
+/// The country a job's location is in: the one country that every place of it is in. A two-letter code that is also a
+/// country's code is no sign of a country, unless the place's city is one of the saved target locations.
+pub fn job_country(location: &str, targets: &[String]) -> Option<&'static str> {
+    let places: Vec<PlaceCountry> = place_countries(location);
+    if places.is_empty() {
+        return None;
+    }
+    let mut found: Option<&'static str> = None;
+    for place in places {
+        let targeted = targets.iter().any(|target| {
+            let city = plain(target.split(',').next().unwrap_or_default());
+            !city.is_empty() && stands(&city, &place.text)
+        });
+        if place.code_only && !targeted {
+            return None;
+        }
+        let country = place.country.or_else(|| words_country(&place.text))?;
+        match found {
+            Some(prev) if prev != country => return None,
+            _ => found = Some(country),
+        }
+    }
+    found
+}
+
+/// The one country whose name stands in the text, when only one does.
+fn words_country(text: &str) -> Option<&'static str> {
+    let mut found = COUNTRY_WORDS
+        .iter()
+        .filter(|(_, names)| names.iter().any(|name| stands(name, text)))
+        .map(|(code, _)| *code);
+    match (found.next(), found.next()) {
+        (Some(code), None) => Some(code),
+        _ => None,
+    }
+}
+
+/// The job's country for an authority or sponsorship question whose label names none, when the label says the job's.
+fn job_country_of(label: &str, context: &Context<'_>) -> Option<&'static str> {
+    if !names_job_country(label) {
+        return None;
+    }
+    let targets: Vec<String> = match reply_of(context, "target_locations", None) {
+        Some(Reply::Answered { values }) => values.clone(),
+        _ => Vec::new(),
+    };
+    let country = job_country(context.location?, &targets)?;
+    // A US visa is no answer for a job that is not in the United States.
+    let us_visa = contains_any(label, &["h-1b", "h1b"]);
+    (!us_visa || country == "US").then_some(country)
+}
+
+/// A school box's own name, for the school menu. Only the labels a form uses for the school.
+fn is_school(label: &str) -> bool {
+    matches!(
+        label,
+        "school"
+            | "school name"
+            | "university"
+            | "university name"
+            | "college"
+            | "school or university"
+    )
+}
+
+/// The school of the first education entry that has one.
+fn school_name(details: &Details) -> Option<&str> {
+    details
+        .education
+        .iter()
+        .find_map(|entry| part(&entry.school))
+}
+
+/// The school box: typed from the profile, and the one option with that exact name is chosen. A menu with options
+/// already shown is answered only when one of them is the name.
+fn school(item: &Item, details: &Details) -> Decision {
+    let leave = Decision::Leave {
+        source: Source::Profile,
+        why: Why::NoAnswer,
+    };
+    let Some(name) = school_name(details) else {
+        return leave;
+    };
+    match item.control {
+        Control::Input => Decision::Place {
+            source: Source::Profile,
+            value: Value::Text {
+                text: name.to_string(),
+                compare: Compare::Exact,
+            },
+        },
+        Control::Combobox if item.options.is_empty() => Decision::Place {
+            source: Source::Profile,
+            value: Value::Exact {
+                query: name.to_string(),
+                name: name.to_string(),
+            },
+        },
+        Control::Combobox => {
+            let mut found = item
+                .options
+                .iter()
+                .filter(|option| plain(option) == plain(name));
+            match (found.next(), found.next()) {
+                (Some(option), None) => Decision::Place {
+                    source: Source::Profile,
+                    value: Value::Choose(vec![option.clone()]),
+                },
+                _ => Decision::Leave {
+                    source: Source::Profile,
+                    why: Why::NoOption,
+                },
+            }
+        }
+        _ => leave,
+    }
+}
+
+/// The things a follow-up box names, when its label is one: "If you chose Braze Employee, Conference / Event / Career
+/// Fair, or Other, please specify here:" names three.
+fn follow_up_names(item: &Item) -> Option<Vec<String>> {
+    let label = lower_label(&item.label);
+    let rest = label.strip_prefix("if you chose ")?;
+    let (named, _) = rest.split_once(", please specify")?;
+    let names: Vec<String> = named
+        .split(", ")
+        .map(|name| name.strip_prefix("or ").unwrap_or(name).trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    (!names.is_empty()).then_some(names)
+}
+
+/// Whether the nearest earlier menu that has every named thing as an option chose none of them. Only a choice that code
+/// placed counts: anything else is unsure, so the box stays counted.
+fn earlier_excludes(items: &[Item], decisions: &[Decision], at: usize, names: &[String]) -> bool {
+    let Some(earlier) = (0..at).rev().find(|&j| {
+        names
+            .iter()
+            .all(|name| items[j].options.iter().any(|option| plain(option) == *name))
+    }) else {
+        return false;
+    };
+    match &decisions[earlier] {
+        Decision::Place {
+            value: Value::Choose(chosen),
+            ..
+        } => !chosen.is_empty() && chosen.iter().all(|option| !names.contains(&plain(option))),
+        _ => false,
+    }
 }
 
 fn is_how_heard(label: &str) -> bool {
@@ -913,6 +1132,7 @@ fn location(item: &Item, details: &Details) -> Decision {
         }
         Value::Search {
             query: city.to_string(),
+            retry: region.map(|region| format!("{city} {region}")),
             matches: groups,
         }
     } else if matches!(item.control, Control::Input) {
@@ -976,7 +1196,7 @@ pub fn decide(items: &[Item], context: &Context<'_>) -> Vec<Decision> {
         })
         .collect();
     let contacts = plan(&fields, context.details);
-    items
+    let mut decisions: Vec<Decision> = items
         .iter()
         .map(|item| {
             if let Some(value) = contacts.values.iter().find(|value| value.key == item.key) {
@@ -990,7 +1210,32 @@ pub fn decide(items: &[Item], context: &Context<'_>) -> Vec<Decision> {
             }
             decide_one(item, context)
         })
-        .collect()
+        .collect();
+    for at in 0..items.len() {
+        let Some(item) = items.get(at) else {
+            continue;
+        };
+        let Some(names) = follow_up_names(item) else {
+            continue;
+        };
+        let unsure = matches!(
+            decisions.get(at),
+            Some(
+                Decision::Ask
+                    | Decision::Leave {
+                        why: Why::OnlyYou,
+                        ..
+                    }
+            )
+        );
+        if unsure && !item.required && earlier_excludes(items, &decisions, at, &names) {
+            decisions[at] = Decision::Leave {
+                source: Source::Rule,
+                why: Why::NotNeeded,
+            };
+        }
+    }
+    decisions
 }
 
 fn decide_one(item: &Item, context: &Context<'_>) -> Decision {
@@ -1052,18 +1297,15 @@ fn decide_one(item: &Item, context: &Context<'_>) -> Decision {
             None => yours(Source::You),
         };
     }
-    if is_marketing(&label) {
-        let mut no = item
-            .options
-            .iter()
-            .filter(|option| code_meaning("relocate", option) == Some("no"));
-        return match (no.next(), no.next()) {
-            (Some(option), None) => Decision::Place {
-                source: Source::Rule,
-                value: Value::Choose(vec![option.clone()]),
-            },
+    if is_yes_request(&label) {
+        // A request to join a talent community is answered only when it names this company and is a subscription.
+        return match yes_to_join(&label, context.company) {
+            Some(rest) if is_marketing(&rest) => marketing_no(item),
             _ => yours(Source::You),
         };
+    }
+    if is_marketing(&label) {
+        return marketing_no(item);
     }
     if let Some(question) = voluntary(&label) {
         return match question {
@@ -1074,7 +1316,8 @@ fn decide_one(item: &Item, context: &Context<'_>) -> Decision {
     match authority(&label) {
         Some(Authority::Unclear) => return yours(Source::SavedAnswer),
         Some(found) => {
-            let Some(country) = country_named(&item.label) else {
+            let country = country_named(&item.label).or_else(|| job_country_of(&label, context));
+            let Some(country) = country else {
                 return yours(Source::SavedAnswer);
             };
             let question = match found {
@@ -1088,6 +1331,9 @@ fn decide_one(item: &Item, context: &Context<'_>) -> Decision {
     if is_location(item, &label) {
         return location(item, context.details);
     }
+    if is_school(&label) {
+        return school(item, context.details);
+    }
     if label == "country" && !item.options.is_empty() {
         return country_menu(item, context.details);
     }
@@ -1095,6 +1341,38 @@ fn decide_one(item: &Item, context: &Context<'_>) -> Decision {
         return yours(Source::You);
     }
     Decision::Ask
+}
+
+/// The answer to a request to send marketing: the option that means no, when exactly one does.
+fn marketing_no(item: &Item) -> Decision {
+    let mut no = item
+        .options
+        .iter()
+        .filter(|option| code_meaning("relocate", option) == Some("no"));
+    match (no.next(), no.next()) {
+        (Some(option), None) => Decision::Place {
+            source: Source::Rule,
+            value: Value::Choose(vec![option.clone()]),
+        },
+        _ => Decision::Leave {
+            source: Source::You,
+            why: Why::OnlyYou,
+        },
+    }
+}
+
+/// Whether a label asks "Select 'Yes' to join ...", with straight or curly quotes.
+fn is_yes_request(label: &str) -> bool {
+    let text = label
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['\u{201c}', '\u{201d}'], "\"");
+    [
+        "select 'yes' to join ",
+        "select \"yes\" to join ",
+        "select yes to join ",
+    ]
+    .iter()
+    .any(|lead| text.starts_with(lead))
 }
 
 /// What the Reviewer said a field asks.

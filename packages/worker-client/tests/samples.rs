@@ -167,6 +167,7 @@ async fn each_request_is_the_samples() {
                 key: "f7".into(),
                 value: Entry::Search {
                     query: "Chicago".into(),
+                    retry: Some("Chicago IL".into()),
                     matches: vec![vec!["Chicago".into()], vec!["IL".into(), "Illinois".into()]],
                 },
             },
@@ -174,11 +175,24 @@ async fn each_request_is_the_samples() {
                 key: "f8".into(),
                 value: Entry::Resume,
             },
+            Planned {
+                key: "f9".into(),
+                value: Entry::Exact {
+                    query: "University of Michigan - Ann Arbor".into(),
+                    name: "University of Michigan - Ann Arbor".into(),
+                },
+            },
         ],
-        left: vec![LeftField {
-            key: "f2".into(),
-            note: Note::File,
-        }],
+        left: vec![
+            LeftField {
+                key: "f2".into(),
+                note: Note::File,
+            },
+            LeftField {
+                key: "f10".into(),
+                note: Note::NotNeeded,
+            },
+        ],
         file: Some(Attachment {
             name: "invented.pdf".into(),
             bytes: b"%PDF-".to_vec(),

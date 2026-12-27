@@ -17,7 +17,18 @@ export type EndReason = "stopped" | "job_changed" | "parked" | "time_limit" | "f
 export type Action = "pause" | "continue" | "carry_on" | "stop" | "finish";
 export type Kind = "text" | "email" | "tel" | "url" | "long_text" | "choice" | "file" | "other";
 export type Status = "waiting" | "typing" | "filled" | "already_there" | "left_for_you" | "could_not_fill";
-export type Note = "choice" | "file" | "question" | "not_in_profile" | "name_unclear" | "has_other_text";
+export type Note =
+  | "choice"
+  | "file"
+  | "question"
+  | "not_in_profile"
+  | "name_unclear"
+  | "has_other_text"
+  | "no_match"
+  | "several_matches"
+  | "no_result_in_time"
+  | "school"
+  | "not_needed";
 export type Compare = "exact" | "digits";
 export type Control = "input" | "textarea" | "select" | "radio" | "checkbox" | "combobox" | "file";
 
@@ -46,11 +57,16 @@ export interface Report {
   fields: Field[];
 }
 
-/** What goes into one field: a text, options to choose, a search, or the file. */
+/**
+ * What goes into one field: a text, options to choose, a search, an exact search or the file. A search types `query`,
+ * chooses the one result that passes `matches`, and when none passes types `retry` once. An exact search types `query`
+ * and chooses the one result whose whole text is `name`.
+ */
 export type Value = { key: string } & (
   | { value: string; compare: Compare }
   | { choose: string[] }
-  | { search: { query: string; matches: string[][] } }
+  | { search: { query: string; retry: string | null; matches: string[][] } }
+  | { exact: { query: string; name: string } }
   | { file: { name: string; data: string } }
 );
 

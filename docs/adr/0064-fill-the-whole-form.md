@@ -41,3 +41,16 @@ Its item 1 (contact details only; menus, files and questions left), item 6 (no d
 - The form's questions and the profile fields a model may use go to Claude, and the employer's page can see what is typed and receives the résumé file. The line beside Apply says so.
 - A required consent box means most such forms end as "Needs you".
 - Not verified when this was written: no model call was made with a real key, and apart from the one probe no real employer's form was filled. The upload and search rules are tested on fixture pages.
+
+## Fixes after the first real fill (2026-12-27)
+
+The first fill of a real Greenhouse form filled 8 of 20 fields. The fixes keep every rule above and add these.
+
+- **The job's country answers an authority question that names none** ("in the country where this job is located", or none at all), with the saved answer for that country. The country comes from the job's location (`place_countries` in `screen/place.rs`, `job_country` in `formfill.rs`): every place must give the same one. A two-letter code that is also a country's code ("Berlin, DE") is no sign of a country, unless the place's city is one of the saved target locations. An H-1B question is left for a job outside the United States. A label that names another country, or "in" any other place, is left.
+- **The three voluntary headings** (race and ethnicity, gender and gender identity, veteran status) take the saved answer, by the same option reading as before. Two options that mean the same answer leave the field to the person.
+- **The talent community request** "Select 'Yes' to join <this company>'s Talent Community ..." is answered "No" by rule, as a subscription. Another company's name, or a request that is not a subscription, is left.
+- **The school** is typed from the first education entry that has one, and the one option with that exact name (letter case and spaces aside) is chosen. A name with commas is matched whole. This needs no network rule: the list is read from the host already allowed, and the probe showed no request was refused. A list's campus names need the list's own spelling, or the box stays with the person. The plan says so with `exact` (`Value::Exact` in `formfill.rs`).
+- **The city** is searched as before, with a longer wait for the results (`searchWait`, 5 seconds). When no result matches the city alone, the city and the region are typed once more and the same exact match on city, region and country is used. Each failure has its own reason on the job page: no match, more than one match, and no result in time. The cause of the first real failure is not known and is not claimed here; the record is [apps/worker/probe/greenhouse.md](../../apps/worker/probe/greenhouse.md).
+- **A follow-up box whose condition does not hold** ("If you chose X, Y or Z, please specify") is left empty and reads "Not needed" (`not_needed`). It is decided by code, when the nearest earlier menu that has every named option chose none of them, and it is in neither count. A required box, an earlier field that was not placed by code, or a named option that was chosen, keeps the box counted as left.
+
+Limit: a follow-up box is judged when the form is read, from the earlier field's placed answer. An earlier field that later fails the check does not reopen it.

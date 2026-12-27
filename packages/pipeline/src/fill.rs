@@ -167,6 +167,17 @@ pub enum Note {
     NotInProfile,
     NameUnclear,
     HasOtherText,
+    /// A search gave no result that is the city, region and country, though the city alone was searched and the region
+    /// too.
+    NoMatch,
+    /// A search gave more than one result that is the city, region and country.
+    SeveralMatches,
+    /// A search gave no result within the time the worker waits.
+    NoResultInTime,
+    /// The school's list has no single option with the school's name.
+    School,
+    /// A follow-up box whose condition does not hold: the earlier answer means it does not apply.
+    NotNeeded,
 }
 
 impl Note {
@@ -178,6 +189,11 @@ impl Note {
             Note::NotInProfile => "not_in_profile",
             Note::NameUnclear => "name_unclear",
             Note::HasOtherText => "has_other_text",
+            Note::NoMatch => "no_match",
+            Note::SeveralMatches => "several_matches",
+            Note::NoResultInTime => "no_result_in_time",
+            Note::School => "school",
+            Note::NotNeeded => "not_needed",
         }
     }
 }

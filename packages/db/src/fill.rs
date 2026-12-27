@@ -13,6 +13,8 @@ use crate::store::Store;
 pub struct FillJob {
     pub company: Option<String>,
     pub title: Option<String>,
+    /// The job's location as the feed states it.
+    pub location: Option<String>,
     pub platform: String,
     pub requisition_id: Option<String>,
     /// `platform/board` of the company list that last listed the posting, while its board still lists it.
@@ -20,7 +22,7 @@ pub struct FillJob {
     pub apply_queue: ApplyQueue,
 }
 
-const READ: &str = "SELECT p.company, p.title, p.platform, p.requisition_id, p.board, j.stage, w.held, w.listed, \
+const READ: &str = "SELECT p.company, p.title, p.location, p.platform, p.requisition_id, p.board, j.stage, w.held, w.listed, \
     w.released_for_writing FROM jobs j JOIN postings p ON p.id = j.posting_id JOIN job_work w ON w.job_id = j.id \
     WHERE j.id = $1 AND j.account_id = $2";
 
@@ -43,6 +45,7 @@ impl Store {
         Ok(Some(FillJob {
             company: row.try_get("company")?,
             title: row.try_get("title")?,
+            location: row.try_get("location")?,
             platform: row.try_get("platform")?,
             requisition_id: row.try_get("requisition_id")?,
             board: row.try_get("board")?,

@@ -141,6 +141,7 @@ struct Snapshot {
     details: Details,
     answers: Vec<(Key, Reply)>,
     company: Option<String>,
+    location: Option<String>,
     email: Option<String>,
     resume: Option<Attachment>,
 }
@@ -151,6 +152,7 @@ impl Snapshot {
             details: &self.details,
             answers: &self.answers,
             company: self.company.as_deref(),
+            location: self.location.as_deref(),
             has_resume: self.resume.is_some(),
         }
     }
@@ -211,6 +213,7 @@ fn sent(item: &Item) -> SentField {
 
 fn left_note(item: &Item, source: Source, why: Option<Why>) -> Note {
     match (item.kind, why) {
+        (_, Some(Why::NotNeeded)) => Note::NotNeeded,
         (Kind::File, _) => Note::File,
         (Kind::Choice, _) => Note::Choice,
         (_, Some(Why::NoAnswer)) if source == Source::Profile => Note::NotInProfile,
@@ -268,7 +271,8 @@ impl Loop {
                 .into_iter()
                 .map(|answer| (answer.key, answer.reply))
                 .collect(),
-            company: job.and_then(|job| job.company),
+            company: job.as_ref().and_then(|job| job.company.clone()),
+            location: job.and_then(|job| job.location),
             email,
             resume,
         })
@@ -764,7 +768,14 @@ impl Loop {
             return Some(
                 match field.note {
                     Some(Note::HasOtherText) => "It holds something AxoFlow did not put there.",
-                    Some(Note::Choice) => "No search result is your city, region and country.",
+                    Some(Note::Choice | Note::NoMatch) => {
+                        "No search result is your city, region and country."
+                    }
+                    Some(Note::SeveralMatches) => {
+                        "More than one search result is your city, region and country."
+                    }
+                    Some(Note::NoResultInTime) => "The search gave no result in time.",
+                    Some(Note::School) => "No school in the list has exactly your school's name.",
                     Some(Note::File) => "The upload did not finish.",
                     _ => "AxoFlow could not fill it.",
                 }

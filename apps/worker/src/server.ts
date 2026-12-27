@@ -34,7 +34,19 @@ export interface Worker {
 
 const ACTIONS: readonly Action[] = ["pause", "continue", "carry_on", "stop", "finish"];
 const REASONS: readonly EndReason[] = ["stopped", "job_changed", "parked", "time_limit", "finished"];
-const NOTES: readonly Note[] = ["choice", "file", "question", "not_in_profile", "name_unclear", "has_other_text"];
+const NOTES: readonly Note[] = [
+  "choice",
+  "file",
+  "question",
+  "not_in_profile",
+  "name_unclear",
+  "has_other_text",
+  "no_match",
+  "several_matches",
+  "no_result_in_time",
+  "school",
+  "not_needed",
+];
 const COMPARES: readonly Compare[] = ["exact", "digits"];
 
 /** An object with exactly these members, or null. */
@@ -67,12 +79,26 @@ function parseValue(entry: unknown): Value | null {
   }
   const searched = members(entry, ["key", "search"]);
   if (searched !== null) {
-    const search = members(searched["search"], ["query", "matches"]);
+    const search = members(searched["search"], ["query", "retry", "matches"]);
     if (search === null) return null;
-    const { query, matches } = search;
+    const { query, retry, matches } = search;
     const key = searched["key"];
-    return typeof key === "string" && typeof query === "string" && Array.isArray(matches) && matches.every(strings)
-      ? { key, search: { query, matches } }
+    return typeof key === "string" &&
+      typeof query === "string" &&
+      (retry === null || typeof retry === "string") &&
+      Array.isArray(matches) &&
+      matches.every(strings)
+      ? { key, search: { query, retry, matches } }
+      : null;
+  }
+  const exact = members(entry, ["key", "exact"]);
+  if (exact !== null) {
+    const whole = members(exact["exact"], ["query", "name"]);
+    if (whole === null) return null;
+    const { query, name } = whole;
+    const key = exact["key"];
+    return typeof key === "string" && typeof query === "string" && typeof name === "string"
+      ? { key, exact: { query, name } }
       : null;
   }
   const attached = members(entry, ["key", "file"]);

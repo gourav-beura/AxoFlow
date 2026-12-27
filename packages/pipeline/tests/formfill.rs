@@ -67,6 +67,7 @@ fn one(item: &Item, answers: &[(Key, Reply)]) -> Decision {
         details: &details,
         answers,
         company: Some("Acme"),
+        location: None,
         has_resume: true,
     };
     decide(core::slice::from_ref(item), &context).remove(0)
@@ -186,7 +187,7 @@ fn rules_answer_how_heard_and_marketing_and_leave_consent() {
 fn location_is_placed_from_the_address_with_each_part_to_match() {
     let field = item("Location (City)*", Control::Combobox, &[]);
     let Decision::Place {
-        value: Value::Search { query, matches },
+        value: Value::Search { query, matches, .. },
         source,
     } = one(&field, &[])
     else {
@@ -211,6 +212,7 @@ fn a_model_reading_is_checked_against_the_label() {
         details: &details,
         answers: &answers,
         company: None,
+        location: None,
         has_resume: true,
     };
     let field = item("Open to moving?", Control::Combobox, &["Sure", "Nope"]);
@@ -301,6 +303,7 @@ fn a_question_that_names_a_voluntary_or_marketing_word_is_not_placed_by_rule() {
         details: &context_details,
         answers: &answers,
         company: Some("Acme"),
+        location: None,
         has_resume: true,
     };
     for label in [
@@ -444,4 +447,339 @@ fn a_question_about_the_candidate_that_names_updates_or_marketing_is_left() {
             "{label} was placed by rule: {decision:?}"
         );
     }
+}
+
+/// An item with its own key, for a form of several fields.
+fn keyed(key: &str, label: &str, control: Control, options: &[&str]) -> Item {
+    Item {
+        key: key.to_string(),
+        ..item(label, control, options)
+    }
+}
+
+/// Decides one form with the given company and job location.
+fn decide_at(
+    items: &[Item],
+    answers: &[(Key, Reply)],
+    company: Option<&str>,
+    location: Option<&str>,
+) -> Vec<Decision> {
+    let details = details();
+    let context = Context {
+        details: &details,
+        answers,
+        company,
+        location,
+        has_resume: true,
+    };
+    decide(items, &context)
+}
+
+const WORK_IN_COUNTRY: &str =
+    "Are you legally authorized to work in the country where this job is located?*";
+const SPONSOR_IN_COUNTRY: &str = "Will you now or in the future require visa sponsorship?*";
+
+#[test]
+fn the_job_country_answers_an_authority_question_that_names_no_country() {
+    let answers = [
+        answered("work_authorized", Some("US"), "yes"),
+        answered("sponsorship_now", Some("US"), "no"),
+        answered("sponsorship_future", Some("US"), "no"),
+    ];
+    let items = [
+        keyed("a", WORK_IN_COUNTRY, Control::Combobox, &["Yes", "No"]),
+        keyed("b", SPONSOR_IN_COUNTRY, Control::Combobox, &["Yes", "No"]),
+    ];
+    let decided = decide_at(&items, &answers, Some("Acme"), Some("New York City"));
+    assert_eq!(chosen(decided[0].clone()), ["Yes"]);
+    assert_eq!(chosen(decided[1].clone()), ["No"]);
+}
+
+#[test]
+fn no_single_country_from_the_job_leaves_the_question_to_the_person() {
+    let answers = [answered("work_authorized", Some("US"), "yes")];
+    let item = keyed("a", WORK_IN_COUNTRY, Control::Combobox, &["Yes", "No"]);
+    for location in [
+        None,
+        Some("Remote"),
+        Some("New York, NY · Toronto, ON"),
+        Some("Berlin, DE"),
+        Some("Bangalore, IN"),
+    ] {
+        let decided = decide_at(
+            core::slice::from_ref(&item),
+            &answers,
+            Some("Acme"),
+            location,
+        );
+        assert_eq!(left(&decided[0]), Why::OnlyYou, "location {location:?}");
+    }
+}
+
+#[test]
+fn a_job_in_a_country_with_no_saved_answer_is_left() {
+    let answers = [answered("work_authorized", Some("US"), "yes")];
+    let item = keyed("a", WORK_IN_COUNTRY, Control::Combobox, &["Yes", "No"]);
+    let decided = decide_at(
+        core::slice::from_ref(&item),
+        &answers,
+        Some("Acme"),
+        Some("Toronto, ON"),
+    );
+    assert_eq!(left(&decided[0]), Why::NoAnswer);
+}
+
+#[test]
+fn a_country_named_in_the_label_wins_and_an_unlisted_one_is_left() {
+    let answers = [
+        answered("work_authorized", Some("US"), "yes"),
+        answered("work_authorized", Some("CA"), "no"),
+    ];
+    let canada = keyed(
+        "a",
+        "Are you authorized to work in Canada?",
+        Control::Combobox,
+        &["Yes", "No"],
+    );
+    let decided = decide_at(
+        core::slice::from_ref(&canada),
+        &answers,
+        Some("Acme"),
+        Some("New York City"),
+    );
+    assert_eq!(chosen(decided[0].clone()), ["No"]);
+
+    let swiss = keyed(
+        "a",
+        "Are you authorized to work in Switzerland?",
+        Control::Combobox,
+        &["Yes", "No"],
+    );
+    let decided = decide_at(
+        core::slice::from_ref(&swiss),
+        &answers,
+        Some("Acme"),
+        Some("New York City"),
+    );
+    assert_eq!(left(&decided[0]), Why::OnlyYou);
+}
+
+#[test]
+fn an_h1b_question_is_left_for_a_job_outside_the_united_states() {
+    let answers = [answered("sponsorship_now", Some("CA"), "yes")];
+    let item = keyed(
+        "a",
+        "Will you require H-1B sponsorship?",
+        Control::Combobox,
+        &["Yes", "No"],
+    );
+    let decided = decide_at(
+        core::slice::from_ref(&item),
+        &answers,
+        Some("Acme"),
+        Some("Toronto, ON"),
+    );
+    assert_eq!(left(&decided[0]), Why::OnlyYou);
+}
+
+#[test]
+fn the_three_voluntary_headings_take_the_saved_answer() {
+    let answers = [
+        answered("veteran_status", Some("US"), "no"),
+        answered("race", Some("US"), "asian"),
+        answered("gender", Some("US"), "female"),
+    ];
+    let veteran = keyed(
+        "v",
+        "Voluntary Self-Identification of Veteran Status (Select one)",
+        Control::Combobox,
+        &[
+            "I identify as one or more of the classifications of protected veteran",
+            "I am not a protected veteran",
+            "I don't wish to answer",
+        ],
+    );
+    let gender = keyed(
+        "g",
+        "Voluntary Self-Identification of Gender and Gender Identity (Select one)",
+        Control::Combobox,
+        &["Man", "Woman", "I don't wish to answer"],
+    );
+    let race = Item {
+        multiple: true,
+        ..keyed(
+            "r",
+            "Voluntary Self-Identification of Race/Ethnicity (Check all that apply)",
+            Control::Checkbox,
+            &[
+                "Asian",
+                "Black or African American",
+                "Decline to self-identify",
+            ],
+        )
+    };
+    let decided = decide_at(&[veteran, gender, race], &answers, Some("Acme"), None);
+    assert_eq!(chosen(decided[0].clone()), ["I am not a protected veteran"]);
+    assert_eq!(chosen(decided[1].clone()), ["Woman"]);
+    assert_eq!(chosen(decided[2].clone()), ["Asian"]);
+}
+
+#[test]
+fn a_voluntary_heading_with_no_saved_answer_or_two_matching_options_is_left() {
+    let answers = [answered("gender", Some("US"), "female")];
+    let gender = keyed(
+        "g",
+        "Voluntary Self-Identification of Gender and Gender Identity (Select one)",
+        Control::Combobox,
+        &["Woman", "Transgender woman", "I don't wish to answer"],
+    );
+    let decided = decide_at(core::slice::from_ref(&gender), &answers, Some("Acme"), None);
+    assert_eq!(left(&decided[0]), Why::NoOption);
+    let veteran = keyed(
+        "v",
+        "Voluntary Self-Identification of Veteran Status (Select one)",
+        Control::Combobox,
+        &["I am not a protected veteran"],
+    );
+    let decided = decide_at(
+        core::slice::from_ref(&veteran),
+        &answers,
+        Some("Acme"),
+        None,
+    );
+    assert_eq!(left(&decided[0]), Why::NoAnswer);
+}
+
+#[test]
+fn the_talent_community_question_is_answered_no_for_this_company() {
+    let label = "Select 'Yes' to join Braze's Talent Community and receive newsletters to help you stay up to date on career-related news, events and opportunities at Braze. *";
+    let item = keyed("t", label, Control::Combobox, &["Yes", "No"]);
+    let decided = decide_at(core::slice::from_ref(&item), &[], Some("Braze"), None);
+    assert_eq!(
+        decided[0],
+        Decision::Place {
+            source: Source::Rule,
+            value: Value::Choose(vec!["No".to_string()])
+        }
+    );
+    let curly = keyed(
+        "t",
+        "Select \u{201c}Yes\u{201d} to join Braze\u{2019}s Talent Community and receive newsletters.",
+        Control::Combobox,
+        &["Yes", "No"],
+    );
+    let decided = decide_at(core::slice::from_ref(&curly), &[], Some("Braze"), None);
+    assert_eq!(chosen(decided[0].clone()), ["No"]);
+    let other = keyed(
+        "t",
+        "Select 'Yes' to join Acme's Talent Community and receive newsletters.",
+        Control::Combobox,
+        &["Yes", "No"],
+    );
+    let decided = decide_at(core::slice::from_ref(&other), &[], Some("Braze"), None);
+    assert_eq!(left(&decided[0]), Why::OnlyYou);
+    let panel = keyed(
+        "t",
+        "Select 'Yes' to join our interview panel and answer questions.",
+        Control::Combobox,
+        &["Yes", "No"],
+    );
+    let decided = decide_at(core::slice::from_ref(&panel), &[], Some("Braze"), None);
+    assert_eq!(left(&decided[0]), Why::OnlyYou);
+}
+
+#[test]
+fn the_school_is_typed_and_its_exact_name_is_the_one_chosen() {
+    let mut details = details();
+    details.education = vec![axoflow_pipeline::profile::Education {
+        school: Some("University of Michigan - Ann Arbor".to_string()),
+        ..Default::default()
+    }];
+    let item = keyed("s", "School", Control::Combobox, &[]);
+    let context = Context {
+        details: &details,
+        answers: &[],
+        company: Some("Acme"),
+        location: None,
+        has_resume: true,
+    };
+    let decided = decide(core::slice::from_ref(&item), &context);
+    assert_eq!(
+        decided[0],
+        Decision::Place {
+            source: Source::Profile,
+            value: Value::Exact {
+                query: "University of Michigan - Ann Arbor".to_string(),
+                name: "University of Michigan - Ann Arbor".to_string(),
+            },
+        }
+    );
+    let no_school = Details::default();
+    let context = Context {
+        details: &no_school,
+        ..context
+    };
+    let decided = decide(core::slice::from_ref(&item), &context);
+    assert_eq!(left(&decided[0]), Why::NoAnswer);
+}
+
+#[test]
+fn a_follow_up_box_whose_condition_does_not_hold_is_not_needed() {
+    let heard = keyed(
+        "h",
+        "How did you hear about this job?",
+        Control::Combobox,
+        &[
+            "Braze careers site",
+            "LinkedIn",
+            "Braze Employee",
+            "Conference / Event / Career Fair",
+            "Other",
+        ],
+    );
+    let follow = Item {
+        required: false,
+        ..keyed(
+            "f",
+            "If you chose Braze Employee, Conference / Event / Career Fair, or Other, please specify here:",
+            Control::Input,
+            &[],
+        )
+    };
+    let decided = decide_at(&[heard.clone(), follow.clone()], &[], Some("Braze"), None);
+    assert_eq!(
+        decided[1],
+        Decision::Leave {
+            source: Source::Rule,
+            why: Why::NotNeeded
+        }
+    );
+
+    let required = Item {
+        required: true,
+        ..follow.clone()
+    };
+    let decided = decide_at(&[heard.clone(), required], &[], Some("Braze"), None);
+    assert_ne!(
+        decided[1],
+        Decision::Leave {
+            source: Source::Rule,
+            why: Why::NotNeeded
+        }
+    );
+
+    let no_rule = keyed(
+        "h",
+        "How did you hear about this job?",
+        Control::Combobox,
+        &["LinkedIn", "Other"],
+    );
+    let decided = decide_at(&[no_rule, follow], &[], Some("Braze"), None);
+    assert_ne!(
+        decided[1],
+        Decision::Leave {
+            source: Source::Rule,
+            why: Why::NotNeeded
+        }
+    );
 }

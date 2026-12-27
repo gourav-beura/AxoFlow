@@ -4,6 +4,7 @@ import { Chip } from "../../components/Chip.tsx";
 import { CompanyMark, tint } from "../../components/CompanyMark.tsx";
 import { homeJobHref, type HomeFilters } from "../../components/homeFilter.ts";
 import { cardReason } from "../../components/matchText.ts";
+import { isUnlisted, UNLISTED_WARNING } from "../../components/jobStatus.ts";
 import { ScoreRing } from "../../components/ScoreRing.tsx";
 import { ApplyActions } from "./ApplyActions.tsx";
 import type { ApplyQueue } from "./applyQueue.ts";
@@ -56,11 +57,7 @@ export function JobGrid({
                 queue={queue}
                 to={homeJobHref(job.id, filters)}
               />
-              {job.applyQueue === "queued_unlisted" ? (
-                <p className="small jc-unlisted">
-                  Your last search didn&apos;t list it. The posting may have closed, or your answers changed.
-                </p>
-              ) : null}
+              {isUnlisted(job) ? <p className="small jc-unlisted">{UNLISTED_WARNING}</p> : null}
             </div>
           </article>
         );

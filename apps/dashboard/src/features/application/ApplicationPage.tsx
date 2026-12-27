@@ -8,7 +8,7 @@ import { Chip } from "../../components/Chip.tsx";
 import { FieldList, type Field } from "../../components/FieldList.tsx";
 import { jobHeading } from "../../components/jobHeading.ts";
 import { useReportJobHeading, type JobReport } from "../../components/JobHeadingContext.tsx";
-import { isBeingWritten, isQueued, isSubmitting } from "../../components/jobStatus.ts";
+import { isBeingWritten, isQueued, isSubmitting, isUnlisted, UNLISTED_WARNING } from "../../components/jobStatus.ts";
 import { REFRESH_INTERVAL_MS, WRITING_INTERVAL_MS } from "../../components/liveResource.ts";
 import { percent, reasons } from "../../components/matchText.ts";
 import { useMood, type Mood } from "../../components/MoodContext.tsx";
@@ -325,11 +325,14 @@ export function ApplicationBody({
   );
   return (
     <>
-      {isQueued(job) && job.writing === null ? (
+      {(isQueued(job) && job.writing === null) || isUnlisted(job) ? (
         <div className="pad queued-note">
-          <p className="note">
-            Queued. AxoFlow can&apos;t submit applications yet, so nothing is sent. You can take it back on Home.
-          </p>
+          {isQueued(job) && job.writing === null ? (
+            <p className="note">
+              Queued. AxoFlow can&apos;t submit applications yet, so nothing is sent. You can take it back on Home.
+            </p>
+          ) : null}
+          {isUnlisted(job) ? <p className="note">{UNLISTED_WARNING}</p> : null}
         </div>
       ) : null}
       <JobTabs

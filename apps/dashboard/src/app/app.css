@@ -1818,6 +1818,9 @@ textarea.inp {
 .queued-note + .pad {
   padding-top: 12px;
 }
+.queued-note .note + .note {
+  margin-top: 12px;
+}
 .tbl-note {
   display: block;
 }

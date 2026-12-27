@@ -430,3 +430,52 @@ test("a taken back job offers Apply on Home only when Home has Apply for it", as
     await view.unmount();
   }
 });
+
+const UNLISTED = "Your last search didn't list it. The posting may have closed, or your answers changed.";
+
+test("a job the last search did not list warns above the tabs, and Write the letter still works", async () => {
+  const view = await open(page("queued_before", { job: { applyQueue: "queued_unlisted" } }));
+  const text = content(view);
+  assert.equal(text.split(UNLISTED).length - 1, 1);
+  assert.ok(text.indexOf(UNLISTED) < text.indexOf("Queued before letters were written"));
+  assert.ok(text.includes("Queued before letters were written"));
+  await view.click(view.button("Write the letter"));
+  assert.equal(posted(view, `${URL}/queue`).length, 1);
+  const started = page("writing", { minute: 5 });
+  await view.answer(`${URL}/queue`, 200, started.job);
+  assert.ok(!content(view).includes(UNLISTED));
+  await view.answer(URL, 200, started);
+  assert.ok(!content(view).includes(UNLISTED));
+  await view.unmount();
+});
+
+test("the warning stays visible on every tab of a job the last search did not list", async () => {
+  const view = await open(page("queued_before", { job: { applyQueue: "queued_unlisted" } }));
+  const tabs = [...view.doc.body.querySelector('[aria-label="Job sections"]').querySelectorAll("button")];
+  assert.ok(tabs.length > 1);
+  for (const tab of tabs) {
+    await view.click(tab);
+    const note = view.doc.body.querySelectorAll("p.note").find((p) => p.textContent === UNLISTED);
+    assert.ok(note, tab.textContent);
+    assert.equal(note.closest("[data-tab]"), null, tab.textContent);
+    assert.equal(note.closest("[hidden]"), null, tab.textContent);
+  }
+  await view.unmount();
+});
+
+test("a job the last search did not list shows its queued note and the warning, each once and in that order", async () => {
+  const view = await open(page("queued_before", { job: { writing: null, applyQueue: "queued_unlisted" } }));
+  const text = content(view);
+  assert.equal(text.split(UNLISTED).length - 1, 1);
+  assert.equal(text.split("Queued. AxoFlow can't submit").length - 1, 1);
+  assert.ok(text.indexOf("Queued. AxoFlow") < text.indexOf(UNLISTED));
+  await view.unmount();
+});
+
+test("the job page shows the warning for no other queued state", async () => {
+  for (const applyQueue of ["queued", "started", "can_add", "not_offered"]) {
+    const view = await open(page("queued_before", { job: { applyQueue } }));
+    assert.ok(!content(view).includes(UNLISTED));
+    await view.unmount();
+  }
+});

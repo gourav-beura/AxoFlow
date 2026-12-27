@@ -140,7 +140,7 @@ Feature: Applying
   Scenario: A queued job whose posting is gone
     Given a job is queued
     When a search no longer lists it
-    Then it stays in the list and says that the last search didn't list it
+    Then it stays in the list, and its card on Home, its card on the board and its job page say that the last search didn't list it
 
   Scenario: Apply fills my contact details and sends nothing
     Given a found Greenhouse job and my saved profile

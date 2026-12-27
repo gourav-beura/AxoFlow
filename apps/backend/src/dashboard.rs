@@ -41,6 +41,7 @@ use crate::files::{self, Files};
 use crate::list_answer::{self, Steps};
 use crate::profile;
 use crate::pull::PULLED_SOURCE;
+use crate::pull_start;
 use crate::reports;
 use crate::resume::ResumeParser;
 use crate::scores::{self, AccountScores, JobScore};
@@ -79,6 +80,7 @@ pub fn router<P: ResumeParser>(
     let account_routes = accounts::routes(store.clone(), Arc::clone(&access));
     let report_routes = reports::routes(Arc::clone(&access));
     let score_routes = scores::routes(store.clone(), Arc::clone(&access));
+    let start_routes = pull_start::routes(store.clone(), Arc::clone(&access), pull_jobs);
     let apply_routes = queue_routes::routes(store.clone(), Arc::clone(&access));
     let approval_routes = approvals::routes(store.clone(), Arc::clone(&access));
     let sessions = store.clone();
@@ -99,6 +101,7 @@ pub fn router<P: ResumeParser>(
         .merge(account_routes)
         .merge(report_routes)
         .merge(score_routes)
+        .merge(start_routes)
         .merge(apply_routes)
         .merge(approval_routes)
         // The last layer runs first: the Tailscale and `Host` check, and then the session.
@@ -193,9 +196,12 @@ fn pull_json(on: bool, status: &PullStatus, not_shown: i64) -> Result<Value, ()>
         .filter(|_| on)
         .map(|(read, boards)| json!({ "boardsRead": read, "boards": boards }));
     let last_finished = match status.last_finished {
-        Some((at, read, boards)) => {
-            Some(json!({ "at": time(at)?, "boardsRead": read, "boards": boards }))
-        }
+        Some((at, read, boards)) => Some(json!({
+            "at": time(at)?,
+            "boardsRead": read,
+            "boards": boards,
+            "newJobs": status.new_jobs,
+        })),
         None => None,
     };
     Ok(json!({
@@ -204,6 +210,10 @@ fn pull_json(on: bool, status: &PullStatus, not_shown: i64) -> Result<Value, ()>
         "searched": status.searched,
         "running": running,
         "lastFinished": last_finished,
+        "againAt": match status.again_at_ms {
+            Some(at) => Some(time(at)?),
+            None => None,
+        },
         "nextAt": time(status.next_ms)?,
         "leftOutByLocation": status.left_out_by_location,
         "leftOutByOther": status.left_out_by_other,

@@ -85,6 +85,24 @@ test("a default production build holds no sample job and no sample label, and as
   }
 });
 
+test("the sample build holds no Run now request, and the live build does", () => {
+  const sample = mkdtempSync(path.join(tmpdir(), "axoflow-dashboard-samples-"));
+  const live = mkdtempSync(path.join(tmpdir(), "axoflow-dashboard-live-"));
+  try {
+    const env = { ...process.env, VITE_AXOFLOW_DATA: "samples" };
+    execFileSync(process.execPath, [viteBin, "build", "--outDir", sample, "--emptyOutDir"], { cwd: appDir, stdio: "pipe", env });
+    // The bundled contract names every route, so the check looks for the request itself: the path sent with {} as the body.
+    const request = /`\/api\/pull\/start`,\{\}/;
+    assert.equal(request.test(readAll(sample)), false, "the sample build holds the Run now request");
+    delete env.VITE_AXOFLOW_DATA;
+    execFileSync(process.execPath, [viteBin, "build", "--outDir", live, "--emptyOutDir"], { cwd: appDir, stdio: "pipe", env });
+    assert.equal(request.test(readAll(live)), true, "the live build lacks the Run now request");
+  } finally {
+    rmSync(sample, { recursive: true, force: true });
+    rmSync(live, { recursive: true, force: true });
+  }
+});
+
 function readAll(dir) {
   let text = "";
   for (const name of readdirSync(dir)) {

@@ -61,6 +61,20 @@ Feature: Finding jobs
     When a scheduled search time arrives
     Then each source that is on is searched
 
+  Scenario: Run now starts a search from Home
+    Given I have saved a job title
+    And no search finished in the last 30 minutes, and none is due in the next 20 minutes
+    When I press "Run now" on Home
+    Then one search of every company board starts, the same as the scheduled one
+    And Home says "Searching…" until it has finished, even if I leave the page and come back
+    And then it says how many new jobs matched me
+
+  Scenario: Run now waits between searches
+    Given a search finished less than 30 minutes ago
+    When I look at Home
+    Then "Run now" is off and says when I can search again
+    And a press sent anyway starts nothing
+
   @R1
   Scenario: Web search is limited
     Given web search already ran today

@@ -2,6 +2,15 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-27
+
+**Run now**
+- A pressed search is a `pulls` row whose `scheduled_at_ms` is the press time, so it is not a slot of the schedule. `begin_pull` tells the three apart by the database clock: a row newer than the clock is a clock that went back, one newer than the scheduled time is a press, and one at or before it is that time's own pull.
+- The sample build's bundle holds the bundled contract, which names every route, so a check for "/api/pull/start" finds it there. The request itself is the string with backticks followed by `,{}`; `vite-config.test.mjs` looks for that.
+- Tests that need a press at a fixed time use `press_pull_at`. Tests that use the clock directly are right only away from a scheduled time, since the 20 minutes before one refuse a press.
+- `Pull.againAt` during the 20 minutes before a scheduled search is that search's start. The dashboard shows it as "The next search starts at …" when it equals `nextAt`, and as "You can search again at …" otherwise.
+- The dashboard's `RunNow` reads `pull.againAt`. A fixture of the list that lacks `againAt` throws in the component, so a test fixture needs it and `newJobs` too.
+
 ## 2026-12-26
 
 **Letters**

@@ -285,6 +285,30 @@ describe("a whole form", () => {
     await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
   });
 
+  it("ac4: a post after the upload's window has closed is aborted, even when the count would allow it", async () => {
+    // The rule allows five posts, so only the closed window can refuse the one made after the upload ended.
+    const own = await startWorker({ hosts: { ...FORM_HOSTS, upload: { host: "upload.test", path: "/", max: 5 } } });
+    try {
+      site.requests.length = 0;
+      const id = await own.start(site.address("closed", (port) => page("", `<input id="email" type="email">${upload(port)}`)));
+      const report = await until(async () => {
+        const now = await own.report(id);
+        return now.formVersion > 0 ? now : null;
+      });
+      const resume = by(report, "resume");
+      const plan = await own.call("PUT", `/fills/${id}/plan`, { formVersion: 1, values: [{ key: resume.key, file }], left: [], hold: true });
+      assert.equal(plan.status, 204);
+      await own.reaches(id, "filled");
+      assert.equal(posts().length, 1);
+      await own.page(id).evaluate(() => window.post(window.file));
+      await own.page(id).waitForTimeout(800);
+      assert.equal(posts().length, 1, JSON.stringify(posts().map((p) => p.url)));
+      await own.call("DELETE", `/fills/${id}`, { reason: "finished" });
+    } finally {
+      await own.close();
+    }
+  });
+
   it("ac4: with no rule the upload is aborted and the résumé is left for you", async () => {
     const { upload: _, ...without } = FORM_HOSTS;
     const own = await startWorker({ hosts: { ...without, allowed: [...FORM_HOSTS.allowed, "upload.test"] } });

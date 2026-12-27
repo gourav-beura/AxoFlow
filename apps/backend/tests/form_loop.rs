@@ -181,6 +181,8 @@ struct Models {
     refuses: bool,
     /// What the Writer cites.
     evidence: &'static str,
+    /// A field whose label starts with this is left out of the Writer's answers in round 2. Empty leaves none out.
+    omits: &'static str,
 }
 
 /// The fields a request's last block names, by label.
@@ -208,7 +210,12 @@ fn reply(models: &Models, body: &Value) -> Value {
             Some(json!({ "key": key, "source": source, "question": question, "country": country, "meanings": [] }))
         }) })
     } else if system.starts_with("You fill in fields") {
-        let mut answers = entries(&|key, _| {
+        // The Approver's failures are used up by round 2, so the omission is made only in round 2.
+        let round_two = *models.fails.lock().unwrap() == 0;
+        let mut answers = entries(&|key, label| {
+            if round_two && !models.omits.is_empty() && label.starts_with(models.omits) {
+                return None;
+            }
             Some(
                 json!({ "key": key, "options": [], "text": WRITTEN, "evidence": [models.evidence] }),
             )
@@ -619,6 +626,39 @@ async fn ac7_a_failed_field_is_written_again_once() {
         .map(|v| &v["key"])
         .collect();
     assert_eq!(keys, ["f7"], "only the failed field is filled again");
+}
+
+#[tokio::test]
+async fn ac7_a_field_the_rewrite_leaves_out_is_not_approved_over_its_failed_text() {
+    // Two written answers fail in round 1. In round 2 only one is written again, and the other is left out.
+    let models = Models {
+        omits: "Why this company",
+        ..good()
+    };
+    *models.fails.lock().unwrap() = 1;
+    let mut fields = form();
+    fields.push(field("f9", "Why this company?*", "textarea", &[], true));
+    let app = app("loop left out", fields, models, true).await;
+    let session = app.finished().await;
+    assert_eq!(
+        (&session["verdict"], &session["round"]),
+        (&json!("needs_you"), &json!(2)),
+        "{session}"
+    );
+    let plans = app.page.0.lock().unwrap().plans.clone();
+    assert_eq!(plans.len(), 2);
+    let keys: Vec<&Value> = plans[1]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| &v["key"])
+        .collect();
+    assert_eq!(keys, ["f7"], "the field left out is not typed again");
+    assert!(
+        of(&session, "Why this company")["reason"].is_string(),
+        "{session}"
+    );
+    assert_eq!(of(&session, "Why this company")["answer"], WRITTEN);
 }
 
 #[tokio::test]

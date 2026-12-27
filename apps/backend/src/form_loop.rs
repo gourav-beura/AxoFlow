@@ -130,6 +130,9 @@ struct Memo {
     findings: Vec<String>,
     /// Whether the Writer answers this field.
     written: bool,
+    /// The box holds the text of an earlier round, which failed, and the Writer did not give a new one. It is never
+    /// planned again and the field fails with its reason.
+    stale: bool,
     round: u32,
 }
 
@@ -383,6 +386,7 @@ impl Loop {
             why: None,
             findings: Vec::new(),
             written: false,
+            stale: false,
             round: self.shown.round,
             item,
         };
@@ -561,7 +565,6 @@ impl Loop {
                 continue;
             };
             memo.round = round;
-            memo.value = None;
             memo.findings = Vec::new();
             let answer = answers
                 .as_ref()
@@ -570,6 +573,7 @@ impl Loop {
                 memo.why = Some(Why::NoAnswer);
                 // The Writer leaves out what the profile does not answer: that is for you.
                 memo.written = false;
+                memo.stale = memo.value.is_some();
                 continue;
             };
             let options: Option<Vec<usize>> = answer
@@ -597,8 +601,12 @@ impl Loop {
                 Ok(value) => {
                     memo.value = Some(value);
                     memo.why = None;
+                    memo.stale = false;
                 }
-                Err(findings) => memo.findings = findings,
+                Err(findings) => {
+                    memo.findings = findings;
+                    memo.stale = memo.value.is_some();
+                }
             }
         }
     }
@@ -684,6 +692,7 @@ impl Loop {
         };
         for memo in keys.iter().filter_map(|key| self.memo.get(key)) {
             match &memo.value {
+                Some(_) if memo.stale => {}
                 Some(value) => plan.values.push(Planned {
                     key: memo.item.key.clone(),
                     value: value.clone(),
@@ -731,6 +740,13 @@ impl Loop {
 
     /// Why a field keeps the form from passing, by code alone.
     fn code_reason(memo: &Memo, field: &Field) -> Option<String> {
+        if memo.stale {
+            return Some(match (memo.findings.first(), memo.why) {
+                (Some(finding), _) => finding.clone(),
+                (None, Some(why)) => why.words().to_string(),
+                (None, None) => "The Writer did not write a new answer for it.".to_string(),
+            });
+        }
         let filled = matches!(field.status, Status::Filled | Status::AlreadyThere);
         if filled {
             return None;
@@ -966,10 +982,6 @@ impl Loop {
                 memo.findings = vec![reason.clone()];
             }
         }
-        let before: BTreeMap<String, Option<Value>> = again
-            .iter()
-            .filter_map(|key| Some((key.clone(), self.memo.get(key)?.value.clone())))
-            .collect();
         self.write(store, helpers, watch, &again).await;
         if !watch.wanted() {
             return Ok(Next::Stopped);
@@ -977,11 +989,6 @@ impl Loop {
         let plan = self.plan_of(&again, false);
         if plan.values.is_empty() {
             // Nothing new was written, so what failed still stands.
-            for (key, value) in before {
-                if let Some(memo) = self.memo.get_mut(&key) {
-                    memo.value = value;
-                }
-            }
             return Ok(self.finish(watch, &failed));
         }
         self.publish(watch, &BTreeMap::new());

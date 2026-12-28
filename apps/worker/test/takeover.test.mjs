@@ -10,19 +10,30 @@ import { FORM_HOSTS, PERSON, captchaFrame, fixtures, page, planFor, planned, sta
 let site;
 let run;
 
+/** Keep-alives started by `takeOver`, stopped on `drop`, `stop`, or the suite `after`. */
+const live = new Set();
+/** The current keep-alive for a fill, so a later take-over of the same fill drops the earlier one. */
+const byFill = new Map();
+
 before(async () => {
   site = await fixtures();
   run = await startWorker({ hosts: { ...FORM_HOSTS, send: ["form.test"] } });
 });
 after(async () => {
+  for (const drop of [...live]) drop();
   await run.close();
   site.close();
 });
 
 const pause = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds));
 const posts = (from = 0) => site.requests.slice(from).filter((request) => request.method === "POST");
-const stop = (id) => run.call("DELETE", `/fills/${id}`, { reason: "stopped" });
+const stop = (id) => {
+  byFill.get(id)?.();
+  return run.call("DELETE", `/fills/${id}`, { reason: "stopped" });
+};
 const SIZE = { width: 1000, height: 700 };
+/** The user's page renews every 5s of a 20s lease. Tests use a 3s lease (one case 500ms), so keep well inside both. */
+const KEEP_MS = 250;
 
 /** A filled and approved form, which the worker finished. */
 async function done(name, body, run_ = run) {
@@ -31,17 +42,50 @@ async function done(name, body, run_ = run) {
   return id;
 }
 
-/** Takes over, and returns what sends input as the user's page does. */
+/** Takes over, and returns what sends input as the user's page does: it renews while connected. */
 async function takeOver(id, size = SIZE, run_ = run) {
   const answer = await run_.call("POST", `/fills/${id}/hands`, size);
   assert.equal(answer.status, 200, JSON.stringify(answer.body));
   const { control } = answer.body;
   let seq = 0;
   let seen = size;
-  const send = async (...events) => {
+  let alive = true;
+  let timer;
+  byFill.get(id)?.();
+  const drop = () => {
+    if (!alive) return;
+    alive = false;
+    clearTimeout(timer);
+    live.delete(drop);
+    if (byFill.get(id) === drop) byFill.delete(id);
+  };
+  live.add(drop);
+  byFill.set(id, drop);
+  const tick = async () => {
+    if (!alive) return;
+    try {
+      const out = await run_.call("POST", `/fills/${id}/hands/renew`, { control });
+      if (!alive) return;
+      if (out.status !== 200) {
+        drop();
+        return;
+      }
+    } catch {
+      drop();
+      return;
+    }
+    timer = setTimeout(() => { void tick(); }, KEEP_MS);
+  };
+  void tick();
+  const post = async (events) => {
     seq += 1;
     const out = await run_.call("POST", `/fills/${id}/hands/input`, { control, seq, seen, events });
     for (const event of events) if (event.kind === "resize") seen = { width: event.width, height: event.height };
+    return out;
+  };
+  const send = async (...events) => {
+    const out = await post(events);
+    assert.equal(out.status, 200, `input refused: ${out.status} ${JSON.stringify(out.body)}`);
     return out;
   };
   const middle = (selector) =>
@@ -59,7 +103,7 @@ async function takeOver(id, size = SIZE, run_ = run) {
     return send({ kind: "down", ...at }, { kind: "up", ...at });
   };
   const renew = () => run_.call("POST", `/fills/${id}/hands/renew`, { control });
-  return { control, send, click, middle, renew, answer: answer.body };
+  return { control, send, post, click, middle, renew, drop, answer: answer.body };
 }
 
 const key = (name, extra = {}) => ({ kind: "key", key: name, shift: false, ctrl: false, ...extra });
@@ -213,7 +257,7 @@ describe("the user's input", () => {
       Array.from({ length: 65 }, () => text("a")),
       [text("never"), key("F12")],
     ];
-    for (const events of batches) assert.equal((await user.send(...events)).status, 400, JSON.stringify(events[0]));
+    for (const events of batches) assert.equal((await user.post(events)).status, 400, JSON.stringify(events[0]));
     assert.equal(await run.page(id).locator("#question_1").inputValue(), "kept");
     await stop(id);
   });
@@ -335,13 +379,14 @@ describe("the block", () => {
     const renewed = site.requests.length;
     await pause(600);
     assert.ok(posts(renewed).length > 0, "still sends while renewed");
+    user.drop();
     await until(async () => !(await run.report(id)).takeOver.connected, "the lapse");
     await pause(500);
     const lapsed = site.requests.length;
     await pause(1200);
     assert.deepEqual(posts(lapsed), []);
     // Input is refused until the page renews, and then it works on the same page.
-    assert.equal((await user.send(text("x"))).status, 409);
+    assert.equal((await user.post([text("x")])).status, 409);
     assert.equal((await user.renew()).status, 200);
     await until(() => posts(lapsed).length > 0, "sends again");
     await stop(id);
@@ -353,10 +398,12 @@ describe("the block", () => {
     const user = await takeOver(id, SIZE, own);
     await user.click("#question_2");
     await user.send(text("my words"));
+    user.drop();
     await until(async () => !(await own.report(id)).takeOver.connected, "the lapse");
     const back = await takeOver(id, SIZE, own);
     assert.equal(await own.page(id).locator("#question_2").inputValue(), "my words");
     await back.send(text("."));
+    back.drop();
     await own.reaches(id, "ended", "parked");
     assert.equal((await back.renew()).status, 409);
     await own.close();
@@ -365,8 +412,9 @@ describe("the block", () => {
   it("closes a form that stands with no input", async () => {
     const own = await startWorker({ timings: { idle: 800 } });
     const id = await done("t18", page(), own);
-    await takeOver(id, SIZE, own);
+    const user = await takeOver(id, SIZE, own);
     await own.reaches(id, "ended", "parked");
+    user.drop();
     await own.close();
   });
 });

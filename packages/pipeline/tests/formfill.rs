@@ -1085,6 +1085,42 @@ fn a_second_place_behind_any_sign_or_word_leaves_the_job_with_no_country() {
         "Remote in the US",
         "Hybrid",
         "Remote · Hybrid",
+        "Israel, US",
+        "Israel, NY",
+        "Israel. New York, NY",
+        "China, USA",
+        "England, United States",
+        "Europe, US",
+        "EMEA, NY",
+        "LATAM, TX",
+        "Latin America, US",
+        "U.K., US",
+        "Nairobi, US",
+        "Nairobi, Canada",
+        "Switzerland, Canada",
+        "Anywhere, US",
+        "Worldwide, Canada",
+        "Remote Europe, US",
+        "Remote-Israel, US",
+        "US, NY, Israel",
+        "USA, CA, China",
+        "Israel, TX, US",
+        "TX, ON",
+        "NY, ON",
+        "New York, ON",
+        "Washington, BC",
+        "BC, WA",
+        "Alberta, TX",
+        "TX, Ontario, Canada",
+        "New York, ON, Canada",
+        "NY, Remote, ON",
+        "Perth, WA",
+        "Perth, WA, Remote",
+        "Darwin, NT",
+        "Milan, MI",
+        "Amsterdam, NH",
+        "New York ㅡ Nairobi, NY",
+        "New York ǀ Nairobi, NY",
     ] {
         assert_eq!(job_country(location, &[]), None, "location {location:?}");
     }
@@ -1108,6 +1144,9 @@ fn remote_and_hybrid_leave_a_job_in_its_one_country() {
         ("USA, UT, Salt Lake City", "US"),
         ("Toronto, Ontario, CA", "CA"),
         ("London, Ontario", "CA"),
+        ("London, ON", "CA"),
+        ("Jersey City, NJ", "US"),
+        ("Montréal, QC", "CA"),
         ("London, United Kingdom", "GB"),
         ("California, United States", "US"),
         ("Washington, D.C.", "US"),
@@ -1119,6 +1158,36 @@ fn remote_and_hybrid_leave_a_job_in_its_one_country() {
             job_country(location, &[]),
             Some(country),
             "location {location:?}"
+        );
+    }
+}
+
+#[test]
+fn a_saved_target_city_in_another_place_does_not_unlock_a_state_code() {
+    for (location, target) in [
+        ("Berlin, DE", "Berlin, Germany"),
+        ("Bangalore, IN", "Bangalore, India"),
+        ("Toronto, CA", "Toronto, Canada"),
+        ("Toronto, CA", "Toronto, ON"),
+    ] {
+        let targets = [target.to_string()];
+        assert_eq!(
+            job_country(location, &targets),
+            None,
+            "{location} / {target}"
+        );
+    }
+    for target in [
+        "San Francisco",
+        "San Francisco, CA",
+        "San Francisco, California",
+        "San Francisco, CA, USA",
+    ] {
+        let targets = [target.to_string()];
+        assert_eq!(
+            job_country("San Francisco, CA", &targets),
+            Some("US"),
+            "{target}"
         );
     }
 }

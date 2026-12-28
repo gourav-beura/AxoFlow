@@ -800,6 +800,14 @@ pub(crate) fn state_name_country(name: &str) -> Option<&'static str> {
         .map(|region| short(region.2))
 }
 
+/// The code of the state or province with this whole name, in lower case.
+pub(crate) fn state_name_code(name: &str) -> Option<&'static str> {
+    REGIONS
+        .iter()
+        .find(|region| region.1 == name)
+        .map(|region| region.0)
+}
+
 /// The country of one of the [`KNOWN_PLACES`], given whole and in lower case.
 pub(crate) fn known_place_country(name: &str) -> Option<&'static str> {
     KNOWN_PLACES

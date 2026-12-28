@@ -13,7 +13,9 @@ use crate::fill::{Compare, FormField, Kind, plan};
 use crate::letter::{Sentence, code_findings};
 use crate::profile::Details;
 use crate::scoring::{plain, stands};
-use crate::screen::{is_country_code, known_place_country, state_code_country, state_name_country};
+use crate::screen::{
+    is_country_code, known_place_country, state_code_country, state_name_code, state_name_country,
+};
 
 /// The most fields of a form that is filled. A longer one needs you.
 pub const MAX_FIELDS: usize = 200;
@@ -703,6 +705,46 @@ const NOT_IN_A_TOWN: &[&str] = &[
     "within",
 ];
 
+/// Countries and parts of the world that `COUNTRY_WORDS` does not list, and words for anywhere. None is read as a town,
+/// so "Israel, NY" is not a place in New York. Georgia and Jersey are left out for New Jersey and Jersey City.
+#[rustfmt::skip]
+const NOT_A_TOWN: &[&str] = &[
+    "afghanistan", "africa", "albania", "algeria", "america", "americas", "andorra", "angola", "anywhere", "apac",
+    "argentina", "armenia", "asia", "austria", "azerbaijan", "bahamas", "bahrain", "balkans", "baltics",
+    "bangladesh", "barbados", "belarus", "belgium", "belize", "benelux", "benin", "bermuda", "bhutan", "bolivia",
+    "bosnia", "botswana", "brunei", "bulgaria", "burkina faso", "burundi", "cambodia", "cameroon", "caribbean",
+    "cee", "chad", "chile", "china", "colombia", "comoros", "congo", "costa rica", "croatia", "cuba", "cyprus",
+    "czechia", "czech republic", "dach", "denmark", "djibouti", "dominica", "dominican republic", "ecuador",
+    "egypt", "el salvador", "emea", "england", "eritrea", "estonia", "eswatini", "ethiopia", "eu", "europe",
+    "fiji", "finland", "gabon", "gambia", "gcc", "ghana", "global", "globally", "greece", "grenada", "guatemala",
+    "guinea", "guyana", "haiti", "holland", "honduras", "hong kong", "hungary", "iceland", "indonesia",
+    "international", "iran", "iraq", "israel", "italy", "ivory coast", "jamaica", "jordan", "kazakhstan", "kenya",
+    "kiribati", "korea", "kosovo", "ksa", "kuwait", "kyrgyzstan", "laos", "latam", "latin america", "latvia",
+    "lebanon", "lesotho", "liberia", "libya", "liechtenstein", "lithuania", "luxembourg", "macau", "madagascar",
+    "malawi", "malaysia", "maldives", "mali", "malta", "mauritania", "mauritius", "mena", "middle east",
+    "moldova", "monaco", "mongolia", "montenegro", "morocco", "mozambique", "myanmar", "namibia", "nauru",
+    "nepal", "new zealand", "nicaragua", "niger", "nigeria", "nordics", "north america", "north korea",
+    "north macedonia", "northern ireland", "norway", "oceania", "oman", "overseas", "pakistan", "palau",
+    "palestine", "panama", "papua new guinea", "paraguay", "peru", "philippines", "portugal", "prc",
+    "puerto rico", "qatar", "romania", "russia", "rwanda", "samoa", "san marino", "saudi arabia",
+    "scandinavia", "scotland", "senegal", "serbia", "seychelles", "sierra leone", "slovakia", "slovenia",
+    "somalia", "south africa", "south america", "south korea", "south sudan", "sri lanka", "sudan", "suriname",
+    "sweden", "switzerland", "syria", "taiwan", "tajikistan", "tanzania", "thailand", "togo", "tonga", "trinidad",
+    "tunisia", "turkey", "turkiye", "turkmenistan", "tuvalu", "uae", "uganda", "ukraine",
+    "united arab emirates", "uruguay", "uzbekistan", "vanuatu", "vatican", "venezuela", "vietnam", "wales",
+    "worldwide", "yemen", "zambia", "zimbabwe",
+];
+
+/// A city and a state's code that a foreign city is written with too: WA is also Western Australia, MI also Milan's
+/// province.
+const FOREIGN_CODES: &[(&str, &str)] = &[
+    ("amsterdam", "NH"),
+    ("darwin", "NT"),
+    ("fremantle", "WA"),
+    ("milan", "MI"),
+    ("perth", "WA"),
+];
+
 /// Cities outside the United States, each with its country. Beside another country, or beside a state whose name is
 /// also a city's, one of these may be a second place.
 const WORLD_CITIES: &[(&str, &str)] = &[
@@ -864,7 +906,14 @@ fn state_part(part: &str) -> Option<State> {
 fn is_town(part: &str) -> bool {
     let lower = plain(part);
     let words: Vec<&str> = lower.split(' ').collect();
+    let dotless = lower.replace('.', "");
     words.len() <= 4
+        && !NOT_A_TOWN
+            .iter()
+            .any(|name| stands(name, &lower) || stands(name, &dotless))
+        && !COUNTRY_WORDS
+            .iter()
+            .any(|(_, names)| names.contains(&dotless.as_str()))
         && country_part(part).is_none()
         // "US" and "CAN" beside other words, which `COUNTRY_WORDS` does not list.
         && !part.split([' ', '.']).any(|word| matches!(word, "US" | "CAN"))
@@ -877,6 +926,15 @@ fn is_town(part: &str) -> bool {
         && !WORLD_CITIES
             .iter()
             .any(|(city, _)| lower != *city && stands(city, &lower))
+}
+
+/// Whether a part that stands where a town does is a state, province or known city of another country, as in
+/// "TX, ON" or "New York, ON": two places.
+fn place_of_another(part: &str, country: &str) -> bool {
+    state_part(part)
+        .map(|state| state.country)
+        .or_else(|| known_place_country(&plain(part)))
+        .is_some_and(|other| other != country)
 }
 
 /// Whether the part is a world city that is not in this country.
@@ -893,7 +951,11 @@ fn city_elsewhere(part: &str, country: &str) -> bool {
 fn place_country(parts: &[&str], targets: &[String]) -> Option<&'static str> {
     let written = |part: &&str| {
         part.chars()
-            .all(|c| c.is_alphabetic() || matches!(c, ' ' | '.' | '\'' | '\u{2019}'))
+            // Latin letters only: other scripts have letters that look like separators.
+            .all(|c| {
+                c.is_ascii_alphabetic()
+                    || matches!(c, '\u{c0}'..='\u{1bf}' | ' ' | '.' | '\'' | '\u{2019}')
+            })
     };
     if !parts.iter().all(written) {
         return None;
@@ -909,7 +971,14 @@ fn place_country(parts: &[&str], targets: &[String]) -> Option<&'static str> {
         [first, last] => match (country_part(last), state_part(last)) {
             (Some(country), _) => match state_part(first) {
                 Some(state) => (state.country == country).then_some(country),
-                None => (is_town(first) && !city_elsewhere(first, country)).then_some(country),
+                // Any other name may be a second place, so only a city known to be there counts: "London, United
+                // Kingdom" and not "Nairobi, US".
+                None => {
+                    let lower = plain(first);
+                    (known_place_country(&lower) == Some(country)
+                        || WORLD_CITIES.contains(&(lower.as_str(), country)))
+                    .then_some(country)
+                }
             },
             (None, Some(state)) => town_and_state(first, &state, targets),
             (None, None) => None,
@@ -923,7 +992,8 @@ fn place_country(parts: &[&str], targets: &[String]) -> Option<&'static str> {
                 Some(country) => (country, first),
                 None => (country_part(first)?, last),
             };
-            (state.country == country && is_town(town)).then_some(country)
+            (state.country == country && is_town(town) && !place_of_another(town, country))
+                .then_some(country)
         }
         _ => None,
     }
@@ -934,19 +1004,28 @@ fn town_and_state(first: &str, state: &State, targets: &[String]) -> Option<&'st
     if let Some(country) = country_part(first) {
         return (state.country == country).then_some(country);
     }
-    if !is_town(first) {
+    if !is_town(first) || place_of_another(first, state.country) {
         return None;
     }
     let town = plain(first);
     if let Some(code) = state.code.as_deref() {
-        let targeted = targets
-            .iter()
-            .any(|target| plain(target.split(',').next().unwrap_or_default()) == town);
+        if FOREIGN_CODES.contains(&(town.as_str(), code)) {
+            return None;
+        }
+        // A saved city counts alone or with this state or country: a saved "Berlin, Germany" says nothing of DE.
+        let targeted = targets.iter().any(|target| {
+            let mut parts = target.split(',').map(str::trim);
+            plain(parts.next().unwrap_or_default()) == town
+                && parts.all(|part| {
+                    part.eq_ignore_ascii_case(code)
+                        || country_part(part) == Some(state.country)
+                        || state_name_code(&plain(part)) == Some(code)
+                })
+        });
         return (!is_country_code(code) || targeted).then_some(state.country);
     }
-    // A name can be a second place: "London, New York", "Ontario, New York", "Tbilisi, Georgia".
+    // A name can be a second place: "London, New York", "Tbilisi, Georgia".
     let second_place = state.name == "georgia"
-        || state_name_country(&town).is_some_and(|country| country != state.country)
         || (matches!(
             state.name.as_str(),
             "new york" | "new york city" | "washington"

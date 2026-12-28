@@ -253,6 +253,61 @@ test("on a 390px phone the full-screen bar keeps the control copy and the postin
   await page.unmount();
 });
 
+test("a reloaded job page for a shortlisted take-over keeps the Live tab and shows no Queued note", async () => {
+  // After take-over of a shortlisted job, a reload of the job page: Live stays, and the page does not say Queued.
+  const page = await app.mount(`/jobs/${ID}?tab=live`);
+  await page.answer(`/api/jobs/${ID}`, 200, application({ takeOver: "open", applyQueue: "queued", writing: null }));
+  if (page.requests.some((r) => r.url === `/api/jobs/${ID}/fill` && !r.done)) {
+    await page.answer(`/api/jobs/${ID}/fill`, 200, taken());
+  }
+  const live = page.doc.body.querySelectorAll("div").find((d) => d.getAttribute("data-tab") === "live");
+  assert.ok(live, "the Live tab stays after a reload");
+  assert.ok(page.button("Take over here") ?? form(page), "the form can still be operated");
+  assert.doesNotMatch(
+    text(page),
+    /Queued\. AxoFlow can't submit applications yet, so nothing is sent\. You can take it back\./,
+  );
+  await page.unmount();
+});
+
+test("Shift+Escape in the phone full-screen view lands focus on a focusable AxoFlow control", async () => {
+  const page = await open(held, undefined, { width: 390 });
+  await takeOver(page);
+  const overlay = form(page);
+  assert.match(overlay.className, /\bfull\b/);
+  const box = overlay.querySelector("textarea");
+  assert.match(box.getAttribute("aria-label"), /Shift\+Escape/);
+  await page.act(() => {
+    box.focus();
+    page.props(box).onKeyDown({
+      key: "Escape",
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      nativeEvent: { isComposing: false },
+      preventDefault() {},
+    });
+  });
+  const focused = page.doc.activeElement;
+  assert.ok(overlay.contains(focused), "focus stays in the full-screen view, not on the inert Live tab");
+  assert.equal(focused.tagName, "BUTTON");
+  assert.ok(focused.closest(".hands-bar"));
+  assert.equal(focused.hasAttribute("inert"), false);
+  await page.unmount();
+});
+
+test("after Not yet on a closed form, Did you submit it is a 44px target", async () => {
+  const page = await open(
+    fill("ended", { takeOver: { connected: false, sends: "sent", blocked: null, idleSoon: false } }),
+    { takeOver: "asked" },
+  );
+  await page.click(page.button("Not yet"));
+  const again = page.button("Did you submit it?");
+  assert.ok(again);
+  assert.ok(again.closest(".ask"), "the restore control uses the 44px ask buttons");
+  await page.unmount();
+});
+
 test("Fill again is offered after a take-over closed with nothing sent", async () => {
   const page = await open({
     ...fill("ended", {

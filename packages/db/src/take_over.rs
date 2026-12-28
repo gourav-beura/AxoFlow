@@ -62,7 +62,8 @@ impl Store {
         .bind(now)
         .execute(&mut *tx)
         .await?;
-        release(&mut tx, id, false).await?;
+        // Taking over does not un-release: the apply queue stays `started` so the Live tab stays. Pickup
+        // skips a taken-over job (`packages/db/src/claim.rs`).
         end_claim(&mut tx, id, true).await?;
         note(
             &mut tx,
@@ -112,8 +113,7 @@ impl Store {
                 NOTHING_SENT,
             )
             .await?;
-            // Taking over un-released the job so letters stop. A close with nothing sent puts it back, so Fill again
-            // is offered (AC11).
+            // A close with nothing sent leaves the job released, so Fill again is offered (AC11).
             release(&mut tx, id, true).await?;
         }
         tx.commit().await?;
@@ -158,7 +158,7 @@ impl Store {
                 DID_NOT,
             )
             .await?;
-            // The job returns to where it was: a shortlisted one is released again, so Fill again is offered (AC14).
+            // The job returns to where it was, released, so Fill again is offered (AC14).
             release(&mut tx, id, true).await?;
         }
         sqlx::query("UPDATE job_work SET take_over = $2 WHERE job_id = $1")

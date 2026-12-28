@@ -293,8 +293,11 @@ function latest(job: Job, answered: Job | undefined): Job {
   return answered !== undefined && Date.parse(answered.updatedAt) > Date.parse(job.updatedAt) ? answered : job;
 }
 
-// Live comes first on a job you applied to on a platform whose forms AxoFlow fills.
-const canBeFilled = (job: Job): boolean => job.platform.toLowerCase() === "greenhouse" && job.applyQueue === "started";
+// Live comes first on a job you applied to on a platform whose forms AxoFlow fills. An open take-over keeps
+// the tab even if a reload still says queued: taking over does not un-release, and the form is still yours.
+const holdingForm = (job: Job): boolean => job.takeOver === "open" || job.takeOver === "asked";
+const canBeFilled = (job: Job): boolean =>
+  job.platform.toLowerCase() === "greenhouse" && (job.applyQueue === "started" || holdingForm(job));
 
 // A sample build holds no code that sends, so it has no Live tab.
 const useFill = SAMPLE_DATA ? useNoFill : useLiveFill;
@@ -304,7 +307,7 @@ const LiveSection = SAMPLE_DATA ? () => null : LiveTab;
 function ClosedQuestion({ jobId, onAnswered }: { readonly jobId: string; readonly onAnswered: (job: ApiJob) => void }) {
   const [notYet, setNotYet] = useState(false);
   return (
-    <div className="pad">
+    <div className="pad ask">
       {notYet ? (
         <button type="button" className="btn sec" onClick={() => { setNotYet(false); }}>Did you submit it?</button>
       ) : (
@@ -420,9 +423,9 @@ export function ApplicationBody({
       {queue === undefined ? null : <JobActions job={job} queue={queue} note={applyNote} />}
       {!sample && asks(job, live) ? <Question jobId={job.id} onAnswered={setAnswered} /> : null}
       <TakenNote job={job} />
-      {(isQueued(job) && job.writing === null) || isUnlisted(job) ? (
+      {(isQueued(job) && job.writing === null && job.takeOver === undefined) || isUnlisted(job) ? (
         <div className="pad queued-note">
-          {isQueued(job) && job.writing === null ? (
+          {isQueued(job) && job.writing === null && job.takeOver === undefined ? (
             <p className="note">
               Queued. AxoFlow can&apos;t submit applications yet, so nothing is sent. You can take it back.
             </p>

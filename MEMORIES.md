@@ -8,6 +8,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 - The dashboard's fake DOM has no `matchMedia`, `visualViewport`, `ResizeObserver`, `setPointerCapture` or `animate`, so the take-over view guards each. The phone view is checked in a real browser only.
 - A test that reads the source for input calls (`takeover.test.mjs`, `tests/take_over.rs`) fails on a new use of `.keyboard`, `.mouse`, `insertText`, `setFiles` or a worker input call outside their files.
 - A database test allows one `UPDATE jobs` statement in the adapter, so the take-over's columns are on `job_work`.
+- Taking over does not un-release the job. Pickup skips `take_over` other than `not_submitted`. Shift+Escape focuses a control in the take-over bar (`data-focus-home` on Leave or Keyboard), not the Live tab behind a full-screen phone view.
 
 
 **Search boxes that draw their list again**

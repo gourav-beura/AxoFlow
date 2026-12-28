@@ -462,13 +462,14 @@ export function TakeOverView({
     <div className={full ? "takeover full" : "takeover"} ref={root}>
       <div className="hands-bar row wrap">
         {full ? (
-          <button type="button" className="btn sec" onClick={() => { void navigate(-1); }}>Leave</button>
+          <button type="button" className="btn sec" data-focus-home="" onClick={() => { void navigate(-1); }}>Leave</button>
         ) : narrow ? (
           <button type="button" className="btn pri" onClick={() => { openView(navigate, location); }}>Open the form</button>
         ) : null}
         <button
           type="button"
           className="btn sec"
+          data-focus-home={full ? undefined : ""}
           onClick={() => { keys.current?.focus({ preventScroll: true }); }}
         >
           Keyboard
@@ -492,7 +493,7 @@ export function TakeOverView({
           <textarea
             ref={keys}
             className="hands-keys"
-            aria-label="Type into the employer's page. Shift and Escape return to AxoFlow."
+            aria-label="Type into the employer's page. Shift+Escape returns to AxoFlow."
             autoCapitalize="off"
             autoComplete="off"
             autoCorrect="off"
@@ -502,7 +503,7 @@ export function TakeOverView({
               const stroke = keyOf(event);
               if (stroke === undefined) return;
               event.preventDefault();
-              if (stroke === "leave") root.current?.closest("[data-tab]")?.querySelector<HTMLElement>("[data-focus-home]")?.focus();
+              if (stroke === "leave") root.current?.querySelector<HTMLElement>("[data-focus-home]")?.focus();
               else push([stroke]);
             }}
             onInput={(event) => {

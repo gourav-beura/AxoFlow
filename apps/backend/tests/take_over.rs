@@ -528,6 +528,24 @@ async fn asks(app: &App, id: i64) -> bool {
 }
 
 #[tokio::test]
+async fn taking_over_keeps_a_shortlisted_job_started_and_the_fill_offer() {
+    let app = app("take over stays started").await;
+    let id = held(&app, "9051").await;
+    assert_eq!(job_of(&app, id).await["applyQueue"], "started");
+    take_over(&app, id).await;
+    let job = job_of(&app, id).await;
+    assert_eq!(job["stage"], "shortlisted");
+    assert_eq!(job["applyQueue"], "started");
+    assert_eq!(job["takeOver"], "open");
+    let fill = fill_of(&app, id).await;
+    assert_eq!(fill["session"]["state"], "taken_over");
+    assert_ne!(
+        fill["offer"], "not_applied",
+        "the Live tab's fill offer stays; taking over does not un-release"
+    );
+}
+
+#[tokio::test]
 async fn ac1_ac2_ac16_a_held_form_is_taken_over_and_one_device_has_it() {
     let app = app("take over").await;
     let id = held(&app, "9001").await;

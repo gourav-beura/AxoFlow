@@ -80,6 +80,29 @@ async fn history(pool: &PgPool, id: i64) -> Vec<(String, String, String, String)
 }
 
 #[tokio::test]
+async fn taking_over_a_shortlisted_job_keeps_it_started() {
+    let (store, pool, me, id) = applied("take over stays started").await;
+    let before = store.fill_job(me.account_id, id).await.unwrap().unwrap();
+    assert_eq!(before.apply_queue, ApplyQueue::Started);
+    store.take_over(&me, id).await.unwrap();
+    let (state, _, stage, released, _) = row(&pool, id).await;
+    assert_eq!(state.as_deref(), Some("open"));
+    assert_eq!(stage.as_str(), "shortlisted");
+    assert!(
+        released,
+        "taking over does not un-release a shortlisted job"
+    );
+    let job = store.fill_job(me.account_id, id).await.unwrap().unwrap();
+    assert_eq!(job.apply_queue, ApplyQueue::Started);
+    assert_eq!(job.taken_over, Some(TakenOver::Open));
+    // The open take-over, not the queue, is what stops the Writer.
+    assert!(matches!(
+        store.claim_job(id, "writer").await,
+        Err(Error::NotInQueue { .. })
+    ));
+}
+
+#[tokio::test]
 async fn taking_over_is_saved_for_good_and_ends_the_letter_writing() {
     let (store, pool, me, id) = applied("take over save").await;
     store.take_over(&me, id).await.unwrap();
@@ -88,7 +111,7 @@ async fn taking_over_is_saved_for_good_and_ends_the_letter_writing() {
     assert!(at.is_some());
     assert_eq!(
         (stage.as_str(), released, maybe),
-        ("shortlisted", false, false)
+        ("shortlisted", true, false)
     );
     let last = history(&pool, id).await.pop().unwrap();
     assert_eq!(

@@ -24,7 +24,7 @@ Status: Accepted (2026-12-28)
 
 ## Changes to earlier decisions
 
-[ADR-0062](0062-live-filling.md)'s "Nothing can be submitted" and [ADR-0064](0064-fill-the-whole-form.md)'s "nothing still submits" hold for AxoFlow's own acts, and for every browser you have not taken over. [ADR-0033](0033-postgres-adapter-and-stage-rules.md)'s move table gains "You submitted the form".
+[ADR-0062](0062-live-filling.md)'s "AxoFlow does not submit" and [ADR-0064](0064-fill-the-whole-form.md)'s "AxoFlow still does not submit" hold for AxoFlow's own acts, and for every browser you have not taken over. [ADR-0033](0033-postgres-adapter-and-stage-rules.md)'s move table gains "You submitted the form".
 
 ## Consequences
 

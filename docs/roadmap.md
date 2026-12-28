@@ -34,8 +34,8 @@ Target: a working first version in 2 to 3 days.
 - [ ] **Next, for more candidates:** release the held jobs by their score, and name the candidate a Hermes step acts for. Before the dashboard is public, it needs its own host name.
 - [ ] **Day 1, still open:** the rest of the contract (approvals, send-back, skip, save, pause, resume, events) is built.
 - [x] **Built:** `write-review`: Apply writes a cover letter, code and the Reviewer check it, and you approve it, ask again or take the job back. Nothing is sent ([ADR-0061](adr/0061-writer-and-reviewer.md)).
-- [x] **Built:** `live-fill`: Apply on a Greenhouse job types your contact details into the employer's form, up to five at once, and you watch on the job page. Nothing can be submitted ([ADR-0062](adr/0062-live-filling.md)).
-- [x] **Built:** `fill-whole-form`: the menus, choices, file and written questions are filled too, checked and approved, and the job page says what still needs you. Nothing can be submitted ([ADR-0064](adr/0064-fill-the-whole-form.md)).
+- [x] **Built:** `live-fill`: Apply on a Greenhouse job types your contact details into the employer's form, up to five at once, and you watch on the job page. AxoFlow does not submit; you can take over and submit it yourself ([ADR-0062](adr/0062-live-filling.md), [ADR-0065](adr/0065-take-over.md)).
+- [x] **Built:** `fill-whole-form`: the menus, choices, file and written questions are filled too, checked and approved, and the job page says what still needs you. AxoFlow does not submit; you can take over and submit it yourself ([ADR-0064](adr/0064-fill-the-whole-form.md), [ADR-0065](adr/0065-take-over.md)).
 - [x] **Built:** `take-over`: you take over a held form from the dashboard, on a phone or a desktop, solve its CAPTCHA, finish it and submit it yourself ([ADR-0065](adr/0065-take-over.md)). The send hosts are not verified against a real submit.
 - [ ] **Later parts of filling:** review in batches and submit by AxoFlow, more platforms.
 - [ ] **Later parts of preparing:** the Review page with batch approval, editing by hand, the résumé order with a PDF, reading and answering form questions.

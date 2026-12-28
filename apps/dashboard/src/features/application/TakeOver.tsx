@@ -192,6 +192,7 @@ export function TakeOverView({
   host,
   shown,
   hands,
+  notices,
   question,
 }: {
   readonly jobId: string;
@@ -199,6 +200,8 @@ export function TakeOverView({
   // Whether the Live tab is the one chosen. The connection is renewed only then, and while the page is visible.
   readonly shown: boolean;
   readonly hands: Hands & { readonly control: string };
+  // A blocked request and the idle warning, in this view so a full-screen phone form does not hide them.
+  readonly notices: ReactNode;
   // "Did you submit it?", below the frame, and on a phone as a sheet over it.
   readonly question: ReactNode;
 }) {
@@ -219,6 +222,25 @@ export function TakeOverView({
   const keys = useRef<HTMLTextAreaElement>(null);
   const chooser = useRef<HTMLInputElement>(null);
   useCoveredHeight(root, full);
+
+  // The rest of the Live tab, and the page around it, stay out of Tab and reader order while this view covers them.
+  useEffect(() => {
+    const node = root.current;
+    if (!full || node === null) return undefined;
+    const hidden: Element[] = [];
+    for (let current: Node | null = node; current.parentNode !== null; current = current.parentNode) {
+      for (const child of [...current.parentNode.childNodes]) {
+        if (child === current || child.nodeType !== 1) continue;
+        const element = child as Element;
+        if (element.hasAttribute("inert")) continue;
+        element.setAttribute("inert", "");
+        hidden.push(element);
+      }
+    }
+    return () => {
+      for (const element of hidden) element.removeAttribute("inert");
+    };
+  }, [full]);
 
   const latest = useRef(hands);
   useLayoutEffect(() => { latest.current = hands; });
@@ -287,9 +309,9 @@ export function TakeOverView({
   const pushed = useRef(push);
   useLayoutEffect(() => { pushed.current = push; });
 
-  // The page is laid out at the size it is shown at, also when the phone's keyboard opens or the screen turns.
+  // The page is laid out at the picture's size, not the frame that holds the address bar.
   useEffect(() => {
-    const node = surface.current;
+    const node = surface.current?.querySelector(".bview") ?? surface.current;
     if (node === null || typeof ResizeObserver === "undefined") return undefined;
     let timer: number | undefined;
     let sent = "";
@@ -385,6 +407,14 @@ export function TakeOverView({
     onPointerCancel: () => { pointer.cancel(); },
   };
 
+  // The mark is a short CSS fade. Under reduced motion that animation is off, so a timer takes it away.
+  useEffect(() => {
+    if (mark === undefined) return undefined;
+    const still = media("(prefers-reduced-motion: reduce)")?.matches === true;
+    const id = window.setTimeout(() => { setMark(undefined); }, still ? 200 : 450);
+    return () => { window.clearTimeout(id); };
+  }, [mark]);
+
   const type = (box: HTMLTextAreaElement): void => {
     const text = box.value;
     box.value = "";
@@ -446,6 +476,7 @@ export function TakeOverView({
         )}
         {full ? <span className="small hands-say">You&rsquo;re in control</span> : null}
       </div>
+      {notices}
       {message === undefined ? null : <p role="alert" className="small">{message}</p>}
       <StarBorder>
         <div className="hands-surface" ref={surface}>

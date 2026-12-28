@@ -47,6 +47,7 @@ export function SubmitQuestion({
   return (
     <section className="card cardp stack ask" aria-label="Did you submit it?">
       <h2 className="h">Did you submit it?</h2>
+      <p className="small">Don&rsquo;t press Submit again unless the employer&rsquo;s page says it failed.</p>
       {confirming ? (
         <>
           <p className="small">

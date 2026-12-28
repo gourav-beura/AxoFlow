@@ -2147,6 +2147,9 @@ textarea.inp {
   #toolbar {
     background: var(--toolbar);
   }
+  .hands-lost {
+    background: #000;
+  }
 }
 
 /* Forced colours drop the shadow that marks the focused search field. */
@@ -2571,6 +2574,14 @@ textarea.inp {
   text-align: center;
   border-radius: 0 0 14px 14px;
 }
+/* ShinyText clips to --ink/--sec; over this scrim that is gray-on-gray in light theme. */
+.hands-lost .shiny-text {
+  background: linear-gradient(120deg, rgba(255, 255, 255, 0.55) 40%, #fff 50%, rgba(255, 255, 255, 0.55) 60%) 0 0 / 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: #fff;
+}
 .hands-menu ul {
   list-style: none;
   margin: 0;
@@ -2599,6 +2610,10 @@ textarea.inp {
   flex: none;
   padding: calc(6px + env(safe-area-inset-top)) 8px 6px;
   border-bottom: 1px solid var(--line);
+}
+.takeover.full .note {
+  flex: none;
+  margin: 8px;
 }
 .takeover.full .star-border,
 .takeover.full .hands-surface,
@@ -2650,6 +2665,27 @@ textarea.inp {
 }
 @media (prefers-reduced-motion: reduce) {
   .tapmark {
-    animation-duration: 200ms;
+    animation: tapmark 200ms ease-out forwards !important;
+  }
+  .hands-lost .shiny-text {
+    background: none;
+    -webkit-text-fill-color: #fff;
+    color: #fff;
+  }
+}
+[data-reduced-motion="reduce"] .tapmark {
+  animation: tapmark 200ms ease-out forwards !important;
+}
+[data-reduced-motion="reduce"] .hands-lost .shiny-text {
+  background: none;
+  -webkit-text-fill-color: #fff;
+  color: #fff;
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  .hands-lost .shiny-text {
+    background: none;
+    -webkit-text-fill-color: #fff;
+    color: #fff;
+    animation: none;
   }
 }

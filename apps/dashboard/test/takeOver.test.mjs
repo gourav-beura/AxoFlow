@@ -1,5 +1,6 @@
 // Taking over a filling form from the dashboard (docs/adr/0065-take-over.md). Every job and employer here is invented.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
 import takeOverSample from "../../../packages/api/samples/take-over.json" with { type: "json" };
@@ -36,8 +37,8 @@ const held = fill("needs_you", { reason: "captcha", heldUntil: "2026-12-26T12:30
 const taken = (sends = "none", more = {}) =>
   fill("taken_over", { takeOver: { connected: true, sends, blocked: null, idleSoon: false, ...more } });
 
-async function open(answer, job) {
-  const page = await app.mount(`/jobs/${ID}?tab=live`);
+async function open(answer, job, { width } = {}) {
+  const page = await app.mount(`/jobs/${ID}?tab=live`, width === undefined ? {} : { width });
   await page.answer(`/api/jobs/${ID}`, 200, application(job));
   await page.answer(`/api/jobs/${ID}/fill`, 200, answer);
   return page;
@@ -45,11 +46,12 @@ async function open(answer, job) {
 
 const sent = (page, path) => page.requests.filter((r) => r.url === `/api/jobs/${ID}/${path}`);
 const text = (page) => page.doc.body.textContent;
+const form = (page) => page.doc.body.querySelector(".takeover");
 
-async function takeOver(page) {
-  await page.click(page.button("Take over"));
+async function takeOver(page, session = taken()) {
+  await page.click(page.button("Take over") ?? page.button("Take over here"));
   assert.match(text(page), /Handing you the form/);
-  await page.answer(`/api/jobs/${ID}/fill/take-over`, 200, { ...takeOverSample, fill: taken() });
+  await page.answer(`/api/jobs/${ID}/fill/take-over`, 200, { ...takeOverSample, fill: session });
 }
 
 test("a held form offers Take over, how long it is held, and a Stop that says it closes the form", async () => {
@@ -98,6 +100,7 @@ test("after a send it asks, and a job is recorded as not submitted only on a sec
   const page = await open(taken("sent"));
   assert.ok(page.button("Take over here"));
   assert.match(text(page), /Did you submit it\?/);
+  assert.match(text(page), /Don.t press Submit again unless the employer.s page says it failed/);
   await page.click(page.button("It didn’t go through"));
   assert.match(text(page), /can lead to applying twice/);
   assert.equal(sent(page, "submit-outcome").length, 0);
@@ -149,6 +152,56 @@ test("a take-over that failed says that nothing changed, and a blocked request a
   const blocked = await open(taken("none", { blocked: "cdn.example.com", idleSoon: true }));
   assert.match(text(blocked), /AxoFlow blocked a request this form needs, to cdn\.example\.com\./);
   await blocked.unmount();
+});
+
+test("on a 390px phone the blocked request and the idle warning sit in the full-screen form", async () => {
+  const page = await open(held, undefined, { width: 390 });
+  const warned = taken("none", { blocked: "cdn.example.com", idleSoon: true });
+  await takeOver(page, warned);
+  const overlay = form(page);
+  assert.match(overlay.className, /\bfull\b/);
+  assert.match(overlay.textContent, /AxoFlow blocked a request this form needs, to cdn\.example\.com\./);
+  assert.match(overlay.textContent, /The form closes in 5 minutes unless you do something in it\./);
+  const stop = page.button("Stop and close the form");
+  let behind = false;
+  for (let node = stop; node !== null; node = node.parentNode) {
+    if (typeof node.hasAttribute === "function" && node.hasAttribute("inert")) behind = true;
+  }
+  assert.ok(behind, "the Live tab behind the form is not in the keyboard order");
+  await page.unmount();
+});
+
+test("the page is laid out at the picture's size, not the frame with the address bar", () => {
+  const src = readFileSync(new URL("../src/features/application/TakeOver.tsx", import.meta.url), "utf8");
+  assert.match(src, /querySelector\("\.bview"\)/);
+});
+
+test("the reconnecting veil is solid under reduced transparency, and the press mark still fades under reduced motion", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /prefers-reduced-transparency: reduce\)[\s\S]*?\.hands-lost\s*\{\s*background:\s*#000/);
+  assert.match(css, /prefers-reduced-motion: reduce\)[\s\S]*?\.tapmark\s*\{\s*animation:\s*tapmark 200ms ease-out forwards !important/);
+  assert.match(css, /\[data-reduced-motion="reduce"\] \.tapmark\s*\{\s*animation:\s*tapmark 200ms ease-out forwards !important/);
+});
+
+test("Reconnecting on the dimmed picture is not gray-on-gray in light theme", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  const shiny = readFileSync(new URL("../src/components/react-bits/ShinyText.css", import.meta.url), "utf8");
+  assert.match(shiny, /var\(--ink\)/);
+  assert.match(shiny, /var\(--sec\)/);
+  const overlay = /\.hands-lost\s+\.shiny-text\s*\{[^}]+\}/.exec(css)?.[0] ?? "";
+  assert.match(overlay, /#fff|#ffffff/i);
+  assert.doesNotMatch(overlay, /var\(--ink\)|var\(--sec\)/);
+});
+
+test("the live-fill and fill-whole-form docs no longer say that nothing can be submitted", () => {
+  const root = new URL("../../../", import.meta.url);
+  const roadmap = readFileSync(new URL("docs/roadmap.md", root), "utf8");
+  const liveFill = readFileSync(new URL("docs/adr/0062-live-filling.md", root), "utf8");
+  const whole = readFileSync(new URL("docs/adr/0064-fill-the-whole-form.md", root), "utf8");
+  assert.doesNotMatch(roadmap, /Nothing can be submitted/);
+  assert.doesNotMatch(liveFill.split("\n", 1)[0], /nothing can submit/i);
+  assert.doesNotMatch(liveFill, /^## Nothing can be submitted/m);
+  assert.doesNotMatch(whole, /nothing still submits/);
 });
 
 test("the sample build holds no take-over and no request for one", async () => {

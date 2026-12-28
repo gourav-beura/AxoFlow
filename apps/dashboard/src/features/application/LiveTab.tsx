@@ -241,6 +241,22 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
     (session.step === null || SHINY_STEPS.includes(session.step)));
   const sends = taken?.sends ?? "none";
   const control = hands.control;
+  const notices = (
+    <>
+      {taken?.blocked === null || taken?.blocked === undefined ? null : (
+        <div className="note warn">
+          <Icon name="alert" size={18} stroke={2} />
+          <div>
+            AxoFlow blocked a request this form needs, to {taken.blocked}. The form may not work here.{" "}
+            <PostingLink url={postingUrl} />
+          </div>
+        </div>
+      )}
+      {mine && taken?.idleSoon === true ? (
+        <p role="alert" className="note warn">The form closes in 5 minutes unless you do something in it.</p>
+      ) : null}
+    </>
+  );
   return (
     <div className="stack" ref={root}>
       <div className="row wrap liverow">
@@ -293,18 +309,6 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
             : hands.lost === "changed" ? "This form has moved on." : "Couldn’t take over. Nothing changed. Try again."}
         </p>
       )}
-      {taken?.blocked === null || taken?.blocked === undefined ? null : (
-        <div className="note warn">
-          <Icon name="alert" size={18} stroke={2} />
-          <div>
-            AxoFlow blocked a request this form needs, to {taken.blocked}. The form may not work here.{" "}
-            <PostingLink url={postingUrl} />
-          </div>
-        </div>
-      )}
-      {mine && taken?.idleSoon === true ? (
-        <p role="alert" className="note warn">The form closes in 5 minutes unless you do something in it.</p>
-      ) : null}
       {needs === undefined ? null : (
         <div className="note warn">
           <Icon name="alert" size={18} stroke={2} />
@@ -345,6 +349,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
           host={fill.host}
           shown={shown}
           hands={{ ...hands, control }}
+          notices={notices}
           question={sends === "none" ? null : notYet === sends ? (
             <button type="button" className="btn sec" onClick={() => { setNotYet(undefined); }}>Did you submit it?</button>
           ) : (
@@ -353,6 +358,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
         />
       ) : (
         <>
+          {notices}
           <LivePicture key={session.id} jobId={jobId} host={fill.host} shown={shown} saved={state === "done"} />
           {/* A device without control answers too: the server refuses while another one is connected. */}
           {mine && sends !== "none" && notYet !== sends ? (

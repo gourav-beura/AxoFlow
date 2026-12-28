@@ -34,7 +34,7 @@ Both checks apply it (`fill.ts` and `gate.ts`). That host takes no other request
 
 ## Changes to ADR-0062
 
-Its item 1 (contact details only; menus, files and questions left), item 6 (no database change, no Claude call), the first item of "Nothing can be submitted" (no click) and, for the one upload above, the second are replaced. The rest stands, and nothing still submits.
+Its item 1 (contact details only; menus, files and questions left), item 6 (no database change, no Claude call), the first item of "AxoFlow does not submit" (no click) and, for the one upload above, the second are replaced. The rest stands. AxoFlow still does not submit; you can take over and submit it yourself ([ADR-0065](0065-take-over.md)).
 
 ## Consequences
 

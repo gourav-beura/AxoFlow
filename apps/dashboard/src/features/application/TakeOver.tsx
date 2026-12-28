@@ -190,6 +190,7 @@ function useCoveredHeight(viewRef: React.RefObject<HTMLDivElement | null>, full:
 export function TakeOverView({
   jobId,
   host,
+  postingUrl,
   shown,
   hands,
   notices,
@@ -197,6 +198,7 @@ export function TakeOverView({
 }: {
   readonly jobId: string;
   readonly host: string | null;
+  readonly postingUrl: string;
   // Whether the Live tab is the one chosen. The connection is renewed only then, and while the page is visible.
   readonly shown: boolean;
   readonly hands: Hands & { readonly control: string };
@@ -474,8 +476,14 @@ export function TakeOverView({
         {input.file === null ? null : (
           <button type="button" className="btn pri" onClick={() => { chooser.current?.click(); }}>Attach</button>
         )}
-        {full ? <span className="small hands-say">You&rsquo;re in control</span> : null}
+        {full ? <span className="small hands-say">You&rsquo;re in control. AxoFlow has stopped.</span> : null}
       </div>
+      {full ? (
+        <p className="small hands-status">
+          Submit sends your application to the employer. Shift+Escape returns to AxoFlow.{" "}
+          <a className="textlink" href={postingUrl} target="_blank" rel="noopener noreferrer">Open the posting</a>
+        </p>
+      ) : null}
       {notices}
       {message === undefined ? null : <p role="alert" className="small">{message}</p>}
       <StarBorder>

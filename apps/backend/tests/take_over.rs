@@ -661,7 +661,8 @@ async fn ac11_a_form_left_for_30_minutes_with_nothing_sent_is_released() {
     assert_eq!(app.worker.of("9201").ended.as_deref(), Some("parked"));
     let fill = fill_of(&app, id).await;
     assert!(fill["session"]["takeOver"].is_object(), "{fill}");
-    assert_eq!(fill["offer"], "not_applied");
+    assert_eq!(fill["offer"], "can_start");
+    assert_eq!(post_to(&app, id, "fill", &json!({})).await.status, 200);
     assert!(!asks(&app, id).await);
     let job = job_of(&app, id).await;
     assert_eq!(job["takeOver"], "not_submitted");
@@ -787,7 +788,8 @@ async fn ac14_no_closes_the_form_and_offers_it_again() {
     let job = job_of(&app, id).await;
     assert_eq!(job["takeOver"], "not_submitted");
     assert_ne!(job["stage"], "submitted");
-    assert_eq!(fill_of(&app, id).await["offer"], "not_applied");
+    assert_eq!(fill_of(&app, id).await["offer"], "can_start");
+    assert_eq!(post_to(&app, id, "fill", &json!({})).await.status, 200);
     assert_eq!(post_to(&app, id, "queue", &json!({})).await.status, 200);
 }
 

@@ -112,6 +112,9 @@ impl Store {
                 NOTHING_SENT,
             )
             .await?;
+            // Taking over un-released the job so letters stop. A close with nothing sent puts it back, so Fill again
+            // is offered (AC11).
+            release(&mut tx, id, true).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -155,6 +158,8 @@ impl Store {
                 DID_NOT,
             )
             .await?;
+            // The job returns to where it was: a shortlisted one is released again, so Fill again is offered (AC14).
+            release(&mut tx, id, true).await?;
         }
         sqlx::query("UPDATE job_work SET take_over = $2 WHERE job_id = $1")
             .bind(id)

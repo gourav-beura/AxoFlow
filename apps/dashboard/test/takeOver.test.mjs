@@ -193,6 +193,119 @@ test("Reconnecting on the dimmed picture is not gray-on-gray in light theme", ()
   assert.doesNotMatch(overlay, /var\(--ink\)|var\(--sec\)/);
 });
 
+test("on a 390px phone Did you submit it is a sheet over the live picture", async () => {
+  const page = await open(held, undefined, { width: 390 });
+  await takeOver(page, taken("sent"));
+  const overlay = form(page);
+  assert.match(overlay.className, /\bfull\b/);
+  assert.ok(overlay.querySelector(".ask"), "the question sits in the full-screen view");
+  assert.ok(overlay.querySelector(".bview") ?? overlay.querySelector(".browser"));
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  const sheet = /\.takeover\.full \.ask\s*\{[^}]+\}/.exec(css)?.[0] ?? "";
+  assert.match(sheet, /position:\s*(absolute|fixed)/, "the question is a sheet over the picture, not a column that shrinks it");
+  await page.unmount();
+});
+
+test("Reconnecting uses solid colour at least 4.5:1 over the dimmed picture in both themes", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  const lost = /\.hands-lost \{\n  position: absolute;[\s\S]*?\n\}/.exec(css)?.[0] ?? "";
+  const shiny = /\.hands-lost \.shiny-text \{\n[\s\S]*?\n\}/.exec(css)?.[0] ?? "";
+  const veil = /background:\s*rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*([0-9.]+)\s*\)/.exec(lost)
+    ?? /background:\s*(#[0-9a-fA-F]{3,8})/.exec(lost);
+  assert.match(lost, /color:\s*#fff/, "the rest of the sentence is solid white");
+  assert.doesNotMatch(shiny, /rgba\(/, "ShinyText on Reconnecting has no translucent stops");
+  const fill = /(?:-webkit-text-fill-color|color):\s*(#[0-9a-fA-F]{3,8})\b/.exec(shiny)?.[1];
+  assert.ok(fill, "Reconnecting is a solid colour");
+  const fg = hexOf(fill);
+  const over = veil?.[1]?.startsWith("#")
+    ? hexOf(veil[1])
+    : dimmed("#ffffff", Number(veil?.[1] ?? 0));
+  const dark = veil?.[1]?.startsWith("#")
+    ? hexOf(veil[1])
+    : dimmed("#1c1c1e", Number(veil?.[1] ?? 0));
+  const lightRatio = contrast(fg, over);
+  const darkRatio = contrast(fg, dark);
+  assert.ok(lightRatio >= 4.5, `${fg} on a light form is ${lightRatio.toFixed(2)}:1`);
+  assert.ok(darkRatio >= 4.5, `${fg} on a dark form is ${darkRatio.toFixed(2)}:1`);
+});
+
+test("at 390px the full-screen view does not clip the picture's focus ring", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  const full = css.slice(css.indexOf(".takeover.full {"));
+  assert.match(full, /\.takeover\.full[\s\S]*?outline-offset:\s*-2px/, "the 2px ring is drawn inside the clipped frame");
+});
+
+test("in the full-screen view StarBorder's light follows the square frame", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.takeover\.full \.star-border__light\s*\{[^}]*border-radius:\s*0/);
+});
+
+test("on a 390px phone the full-screen bar keeps the control copy and the posting link", async () => {
+  const page = await open(held, undefined, { width: 390 });
+  await takeOver(page);
+  const overlay = form(page);
+  assert.match(overlay.className, /\bfull\b/);
+  assert.match(overlay.textContent, /You.re in control/);
+  assert.match(overlay.textContent, /AxoFlow has stopped/);
+  assert.match(overlay.textContent, /Submit sends your application to the employer/);
+  assert.match(overlay.textContent, /Shift\+Escape returns to AxoFlow/);
+  assert.match(overlay.textContent, /Open the posting/);
+  await page.unmount();
+});
+
+test("Fill again is offered after a take-over closed with nothing sent", async () => {
+  const page = await open({
+    ...fill("ended", {
+      takeOver: { connected: false, sends: "none", blocked: null, idleSoon: false },
+      reason: "parked",
+    }),
+    offer: "not_applied",
+  });
+  assert.match(text(page), /What you typed is gone/);
+  assert.match(text(page), /Nothing was sent/);
+  assert.ok(page.button("Fill again"));
+  await page.unmount();
+});
+
+test("Fill again is offered after you say it did not go through", async () => {
+  const page = await open({
+    ...fill("ended", { takeOver: { connected: false, sends: "sent", blocked: null, idleSoon: false } }),
+    offer: "not_applied",
+  }, { takeOver: "not_submitted" });
+  assert.ok(page.button("Fill again"));
+  assert.equal(page.button("Yes, I submitted it"), undefined);
+  await page.unmount();
+});
+
+function srgb(channel) {
+  const s = channel / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+function lum(hex) {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return 0.2126 * srgb((n >> 16) & 255) + 0.7152 * srgb((n >> 8) & 255) + 0.0722 * srgb(n & 255);
+}
+
+function contrast(a, b) {
+  const [hi, lo] = lum(a) >= lum(b) ? [lum(a), lum(b)] : [lum(b), lum(a)];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function hexOf(value) {
+  const hex = value.length === 4
+    ? `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}`
+    : value;
+  return hex.toLowerCase();
+}
+
+function dimmed(picture, alpha) {
+  const n = Number.parseInt(picture.slice(1), 16);
+  const keep = 1 - alpha;
+  const ch = (shift) => Math.round(((n >> shift) & 255) * keep);
+  return `#${[ch(16), ch(8), ch(0)].map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+
 test("the live-fill and fill-whole-form docs no longer say that nothing can be submitted", () => {
   const root = new URL("../../../", import.meta.url);
   const roadmap = readFileSync(new URL("docs/roadmap.md", root), "utf8");

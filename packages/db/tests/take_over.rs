@@ -203,9 +203,13 @@ async fn no_leaves_the_stage_and_keeps_the_fact_that_it_was_taken_over() {
     store.take_over(&me, id).await.unwrap();
     store.take_over_sent(id).await.unwrap();
     store.take_over_answer(&me, id, false).await.unwrap();
-    let (state, at, stage, _, maybe) = row(&pool, id).await;
+    let (state, at, stage, released, maybe) = row(&pool, id).await;
     assert_eq!(state.as_deref(), Some("not_submitted"));
     assert!(at.is_some());
+    assert!(
+        released,
+        "saying it did not go through returns the job to where it was"
+    );
     assert_eq!((stage.as_str(), maybe), ("drafted", false));
     let last = history(&pool, id).await.pop().unwrap();
     assert_eq!(
@@ -222,7 +226,12 @@ async fn nothing_sent_releases_it_and_a_restart_asks_about_an_open_one() {
     let (store, pool, me, id) = applied("take over unsent").await;
     store.take_over(&me, id).await.unwrap();
     store.take_over_unsent(id).await.unwrap();
-    assert_eq!(row(&pool, id).await.0.as_deref(), Some("not_submitted"));
+    let (state, _, _, released, _) = row(&pool, id).await;
+    assert_eq!(state.as_deref(), Some("not_submitted"));
+    assert!(
+        released,
+        "a close with nothing sent releases the job so it can be filled again"
+    );
     let last = history(&pool, id).await.pop().unwrap();
     assert_eq!(
         (last.0.as_str(), last.1.as_str()),

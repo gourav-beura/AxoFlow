@@ -2569,18 +2569,20 @@ textarea.inp {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(0, 0, 0, 0.55);
+  /* 0.72 black over a white form composites to #47; solid #fff on that is 9.3:1. */
+  background: rgba(0, 0, 0, 0.72);
   color: #fff;
   text-align: center;
   border-radius: 0 0 14px 14px;
 }
-/* ShinyText clips to --ink/--sec; over this scrim that is gray-on-gray in light theme. */
+/* Solid #fff, not a 55% white shine: that sat at ~2.4:1 over the dimmed picture. */
 .hands-lost .shiny-text {
-  background: linear-gradient(120deg, rgba(255, 255, 255, 0.55) 40%, #fff 50%, rgba(255, 255, 255, 0.55) 60%) 0 0 / 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  background: none;
+  -webkit-background-clip: unset;
+  background-clip: unset;
+  -webkit-text-fill-color: #fff;
   color: #fff;
+  animation: none;
 }
 .hands-menu ul {
   list-style: none;
@@ -2646,6 +2648,10 @@ textarea.inp {
 .takeover.full .hands-note {
   display: none;
 }
+.takeover.full .hands-status {
+  flex: none;
+  padding: 0 12px 8px;
+}
 .takeover.full .hands-menu {
   position: absolute;
   left: 8px;
@@ -2653,9 +2659,21 @@ textarea.inp {
   bottom: 8px;
   z-index: 2;
 }
+/* The 2px focus ring sits inside the clipped frame. */
+.takeover.full .hands-surface:has(.hands-keys:focus-visible) {
+  outline-offset: -2px;
+  border-radius: 0;
+}
+.takeover.full .star-border__light {
+  border-radius: 0;
+}
 /* "Did you submit it?" is a sheet over the page there, which Not yet puts away. */
 .takeover.full .ask {
-  flex: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
   margin: 0;
   border-radius: 14px 14px 0 0;
   padding-bottom: calc(12px + env(safe-area-inset-bottom));

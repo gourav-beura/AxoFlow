@@ -2,6 +2,11 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-28
+
+**Search boxes that draw their list again**
+- Playwright's click on an element handle fails with "Element is not attached to the DOM" when the page drew the option again after it was read. A fixture that shows its results on a timer per keystroke does this under load: it passed on the Mac and failed on a 2-core runner. To repeat such a failure, pin the test and a few busy loops to two cores with `taskset -c 0,1`.
+
 ## 2026-12-27
 
 **Filling fixes (Braze form)**

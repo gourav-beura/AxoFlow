@@ -24,17 +24,24 @@ after(async () => {
  * searching, as a box that has not answered. `open` makes the box say it is open and show a list with that text from
  * the start, as the real boxes do, and `delay` then never says it is busy. `linked` puts each result inside a link, which a click may not reach, and `drop` empties the box a moment
  * after a result is chosen, as a page may.
+ *
+ * `redraw` puts a new element in place of the first result that the worker is about to click, and `shift` puts another
+ * result above it once the worker has read it twice, which is when it takes the list as settled. Each happens once, as
+ * when a late answer draws the list again. `menu` shows the results of the empty text when the box is clicked.
  */
-const search = (id, results, { delay = 0, busy = false, silent = false, open = null, linked = false, drop = false } = {}) => `<label for="${id}">Search*</label>
+const search = (id, results, { delay = 0, busy = false, silent = false, open = null, linked = false, drop = false, redraw = false, shift = false, menu = false } = {}) => `<label for="${id}">Search*</label>
   <div class="control"><div class="value"><span class="single"></span><input id="${id}" role="combobox" autocomplete="off"></div></div>
   <script>(() => {
     const results = ${JSON.stringify(results)};
     const input = document.getElementById("${id}");
     let list = null;
+    let pending;
+    let redrawn = false;
+    let shifted = false;
     const show = () => {
       list?.remove();
       list = document.createElement("div"); list.id = "${id}-places"; list.setAttribute("role", "listbox");
-      for (const text of results[input.value.trim().toLowerCase()] ?? []) {
+      const make = (text) => {
         const option = document.createElement("div"); option.setAttribute("role", "option"); option.textContent = text;
         option.addEventListener("mousedown", (event) => event.preventDefault());
         option.addEventListener("click", () => {
@@ -42,6 +49,20 @@ const search = (id, results, { delay = 0, busy = false, silent = false, open = n
           single.textContent = text; input.value = ""; list.remove();
           if (${drop}) setTimeout(() => { single.textContent = ""; }, 150);
         });
+        // The worker asks an option what it is just before it clicks it.
+        if (${redraw}) option.matches = (selector) => {
+          if (!redrawn) { redrawn = true; option.replaceWith(make(text)); }
+          return Element.prototype.matches.call(option, selector);
+        };
+        let reads = 0;
+        if (${shift} && text.startsWith("Chicago,")) Object.defineProperty(option, "textContent", { get() {
+          if (++reads === 2 && !shifted) { shifted = true; queueMicrotask(() => list.prepend(make("Chicago Heights, Illinois, United States"))); }
+          return text;
+        } });
+        return option;
+      };
+      for (const text of results[input.value.trim().toLowerCase()] ?? []) {
+        const option = make(text);
         if (${linked}) { const link = document.createElement("a"); link.href = "#"; link.append(option); list.append(link); }
         else list.append(option);
       }
@@ -55,16 +76,18 @@ const search = (id, results, { delay = 0, busy = false, silent = false, open = n
       input.closest(".control").append(list); input.setAttribute("aria-controls", list.id);
       input.setAttribute("aria-expanded", "true");
     }
+    if (${menu}) input.addEventListener("click", show);
     input.addEventListener("input", () => {
       if (${silent}) return;
       if (${busy}) { input.setAttribute("aria-busy", "true"); return; }
       if (open !== null) {
-        if (${delay} > 0) setTimeout(show, ${delay});
+        if (${delay} > 0) { clearTimeout(pending); pending = setTimeout(show, ${delay}); }
         return;
       }
       if (${delay} > 0) {
         input.setAttribute("aria-busy", "true");
-        setTimeout(() => { input.setAttribute("aria-busy", "false"); show(); }, ${delay});
+        clearTimeout(pending);
+        pending = setTimeout(() => { input.setAttribute("aria-busy", "false"); show(); }, ${delay});
         return;
       }
       show();
@@ -138,6 +161,25 @@ describe("a search box", () => {
     }, { delay: 700 });
     assert.equal(field.status, "filled", JSON.stringify(field));
     assert.equal(shown, CITY);
+  });
+
+  for (const [name, change, what] of [
+    ["redraw", { redraw: true }, "is drawn again just before the click"],
+    ["shift", { shift: true }, "moves down the list after the list was read"],
+  ]) {
+    it(`chooses the result that ${what}`, async () => {
+      const { field, shown } = await fill(name, cities.retry, {
+        search: { query: "Chicago", retry: "Chicago IL", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] },
+      }, change);
+      assert.equal(field.status, "filled", JSON.stringify(field));
+      assert.equal(shown, CITY);
+    });
+  }
+
+  it("chooses a menu's option that is drawn again just before the click", async () => {
+    const { field, shown } = await fill("menu", { "": ["Yes", "No"] }, { choose: ["Yes"] }, { menu: true, redraw: true });
+    assert.equal(field.status, "filled", JSON.stringify(field));
+    assert.equal(shown, "Yes");
   });
 
   it("says that a result could not be clicked without blaming the city", async () => {

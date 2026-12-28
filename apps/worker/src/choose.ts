@@ -67,10 +67,12 @@ function listed(input: Element): { texts: string[]; multiple: boolean; none: boo
   };
 }
 
-function optionAt(input: Element, index: number): Element | null {
+/** The option at this place of the list, if it still has the text that was read there. */
+function optionAt(input: Element, { index, text }: { index: number; text: string }): Element | null {
   const names = (input.getAttribute("aria-controls") ?? input.getAttribute("aria-owns") ?? "").split(/\s+/);
   const lists = names.map((id) => document.getElementById(id)).filter((list) => list !== null);
-  return lists.flatMap((list) => [...list.querySelectorAll("[role=option]")])[index] ?? null;
+  const option = lists.flatMap((list) => [...list.querySelectorAll("[role=option]")])[index];
+  return option?.textContent.replace(/\s+/g, " ").trim().slice(0, 200) === text ? option : null;
 }
 
 /** Waits until the list has options that stay the same for a moment, or none has come within the limit. */
@@ -111,11 +113,29 @@ export async function menuOptions(box: Locator, waits: Waits): Promise<{ texts: 
   }
 }
 
-/** Clicks the one option at this place of the list that the input names. */
-async function clickOption(box: Locator, index: number, waits: Waits): Promise<boolean> {
-  const handle = await box.evaluateHandle(optionAt, index, { timeout: waits.action });
+/** `stale` is an option that was drawn again or moved after the list was read, so nothing was clicked. */
+type Click = "clicked" | "refused" | "stale";
+
+/** Clicks the option that was read at this place of the list that the input names. */
+async function clickOption(box: Locator, index: number, text: string, waits: Waits): Promise<Click> {
+  const handle = await box.evaluateHandle(optionAt, { index, text }, { timeout: waits.action });
   const option = handle.asElement();
-  return option !== null && (await click(option, waits.action));
+  if (option === null) return "stale";
+  try {
+    return (await click(option, waits.action)) ? "clicked" : "refused";
+  } catch (error) {
+    // A click does not land on an element that has left the page.
+    if (await option.evaluate((element) => element.isConnected)) throw error;
+    return "stale";
+  }
+}
+
+/** Reads a list and clicks in it, and does both again while the list changes under the click. */
+async function again<T>(waits: Waits, attempt: () => Promise<T>, stale: (result: T) => boolean): Promise<T> {
+  const deadline = Date.now() + waits.menu;
+  let result = await attempt();
+  while (stale(result) && Date.now() < deadline) result = await attempt();
+  return result;
 }
 
 /** The place of the only option that passes, or -1. */
@@ -134,19 +154,26 @@ export async function chooseMenu(
   waits: Waits,
   unwanted: readonly string[] = [],
 ): Promise<boolean> {
+  /** Opens the menu and clicks the one option with this text. Without one, a text that is `optional` is left. */
+  const pick = (text: string, optional: boolean): Promise<Click> =>
+    again(
+      waits,
+      async () => {
+        if (!(await open(box, waits))) return "refused";
+        const shown = await options(box, waits, (all) => all.includes(text));
+        const index = only(shown.texts, (option) => option === text);
+        if (index < 0) return optional ? "clicked" : "refused";
+        return clickOption(box, index, text, waits);
+      },
+      (result) => result === "stale",
+    );
   try {
     for (const text of unwanted) {
-      if (!(await open(box, waits))) return false;
-      const shown = await options(box, waits, (all) => all.includes(text));
-      const index = only(shown.texts, (option) => option === text);
-      if (index >= 0 && !(await clickOption(box, index, waits))) return false;
+      if ((await pick(text, true)) !== "clicked") return false;
       await shut(box, waits);
     }
     for (const text of texts) {
-      if (!(await open(box, waits))) return false;
-      const shown = await options(box, waits, (all) => all.includes(text));
-      const index = only(shown.texts, (option) => option === text);
-      if (index < 0 || !(await clickOption(box, index, waits))) return false;
+      if ((await pick(text, false)) !== "clicked") return false;
     }
     return true;
   } finally {
@@ -189,16 +216,26 @@ export async function search(
     const input = await box.elementHandle({ timeout: waits.action });
     if (await input.evaluate((element) => element.matches("[role=combobox]"))) await open(box, waits);
     await type();
-    const shown = await options(box, waits, (all) => all.some(passes));
-    const found = shown.texts.flatMap((text, index) => (passes(text) ? [index] : []));
-    if (found.length > 1) return { failed: "several" };
-    const index = found[0];
-    if (index === undefined) {
-      return { failed: shown.texts.length === 0 && !shown.none ? "no_result" : "no_match" };
-    }
-    if (!(await clickOption(box, index, waits))) return { failed: "not_clicked" };
-    chosen = shown.texts[index] ?? null;
-    return chosen === null ? { failed: "not_clicked" } : { chosen };
+    const outcome = await again<Outcome | "stale">(
+      waits,
+      async () => {
+        const shown = await options(box, waits, (all) => all.some(passes));
+        const found = shown.texts.flatMap((text, index) => (passes(text) ? [index] : []));
+        if (found.length > 1) return { failed: "several" };
+        const [index] = found;
+        const text = index === undefined ? undefined : shown.texts[index];
+        if (index === undefined || text === undefined) {
+          return { failed: shown.texts.length === 0 && !shown.none ? "no_result" : "no_match" };
+        }
+        const result = await clickOption(box, index, text, waits);
+        if (result === "clicked") return { chosen: text };
+        return result === "refused" ? { failed: "not_clicked" } : "stale";
+      },
+      (result) => result === "stale",
+    );
+    if (outcome === "stale") return { failed: "not_clicked" };
+    if ("chosen" in outcome) chosen = outcome.chosen;
+    return outcome;
   } finally {
     if (chosen === null) await box.fill("", { timeout: waits.action }).catch(() => undefined);
     await shut(box, waits);

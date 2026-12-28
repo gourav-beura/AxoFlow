@@ -785,6 +785,50 @@ fn start_of(text: &str, chars: usize) -> &str {
     }
 }
 
+/// The country, "US" or "CA", of the state or province with this two-letter code, written in capitals.
+pub(crate) fn state_code_country(code: &str) -> Option<&'static str> {
+    region_of_code(code)
+        .filter(|_| code.chars().all(|c| c.is_ascii_uppercase()))
+        .map(|region| short(region.2))
+}
+
+/// The country of the state or province with this whole name, in lower case.
+pub(crate) fn state_name_country(name: &str) -> Option<&'static str> {
+    REGIONS
+        .iter()
+        .find(|region| region.1 == name)
+        .map(|region| short(region.2))
+}
+
+/// The code of the state or province with this whole name, in lower case.
+pub(crate) fn state_name_code(name: &str) -> Option<&'static str> {
+    REGIONS
+        .iter()
+        .find(|region| region.1 == name)
+        .map(|region| region.0)
+}
+
+/// The country of one of the [`KNOWN_PLACES`], given whole and in lower case.
+pub(crate) fn known_place_country(name: &str) -> Option<&'static str> {
+    KNOWN_PLACES
+        .iter()
+        .find(|place| place.0 == name)
+        .and_then(|place| place.2)
+        .map(short)
+}
+
+/// Whether a state's or province's code is also a country's code, such as DE.
+pub(crate) fn is_country_code(code: &str) -> bool {
+    COUNTRY_CODES.contains(&code)
+}
+
+fn short(country: Country) -> &'static str {
+    match country {
+        UnitedStates => "US",
+        Canada => "CA",
+    }
+}
+
 /// The places of a location, parted at ` · `, `;`, `|` and line breaks.
 fn places(location: &str) -> impl Iterator<Item = &str> {
     start_of(location, READ_CHARS)

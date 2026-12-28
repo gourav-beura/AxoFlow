@@ -159,6 +159,12 @@ enum WireNote {
     NotInProfile,
     NameUnclear,
     HasOtherText,
+    NoMatch,
+    SeveralMatches,
+    NoResultInTime,
+    School,
+    SchoolSeveral,
+    NotNeeded,
 }
 
 fn wire_note(note: Note) -> WireNote {
@@ -169,6 +175,12 @@ fn wire_note(note: Note) -> WireNote {
         Note::NotInProfile => WireNote::NotInProfile,
         Note::NameUnclear => WireNote::NameUnclear,
         Note::HasOtherText => WireNote::HasOtherText,
+        Note::NoMatch => WireNote::NoMatch,
+        Note::SeveralMatches => WireNote::SeveralMatches,
+        Note::NoResultInTime => WireNote::NoResultInTime,
+        Note::School => WireNote::School,
+        Note::SchoolSeveral => WireNote::SchoolSeveral,
+        Note::NotNeeded => WireNote::NotNeeded,
     }
 }
 
@@ -244,6 +256,12 @@ impl From<WireField> for Field {
                 WireNote::NotInProfile => Note::NotInProfile,
                 WireNote::NameUnclear => Note::NameUnclear,
                 WireNote::HasOtherText => Note::HasOtherText,
+                WireNote::NoMatch => Note::NoMatch,
+                WireNote::SeveralMatches => Note::SeveralMatches,
+                WireNote::NoResultInTime => Note::NoResultInTime,
+                WireNote::School => Note::School,
+                WireNote::SchoolSeveral => Note::SchoolSeveral,
+                WireNote::NotNeeded => Note::NotNeeded,
             }),
             control: match field.control {
                 WireControl::Input => Control::Input,
@@ -373,8 +391,15 @@ fn wire_value(planned: &Planned, file: Option<&Attachment>) -> Option<Value> {
             json!({ "key": key, "value": text, "compare": compare })
         }
         Entry::Choose(options) => json!({ "key": key, "choose": options }),
-        Entry::Search { query, matches } => {
-            json!({ "key": key, "search": { "query": query, "matches": matches } })
+        Entry::Search {
+            query,
+            retry,
+            matches,
+        } => {
+            json!({ "key": key, "search": { "query": query, "retry": retry, "matches": matches } })
+        }
+        Entry::Exact { query, name } => {
+            json!({ "key": key, "exact": { "query": query, "name": name } })
         }
         Entry::Resume => {
             let file = file?;

@@ -991,11 +991,12 @@ fn fill_json(
                 .iter()
                 .map(|field| {
                     let info = entry.shown.fields.get(&field.key);
+                    let note = info.and_then(|info| info.note).or(field.note);
                     json!({
                         "label": label(&field.label),
                         "required": field.required,
                         "status": field.status.as_str(),
-                        "note": field.note.map(Note::as_str),
+                        "note": note.map(Note::as_str),
                         "source": info.map(|info| info.source.as_str()),
                         "answer": info.and_then(|info| info.answer.as_deref()),
                         "round": info.map(|info| info.round),

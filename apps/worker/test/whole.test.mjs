@@ -134,7 +134,7 @@ const values = {
   day_yes: { choose: ["No"] },
   level: { choose: ["Senior"] },
   why: text("I like the work."),
-  "candidate-location": { search: { query: "Chicago", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] } },
+  "candidate-location": { search: { query: "Chicago", retry: "Chicago IL", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] } },
   cover_letter: text("Dear team,\n\nHello.\n\nZoe"),
   resume: { file },
 };

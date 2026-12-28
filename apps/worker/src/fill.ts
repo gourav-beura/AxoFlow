@@ -6,12 +6,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { launch } from "./browser.ts";
 import type { Launched, Screen } from "./browser.ts";
-import { attach, chooseGroup, chooseMenu, chooseSelect, menuOptions, search } from "./choose.ts";
+import { attach, chooseGroup, chooseMenu, chooseSelect, isName, isPlace, menuOptions, search } from "./choose.ts";
+import type { Outcome } from "./choose.ts";
 import { isCaptchaUrl, listed, parse, requestAllowed, UploadWindow } from "./hosts.ts";
 import type { Hosts } from "./hosts.ts";
 import { chosenIn, frameCovers, frameEmpty, frameShows, guard, readForm, shownFrames, solved } from "./page.ts";
 import type { ReadForm } from "./page.ts";
-import type { Action, Field, Frame as Picture, Plan, Reason, Report, State, Value } from "./types.ts";
+import type { Action, Field, Frame as Picture, Note, Plan, Reason, Report, State, Value } from "./types.ts";
 
 export interface Timings {
   typeDelay: number;
@@ -26,6 +27,8 @@ export interface Timings {
   frameWait: number;
   /** How long a menu may take to show its options. */
   menuWait: number;
+  /** How long a search box may take to show its results, which is longer than a menu's options. */
+  searchWait: number;
   uploadLimit: number;
 }
 
@@ -41,6 +44,7 @@ export const TIMINGS: Timings = {
   streamIdle: 15_000,
   frameWait: 10_000,
   menuWait: 2000,
+  searchWait: 5000,
   uploadLimit: 30_000,
 };
 
@@ -53,6 +57,22 @@ export interface Setup {
 }
 
 const VIEWPORT = { width: 1280, height: 800 };
+
+/** The note a search that chose nothing leaves on its field, by why it chose nothing. A result that could not be clicked
+ * leaves no note: the box is simply left for the person. */
+const FAILURE_NOTE: { readonly [failed in "no_match" | "several" | "no_result" | "not_clicked"]: Note | null } = {
+  no_match: "no_match",
+  several: "several_matches",
+  no_result: "no_result_in_time",
+  not_clicked: null,
+};
+/** The note a school search that chose nothing leaves: the school's own reasons, not the city's. */
+const SCHOOL_NOTE: { readonly [failed in "no_match" | "several" | "no_result" | "not_clicked"]: Note | null } = {
+  no_match: "school",
+  several: "school_several",
+  no_result: "no_result_in_time",
+  not_clicked: null,
+};
 const CAPTCHA_SIZE = { width: 150, height: 50 };
 
 /** A promise that fails after `limit`: a page that hangs must not hold its fill for ever. */
@@ -398,6 +418,10 @@ export class Fill {
     return { menu: this.setup.timings.menuWait, action: this.setup.timings.actionLimit };
   }
 
+  private searchWaits(): { menu: number; action: number } {
+    return { menu: this.setup.timings.searchWait, action: this.setup.timings.actionLimit };
+  }
+
   /** Reads the options of each menu, which a menu shows only when it is open. A field read before keeps them. */
   private async readMenus(form: ReadForm): Promise<void> {
     for (const field of form.fields) {
@@ -603,6 +627,7 @@ export class Fill {
       if ("value" in value) await this.typeField(field, box, value);
       else if ("choose" in value) await this.chooseField(field, box, value.choose);
       else if ("search" in value) await this.searchField(field, box, value.search);
+      else if ("exact" in value) await this.exactField(field, box, value.exact);
       else await this.attachFile(field, box, value.file);
     } catch {
       field.status = "could_not_fill";
@@ -691,10 +716,34 @@ export class Fill {
     field.status = "could_not_fill";
   }
 
+  /**
+   * Types the query into a search box and chooses the one result that passes. Nothing is chosen when none, or more than
+   * one, does: the field is then left, with the reason. A field that a search fills is checked by the form afterwards.
+   */
   private async searchField(
     field: Field,
     box: Locator,
-    wanted: { query: string; matches: string[][] },
+    wanted: { query: string; retry: string | null; matches: string[][] },
+  ): Promise<void> {
+    const pick = (text: string) => isPlace(text, wanted.matches);
+    await this.pickResult(field, box, pick, wanted.query, wanted.retry, (failed) => FAILURE_NOTE[failed]);
+  }
+
+  /**
+   * Types the name into a school's search box and chooses the one result whose whole text is the name. A school that is
+   * not chosen is left with the school's own reason, whatever the search found.
+   */
+  private async exactField(field: Field, box: Locator, wanted: { query: string; name: string }): Promise<void> {
+    await this.pickResult(field, box, (text) => isName(text, wanted.name), wanted.query, null, (failed) => SCHOOL_NOTE[failed]);
+  }
+
+  private async pickResult(
+    field: Field,
+    box: Locator,
+    pick: (text: string) => boolean,
+    query: string,
+    retry: string | null,
+    reason: (failed: "no_match" | "several" | "no_result" | "not_clicked") => Note | null,
   ): Promise<void> {
     const ours = this.put.get(field.key) ?? [];
     if (ours.length > 0 && (await this.chosen(box, field, ours)).includes(ours[0] ?? "")) {
@@ -705,12 +754,16 @@ export class Fill {
       this.hasOtherText(field);
       return;
     }
-    const text = await search(box, wanted.matches, () => this.keys(box, oneLine(wanted.query)), this.waits());
-    if (text === null) {
+    const attempt = (text: string) => search(box, pick, () => this.keys(box, oneLine(text)), this.searchWaits());
+    let outcome: Outcome = await attempt(query);
+    // The city alone may be no match, so the region is typed after it once more.
+    if ("failed" in outcome && outcome.failed === "no_match" && retry !== null) outcome = await attempt(retry);
+    if ("failed" in outcome) {
       field.status = "left_for_you";
-      field.note = "choice";
+      field.note = reason(outcome.failed);
       return;
     }
+    const text = outcome.chosen;
     this.put.set(field.key, [text]);
     await sleep(this.setup.timings.readBack);
     field.status = (await this.chosen(box, field, [text])).includes(text) ? "filled" : "could_not_fill";
@@ -757,7 +810,7 @@ export class Fill {
       try {
         if ("value" in value) {
           if ((await box.inputValue()) === "" && !(await this.typeOnce(field, box, value))) field.status = "could_not_fill";
-        } else if ("choose" in value || "search" in value) {
+        } else if ("choose" in value || "search" in value || "exact" in value) {
           const texts = this.put.get(field.key) ?? [];
           const shown = await this.chosen(box, field, texts);
           if (!texts.every((text) => shown.includes(text))) field.status = "could_not_fill";

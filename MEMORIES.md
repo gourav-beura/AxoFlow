@@ -2,7 +2,19 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-28
+
+**Search boxes that draw their list again**
+- Playwright's click on an element handle fails with "Element is not attached to the DOM" when the page drew the option again after it was read. A fixture that shows its results on a timer per keystroke does this under load: it passed on the Mac and failed on a 2-core runner. To repeat such a failure, pin the test and a few busy loops to two cores with `taskset -c 0,1`.
+
 ## 2026-12-27
+
+**Filling fixes (Braze form)**
+- A worker test page for a search box needs the contact fields too (`First Name`, `Email`): without them the worker never reads the form, and the test waits for its reading until the limit.
+- A search is `no_match` only with options of which none passes, or a shown list that says so ("No options"). `aria-expanded` and a shown list prove nothing: the real boxes say they are open before any result. A fixture for an empty answer must show those words. What a real Greenhouse box shows for an empty answer was not observed.
+- `job_country` accepts whole shapes only. A test of a new location wording must expect no country unless the shape is listed in `place_country`.
+- The Braze probe: the city search answered in 121 ms and its list was there within the 2 s wait, so the first failure's cause is not established. The school list names campuses, so "University of Michigan" alone matches nothing exactly.
+- Two-letter codes that are also country codes (DE, IN, IL, CA) read as a place's country only with a saved target location for its city. "Berlin, DE" is left.
 
 **Filling the whole form**
 - A worker test's `DELETE` with `finished` closes only a `done` fill. One left `filled` keeps a browser place, and the sixth start later in the file answers 409. Use `stopped`.

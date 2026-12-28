@@ -14,7 +14,7 @@ use axoflow_pipeline::answers::{Key, Reply};
 use axoflow_pipeline::fill::{Kind, LeftField, Note};
 use axoflow_pipeline::formfill::{
     Asked, Context, Control, Decision, Item, MAX_FIELDS, MAX_READINGS, MAX_ROUNDS, Reading, Source,
-    Value, Why, Written, after_reading, check_written, decide, text_limit,
+    Value, Why, Written, after_reading, check_written, decide, settle_follow_ups, text_limit,
 };
 use axoflow_pipeline::letter::writing_ceiling;
 use axoflow_pipeline::model_call::cost_nanodollars;
@@ -93,6 +93,8 @@ pub(crate) struct Info {
     pub answer: Option<String>,
     pub round: u32,
     pub reason: Option<String>,
+    /// The note the person sees, when the loop changed it from the worker's: a follow-up box that does apply after all.
+    pub note: Option<Note>,
 }
 
 /// What the list shows of a fill's loop.
@@ -130,6 +132,9 @@ struct Memo {
     findings: Vec<String>,
     /// Whether the Writer answers this field.
     written: bool,
+    /// A follow-up box that was "not needed" when planned, and is left for the person: its earlier field did not choose
+    /// what its condition names, once the form was checked.
+    demoted: bool,
     /// The box holds the text of an earlier round, which failed, and the Writer did not give a new one. It is never
     /// planned again and the field fails with its reason.
     stale: bool,
@@ -141,6 +146,7 @@ struct Snapshot {
     details: Details,
     answers: Vec<(Key, Reply)>,
     company: Option<String>,
+    location: Option<String>,
     email: Option<String>,
     resume: Option<Attachment>,
 }
@@ -151,6 +157,7 @@ impl Snapshot {
             details: &self.details,
             answers: &self.answers,
             company: self.company.as_deref(),
+            location: self.location.as_deref(),
             has_resume: self.resume.is_some(),
         }
     }
@@ -211,6 +218,7 @@ fn sent(item: &Item) -> SentField {
 
 fn left_note(item: &Item, source: Source, why: Option<Why>) -> Note {
     match (item.kind, why) {
+        (_, Some(Why::NotNeeded)) => Note::NotNeeded,
         (Kind::File, _) => Note::File,
         (Kind::Choice, _) => Note::Choice,
         (_, Some(Why::NoAnswer)) if source == Source::Profile => Note::NotInProfile,
@@ -241,6 +249,10 @@ impl Loop {
         let profile = store.profile(self.account_id).await?;
         let answers = store.answers(self.account_id).await?;
         let job = store.fill_job(self.account_id, self.job_id).await?;
+        let location = store
+            .job_detail(self.account_id, self.job_id)
+            .await?
+            .and_then(|detail| detail.view.job.posting.location);
         let email = store.account_email(self.account_id).await?;
         let file_name = profile
             .as_ref()
@@ -268,7 +280,8 @@ impl Loop {
                 .into_iter()
                 .map(|answer| (answer.key, answer.reply))
                 .collect(),
-            company: job.and_then(|job| job.company),
+            company: job.as_ref().and_then(|job| job.company.clone()),
+            location,
             email,
             resume,
         })
@@ -390,6 +403,7 @@ impl Loop {
             why: None,
             findings: Vec::new(),
             written: false,
+            demoted: false,
             stale: false,
             round: self.shown.round,
             item,
@@ -734,6 +748,9 @@ impl Loop {
             answer,
             round: memo.round,
             reason,
+            note: memo
+                .demoted
+                .then(|| left_note(&memo.item, memo.source, memo.why)),
         }
     }
 
@@ -764,7 +781,17 @@ impl Loop {
             return Some(
                 match field.note {
                     Some(Note::HasOtherText) => "It holds something AxoFlow did not put there.",
-                    Some(Note::Choice) => "No search result is your city, region and country.",
+                    Some(Note::Choice | Note::NoMatch) => {
+                        "No search result is your city, region and country."
+                    }
+                    Some(Note::SeveralMatches) => {
+                        "More than one search result is your city, region and country."
+                    }
+                    Some(Note::NoResultInTime) => "The search gave no result in time.",
+                    Some(Note::School) => "No school in the list has exactly your school's name.",
+                    Some(Note::SchoolSeveral) => {
+                        "More than one school in the list has exactly your school's name."
+                    }
                     Some(Note::File) => "The upload did not finish.",
                     _ => "AxoFlow could not fill it.",
                 }
@@ -897,6 +924,46 @@ impl Loop {
         failed
     }
 
+    /// Judges each follow-up box that was "not needed" from the form as it now stands: a box stays not needed only while
+    /// the menu its condition names is in the form and chose none of the named things. Any other box is counted as left.
+    fn settle_follow_ups(&mut self, fields: &[Field], failed: &BTreeMap<String, String>) {
+        let items: Vec<Item> = fields.iter().map(item_of).collect();
+        let mut decisions: Vec<Decision> = fields
+            .iter()
+            .map(|field| match self.memo.get(&field.key) {
+                Some(memo) => match &memo.value {
+                    Some(value) => Decision::Place {
+                        source: memo.source,
+                        value: value.clone(),
+                    },
+                    None => Decision::Leave {
+                        source: memo.source,
+                        why: memo.why.unwrap_or(Why::OnlyYou),
+                    },
+                },
+                None => Decision::Ask,
+            })
+            .collect();
+        let in_form: Vec<bool> = fields
+            .iter()
+            .map(|field| {
+                matches!(field.status, Status::Filled | Status::AlreadyThere)
+                    && !failed.contains_key(&field.key)
+            })
+            .collect();
+        let before = decisions.clone();
+        settle_follow_ups(&items, &mut decisions, &in_form);
+        for (field, (was, now)) in fields.iter().zip(before.iter().zip(&decisions)) {
+            if was != now
+                && let Some(memo) = self.memo.get_mut(&field.key)
+            {
+                memo.why = Some(Why::OnlyYou);
+                memo.source = Source::You;
+                memo.demoted = true;
+            }
+        }
+    }
+
     fn finish(&mut self, watch: &impl Watch, failed: &BTreeMap<String, String>) -> Next {
         self.shown.approved = Some(failed.is_empty() && self.shown.problem.is_none());
         self.shown.step = None;
@@ -935,6 +1002,8 @@ impl Loop {
                     ..FormPlan::default()
                 }));
             }
+            // The form is not checked, but a box judged from the form as it stands is still judged.
+            self.settle_follow_ups(fields, &BTreeMap::new());
             return Ok(self.finish(watch, &BTreeMap::new()));
         }
         let new = self.answer_new(store, helpers, watch, fields).await;
@@ -954,6 +1023,7 @@ impl Loop {
         if !watch.wanted() {
             return Ok(Next::Stopped);
         }
+        self.settle_follow_ups(fields, &failed);
         // A required field that only you can answer ends the fill without a second round.
         let yours = fields.iter().any(|field| {
             field.required
@@ -1001,5 +1071,89 @@ impl Loop {
         self.publish(watch, &BTreeMap::new());
         self.step(watch, Step::Filling);
         Ok(Next::Plan(plan))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axoflow_pipeline::fill::Kind;
+    use axoflow_pipeline::formfill::Control;
+
+    use super::*;
+
+    fn worked(note: Option<Note>, status: Status) -> Field {
+        Field {
+            key: "f1".to_string(),
+            id: None,
+            label: "School".to_string(),
+            kind: Kind::Text,
+            required: true,
+            status,
+            note,
+            control: Control::Combobox,
+            options: Vec::new(),
+            max_length: None,
+            multiple: false,
+            accepts_pdf: false,
+        }
+    }
+
+    fn chosen_memo(field: &Field) -> Memo {
+        Memo {
+            item: item_of(field),
+            source: Source::Profile,
+            value: Some(Value::Choose(vec!["Acme".to_string()])),
+            why: None,
+            findings: Vec::new(),
+            written: false,
+            demoted: false,
+            stale: false,
+            round: 1,
+        }
+    }
+
+    #[test]
+    fn each_search_and_school_failure_gives_its_own_reason() {
+        for (note, reason) in [
+            (
+                Note::NoMatch,
+                "No search result is your city, region and country.",
+            ),
+            (
+                Note::SeveralMatches,
+                "More than one search result is your city, region and country.",
+            ),
+            (Note::NoResultInTime, "The search gave no result in time."),
+            (
+                Note::School,
+                "No school in the list has exactly your school's name.",
+            ),
+            (
+                Note::SchoolSeveral,
+                "More than one school in the list has exactly your school's name.",
+            ),
+        ] {
+            let field = worked(Some(note), Status::LeftForYou);
+            let memo = chosen_memo(&field);
+            assert_eq!(
+                Loop::code_reason(&memo, &field).as_deref(),
+                Some(reason),
+                "{note:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_follow_up_box_that_does_not_apply_keeps_the_not_needed_note() {
+        let field = worked(None, Status::LeftForYou);
+        let item = item_of(&field);
+        assert_eq!(
+            left_note(&item, Source::Rule, Some(Why::NotNeeded)),
+            Note::NotNeeded
+        );
+        assert_ne!(
+            left_note(&item, Source::Rule, Some(Why::OnlyYou)),
+            Note::NotNeeded
+        );
     }
 }

@@ -93,8 +93,11 @@ export const refusesBrowsers = (reason: FillSession["reason"]): boolean =>
 
 const inForm = (field: FillField): boolean => field.status === "filled" || field.status === "already_there";
 
+// A follow-up box that does not apply is in neither count: it is not asked for.
+const asked = (field: FillField): boolean => field.note !== "not_needed";
+
 export const filledCount = (fields: readonly FillField[]): string =>
-  `${String(fields.filter(inForm).length)} of ${String(fields.length)} filled`;
+  `${String(fields.filter((field) => asked(field) && inForm(field)).length)} of ${String(fields.filter(asked).length)} filled`;
 
 const PROBLEMS: { readonly [problem in NonNullable<FillSession["problem"]>]: string } = {
   no_key: "The form wasn't checked, because this server has no Claude key.",
@@ -109,7 +112,7 @@ const failed = (field: FillField): boolean => inForm(field) && field.reason !== 
 
 // The fields left for you: not in the form, or filled but failed the check.
 export function leftCount(fields: readonly FillField[]): number {
-  return fields.filter((field) => !inForm(field) || failed(field)).length;
+  return fields.filter((field) => asked(field) && (!inForm(field) || failed(field))).length;
 }
 
 export function doneText({ fields, verdict, problem }: Pick<FillSession, "fields" | "verdict" | "problem">): string {
@@ -147,22 +150,41 @@ export const failedFirst = (fields: readonly FillField[]): readonly FillField[] 
   ...fields.filter((field) => field.reason === null),
 ];
 
-const NOTES: { readonly [note in Note]: string } = {
+// The notes whose reason the API sends as a sentence of its own, under the field: the state then says only that it is
+// left. Without that sentence (before the check, in a second round, or when the fill ends without a check), the state
+// says the reason itself.
+type Reasoned = "no_match" | "several_matches" | "no_result_in_time" | "school" | "school_several";
+const reasoned = (note: Note): note is Reasoned =>
+  ["no_match", "several_matches", "no_result_in_time", "school", "school_several"].includes(note);
+
+const REASONS: { readonly [note in Reasoned]: string } = {
+  no_match: "no search result is your city, region and country",
+  several_matches: "more than one search result is your city, region and country",
+  no_result_in_time: "the search gave no result in time",
+  school: "no school in the list has exactly your school's name",
+  school_several: "more than one school in the list has exactly your school's name",
+};
+
+const NOTES: { readonly [note in Exclude<Note, Reasoned>]: string } = {
   choice: "a menu or a choice",
   file: "a file",
   question: "a question for you",
   not_in_profile: "not in your profile",
   name_unclear: "your name isn't two words",
   has_other_text: "the box has other text",
+  not_needed: "not needed",
 };
 
 // `over` says that the fill is done or ended: a status from its last report then no longer goes on.
-export function fieldText({ status, note }: FillField, over: boolean): string {
+export function fieldText({ status, note, reason }: FillField, over: boolean): string {
   if (status === "filled") return "Filled";
   if (status === "already_there") return "Already there";
   if (status === "could_not_fill") return "Couldn't fill";
   if (over && (status === "typing" || status === "waiting")) return "Not filled";
   if (status === "typing") return "Typing";
   if (status === "waiting") return "Waiting";
-  return note === null ? "Left for you" : `Left for you: ${NOTES[note]}`;
+  if (note === "not_needed") return "Not needed";
+  if (note === null) return "Left for you";
+  if (reasoned(note)) return reason === null ? `Left for you: ${REASONS[note]}` : "Left for you";
+  return `Left for you: ${NOTES[note]}`;
 }

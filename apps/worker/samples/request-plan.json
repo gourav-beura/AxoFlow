@@ -4,9 +4,10 @@
     { "key": "f1", "value": "Ada", "compare": "exact" },
     { "key": "f5", "value": "5550100199", "compare": "digits" },
     { "key": "f6", "choose": ["Yes"] },
-    { "key": "f7", "search": { "query": "Chicago", "matches": [["Chicago"], ["IL", "Illinois"]] } },
-    { "key": "f8", "file": { "name": "invented.pdf", "data": "JVBERi0=" } }
+    { "key": "f7", "search": { "query": "Chicago", "retry": "Chicago IL", "matches": [["Chicago"], ["IL", "Illinois"]] } },
+    { "key": "f8", "file": { "name": "invented.pdf", "data": "JVBERi0=" } },
+    { "key": "f9", "exact": { "query": "University of Michigan - Ann Arbor", "name": "University of Michigan - Ann Arbor" } }
   ],
-  "left": [{ "key": "f2", "note": "file" }],
+  "left": [{ "key": "f2", "note": "file" }, { "key": "f10", "note": "not_needed" }],
   "hold": true
 }

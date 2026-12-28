@@ -42,6 +42,7 @@ export const FAST = {
   streamIdle: 800,
   frameWait: 2000,
   menuWait: 500,
+  searchWait: 1000,
   uploadLimit: 5000,
 };
 

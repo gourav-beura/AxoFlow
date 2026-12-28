@@ -6,7 +6,7 @@ import { useFillRows } from "./fillsHooks.ts";
 export const APPLY_NOTE =
   "Writes your letter and fills the fields of the employer's form that your profile, saved answers, résumé and letter " +
   "can answer. The form's questions and the profile fields it may use go to Claude. The employer's page may see what " +
-  "is typed, and receives your résumé file. Nothing is submitted.";
+  "is typed, and receives your résumé file. AxoFlow submits nothing: you can take over the form and submit it yourself.";
 
 // How long after a failed read the line is asked for again.
 const ASK_AGAIN_MS = 5_000;

@@ -13,7 +13,7 @@ import { Counter } from "../../components/react-bits/Counter.tsx";
 import { needsFirst, rowText, SHOWN_ROWS, stepText } from "./fillingRows.ts";
 
 function State({ row }: { readonly row: FillRow }) {
-  if (row.state !== "filling" || stepText(row) !== undefined) return <>{rowText(row)}</>;
+  if (row.state !== "filling" || row.question || stepText(row) !== undefined) return <>{rowText(row)}</>;
   return (
     <>
       Filling <Counter value={row.filled} /> of {row.total}
@@ -89,7 +89,8 @@ export function FillingList({
             <li key={row.jobId} data-state={needsYou(row) ? "needs_you" : row.state}>
               <Link className="lnk" data-fill={row.jobId} to={`${homeJobHref(row.jobId, filters)}&tab=live`}>{name}</Link>
               <span className="small fstate"><State row={row} /></span>
-              {isOpenFill(row.state) ? (
+              {/* A form you have is closed from its page, which asks first. */}
+              {isOpenFill(row.state) && row.state !== "taken_over" ? (
                 <button
                   type="button"
                   className="btn sec"
@@ -101,7 +102,7 @@ export function FillingList({
                   {pressed ? "Stopping" : "Stop"}
                 </button>
               ) : null}
-              {row.verdict === "needs_you" && row.failed.length > 0 ? (
+              {row.state !== "taken_over" && row.verdict === "needs_you" && row.failed.length > 0 ? (
                 <ul className="ffail small">
                   {row.failed.map((field, index) => (
                     // Two fields of a form can have one label. The list keeps the page's order.

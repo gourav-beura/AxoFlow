@@ -21,7 +21,7 @@ const ID = applicationFound.job.id;
 const row = (jobId, state, more = {}) => ({
   jobId, company: `co${jobId}`, title: "Engineer", state, reason: null, position: null, filled: 1, total: 4,
   startedAt: "2026-12-26T12:00:00.000Z",
-  step: null, round: 1, verdict: null, problem: null, failed: [], ...more,
+  step: null, round: 1, verdict: null, problem: null, failed: [], question: false, connected: false, ...more,
 });
 
 // The shared list, as the app's watcher fills it. `list.rows` is what the next read answers.
@@ -121,7 +121,7 @@ const fill = (state, reason = null, offer = "can_start") => ({
   offer,
   host: "job-boards.greenhouse.io",
   session: state === null ? null : {
-    step: null, round: 1, verdict: null, problem: null,
+    step: null, round: 1, verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null,
     id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z",
     fields: [
       { label: "Email", required: true, status: "filled", note: null, source: null, answer: null, round: null, reason: null },

@@ -25,7 +25,7 @@ const fill = (state, reason = null, offer = "can_start", more = {}) => ({
   offer,
   host: "job-boards.greenhouse.io",
   session: state === null ? null : {
-    id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1, verdict: null, problem: null,
+    id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1, verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null,
     fields: FIELDS, ...more,
   },
 });

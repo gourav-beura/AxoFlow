@@ -23,7 +23,7 @@ pub struct FillJob {
 }
 
 const READ: &str = "SELECT p.company, p.title, p.platform, p.requisition_id, p.board, j.stage, w.held, w.listed, \
-    w.released_for_writing, j.take_over FROM jobs j JOIN postings p ON p.id = j.posting_id JOIN job_work w ON w.job_id = j.id \
+    w.released_for_writing, w.take_over FROM jobs j JOIN postings p ON p.id = j.posting_id JOIN job_work w ON w.job_id = j.id \
     WHERE j.id = $1 AND j.account_id = $2";
 
 impl Store {

@@ -74,7 +74,7 @@ pub(crate) use pickup_order;
 const PICK_NEXT: &str = concat!(
     "SELECT j.id FROM jobs j JOIN job_work w ON w.job_id = j.id \
     JOIN postings p ON p.id = j.posting_id \
-    WHERE j.stage = ANY($1) AND COALESCE(j.take_over, 'not_submitted') = 'not_submitted' AND NOT w.paused AND w.claimed_by IS NULL AND NOT (j.id = ANY($2)) \
+    WHERE j.stage = ANY($1) AND COALESCE(w.take_over, 'not_submitted') = 'not_submitted' AND NOT w.paused AND w.claimed_by IS NULL AND NOT (j.id = ANY($2)) \
     AND (w.held OR NOT $4) AND (NOT w.held OR ($3 AND w.released_for_writing AND j.stage IN ('shortlisted', 'drafted') \
     AND coalesce(p.description ~ '\\S', FALSE) AND EXISTS (SELECT 1 FROM profile pr WHERE pr.account_id = j.account_id))) ",
     pickup_order!(),
@@ -222,8 +222,8 @@ impl Store {
         let job = read_job(&mut tx, id).await?;
         let stage = job.state.stage();
         let work = sqlx::query(
-            "SELECT w.held, w.released_for_writing, COALESCE(j.take_over, 'not_submitted') = 'not_submitted' AS free \
-             FROM job_work w JOIN jobs j ON j.id = w.job_id WHERE w.job_id = $1",
+            "SELECT held, released_for_writing, COALESCE(take_over, 'not_submitted') = 'not_submitted' AS free \
+             FROM job_work WHERE job_id = $1",
         )
             .bind(id)
             .fetch_one(&mut *tx)

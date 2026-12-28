@@ -624,7 +624,6 @@ fn a_shortlisted_job_cannot_be_approved_filled_or_submitted() {
         Step::StartSubmitting,
         Step::FilledInDryRun,
         Step::YouSubmitted,
-        Step::YouSubmittedForm,
     ] {
         for by in [you(), station()] {
             assert!(

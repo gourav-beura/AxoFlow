@@ -55,8 +55,8 @@ impl Store {
         }
         let now = db_now(&mut tx).await?;
         sqlx::query(
-            "UPDATE jobs SET take_over = 'open', taken_over_at_ms = COALESCE(taken_over_at_ms, $2), \
-             updated_at = clock_timestamp() WHERE id = $1",
+            "UPDATE job_work SET take_over = 'open', taken_over_at_ms = COALESCE(taken_over_at_ms, $2) \
+             WHERE job_id = $1",
         )
         .bind(id)
         .bind(now)
@@ -72,7 +72,7 @@ impl Store {
     /// Something was sent from a taken-over form, or it can no longer be known whether something was: the job asks you.
     pub async fn take_over_sent(&self, id: i64) -> Result<(), Error> {
         sqlx::query(
-            "UPDATE jobs SET take_over = 'asked', updated_at = clock_timestamp() WHERE id = $1 AND take_over = 'open'",
+            "UPDATE job_work SET take_over = 'asked' WHERE job_id = $1 AND take_over = 'open'",
         )
         .bind(id)
         .execute(&self.pool)
@@ -84,8 +84,8 @@ impl Store {
     pub async fn take_over_unsent(&self, id: i64) -> Result<(), Error> {
         let mut tx = self.pool.begin().await?;
         let changed = sqlx::query(
-            "UPDATE jobs SET take_over = 'not_submitted', updated_at = clock_timestamp() \
-             WHERE id = $1 AND take_over = 'open' RETURNING stage",
+            "UPDATE job_work w SET take_over = 'not_submitted' FROM jobs j \
+             WHERE w.job_id = $1 AND j.id = w.job_id AND w.take_over = 'open' RETURNING j.stage",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -129,7 +129,7 @@ impl Store {
         } else {
             note(&mut tx, id, now, stage.as_str(), "not_submitted", "you", DID_NOT).await?;
         }
-        sqlx::query("UPDATE jobs SET take_over = $2, updated_at = clock_timestamp() WHERE id = $1")
+        sqlx::query("UPDATE job_work SET take_over = $2 WHERE job_id = $1")
             .bind(id)
             .bind(if submitted {
                 TakenOver::Submitted.as_str()
@@ -145,7 +145,7 @@ impl Store {
     /// At the start of the server: a take-over that was open when it stopped may have sent something, so it asks.
     pub async fn take_overs_unknown(&self) -> Result<(), Error> {
         sqlx::query(
-            "UPDATE jobs SET take_over = 'asked', updated_at = clock_timestamp() WHERE take_over = 'open'",
+            "UPDATE job_work SET take_over = 'asked' WHERE take_over = 'open'",
         )
         .execute(&self.pool)
         .await?;
@@ -155,8 +155,9 @@ impl Store {
     /// The account's jobs that ask whether you submitted them, newest take-over first.
     pub async fn asked_jobs(&self, account_id: i64) -> Result<Vec<AskedJob>, Error> {
         let rows = sqlx::query(
-            "SELECT j.id, p.company, p.title, j.taken_over_at_ms FROM jobs j JOIN postings p ON p.id = j.posting_id \
-             WHERE j.account_id = $1 AND j.take_over = 'asked' ORDER BY j.taken_over_at_ms DESC, j.id DESC",
+            "SELECT j.id, p.company, p.title, w.taken_over_at_ms FROM jobs j JOIN postings p ON p.id = j.posting_id \
+             JOIN job_work w ON w.job_id = j.id WHERE j.account_id = $1 AND w.take_over = 'asked' \
+             ORDER BY w.taken_over_at_ms DESC, j.id DESC",
         )
         .bind(account_id)
         .fetch_all(&self.pool)
@@ -187,25 +188,24 @@ async fn lock_own(
     id: i64,
 ) -> Result<Locked, Error> {
     require_session(tx, owner).await?;
-    let taken: Option<String> = sqlx::query_scalar(
-        "SELECT take_over FROM jobs WHERE id = $1 AND account_id = $2 FOR UPDATE",
-    )
-    .bind(id)
-    .bind(owner.account_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(Error::NotFound { id })?;
+    sqlx::query("SELECT id FROM jobs WHERE id = $1 AND account_id = $2 FOR UPDATE")
+        .bind(id)
+        .bind(owner.account_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(Error::NotFound { id })?;
     let row = sqlx::query(SELECT_JOB_FOR_UPDATE)
         .bind(id)
         .fetch_one(&mut **tx)
         .await?;
-    let held = sqlx::query_scalar("SELECT held FROM job_work WHERE job_id = $1 FOR UPDATE")
+    let work = sqlx::query("SELECT held, take_over FROM job_work WHERE job_id = $1 FOR UPDATE")
         .bind(id)
         .fetch_one(&mut **tx)
         .await?;
+    let taken: Option<String> = work.try_get("take_over")?;
     Ok(Locked {
         job: job_from_row(&row)?,
-        held,
+        held: work.try_get("held")?,
         taken: taken_from(id, taken)?,
     })
 }

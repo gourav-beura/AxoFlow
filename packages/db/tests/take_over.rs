@@ -56,7 +56,7 @@ async fn applied(name: &str) -> (Store, PgPool, Owner, i64) {
 
 async fn row(pool: &PgPool, id: i64) -> (Option<String>, Option<i64>, String, bool, bool) {
     let row = sqlx::query(
-        "SELECT j.take_over, j.taken_over_at_ms, j.stage, w.released_for_writing, j.maybe_submitted \
+        "SELECT w.take_over, w.taken_over_at_ms, j.stage, w.released_for_writing, j.maybe_submitted \
          FROM jobs j JOIN job_work w ON w.job_id = j.id WHERE j.id = $1",
     )
     .bind(id)

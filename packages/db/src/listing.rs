@@ -24,7 +24,7 @@ const JOB_VIEW: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.c
     p.location, {DESCRIPTION} AS description, p.posted_at_ms, p.salary_min, p.salary_max, p.salary_currency, j.reason, \
     j.stage, j.guided, j.sent_by_you, j.left_for_needs_you, j.left_for_saved, j.left_for_skipped, j.maybe_submitted, \
     j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms, w.paused, w.held, w.listed, \
-    w.released_for_writing, j.take_over, w.claimed_by IS NOT NULL AND w.lease_until > clock_timestamp() AS claimed, \
+    w.released_for_writing, w.take_over, w.claimed_by IS NOT NULL AND w.lease_until > clock_timestamp() AS claimed, \
     coalesce(p.description ~ '\\S', FALSE) AS has_description, \
     floor(extract(epoch from j.found_at) * 1000)::bigint AS found_at_ms, \
     floor(extract(epoch from j.updated_at) * 1000)::bigint AS updated_at_ms, \
@@ -40,13 +40,13 @@ const OWN_JOBS: &str =
 /// titles are saved. These count towards the limit.
 const PULLED_SHOWN: &str = "j.account_id = $1 AND w.held \
     AND j.stage NOT IN ('shortlisted', 'drafted', 'awaiting_approval', 'ready', 'needs_you') \
-    AND j.take_over IS DISTINCT FROM 'submitted' AND w.listed AND EXISTS \
+    AND w.take_over IS DISTINCT FROM 'submitted' AND w.listed AND EXISTS \
     (SELECT 1 FROM application_answers a WHERE a.account_id = $1 AND a.question = 'target_titles' \
     AND a.state = 'answered')";
 
 /// A job under way, which always shows, and one you submitted yourself.
 const UNDER_WAY: &str = "j.account_id = $1 AND w.held \
-    AND (j.stage IN ('shortlisted', 'drafted', 'awaiting_approval', 'ready', 'needs_you') OR j.take_over = 'submitted')";
+    AND (j.stage IN ('shortlisted', 'drafted', 'awaiting_approval', 'ready', 'needs_you') OR w.take_over = 'submitted')";
 
 /// The newest posting first. A posting with no date, or one dated in the future, sorts by when it was found: `LEAST`
 /// leaves out a NULL, so with no date it gives the time found.

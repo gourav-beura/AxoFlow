@@ -82,8 +82,8 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
     assert_eq!(
-        after, 10,
-        "each of the ten migration files is recorded once"
+        after, 11,
+        "each of the eleven migration files is recorded once"
     );
 }
 
@@ -718,7 +718,7 @@ async fn a_database_at_0010_keeps_its_rows_and_no_job_is_taken_over() {
     store.migrate().await.unwrap();
     assert_eq!(store.job(id).await.unwrap().posting.url, url);
     let (state, at): (Option<String>, Option<i64>) =
-        sqlx::query_as("SELECT take_over, taken_over_at_ms FROM jobs WHERE id = $1")
+        sqlx::query_as("SELECT take_over, taken_over_at_ms FROM job_work WHERE job_id = $1")
             .bind(id)
             .fetch_one(&pool)
             .await
@@ -726,8 +726,8 @@ async fn a_database_at_0010_keeps_its_rows_and_no_job_is_taken_over() {
     assert_eq!((state, at), (None, None));
     // A state without its time, or an unknown state, is refused.
     for bad in [
-        "UPDATE jobs SET take_over = 'open' WHERE id = $1",
-        "UPDATE jobs SET take_over = 'sent', taken_over_at_ms = 1 WHERE id = $1",
+        "UPDATE job_work SET take_over = 'open' WHERE job_id = $1",
+        "UPDATE job_work SET take_over = 'sent', taken_over_at_ms = 1 WHERE job_id = $1",
     ] {
         assert!(sqlx::query(bad).bind(id).execute(&pool).await.is_err(), "{bad}");
     }

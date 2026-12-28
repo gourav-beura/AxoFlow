@@ -4,6 +4,12 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-28
 
+**Take-over**
+- The dashboard's fake DOM has no `matchMedia`, `visualViewport`, `ResizeObserver`, `setPointerCapture` or `animate`, so the take-over view guards each. The phone view is checked in a real browser only.
+- A test that reads the source for input calls (`takeover.test.mjs`, `tests/take_over.rs`) fails on a new use of `.keyboard`, `.mouse`, `insertText`, `setFiles` or a worker input call outside their files.
+- A database test allows one `UPDATE jobs` statement in the adapter, so the take-over's columns are on `job_work`.
+
+
 **Search boxes that draw their list again**
 - Playwright's click on an element handle fails with "Element is not attached to the DOM" when the page drew the option again after it was read. A fixture that shows its results on a timer per keystroke does this under load: it passed on the Mac and failed on a 2-core runner. To repeat such a failure, pin the test and a few busy loops to two cores with `taskset -c 0,1`.
 

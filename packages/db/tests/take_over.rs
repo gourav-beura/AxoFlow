@@ -38,7 +38,10 @@ async fn applied(name: &str) -> (Store, PgPool, Owner, i64) {
         .unwrap();
     let pool = server_pool(options).await;
     let id = store
-        .add(new_job(&format!("https://example.com/{}", name.replace(' ', "-"))))
+        .add(new_job(&format!(
+            "https://example.com/{}",
+            name.replace(' ', "-")
+        )))
         .await
         .unwrap()
         .id;
@@ -63,13 +66,7 @@ async fn row(pool: &PgPool, id: i64) -> (Option<String>, Option<i64>, String, bo
     .fetch_one(pool)
     .await
     .unwrap();
-    (
-        row.get(0),
-        row.get(1),
-        row.get(2),
-        row.get(3),
-        row.get(4),
-    )
+    (row.get(0), row.get(1), row.get(2), row.get(3), row.get(4))
 }
 
 async fn history(pool: &PgPool, id: i64) -> Vec<(String, String, String, String)> {
@@ -89,9 +86,15 @@ async fn taking_over_is_saved_for_good_and_ends_the_letter_writing() {
     let (state, at, stage, released, maybe) = row(&pool, id).await;
     assert_eq!(state.as_deref(), Some("open"));
     assert!(at.is_some());
-    assert_eq!((stage.as_str(), released, maybe), ("shortlisted", false, false));
+    assert_eq!(
+        (stage.as_str(), released, maybe),
+        ("shortlisted", false, false)
+    );
     let last = history(&pool, id).await.pop().unwrap();
-    assert_eq!((last.0.as_str(), last.1.as_str(), last.2.as_str()), ("took_over", "you", "shortlisted"));
+    assert_eq!(
+        (last.0.as_str(), last.1.as_str(), last.2.as_str()),
+        ("took_over", "you", "shortlisted")
+    );
     let rows = history(&pool, id).await.len();
     // Taking it over again writes nothing.
     store.take_over(&me, id).await.unwrap();
@@ -100,7 +103,10 @@ async fn taking_over_is_saved_for_good_and_ends_the_letter_writing() {
     assert_eq!(job.taken_over, Some(TakenOver::Open));
 
     let other = account(&store, "other@example.com", [9; 32]).await;
-    assert!(matches!(store.take_over(&other, id).await, Err(Error::NotFound { .. })));
+    assert!(matches!(
+        store.take_over(&other, id).await,
+        Err(Error::NotFound { .. })
+    ));
 }
 
 #[tokio::test]
@@ -109,11 +115,19 @@ async fn while_it_asks_nothing_takes_it_back_writes_its_letter_or_claims_it() {
     store.take_over(&me, id).await.unwrap();
     store.take_over_sent(id).await.unwrap();
     assert_eq!(row(&pool, id).await.0.as_deref(), Some("asked"));
-    let back = store.apply_queue_move(&me, id, QueueRequest::TakeBack).await;
-    assert!(matches!(back, Err(Error::NotInApplyQueue { .. })), "{back:?}");
+    let back = store
+        .apply_queue_move(&me, id, QueueRequest::TakeBack)
+        .await;
+    assert!(
+        matches!(back, Err(Error::NotInApplyQueue { .. })),
+        "{back:?}"
+    );
     // Apply again changes nothing.
     let before = history(&pool, id).await.len();
-    store.apply_queue_move(&me, id, QueueRequest::Add).await.unwrap();
+    store
+        .apply_queue_move(&me, id, QueueRequest::Add)
+        .await
+        .unwrap();
     assert_eq!(history(&pool, id).await.len(), before);
     // Even released again, as asking for the letter once more would, no queue hands it out.
     sqlx::query("UPDATE job_work SET released_for_writing = true WHERE job_id = $1")
@@ -143,9 +157,15 @@ async fn yes_submits_it_as_you_and_keeps_it_on_the_list_after_its_board_drops_it
     let (state, at, stage, released, maybe) = row(&pool, id).await;
     assert_eq!(state.as_deref(), Some("submitted"));
     assert!(at.is_some());
-    assert_eq!((stage.as_str(), released, maybe), ("submitted", false, true));
+    assert_eq!(
+        (stage.as_str(), released, maybe),
+        ("submitted", false, true)
+    );
     let last = history(&pool, id).await.pop().unwrap();
-    assert_eq!((last.0.as_str(), last.1.as_str()), ("you_submitted_form", "you"));
+    assert_eq!(
+        (last.0.as_str(), last.1.as_str()),
+        ("you_submitted_form", "you")
+    );
     // The same answer again writes nothing; the other one is refused.
     let rows = history(&pool, id).await.len();
     store.take_over_answer(&me, id, true).await.unwrap();
@@ -153,7 +173,10 @@ async fn yes_submits_it_as_you_and_keeps_it_on_the_list_after_its_board_drops_it
     assert!(store.take_over_answer(&me, id, false).await.is_err());
     assert!(store.take_over(&me, id).await.is_err());
     for request in [QueueRequest::Add, QueueRequest::TakeBack] {
-        assert!(store.apply_queue_move(&me, id, request).await.is_err(), "{request:?}");
+        assert!(
+            store.apply_queue_move(&me, id, request).await.is_err(),
+            "{request:?}"
+        );
     }
     let job = store.fill_job(me.account_id, id).await.unwrap().unwrap();
     assert_eq!(job.apply_queue, ApplyQueue::NotOffered);
@@ -185,7 +208,10 @@ async fn no_leaves_the_stage_and_keeps_the_fact_that_it_was_taken_over() {
     assert!(at.is_some());
     assert_eq!((stage.as_str(), maybe), ("drafted", false));
     let last = history(&pool, id).await.pop().unwrap();
-    assert_eq!((last.0.as_str(), last.1.as_str(), last.2.as_str()), ("not_submitted", "you", "drafted"));
+    assert_eq!(
+        (last.0.as_str(), last.1.as_str(), last.2.as_str()),
+        ("not_submitted", "you", "drafted")
+    );
     // It can be taken back and taken over again, and the first time stays.
     store.take_over(&me, id).await.unwrap();
     assert_eq!(row(&pool, id).await.1, at);
@@ -198,7 +224,10 @@ async fn nothing_sent_releases_it_and_a_restart_asks_about_an_open_one() {
     store.take_over_unsent(id).await.unwrap();
     assert_eq!(row(&pool, id).await.0.as_deref(), Some("not_submitted"));
     let last = history(&pool, id).await.pop().unwrap();
-    assert_eq!((last.0.as_str(), last.1.as_str()), ("not_submitted", "AxoFlow"));
+    assert_eq!(
+        (last.0.as_str(), last.1.as_str()),
+        ("not_submitted", "AxoFlow")
+    );
     assert!(store.take_over_answer(&me, id, true).await.is_err());
 
     store.take_over(&me, id).await.unwrap();

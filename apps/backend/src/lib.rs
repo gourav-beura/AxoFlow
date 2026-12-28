@@ -31,6 +31,7 @@ pub mod server;
 pub mod session;
 pub mod settings;
 pub mod stations;
+mod take_over;
 pub mod test_jobs;
 pub mod tools;
 pub mod tracing;

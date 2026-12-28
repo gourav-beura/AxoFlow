@@ -150,7 +150,11 @@ fn table() -> Vec<(Stage, Step, Stage)> {
         (Stage::Filled, Step::Save, Stage::Saved),
         (Stage::Shortlisted, Step::YouSubmittedForm, Stage::Submitted),
         (Stage::Drafted, Step::YouSubmittedForm, Stage::Submitted),
-        (Stage::AwaitingApproval, Step::YouSubmittedForm, Stage::Submitted),
+        (
+            Stage::AwaitingApproval,
+            Step::YouSubmittedForm,
+            Stage::Submitted,
+        ),
         (Stage::Ready, Step::YouSubmittedForm, Stage::Submitted),
         (Stage::NeedsYou, Step::YouSubmittedForm, Stage::Submitted),
         (Stage::WithYou, Step::YouSubmitted, Stage::Submitted),
@@ -695,7 +699,11 @@ fn a_form_you_submitted_yourself_is_submitted_as_maybe_submitted_and_only_by_you
         assert_eq!(next.stage(), Stage::Submitted, "{from:?}");
         assert!(next.maybe_submitted());
         // What is stored reads back.
-        assert_eq!(JobState::restore(next.stored()), Ok(next.clone()), "{from:?}");
+        assert_eq!(
+            JobState::restore(next.stored()),
+            Ok(next.clone()),
+            "{from:?}"
+        );
         let refused = decide(
             &fixture(from),
             &Action::new(Step::YouSubmittedForm, station(), "test"),

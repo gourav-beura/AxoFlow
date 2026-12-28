@@ -64,7 +64,16 @@ impl Store {
         .await?;
         release(&mut tx, id, false).await?;
         end_claim(&mut tx, id, true).await?;
-        note(&mut tx, id, now, stage.as_str(), "took_over", "you", TOOK_OVER).await?;
+        note(
+            &mut tx,
+            id,
+            now,
+            stage.as_str(),
+            "took_over",
+            "you",
+            TOOK_OVER,
+        )
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -93,7 +102,16 @@ impl Store {
         if let Some(row) = changed {
             let stage: String = row.try_get("stage")?;
             let now = db_now(&mut tx).await?;
-            note(&mut tx, id, now, &stage, "not_submitted", "AxoFlow", NOTHING_SENT).await?;
+            note(
+                &mut tx,
+                id,
+                now,
+                &stage,
+                "not_submitted",
+                "AxoFlow",
+                NOTHING_SENT,
+            )
+            .await?;
         }
         tx.commit().await?;
         Ok(())
@@ -127,7 +145,16 @@ impl Store {
             release(&mut tx, id, false).await?;
             end_claim(&mut tx, id, true).await?;
         } else {
-            note(&mut tx, id, now, stage.as_str(), "not_submitted", "you", DID_NOT).await?;
+            note(
+                &mut tx,
+                id,
+                now,
+                stage.as_str(),
+                "not_submitted",
+                "you",
+                DID_NOT,
+            )
+            .await?;
         }
         sqlx::query("UPDATE job_work SET take_over = $2 WHERE job_id = $1")
             .bind(id)
@@ -144,11 +171,9 @@ impl Store {
 
     /// At the start of the server: a take-over that was open when it stopped may have sent something, so it asks.
     pub async fn take_overs_unknown(&self) -> Result<(), Error> {
-        sqlx::query(
-            "UPDATE job_work SET take_over = 'asked' WHERE take_over = 'open'",
-        )
-        .execute(&self.pool)
-        .await?;
+        sqlx::query("UPDATE job_work SET take_over = 'asked' WHERE take_over = 'open'")
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

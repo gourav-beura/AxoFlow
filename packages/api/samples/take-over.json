@@ -1,0 +1,79 @@
+{
+  "control": "c-7f3a",
+  "input": {
+    "boxes": [
+      {
+        "x": 24,
+        "y": 180,
+        "width": 342,
+        "height": 44
+      }
+    ],
+    "menu": null,
+    "file": null
+  },
+  "fill": {
+    "offer": "can_start",
+    "host": "job-boards.greenhouse.io",
+    "session": {
+      "id": "1798286400000-1",
+      "state": "taken_over",
+      "reason": null,
+      "startedAt": "2026-12-26T12:00:00.000Z",
+      "step": null,
+      "round": 1,
+      "verdict": null,
+      "problem": null,
+      "fields": [
+        {
+          "label": "First Name*",
+          "required": true,
+          "status": "filled",
+          "note": null,
+          "source": "profile",
+          "answer": "Sam",
+          "round": 1,
+          "reason": null
+        },
+        {
+          "label": "Email*",
+          "required": true,
+          "status": "typing",
+          "note": null,
+          "source": "profile",
+          "answer": "sam@example.com",
+          "round": 1,
+          "reason": null
+        },
+        {
+          "label": "How did you hear about this job?*",
+          "required": true,
+          "status": "waiting",
+          "note": null,
+          "source": "rule",
+          "answer": "Northwind Example careers page",
+          "round": 1,
+          "reason": null
+        },
+        {
+          "label": "Why us?",
+          "required": false,
+          "status": "waiting",
+          "note": null,
+          "source": "write",
+          "answer": null,
+          "round": 1,
+          "reason": null
+        }
+      ],
+      "canTakeOver": true,
+      "heldUntil": null,
+      "takeOver": {
+        "connected": true,
+        "sends": "none",
+        "blocked": null,
+        "idleSoon": false
+      }
+    }
+  }
+}

@@ -729,6 +729,9 @@ async fn a_database_at_0010_keeps_its_rows_and_no_job_is_taken_over() {
         "UPDATE job_work SET take_over = 'open' WHERE job_id = $1",
         "UPDATE job_work SET take_over = 'sent', taken_over_at_ms = 1 WHERE job_id = $1",
     ] {
-        assert!(sqlx::query(bad).bind(id).execute(&pool).await.is_err(), "{bad}");
+        assert!(
+            sqlx::query(bad).bind(id).execute(&pool).await.is_err(),
+            "{bad}"
+        );
     }
 }

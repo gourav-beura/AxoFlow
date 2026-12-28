@@ -45,6 +45,11 @@ const EXPECTED_OPERATIONS = {
   "post /api/jobs/{id}/fill": "fillAgain",
   "get /api/jobs/{id}/fill/frame": "getFillFrame",
   "post /api/jobs/{id}/fill/control": "controlFill",
+  "post /api/jobs/{id}/fill/take-over": "takeOver",
+  "post /api/jobs/{id}/fill/renew": "renewControl",
+  "post /api/jobs/{id}/fill/input": "sendInput",
+  "post /api/jobs/{id}/fill/file": "sendFile",
+  "post /api/jobs/{id}/submit-outcome": "submitOutcome",
   "post /api/pull/start": "startSearch",
 };
 
@@ -54,7 +59,7 @@ const ERROR_CODES = ["invalid_request", "not_found", "wrong_stage", "unsupported
   "profile_changed", "resume_in_progress", "file_too_large", "resume_unreadable", "parser_unavailable",
   "storage_unavailable",
   "answers_changed", "signed_out", "wrong_login", "too_many_attempts", "email_taken", "first_account_needed",
-  "reset_code_invalid", "fill_not_offered", "fill_changed", "fill_unavailable", "search_not_started"];
+  "reset_code_invalid", "fill_not_offered", "fill_changed", "control_moved", "take_over_lapsed", "fill_unavailable", "search_not_started"];
 // Answered without a session, so they need not list 401 for a missing one.
 const PUBLIC_OPERATIONS = ["post /api/session", "post /api/accounts", "post /api/password-reset"];
 const APPROVAL_CODES = ["brief_changed", "flagged", "not_found", "wrong_stage"];
@@ -136,7 +141,7 @@ async function runChecks(dir, errors) {
       if (!op.operationId) fail("openapi.json", `${key} has no operationId`);
       if (!op.summary || /\n/.test(op.summary)) fail("openapi.json", `${key} needs a one-line summary`);
       if (EXPECTED_OPERATIONS[key] !== op.operationId) {
-        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046, ADR-0047, ADR-0049, ADR-0057, ADR-0058, ADR-0060 or ADR-0062 names`);
+        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046, ADR-0047, ADR-0049, ADR-0057, ADR-0058, ADR-0060, ADR-0062 or ADR-0065 names`);
       }
 
       if (method === "post" && op.requestBody?.required !== true) {

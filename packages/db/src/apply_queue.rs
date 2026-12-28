@@ -52,10 +52,11 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         let stage = job.state.stage();
-        let taken: Option<String> = sqlx::query_scalar("SELECT take_over FROM job_work WHERE job_id = $1")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
+        let taken: Option<String> =
+            sqlx::query_scalar("SELECT take_over FROM job_work WHERE job_id = $1")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
         let asked = crate::take_over::taken_from(id, taken)?.is_some_and(TakenOver::blocks);
         if asked && request == QueueRequest::TakeBack {
             return Err(Error::NotInApplyQueue { id, stage });

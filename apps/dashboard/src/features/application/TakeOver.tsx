@@ -13,7 +13,7 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { renewControl, sendFile, sendInput, takeOver, type HandsFailure } from "../../api/client.ts";
-import type { FormInput, InputEvent } from "../../api/types.ts";
+import type { Fill, FormInput, InputEvent } from "../../api/types.ts";
 import { kickFills } from "../../components/fills.ts";
 import { ShinyText } from "../../components/react-bits/ShinyText.tsx";
 import { StarBorder } from "../../components/react-bits/StarBorder.tsx";
@@ -65,7 +65,11 @@ export type Hands = {
   readonly lose: (why: "moved" | "changed") => void;
 };
 
-export function useTakeOver(jobId: string, reload: () => void): Hands {
+export function useTakeOver(
+  jobId: string,
+  live: { readonly reload: () => void; readonly show: (fill: Fill) => void },
+): Hands {
+  const { reload, show } = live;
   const [control, setControl] = useState<string>();
   const [input, setInput] = useState<FormInput>(NOTHING);
   const [taking, setTaking] = useState(false);
@@ -81,6 +85,7 @@ export function useTakeOver(jobId: string, reload: () => void): Hands {
     if (outcome.ok) {
       setControl(outcome.value.control);
       setInput(outcome.value.input);
+      show(outcome.value.fill);
       // Its own view on a phone, as an ordinary history entry: Back leaves it, and the form stays held.
       if (media(NARROW)?.matches === true) openView(navigate, location);
     } else {
@@ -439,7 +444,7 @@ export function TakeOverView({
         {input.file === null ? null : (
           <button type="button" className="btn pri" onClick={() => { chooser.current?.click(); }}>Attach</button>
         )}
-        <span className="small hands-say">You&rsquo;re in control</span>
+        {full ? <span className="small hands-say">You&rsquo;re in control</span> : null}
       </div>
       {message === undefined ? null : <p role="alert" className="small">{message}</p>}
       <StarBorder>

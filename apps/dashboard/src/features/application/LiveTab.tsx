@@ -51,6 +51,8 @@ export type LiveFill = {
   readonly retry: () => void;
   // Reads the fill again now.
   readonly reload: () => void;
+  // Shows the fill that came with an answer until the next read.
+  readonly show: (fill: Fill) => void;
 };
 
 // What a page with no Live tab holds, without asking the server.
@@ -65,6 +67,7 @@ export function useNoFill(): LiveFill {
     press: () => undefined,
     retry: () => undefined,
     reload: () => undefined,
+    show: () => undefined,
   };
 }
 
@@ -111,6 +114,7 @@ export function useLiveFill(jobId: string | undefined): LiveFill {
     },
     retry,
     reload,
+    show: (fill) => { setAnswer({ fill, seen: latest.current }); },
   };
 }
 
@@ -214,7 +218,7 @@ type SessionProps = {
 
 function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: SessionProps) {
   const position = (useFillRows() as readonly FillRow[] | undefined)?.find((row) => row.jobId === jobId)?.position ?? null;
-  const hands = useTakeOver(jobId, live.reload);
+  const hands = useTakeOver(jobId, live);
   const [closing, setClosing] = useState(false);
   // What had been sent when "Not yet" was pressed: the question comes back after a later send.
   const [notYet, setNotYet] = useState<string>();

@@ -18,6 +18,7 @@ export const HOSTS = {
   captcha: ["captcha.test"],
   post: [{ host: "captcha.test", path: "/recaptcha/" }],
   checks: ["*.captcha-delivery.test"],
+  send: ["form.test"],
   map: { "form.test": "127.0.0.1", "captcha.test": "127.0.0.1" },
 };
 
@@ -44,6 +45,9 @@ export const FAST = {
   menuWait: 500,
   searchWait: 1000,
   uploadLimit: 5000,
+  lease: 3000,
+  hold: 60_000,
+  idle: 60_000,
 };
 
 const FIELDS = `
@@ -88,6 +92,10 @@ export async function fixtures() {
     // A full-page layer with nothing in it.
     if (url.pathname === "/challenge" && url.searchParams.has("empty")) return void response.end("<!doctype html><title></title>");
     if (url.pathname === "/challenge") return void response.end(CHALLENGE);
+    if (url.pathname === "/apply" && request.method === "POST") {
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      return void response.end("<!doctype html><title>Thanks</title><h1>Thank you for applying</h1>");
+    }
     if (url.pathname === "/embed/job_board") return void response.end("<!doctype html><title>Jobs</title>Open roles");
     const entry = pages.get(url.searchParams.get("for"));
     if (url.pathname !== "/embed/job_app" || entry === undefined) {

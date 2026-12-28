@@ -124,10 +124,13 @@ describe("nothing can be submitted", () => {
     await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
   });
 
-  it("ac9: only choose.ts clicks, selects or attaches, and nothing presses Enter or forces", () => {
+  it("ac9: only choose.ts clicks, selects or attaches, and nothing but the user's hands presses Enter or forces", () => {
     const folder = new URL("../src/", import.meta.url);
     for (const file of readdirSync(folder).filter((name) => name.endsWith(".ts"))) {
-      const source = readFileSync(new URL(file, folder), "utf8");
+      // The user's own input is forwarded by hands.ts alone (docs/adr/0065-take-over.md), which its own test holds to.
+      if (file === "hands.ts") continue;
+      // The one event the worker raises itself tells the page's guard that the user's lift holds.
+      const source = readFileSync(new URL(file, folder), "utf8").replace("window.dispatchEvent(new CustomEvent(name, { detail }));", "");
       if (file !== "choose.ts") assert.doesNotMatch(source, /\b(click|selectOption|setInputFiles)\(/, file);
       assert.doesNotMatch(source, /\.(dblclick|tap|press|setChecked|uncheck|dispatchEvent)\(|keyboard\.|mouse\.|dispatchKeyEvent|dispatchMouseEvent|["']Enter["']|force\s*:/, file);
     }

@@ -4,7 +4,7 @@
 //! back ends that (docs/adr/0061-writer-and-reviewer.md). A job queued before letters were written is released with no
 //! history row.
 
-use axoflow_pipeline::claim::{QueueMove, QueueRequest, queue_move};
+use axoflow_pipeline::claim::{QueueMove, QueueRequest, TakenOver, queue_move};
 use axoflow_pipeline::stage::{Action, Actor, Step, decide};
 use sqlx::Row;
 
@@ -52,6 +52,14 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         let stage = job.state.stage();
+        let taken: Option<String> = sqlx::query_scalar("SELECT take_over FROM jobs WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let asked = crate::take_over::taken_from(id, taken)?.is_some_and(TakenOver::blocks);
+        if asked && request == QueueRequest::TakeBack {
+            return Err(Error::NotInApplyQueue { id, stage });
+        }
         let step = match queue_move(
             request,
             stage,

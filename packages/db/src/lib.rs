@@ -26,6 +26,7 @@ mod row;
 mod scores;
 mod settings;
 mod store;
+mod take_over;
 mod writing;
 
 pub use account::{Credentials, Owner};
@@ -49,4 +50,5 @@ pub use scores::{
 };
 pub use settings::Settings;
 pub use store::{MIGRATOR, NewJob, Store};
+pub use take_over::AskedJob;
 pub use writing::{COMMIT_TO_WRITING_DAY, CallOutcome, WritingDay, WritingStation};

@@ -62,6 +62,8 @@ pub enum Step {
     CodeFound,
     ConfirmationSeen,
     YouSubmitted,
+    /// You took over a form, submitted it yourself and said so (docs/adr/0065-take-over.md).
+    YouSubmittedForm,
     ConfirmationEmail,
     NeedsYou,
     PutBack,
@@ -82,6 +84,7 @@ impl Step {
             Step::Approve
                 | Step::SendBack
                 | Step::YouSubmitted
+                | Step::YouSubmittedForm
                 | Step::PutBack
                 | Step::NotSent
                 | Step::Skip
@@ -113,6 +116,7 @@ impl Step {
             Step::CodeFound => "code_found",
             Step::ConfirmationSeen => "confirmation_seen",
             Step::YouSubmitted => "you_submitted",
+            Step::YouSubmittedForm => "you_submitted_form",
             Step::ConfirmationEmail => "confirmation_email",
             Step::NeedsYou => "needs_you",
             Step::PutBack => "put_back",

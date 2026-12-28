@@ -6,6 +6,7 @@
 //! has no job titles saved. Its row stays. A job you pressed Apply on (held, from `shortlisted` to `ready` or
 //! `needs_you`) stays in the list whatever its board and your titles say, and does not count towards the limit.
 
+use axoflow_pipeline::claim::TakenOver;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 
@@ -23,7 +24,7 @@ const JOB_VIEW: &str = "SELECT j.id, p.platform, p.source, p.requisition_id, p.c
     p.location, {DESCRIPTION} AS description, p.posted_at_ms, p.salary_min, p.salary_max, p.salary_currency, j.reason, \
     j.stage, j.guided, j.sent_by_you, j.left_for_needs_you, j.left_for_saved, j.left_for_skipped, j.maybe_submitted, \
     j.review_rounds, j.stopped_by, j.overruled, j.approved, j.entered_at_ms, w.paused, w.held, w.listed, \
-    w.released_for_writing, w.claimed_by IS NOT NULL AND w.lease_until > clock_timestamp() AS claimed, \
+    w.released_for_writing, j.take_over, w.claimed_by IS NOT NULL AND w.lease_until > clock_timestamp() AS claimed, \
     coalesce(p.description ~ '\\S', FALSE) AS has_description, \
     floor(extract(epoch from j.found_at) * 1000)::bigint AS found_at_ms, \
     floor(extract(epoch from j.updated_at) * 1000)::bigint AS updated_at_ms, \
@@ -38,13 +39,14 @@ const OWN_JOBS: &str =
 /// What makes a pulled job that is not under way show: its account is the one asking, its board still shows it, and
 /// titles are saved. These count towards the limit.
 const PULLED_SHOWN: &str = "j.account_id = $1 AND w.held \
-    AND j.stage NOT IN ('shortlisted', 'drafted', 'awaiting_approval', 'ready', 'needs_you') AND w.listed AND EXISTS \
+    AND j.stage NOT IN ('shortlisted', 'drafted', 'awaiting_approval', 'ready', 'needs_you') \
+    AND j.take_over IS DISTINCT FROM 'submitted' AND w.listed AND EXISTS \
     (SELECT 1 FROM application_answers a WHERE a.account_id = $1 AND a.question = 'target_titles' \
     AND a.state = 'answered')";
 
-/// A job under way, which always shows.
+/// A job under way, which always shows, and one you submitted yourself.
 const UNDER_WAY: &str = "j.account_id = $1 AND w.held \
-    AND j.stage IN ('shortlisted', 'drafted', 'awaiting_approval', 'ready', 'needs_you')";
+    AND (j.stage IN ('shortlisted', 'drafted', 'awaiting_approval', 'ready', 'needs_you') OR j.take_over = 'submitted')";
 
 /// The newest posting first. A posting with no date, or one dated in the future, sorts by when it was found: `LEAST`
 /// leaves out a NULL, so with no date it gives the time found.
@@ -74,6 +76,8 @@ pub struct JobView {
     pub updated_at_ms: i64,
     /// The time of the latest history row that moved the job into `submitted`, for a job in `submitted` or `confirmed`.
     pub submitted_at_ms: Option<i64>,
+    /// Where a form you took over stands.
+    pub taken_over: Option<TakenOver>,
 }
 
 /// One row of a job's history, oldest first.
@@ -189,7 +193,9 @@ fn job_view_sql(list: bool) -> String {
 
 fn view_from_row(row: &PgRow) -> Result<JobView, Error> {
     let job = job_from_row(row)?;
+    let taken_over = crate::take_over::taken_from(job.id, row.try_get("take_over")?)?;
     Ok(JobView {
+        taken_over,
         job,
         paused: row.try_get("paused")?,
         held: row.try_get("held")?,

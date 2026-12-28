@@ -704,3 +704,31 @@ async fn a_database_at_0009_keeps_its_rows_and_gains_the_form_calls() {
         .unwrap();
     assert_eq!(rows, 0);
 }
+
+/// Take-over: 0011 only adds two empty columns. A database at 0010 keeps its job and no job counts as taken over.
+#[tokio::test]
+async fn a_database_at_0010_keeps_its_rows_and_no_job_is_taken_over() {
+    let options = at_version(10).await;
+    let pool = server_pool(options.clone()).await;
+    let url = "https://example.com/at-0010";
+    let id = support::raw_insert(&pool, url, "shortlisted", None, false)
+        .await
+        .unwrap();
+    let store = Store::connect_with(options).await.unwrap();
+    store.migrate().await.unwrap();
+    assert_eq!(store.job(id).await.unwrap().posting.url, url);
+    let (state, at): (Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT take_over, taken_over_at_ms FROM jobs WHERE id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((state, at), (None, None));
+    // A state without its time, or an unknown state, is refused.
+    for bad in [
+        "UPDATE jobs SET take_over = 'open' WHERE id = $1",
+        "UPDATE jobs SET take_over = 'sent', taken_over_at_ms = 1 WHERE id = $1",
+    ] {
+        assert!(sqlx::query(bad).bind(id).execute(&pool).await.is_err(), "{bad}");
+    }
+}

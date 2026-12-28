@@ -281,6 +281,25 @@ fn transition(state: &JobState, step: Step, now: i64) -> Result<JobState, Refusa
                 .enter(Stage::Submitted, Stage::WithYou, now)
                 .with_maybe_submitted(true))
         }
+        Step::YouSubmittedForm => {
+            allowed(
+                state,
+                step,
+                &[
+                    Stage::Shortlisted,
+                    Stage::Drafted,
+                    Stage::AwaitingApproval,
+                    Stage::Ready,
+                    Stage::NeedsYou,
+                ],
+            )?;
+            let next = if state.stage() == Stage::NeedsYou {
+                state.leave_hold(Stage::Submitted, now)
+            } else {
+                state.enter(Stage::Submitted, state.stage(), now)
+            };
+            Ok(next.with_maybe_submitted(true))
+        }
         Step::ConfirmationEmail => simple(state, step, &[Stage::Submitted], Stage::Confirmed, now),
         Step::NeedsYou => {
             allowed(state, step, &NEEDS_FROM)?;

@@ -70,7 +70,7 @@ To undo the move, on cephi-server as `cephi`, in this order (the old location ne
 ## One-time GitHub and Tailscale setup
 
 1. `dev` is the branch pull requests merge into. Keep `main` as prod.
-2. In Tailscale, add `tag:ci` and a grant from `tag:ci` to `tag:axolab` on TCP 22. Create a federated identity with Auth Keys write, limited to `tag:ci`.
+2. In Tailscale, add `tag:ci` and a grant from `tag:ci` to `tag:axolab` on TCP 22 and TCP 443. TCP 22 is the SSH publish. TCP 443 is the deploy jobs' HTTPS check on the tailnet URL: the `/job-dev/` redirect after a dev deploy, and `/jobs/release.json` after a prod deploy. Create a federated identity with Auth Keys write, limited to `tag:ci`.
 3. Add a deploy key for `cephi@cephilab`. Put the private key in `CEPHI_SSH_KEY`, and the server host keys in `CEPHI_KNOWN_HOSTS`.
 4. Add repository secrets `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` from the federated identity.
 5. Create GitHub environments `dev` and `prod`.

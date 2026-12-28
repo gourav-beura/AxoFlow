@@ -19,5 +19,5 @@ The user chose GitHub-hosted runners, a `dev` branch and `main`, separate HTTPS 
 
 - GitHub deploys follow `dev` and `main`. Jobs land on `dev` through a pull request ([ADR-0035](0035-pull-requests-into-dev.md)).
 - Prod stays on the placeholder page until the rewrite is merged to `main`. GitHub `main` still holds the earlier app.
-- The deploy job needs Tailscale and SSH secrets, and a tailnet rule that lets `tag:ci` reach cephi-server on port 22.
+- The deploy job needs Tailscale and SSH secrets, and a tailnet rule that lets `tag:ci` reach cephi-server on TCP 22 and TCP 443. Port 22 publishes the site. Port 443 is the job's HTTPS check of the tailnet URL.
 - cephi-server has Docker. The site containers bind to localhost, and Tailscale Serve publishes the HTTPS ports.

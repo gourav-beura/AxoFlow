@@ -644,6 +644,24 @@ fn release_held(inner: &Arc<Inner>) {
     for worker_id in due {
         release(inner, worker_id, Phase::Done);
     }
+    // A person fill can leave a finished form waiting on a CAPTCHA. Its follow loop has already returned,
+    // so the parked hold is closed here.
+    let parked: Vec<u64> = inner
+        .list()
+        .entries
+        .iter()
+        .filter(|e| {
+            e.phase == Phase::NeedsYou
+                && !e.taking
+                && !e.answering
+                && e.held_since
+                    .is_some_and(|(since, _)| now.saturating_sub(since) >= inner.timing.parked)
+        })
+        .map(|e| e.session)
+        .collect();
+    for session in parked {
+        finish(inner, session, End::Parked);
+    }
 }
 
 /// Stops the fills whose job is no longer in the apply queue.
@@ -1697,6 +1715,19 @@ async fn fill_answers(
             if let Some(entry) = inner.list().of_session(session) {
                 entry.fields.clone_from(&report.fields);
                 entry.form_version = report.form_version;
+                match report.state {
+                    WorkerState::NeedsYou => {
+                        entry.phase = Phase::NeedsYou;
+                        entry.reason = report.reason.map(|reason| reason.as_str());
+                    }
+                    WorkerState::Ended => {
+                        entry.phase = Phase::Ended;
+                        entry.reason = report.reason.map(|reason| reason.as_str());
+                        entry.held_since = None;
+                        entry.worker_id = None;
+                    }
+                    _ => {}
+                }
                 let round = entry.shown.round.max(1);
                 for item in &answers {
                     if let Some(field) = entry.fields.iter().find(|field| field.key == item.key)

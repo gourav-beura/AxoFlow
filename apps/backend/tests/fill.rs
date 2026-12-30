@@ -253,6 +253,10 @@ async fn answers(State(worker): State<StandIn>, Path(id): Path<String>, body: By
         }
         fill.answers = Some(body);
         fill.form_version = fill.form_version.saturating_add(1);
+        if fill.url.ends_with("token=4112") {
+            fill.state = "needs_you";
+            fill.reason = Some("captcha");
+        }
         answer(StatusCode::OK, report(fill))
     })
 }
@@ -1389,4 +1393,28 @@ async fn fill_these_is_refused_after_the_hold_closes() {
     )
     .await;
     assert_eq!(refused.status, 409);
+}
+
+#[tokio::test]
+async fn fill_these_that_meets_a_captcha_leaves_the_form_needing_you() {
+    let app = app("fill answers captcha").await;
+    let id = filling_job(&app, "4112").await;
+    app.worker.set("4112", "done", None);
+    reaches(&app, id, "done", None).await;
+    let answer = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &json!({
+            "formVersion": 1,
+            "answers": [{ "key": "f5", "value": "I want to work on reliable payment services." }]
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let fill = fill_of(&app, id).await;
+    assert_eq!(fill["session"]["state"], "needs_you");
+    assert_eq!(fill["session"]["reason"], "captcha");
+    assert_eq!(fill["session"]["verdict"], Value::Null);
 }

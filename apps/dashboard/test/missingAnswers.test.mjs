@@ -79,6 +79,8 @@ test("a held needs-you fill shows cards for empty fields this job can fill, not 
   const cards = [...live(page).querySelectorAll(".misscard")].map((card) => card.textContent);
   assert.ok(cards.findIndex((card) => card.includes("Why us?*")) < cards.findIndex((card) => card.includes("Website")));
   assert.equal(cards.some((card) => card.includes("First Name*")), false);
+  assert.equal(cards.some((card) => card.includes("City*")), false);
+  assert.equal(cards.some((card) => card.includes("Resume*")), false);
   assert.ok([...live(page).querySelectorAll("select")].some((el) => el.getAttribute("id") === "miss-f11"));
   assert.equal(page.button("G"), undefined);
   await page.unmount();
@@ -90,6 +92,9 @@ test("Fill these does not send a search key", async () => {
     fillField({ key: "f4", label: "City*", status: "left_for_you", note: "no_match", kind: "choice", control: "combobox" }),
   ];
   const page = await open(held(fields));
+  const cards = [...live(page).querySelectorAll(".misscard")].map((card) => card.textContent);
+  assert.equal(cards.some((card) => card.includes("City*")), false);
+  assert.match(live(page).textContent, /City\*/);
   await page.click(page.button("Canada"));
   await page.click(page.button("Fill these"));
   const sent = page.requests.find((r) => r.url === `/api/jobs/${ID}/fill/answers`);

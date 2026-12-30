@@ -51,6 +51,9 @@
         "round": 1,
         "reason": null
       }
-    ]
+    ],
+    "canTakeOver": false,
+    "heldUntil": null,
+    "takeOver": null
   }
 }

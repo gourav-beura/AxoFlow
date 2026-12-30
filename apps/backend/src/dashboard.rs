@@ -49,6 +49,7 @@ use crate::resume::ResumeParser;
 use crate::scores::{self, AccountScores, JobScore};
 use crate::scoring::Scoring;
 use crate::session::require_session;
+use crate::take_over;
 use crate::writing::{self, Writing};
 
 /// The longest URL the contract allows, in characters.
@@ -86,6 +87,7 @@ pub fn router<P: ResumeParser>(
     let apply_routes = queue_routes::routes(store.clone(), Arc::clone(&access));
     let approval_routes = approvals::routes(store.clone(), Arc::clone(&access));
     let fill_routes = fill::routes(store.clone(), Arc::clone(&access));
+    let take_over_routes = take_over::routes(store.clone(), Arc::clone(&access));
     let sessions = store.clone();
     let state = Arc::new(Shared {
         store,
@@ -108,9 +110,20 @@ pub fn router<P: ResumeParser>(
         .merge(apply_routes)
         .merge(approval_routes)
         .merge(fill_routes)
+        .merge(take_over_routes)
         // The last layer runs first: the Tailscale and `Host` check, and then the session.
         .layer(middleware::from_fn_with_state(sessions, require_session))
         .layer(middleware::from_fn_with_state(access, require_access))
+        // No page may frame the dashboard: a page on the same host could otherwise steer a press onto Submit.
+        .layer(middleware::map_response(no_frame))
+}
+
+async fn no_frame(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
+    );
+    response
 }
 
 async fn list_jobs(
@@ -421,7 +434,7 @@ pub(crate) fn job_json(
         Some(ms) => time(ms)?,
         None => Value::Null,
     };
-    Ok(json!({
+    let mut value = json!({
         "id": job.id.to_string(),
         "company": job.posting.company,
         "title": job.posting.title,
@@ -445,7 +458,11 @@ pub(crate) fn job_json(
         "foundAt": time(view.found_at_ms)?,
         "updatedAt": time(view.updated_at_ms)?,
         "submittedAt": submitted_at,
-    }))
+    });
+    if let Some((taken, members)) = view.taken_over.zip(value.as_object_mut()) {
+        members.insert("takeOver".to_string(), json!(taken.as_str()));
+    }
+    Ok(value)
 }
 
 /// The job page: the job, its posting, its letter, its history, and the empty fields the database does not hold yet.

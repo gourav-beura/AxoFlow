@@ -41,6 +41,9 @@
         "round": 1,
         "reason": "Only you can answer this."
       }
-    ]
+    ],
+    "canTakeOver": true,
+    "heldUntil": "2026-12-26T12:30:00.000Z",
+    "takeOver": null
   }
 }

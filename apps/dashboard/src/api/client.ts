@@ -11,6 +11,12 @@ import type {
   Fill,
   FillControlRequest,
   FillList,
+  FileRequest,
+  FormInputResponse,
+  InputRequest,
+  SubmitOutcomeRequest,
+  TakeOverRequest,
+  TakeOverResponse,
   Job,
   JobsResponse,
   LoginRequest,
@@ -476,6 +482,84 @@ export function controlFill(
   options: RequestOptions,
 ): Promise<SaveOutcome<Fill>> {
   return save<Fill>(`${fillPath(id)}/control`, { action }, "Fill", options);
+}
+
+// A form you took over (docs/adr/0065-take-over.md). "moved" is that another device has control now, "lapsed" that the
+// connection was away too long for this batch, and "changed" that the form has closed or moved on.
+export type HandsFailure = "moved" | "lapsed" | "changed" | "invalid" | "failed";
+
+export type HandsOutcome<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly failure: HandsFailure };
+
+const HANDS_CODES: { readonly [code: string]: HandsFailure | undefined } = {
+  control_moved: "moved",
+  take_over_lapsed: "lapsed",
+  invalid_request: "invalid",
+  file_too_large: "invalid",
+};
+
+// A renewal that takes longer than this is as good as none: the server's lift lasts 20 seconds.
+const RENEW_TIMEOUT_MS = 8_000;
+
+async function hands<T>(
+  path: string,
+  body: unknown,
+  schemaName: string,
+  options: RequestOptions,
+  timeout = SAVE_TIMEOUT_MS,
+): Promise<HandsOutcome<T>> {
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(timeout)]);
+  const response = await postJson(path, body, { ...options, signal });
+  if (response === undefined) return { ok: false, failure: "failed" };
+  if (response.status !== 200) {
+    const error = await checked<{ code: string }>(response, "Error");
+    const failure = HANDS_CODES[error?.code ?? ""] ?? (response.status === 409 ? "changed" : "failed");
+    return { ok: false, failure };
+  }
+  const value = await checked<T>(response, schemaName);
+  return value === undefined ? { ok: false, failure: "failed" } : { ok: true, value };
+}
+
+export function takeOver(
+  id: string,
+  body: TakeOverRequest,
+  options: RequestOptions,
+): Promise<HandsOutcome<TakeOverResponse>> {
+  return hands<TakeOverResponse>(`${fillPath(id)}/take-over`, body, "TakeOverResponse", options);
+}
+
+export function renewControl(
+  id: string,
+  control: string,
+  options: RequestOptions,
+): Promise<HandsOutcome<FormInputResponse>> {
+  return hands<FormInputResponse>(`${fillPath(id)}/renew`, { control }, "FormInputResponse", options, RENEW_TIMEOUT_MS);
+}
+
+export function sendInput(
+  id: string,
+  body: InputRequest,
+  options: RequestOptions,
+): Promise<HandsOutcome<FormInputResponse>> {
+  return hands<FormInputResponse>(`${fillPath(id)}/input`, body, "FormInputResponse", options);
+}
+
+export function sendFile(
+  id: string,
+  body: FileRequest,
+  options: RequestOptions,
+): Promise<HandsOutcome<FormInputResponse>> {
+  return hands<FormInputResponse>(`${fillPath(id)}/file`, body, "FormInputResponse", options, FILE_TIMEOUT_MS);
+}
+
+// Your answer to "Did you submit it?".
+export function answerSubmit(
+  id: string,
+  body: SubmitOutcomeRequest,
+  options: RequestOptions,
+): Promise<HandsOutcome<Job>> {
+  return hands<Job>(`/api/jobs/${encodeURIComponent(id)}/submit-outcome`, body, "Job", options);
 }
 
 // A report that gets no answer ends.

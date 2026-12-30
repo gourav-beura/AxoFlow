@@ -26,7 +26,8 @@ Forms are filled in plain Chromium on the server ([ADR-0062](adr/0062-live-filli
 | Applies daily at a set time | Apply loop | Designed |
 | Cover letter written, checked and approved by you | [ADR-0061](adr/0061-writer-and-reviewer.md) | Built |
 | Kanban board, live card | Dashboard | Designed |
-| The whole Greenhouse form filled and checked while you watch | [ADR-0064](adr/0064-fill-the-whole-form.md) | Built. Nothing is submitted |
+| The whole Greenhouse form filled and checked while you watch | [ADR-0064](adr/0064-fill-the-whole-form.md) | Built. AxoFlow submits nothing |
+| Take over the form and submit it yourself | [ADR-0065](adr/0065-take-over.md) | Built. Not tried on a real form |
 | Fill together, guided for other platforms | [ADR-0010](adr/0010-guided-mode.md) | Proposed |
 | Tracks replies, daily digest | Reply watch, Tracker, Digest | Designed |
 | Cold-email drafts, saved profile | [ADR-0011](adr/0011-outreach-drafts.md) | Proposed |

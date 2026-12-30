@@ -26,6 +26,8 @@ export interface Hosts {
    * ever reaches it.
    */
   readonly upload?: Rule & { readonly max: number };
+  /** The hosts a submit is expected to use. Only the lift of a take-over lets a send reach them. */
+  readonly send?: readonly string[];
   /** Names that a test points at its own server. Empty in production. */
   readonly map: Readonly<Record<string, string>>;
 }
@@ -62,6 +64,8 @@ export const REAL_HOSTS: Hosts = {
   // From the probe of one real form (`probe/greenhouse.md`).
   read: [{ host: "api-geocode-earth-proxy.greenhouse.io", path: "/v1/autocomplete" }],
   upload: { host: "grnhse-prod-jben-us-east-1.s3.amazonaws.com", path: "/", max: 1 },
+  // Not verified against a real submit (docs/adr/0065-take-over.md).
+  send: ["job-boards.greenhouse.io", "boards.greenhouse.io"],
   map: {},
 };
 
@@ -187,4 +191,72 @@ export function isCaptchaUrl(hosts: Hosts, url: string): boolean {
 export function isFormAddress(hosts: Hosts, url: string): boolean {
   const parsed = parse(url);
   return parsed !== null && parsed.protocol === hosts.scheme && hosts.form.includes(parsed.hostname);
+}
+
+const READS = ["GET", "HEAD", "OPTIONS"];
+
+/** What left for a send host under the lift: nothing, something, or something answered with an error status. */
+export type Sends = "none" | "sent" | "failed";
+
+/**
+ * The lift of a take-over (docs/adr/0065-take-over.md): while the user is in control and their page renews it, a send may
+ * go to the two hosts a submit uses, and the page may navigate there. It ends by itself at the end of its lease. It
+ * also remembers what left, and the last host that was refused.
+ */
+export class Lift {
+  /** Set once, when the user takes over, and never unset. */
+  taken = false;
+  sends: Sends = "none";
+  blocked: string | null = null;
+  private until = 0;
+  private readonly hosts: Hosts;
+
+  constructor(hosts: Hosts) {
+    this.hosts = hosts;
+  }
+
+  get active(): boolean {
+    return this.taken && Date.now() < this.until;
+  }
+
+  renew(lease: number): void {
+    this.until = Date.now() + lease;
+  }
+
+  stop(): void {
+    this.until = 0;
+  }
+
+  private sendHost(url: string): boolean {
+    const parsed = parse(url);
+    if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== this.hosts.scheme)) return false;
+    return (this.hosts.send ?? []).includes(parsed.hostname);
+  }
+
+  /** Whether this request may go only because of the lift. */
+  permits(method: string, url: string): boolean {
+    return this.active && !READS.includes(method) && this.sendHost(url);
+  }
+
+  /** Whether the page may navigate there under the lift. */
+  navigable(url: string): boolean {
+    return this.active && this.sendHost(url);
+  }
+
+  /** A send that left the browser. */
+  left(): void {
+    if (this.sends === "none") this.sends = "sent";
+  }
+
+  /** The status that a send was answered with. */
+  answered(method: string, url: string, status: number): void {
+    if (!this.taken || READS.includes(method) || !this.sendHost(url)) return;
+    this.sends = status >= 400 ? "failed" : "sent";
+  }
+
+  /** A send that was refused because its host is none of the two. Only the name is kept. */
+  refused(method: string, url: string): void {
+    if (!this.taken || READS.includes(method) || this.sendHost(url)) return;
+    this.blocked = parse(url)?.hostname ?? null;
+  }
 }

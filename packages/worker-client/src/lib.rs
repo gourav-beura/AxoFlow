@@ -3,6 +3,10 @@
 //!
 //! No error holds the address, the token, a value or an answer's body.
 
+mod hands;
+
+pub use hands::{Batch, Choice, ChosenFile, Feedback, FileWanted, Input, Menu, Rect, Size};
+
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -45,6 +49,16 @@ pub enum Error {
     State,
     /// The worker has no such fill.
     Missing,
+    /// Another device has taken control since, or the fill was never taken over.
+    Control,
+    /// The user's page stopped renewing, so the block is back on.
+    Lapsed,
+    /// The file box asked for another file, or for none.
+    Gone,
+    /// The file box does not take this kind of file.
+    Kind,
+    /// The worker refuses what was sent.
+    Invalid,
 }
 
 impl core::fmt::Display for Error {
@@ -59,6 +73,11 @@ impl core::fmt::Display for Error {
             Error::AlreadyPlanned => "the form already has a plan",
             Error::State => "the fill's state does not allow this",
             Error::Missing => "the worker has no such fill",
+            Error::Control => "the take-over moved on",
+            Error::Lapsed => "the take-over lapsed",
+            Error::Gone => "the file box is gone",
+            Error::Kind => "the file box refuses this kind of file",
+            Error::Invalid => "the worker refuses the request",
         })
     }
 }
@@ -76,6 +95,8 @@ pub enum State {
     /// The plan is filled and the fill waits for its review.
     Filled,
     Done,
+    /// The user has the form: the worker does nothing in it.
+    TakenOver,
     Ended,
 }
 
@@ -288,6 +309,28 @@ pub struct Report {
     /// Grows by one each time the form is read. Zero before the first reading.
     pub form_version: u32,
     pub fields: Vec<Field>,
+    /// Some once the user has taken over.
+    pub take_over: Option<TakeOver>,
+}
+
+/// Where a take-over stands in the worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sends {
+    None,
+    Sent,
+    /// Sent, and answered with an error status.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakeOver {
+    /// The user's page renews the lift.
+    pub connected: bool,
+    pub sends: Sends,
+    /// The host of the last send that was refused.
+    pub blocked: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -299,6 +342,7 @@ struct WireReport {
     reason: Option<Reason>,
     form_version: u32,
     fields: Vec<WireField>,
+    take_over: Option<TakeOver>,
 }
 
 impl From<WireReport> for Report {
@@ -308,6 +352,7 @@ impl From<WireReport> for Report {
             reason: report.reason,
             form_version: report.form_version,
             fields: report.fields.into_iter().map(Field::from).collect(),
+            take_over: report.take_over,
         }
     }
 }
@@ -534,6 +579,11 @@ async fn refusal(response: Response) -> Error {
         (StatusCode::CONFLICT, Ok("form_changed")) => Error::FormChanged,
         (StatusCode::CONFLICT, Ok("already_planned")) => Error::AlreadyPlanned,
         (StatusCode::CONFLICT, Ok("state")) => Error::State,
+        (StatusCode::CONFLICT, Ok("control")) => Error::Control,
+        (StatusCode::CONFLICT, Ok("lapsed")) => Error::Lapsed,
+        (StatusCode::CONFLICT, Ok("gone")) => Error::Gone,
+        (StatusCode::UNPROCESSABLE_ENTITY, Ok("kind")) => Error::Kind,
+        (StatusCode::BAD_REQUEST, _) => Error::Invalid,
         (StatusCode::UNPROCESSABLE_ENTITY, _) => Error::Address,
         (StatusCode::SERVICE_UNAVAILABLE, _) => Error::NotReady,
         _ => Error::Unreachable,

@@ -76,6 +76,14 @@ Not built yet:
 - `POST /api/jobs`, skip, save, pause and resume answer 405 with an empty body and change nothing.
 - `GET /api/events` (live events) answers 404 `not_found`.
 
+### Take over ([ADR-0065](../../docs/adr/0065-take-over.md))
+
+- A fill's session has `canTakeOver`, `heldUntil` and `takeOver` (`connected`, `sends`, `blocked`, `idleSoon`). A row of the list has `question` and `connected`. A job has `takeOver` once you took its form.
+- `POST /api/jobs/{id}/fill/take-over` takes `{"width", "height"}` and returns the control ID, what the device needs (`input`) and the fill. 409 `fill_changed` when no browser is held.
+- `POST .../fill/renew` `{"control"}` at least every 20 seconds keeps the block lifted.
+- `POST .../fill/input` takes `{"control", "seq", "seen", "events"}`, and `.../fill/file` `{"control", "box", "name", "type", "data"}`. Send one batch at a time. 409 `control_moved` or `take_over_lapsed`.
+- `POST /api/jobs/{id}/submit-outcome` takes `{"answer": "submitted" | "not_submitted", "control"?}` and returns the job.
+
 ## Match scores
 
 A job AxoFlow found can have a match score ([ADR-0058](../../docs/adr/0058-match-scores.md)):

@@ -218,3 +218,27 @@ fn a_held_job_is_claimed_only_when_released_and_being_written_or_reviewed() {
         );
     }
 }
+
+#[test]
+fn a_form_you_took_over_blocks_until_nothing_was_sent() {
+    use axoflow_pipeline::claim::{TakenOver, may_take_over};
+    use axoflow_pipeline::stage::Stage;
+    for state in [TakenOver::Open, TakenOver::Asked, TakenOver::Submitted] {
+        assert!(state.blocks(), "{state:?}");
+        assert_eq!(TakenOver::from_name(state.as_str()), Some(state));
+    }
+    assert!(!TakenOver::NotSubmitted.blocks());
+    for stage in Stage::ALL {
+        let open = matches!(
+            stage,
+            Stage::Shortlisted
+                | Stage::Drafted
+                | Stage::AwaitingApproval
+                | Stage::Ready
+                | Stage::NeedsYou
+        );
+        assert_eq!(may_take_over(stage, true, None), open, "{stage:?}");
+        assert!(!may_take_over(stage, false, None), "{stage:?}");
+        assert!(!may_take_over(stage, true, Some(TakenOver::Submitted)));
+    }
+}

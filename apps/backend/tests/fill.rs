@@ -640,9 +640,14 @@ async fn ac2_five_fill_at_once_and_the_rest_wait_their_turn() {
     assert_eq!(app.worker.lock().started, 5);
 
     app.worker.set("500", "done", None);
+    reaches(&app, ids[0], "done", None).await;
+    // The finished form is held for you, so its browser keeps its place.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(app.worker.of("505").is_none());
+    assert_eq!(app.worker.of("500").unwrap().ended, None);
+    // After 30 minutes it is closed, and the place goes to the sixth.
+    app.clock.advance(30 * 60);
     until("the sixth", async || app.worker.of("505").is_some()).await;
-    assert_eq!(of(&fills(&app).await, ids[6])["position"], 1);
-    // The finished fill's browser is closed to make room.
     assert_eq!(
         app.worker.of("500").unwrap().ended.as_deref(),
         Some("finished")
@@ -954,24 +959,21 @@ async fn ac11_take_back_and_the_limits_end_only_that_fill() {
 
     app.worker.set("7002", "needs_you", Some("unknown_page"));
     reaches(&app, idle, "needs_you", Some("unknown_page")).await;
-    app.clock.advance(9 * 60);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The 20 minutes are the time a fill works, not the time it waits for you.
+    app.clock.advance(20 * 60 + 1);
+    reaches(&app, busy, "ended", Some("time_limit")).await;
     assert_eq!(fill_of(&app, idle).await["session"]["state"], "needs_you");
-    app.clock.advance(61);
+    app.clock.advance(10 * 60);
     reaches(&app, idle, "ended", Some("parked")).await;
     assert_eq!(
         app.worker.of("7002").unwrap().ended.as_deref(),
         Some("parked")
     );
-    assert_eq!(fill_of(&app, busy).await["session"]["state"], "filling");
-
-    app.clock.advance(10 * 60);
-    reaches(&app, busy, "ended", Some("time_limit")).await;
 }
 
 #[tokio::test]
-async fn ac11_a_parked_fill_ends_after_two_minutes_when_another_job_waits() {
-    let app = app("fill two minutes").await;
+async fn ac11_a_held_form_is_not_closed_to_make_room_for_a_waiting_job() {
+    let app = app("fill held").await;
     let mut ids = Vec::new();
     for n in 0..5 {
         ids.push(filling_job(&app, &format!("80{n}")).await);
@@ -981,9 +983,10 @@ async fn ac11_a_parked_fill_ends_after_two_minutes_when_another_job_waits() {
     reaches(&app, sixth, "waiting", None).await;
     app.worker.set("800", "paused", None);
     reaches(&app, ids[0], "paused", None).await;
-    app.clock.advance(121);
-    reaches(&app, ids[0], "ended", Some("parked")).await;
-    reaches(&app, sixth, "filling", None).await;
+    app.clock.advance(10 * 60);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fill_of(&app, ids[0]).await["session"]["state"], "paused");
+    assert_eq!(fill_of(&app, sixth).await["session"]["state"], "waiting");
     // Stop takes a waiting job off the list, and takes no place.
     let seventh = pulled(&app, "806").await;
     press(&app, seventh, "queue").await;
@@ -993,6 +996,9 @@ async fn ac11_a_parked_fill_ends_after_two_minutes_when_another_job_waits() {
         "stopped"
     );
     assert!(app.worker.of("806").is_none());
+    app.clock.advance(20 * 60);
+    reaches(&app, ids[0], "ended", Some("parked")).await;
+    reaches(&app, sixth, "filling", None).await;
 }
 
 #[tokio::test]

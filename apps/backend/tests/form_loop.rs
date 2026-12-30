@@ -727,7 +727,7 @@ async fn ac10_a_too_big_form_halts_even_after_another_problem() {
 }
 
 #[tokio::test]
-async fn ac7_there_is_no_third_round_and_the_browser_is_freed() {
+async fn ac7_there_is_no_third_round_and_the_form_is_held_for_you() {
     let models = good();
     *models.fails.lock().unwrap() = 9;
     let app = app("loop needs you", form(), models, true).await;
@@ -743,16 +743,9 @@ async fn ac7_there_is_no_third_round_and_the_browser_is_freed() {
         7,
         "read, then write, check and approve twice"
     );
-    for _ in 0..200 {
-        if app.page.0.lock().unwrap().ended.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(
-        app.page.0.lock().unwrap().ended.as_deref(),
-        Some("finished")
-    );
+    // The finished form is held for you, so its browser is not closed (docs/adr/0065-take-over.md).
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(app.page.0.lock().unwrap().ended, None);
     let fills = app.get("/api/fills").await;
     assert_eq!(fills["fills"][0]["verdict"], "needs_you");
     assert_eq!(fills["fills"][0]["failed"][0]["reason"], "Too vague.");

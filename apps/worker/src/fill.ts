@@ -1,16 +1,19 @@
 // One fill: one browser, one page, one state. It waits for, reads and changes no other fill. It puts in only the values
 // of the plan it is given, never presses Enter, and clicks only through `choose.ts` (docs/adr/0064-fill-the-whole-form.md).
+// Once the user takes over, it does nothing in the page any more: it holds the browser, keeps the lift's lease and shows
+// the picture (docs/adr/0065-take-over.md). What the user does is forwarded by `hands.ts`, which this file does not know.
 
 import type { Browser, BrowserContext, CDPSession, ElementHandle, Frame, Locator, Page, Request, Route } from "playwright-core";
+import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { launch } from "./browser.ts";
 import type { Launched, Screen } from "./browser.ts";
-import { attach, chooseGroup, chooseMenu, chooseSelect, isName, isPlace, menuOptions, search } from "./choose.ts";
+import { attach, chooseGroup, chooseMenu, chooseSelect, isExactPlace, isName, isPlace, menuOptions, search } from "./choose.ts";
 import type { Outcome } from "./choose.ts";
-import { isCaptchaUrl, listed, parse, requestAllowed, UploadWindow } from "./hosts.ts";
+import { isCaptchaUrl, Lift, listed, parse, requestAllowed, UploadWindow } from "./hosts.ts";
 import type { Hosts } from "./hosts.ts";
-import { chosenIn, frameCovers, frameEmpty, frameShows, guard, readForm, shownFrames, solved } from "./page.ts";
+import { chosenIn, frameCovers, frameEmpty, frameShows, guard, readForm, setGuard, shownFrames, solved } from "./page.ts";
 import type { ReadForm } from "./page.ts";
 import type { Action, Field, Frame as Picture, Note, Plan, Reason, Report, State, Value } from "./types.ts";
 
@@ -30,6 +33,12 @@ export interface Timings {
   /** How long a search box may take to show its results, which is longer than a menu's options. */
   searchWait: number;
   uploadLimit: number;
+  /** How long one renewal of a take-over lasts. */
+  lease: number;
+  /** How long a taken-over browser is held while the user is away. The backend ends it sooner. */
+  hold: number;
+  /** How long a taken-over browser may stand with no input. The backend ends it sooner. */
+  idle: number;
 }
 
 export const TIMINGS: Timings = {
@@ -40,12 +49,16 @@ export const TIMINGS: Timings = {
   openLimit: 60_000,
   actionLimit: 10_000,
   captchaEvery: 1000,
-  closeAfterDone: 60_000,
+  // A finished form is held for the user to take over. The backend ends it after 30 minutes; this is its backstop.
+  closeAfterDone: 31 * 60_000,
   streamIdle: 15_000,
   frameWait: 10_000,
   menuWait: 2000,
   searchWait: 5000,
   uploadLimit: 30_000,
+  lease: 20_000,
+  hold: 31 * 60_000,
+  idle: 61 * 60_000,
 };
 
 export interface Setup {
@@ -141,6 +154,13 @@ export class Fill {
   private readonly put = new Map<string, string[]>();
   private hold = false;
   private readonly upload: UploadWindow;
+  private readonly lift: Lift;
+  /** The name of the event that lifts the page's own block on submitting, and sets it again. */
+  private readonly toggle = `axo-${randomBytes(16).toString("hex")}`;
+  private viewport = { ...VIEWPORT };
+  private lapse: ReturnType<typeof setTimeout> | undefined;
+  private holding: ReturnType<typeof setTimeout> | undefined;
+  private idling: ReturnType<typeof setTimeout> | undefined;
   /** The posts that carry the attached file, and how each ended. */
   private uploads: { request: Request; ended: boolean; failed: boolean }[] = [];
   private typing = false;
@@ -164,6 +184,7 @@ export class Fill {
     this.url = url;
     this.setup = setup;
     this.upload = new UploadWindow(setup.hosts, setup.timings.uploadLimit);
+    this.lift = new Lift(setup.hosts);
   }
 
   report(): Report {
@@ -173,6 +194,9 @@ export class Fill {
       reason: this.reason,
       formVersion: this.formVersion,
       fields: this.fields.map((field) => ({ ...field })),
+      takeOver: this.lift.taken
+        ? { connected: this.lift.active, sends: this.lift.sends, blocked: this.lift.blocked }
+        : null,
     };
   }
 
@@ -198,7 +222,7 @@ export class Fill {
 
   async start(): Promise<void> {
     try {
-      this.launched = await launch(this.setup.hosts, this.setup.screen, this.setup.args, this.upload);
+      this.launched = await launch(this.setup.hosts, this.setup.screen, this.setup.args, this.upload, this.lift);
     } catch {
       await this.end("browser_unavailable");
       return;
@@ -219,7 +243,7 @@ export class Fill {
     const context = await browser.newContext({ viewport: VIEWPORT, serviceWorkers: "block", acceptDownloads: false });
     this.context = context;
     context.setDefaultTimeout(this.setup.timings.actionLimit);
-    await context.addInitScript(guard, this.setup.hosts.captcha);
+    await context.addInitScript(guard, { captcha: this.setup.hosts.captcha, toggle: this.toggle });
     await context.route("**/*", (route) => this.judge(route));
     await context.routeWebSocket(/.*/, (socket) => socket.close());
     const page = await context.newPage();
@@ -233,6 +257,13 @@ export class Fill {
     });
     page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
     page.on("crash", () => void this.end("browser_crashed"));
+    page.on("response", (response) => {
+      if (this.lift.taken) this.lift.answered(response.request().method(), response.url(), response.status());
+    });
+    // A page that a submit opens starts blocked, as every page does.
+    page.on("framenavigated", (frame) => {
+      if (this.lift.active) void this.setFrame(frame, true);
+    });
     browser.on("disconnected", () => {
       if (this.closing === null) void this.end("browser_crashed");
     });
@@ -284,7 +315,12 @@ export class Fill {
         request.method() === "POST" &&
         request.frame() === this.page?.mainFrame() &&
         this.upload.permits("page", request.method(), url, request.postDataBuffer(), this.upload.mainFrame);
-      if (!requestAllowed(hosts, request.method(), url) && !uploading()) {
+      if (
+        !requestAllowed(hosts, request.method(), url) &&
+        !uploading() &&
+        !(this.lift.taken && this.lift.permits(request.method(), url))
+      ) {
+        if (this.lift.taken) this.lift.refused(request.method(), url);
         if (listed(parse(url)?.hostname ?? "", hosts.checks)) this.checkAsked = true;
         if (request.isNavigationRequest()) this.turnedAway += 1;
         await route.abort("blockedbyclient");
@@ -297,6 +333,7 @@ export class Fill {
         const stays =
           frame.page() !== this.page ||
           (this.formRead &&
+            !(this.lift.taken && this.lift.navigable(url)) &&
             (frame === main ||
               !(isCaptchaUrl(hosts, url) && (frame.url() === "" || frame.url() === "about:blank" || isCaptchaUrl(hosts, frame.url())))));
         if (stays) {
@@ -548,7 +585,7 @@ export class Fill {
   }
 
   plan(plan: Plan): "form_changed" | "already_planned" | null {
-    if (plan.formVersion !== this.formVersion || this.isOver()) return "form_changed";
+    if (plan.formVersion !== this.formVersion || this.isOver() || this.lift.taken) return "form_changed";
     if (this.planned) return "already_planned";
     this.planned = true;
     this.hold = plan.hold === true;
@@ -726,7 +763,8 @@ export class Fill {
     wanted: { query: string; retry: string | null; matches: string[][] },
   ): Promise<void> {
     const pick = (text: string) => isPlace(text, wanted.matches);
-    await this.pickResult(field, box, pick, wanted.query, wanted.retry, (failed) => FAILURE_NOTE[failed]);
+    const exact = (text: string) => isExactPlace(text, wanted.matches);
+    await this.pickResult(field, box, pick, wanted.query, wanted.retry, (failed) => FAILURE_NOTE[failed], exact);
   }
 
   /**
@@ -744,6 +782,7 @@ export class Fill {
     query: string,
     retry: string | null,
     reason: (failed: "no_match" | "several" | "no_result" | "not_clicked") => Note | null,
+    prefer?: (text: string) => boolean,
   ): Promise<void> {
     const ours = this.put.get(field.key) ?? [];
     if (ours.length > 0 && (await this.chosen(box, field, ours)).includes(ours[0] ?? "")) {
@@ -754,10 +793,16 @@ export class Fill {
       this.hasOtherText(field);
       return;
     }
-    const attempt = (text: string) => search(box, pick, () => this.keys(box, oneLine(text)), this.searchWaits());
+    const attempt = (text: string) => search(box, pick, () => this.keys(box, oneLine(text)), this.searchWaits(), prefer);
     let outcome: Outcome = await attempt(query);
-    // The city alone may be no match, so the region is typed after it once more.
-    if ("failed" in outcome && outcome.failed === "no_match" && retry !== null) outcome = await attempt(retry);
+    // The city alone may be no match or give no result in time, so the region is typed after it once more.
+    if (
+      "failed" in outcome &&
+      (outcome.failed === "no_match" || outcome.failed === "no_result") &&
+      retry !== null
+    ) {
+      outcome = await attempt(retry);
+    }
     if ("failed" in outcome) {
       field.status = "left_for_you";
       field.note = reason(outcome.failed);
@@ -831,6 +876,8 @@ export class Fill {
   }
 
   control(action: Action): boolean {
+    // Nothing but Stop leaves a take-over.
+    if (this.lift.taken && action !== "stop") return false;
     if (action === "finish") {
       if (this.state !== "filled") return false;
       void this.finish();
@@ -853,6 +900,86 @@ export class Fill {
       this.resume();
     }
     return true;
+  }
+
+  /**
+   * The user takes over, from a state where the worker is not working in the page: it needs them, is paused, or has
+   * finished. Nothing but closing leaves it. Everything the worker could still do is stopped before the lift can start,
+   * and an action in progress is waited for. False when there is no browser to take over.
+   */
+  async takeOver(): Promise<boolean> {
+    if (this.closing !== null || this.released || this.page === null) return false;
+    if (this.state === "taken_over") return true;
+    if (this.state !== "needs_you" && this.state !== "paused" && this.state !== "done") return false;
+    this.state = "taken_over";
+    this.reason = null;
+    clearInterval(this.watch);
+    clearTimeout(this.openTimer);
+    clearTimeout(this.closeTimer);
+    this.queue = [];
+    while (this.typing) await sleep(50);
+    this.upload.close();
+    // It ended while an action was finishing.
+    if (this.current() !== "taken_over") return false;
+    this.lift.taken = true;
+    await this.shoot();
+    return true;
+  }
+
+  /** What `hands.ts` forwards the user's input to, while the user is in control and connected. */
+  get seat(): { page: Page; upload: UploadWindow } | null {
+    return this.state === "taken_over" && this.lift.active && this.page !== null
+      ? { page: this.page, upload: this.upload }
+      : null;
+  }
+
+  /** The user's page is there: the lift holds for one more lease. */
+  async renew(): Promise<boolean> {
+    if (this.state !== "taken_over" || !this.lift.taken) return false;
+    const { lease, hold } = this.setup.timings;
+    const lifted = this.lift.active;
+    this.lift.renew(lease);
+    clearTimeout(this.holding);
+    clearTimeout(this.lapse);
+    this.lapse = setTimeout(() => {
+      this.lift.stop();
+      this.upload.close();
+      void this.setFrames(false);
+      this.holding = setTimeout(() => void this.end("parked"), hold);
+    }, lease);
+    if (this.idling === undefined) this.used();
+    if (!lifted) await this.setFrames(true);
+    return true;
+  }
+
+  /** The user did something, so the browser is not forgotten. */
+  used(): void {
+    clearTimeout(this.idling);
+    this.idling = setTimeout(() => void this.end("parked"), this.setup.timings.idle);
+  }
+
+  /** Lays the page out at the size of the user's screen. */
+  async resize(width: number, height: number): Promise<void> {
+    if (this.page === null || (width === this.viewport.width && height === this.viewport.height)) return;
+    this.viewport = { width, height };
+    await this.page.setViewportSize(this.viewport);
+    await this.stopStream();
+    await this.shoot();
+  }
+
+  get size(): { width: number; height: number } {
+    return this.viewport;
+  }
+
+  private async setFrame(frame: Frame, on: boolean): Promise<void> {
+    await within(
+      this.setup.timings.actionLimit,
+      frame.evaluate(setGuard, { name: this.toggle, detail: on }),
+    ).catch(() => undefined);
+  }
+
+  private async setFrames(on: boolean): Promise<void> {
+    await Promise.all((this.page?.frames() ?? []).map((frame) => this.setFrame(frame, on)));
   }
 
   private keep(jpeg: Uint8Array): void {
@@ -909,8 +1036,8 @@ export class Fill {
       await session.send("Page.startScreencast", {
         format: "jpeg",
         quality: 70,
-        maxWidth: VIEWPORT.width,
-        maxHeight: VIEWPORT.height,
+        maxWidth: this.viewport.width,
+        maxHeight: this.viewport.height,
       });
     } catch {
       this.cast = null;
@@ -946,6 +1073,10 @@ export class Fill {
       clearInterval(this.watch);
       clearTimeout(this.openTimer);
       clearTimeout(this.closeTimer);
+      clearTimeout(this.lapse);
+      clearTimeout(this.holding);
+      clearTimeout(this.idling);
+      this.lift.stop();
       await this.stopStream();
       await within(5000, this.launched?.close() ?? Promise.resolve()).catch(() => undefined);
       this.released = true;

@@ -1,7 +1,8 @@
 //! Filling the employer's form (docs/adr/0062-live-filling.md, docs/adr/0064-fill-the-whole-form.md): Apply adds the job
 //! to the fill list, up to five fills run at once, and the dashboard watches and controls them under `/api/fills` and
 //! `/api/jobs/{id}/fill`. The core says whether a job can be filled; `form_loop` answers, checks and approves the form;
-//! the worker fills. Nothing here submits, and no job's stage or history changes because of a fill.
+//! the worker fills. Nothing here submits, and no job's stage or history changes because of a fill. A browser that needs
+//! you, is paused or has finished is held for 30 minutes, for you to take over (`take_over.rs`).
 //!
 //! Fills, their fields, their answers and their last pictures are in memory only, and are shown only to the job's own
 //! account. No log line holds a value, a picture or the token.
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axoflow_db::{FillJob, Owner, Store};
-use axoflow_pipeline::claim::ApplyQueue;
+use axoflow_pipeline::claim::{ApplyQueue, TakenOver};
 use axoflow_pipeline::fill::{
     FORM_HOST, Facts, MAX_OPEN_FILLS, MAX_WAITING_FILLS, Note, Offer, form_address, offer,
 };
@@ -33,6 +34,7 @@ use crate::access::Access;
 use crate::dashboard::{canonical_id, json_response, not_found, rfc3339};
 pub use crate::form_loop::Helpers;
 use crate::form_loop::{Loop, Next, Shown, Step, Watch};
+use crate::take_over;
 use crate::writes::{accept, internal, refusal};
 
 /// The body of a write here is at most a few words.
@@ -62,10 +64,14 @@ pub struct Timing {
     pub health: Duration,
     /// On the clock: the least time between two starts.
     pub spacing: Duration,
-    /// On the clock: how long a fill may need you or be paused.
+    /// On the clock: how long a browser that needs you, is paused or has finished is held for you to take over.
     pub parked: Duration,
-    /// As `parked`, when another job waits.
-    pub parked_waiting: Duration,
+    /// On the clock: how long a taken-over browser is held after your page stops renewing it.
+    pub away: Duration,
+    /// On the clock: how long a taken-over browser may stand with no input.
+    pub idle: Duration,
+    /// On the clock: how long after a renewal your page still counts as connected.
+    pub connected: Duration,
     /// On the clock: how long one fill may last.
     pub limit: Duration,
     /// On the clock: how long a finished fill is kept.
@@ -84,8 +90,10 @@ impl Default for Timing {
             job_check: Duration::from_secs(2),
             health: Duration::from_secs(30),
             spacing: Duration::from_secs(2),
-            parked: Duration::from_secs(10 * 60),
-            parked_waiting: Duration::from_secs(2 * 60),
+            parked: Duration::from_secs(30 * 60),
+            away: Duration::from_secs(30 * 60),
+            idle: Duration::from_secs(60 * 60),
+            connected: Duration::from_secs(20),
             limit: Duration::from_secs(20 * 60),
             keep: Duration::from_secs(24 * 60 * 60),
             silent: Duration::from_secs(30),
@@ -95,7 +103,7 @@ impl Default for Timing {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Phase {
+pub(crate) enum Phase {
     Waiting,
     Opening,
     Filling,
@@ -103,6 +111,8 @@ enum Phase {
     Paused,
     NeedsYou,
     Done,
+    /// You have the form: the loop has ended, and nothing but closing leaves this.
+    TakenOver,
     Ended,
 }
 
@@ -116,12 +126,13 @@ impl Phase {
             Phase::Paused => "paused",
             Phase::NeedsYou => "needs_you",
             Phase::Done => "done",
+            Phase::TakenOver => "taken_over",
             Phase::Ended => "ended",
         }
     }
 
     /// Waiting or holding a place: not finished.
-    fn is_active(self) -> bool {
+    pub(crate) fn is_active(self) -> bool {
         !matches!(self, Phase::Done | Phase::Ended)
     }
 
@@ -137,27 +148,51 @@ impl Phase {
     }
 }
 
-struct Entry {
-    session: u64,
-    job_id: i64,
-    account_id: i64,
+pub(crate) struct Entry {
+    pub(crate) session: u64,
+    pub(crate) job_id: i64,
+    pub(crate) account_id: i64,
     company: Option<String>,
     title: Option<String>,
-    phase: Phase,
-    reason: Option<&'static str>,
+    pub(crate) phase: Phase,
+    pub(crate) reason: Option<&'static str>,
     pressed: Duration,
     started_at_ms: i64,
-    worker_id: Option<String>,
-    fields: Vec<Field>,
+    pub(crate) worker_id: Option<String>,
+    pub(crate) fields: Vec<Field>,
     /// What the loop says of the fill: its step, round, answers and verdict.
-    shown: Shown,
-    picture: Option<Picture>,
+    pub(crate) shown: Shown,
+    pub(crate) picture: Option<Picture>,
     /// The worker is closing this fill's browser, so its place is not free yet.
-    closing: bool,
+    pub(crate) closing: bool,
+    /// Since when, on the clock and in wall time, the browser is held for you.
+    pub(crate) held_since: Option<(Duration, i64)>,
+    /// A take-over is being saved: the loop waits and sends nothing.
+    pub(crate) taking: bool,
+    /// Set by the take-over, and kept after the fill ends.
+    pub(crate) take: Option<take_over::Take>,
+}
+
+impl Entry {
+    /// Holds a browser in which the worker is not working, so that you may take it over.
+    pub(crate) fn can_be_taken(&self) -> bool {
+        self.worker_id.is_some()
+            && !self.closing
+            && !self.taking
+            && matches!(
+                self.phase,
+                Phase::NeedsYou | Phase::Paused | Phase::Done | Phase::TakenOver
+            )
+    }
+
+    /// The browser of a finished fill that the list still follows.
+    fn holds_finished(&self) -> bool {
+        self.phase == Phase::Done && self.worker_id.is_some()
+    }
 }
 
 #[derive(Default)]
-struct List {
+pub(crate) struct List {
     /// One entry for each job, in the order of the presses.
     entries: Vec<Entry>,
     sessions: u64,
@@ -177,17 +212,29 @@ impl List {
     fn open(&self) -> usize {
         self.entries
             .iter()
-            .filter(|e| e.closing || (e.phase.is_active() && e.phase != Phase::Waiting))
+            .filter(|e| {
+                e.closing
+                    || e.holds_finished()
+                    || (e.phase.is_active() && e.phase != Phase::Waiting)
+            })
             .count()
     }
 
-    fn of_job(&mut self, account_id: i64, job_id: i64) -> Option<&mut Entry> {
+    pub(crate) fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter()
+    }
+
+    pub(crate) fn forget(&mut self, session: u64) {
+        self.entries.retain(|e| e.session != session);
+    }
+
+    pub(crate) fn of_job(&mut self, account_id: i64, job_id: i64) -> Option<&mut Entry> {
         self.entries
             .iter_mut()
             .find(|e| e.account_id == account_id && e.job_id == job_id)
     }
 
-    fn of_session(&mut self, session: u64) -> Option<&mut Entry> {
+    pub(crate) fn of_session(&mut self, session: u64) -> Option<&mut Entry> {
         self.entries.iter_mut().find(|e| e.session == session)
     }
 
@@ -201,31 +248,31 @@ impl List {
     }
 }
 
-struct Inner {
-    store: Store,
-    worker: Worker,
+pub(crate) struct Inner {
+    pub(crate) store: Store,
+    pub(crate) worker: Worker,
     helpers: Helpers,
-    timing: Timing,
+    pub(crate) timing: Timing,
     clock: Clock,
     list: Mutex<List>,
-    wake: Notify,
+    pub(crate) wake: Notify,
     walls_missing: AtomicBool,
-    stopping: AtomicBool,
+    pub(crate) stopping: AtomicBool,
 }
 
 impl Inner {
-    fn list(&self) -> MutexGuard<'_, List> {
+    pub(crate) fn list(&self) -> MutexGuard<'_, List> {
         self.list.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn now(&self) -> Duration {
+    pub(crate) fn now(&self) -> Duration {
         (self.clock)()
     }
 }
 
 /// The fill list and what runs it. The default is off: nothing is filled, and the offer is `not_set_up`.
 #[derive(Clone, Default)]
-pub struct Filling(Option<Arc<Inner>>);
+pub struct Filling(pub(crate) Option<Arc<Inner>>);
 
 impl core::fmt::Debug for Filling {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -233,7 +280,7 @@ impl core::fmt::Debug for Filling {
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| {
@@ -271,11 +318,12 @@ impl Filling {
         Filling(Some(inner))
     }
 
-    /// Ends every fill the worker has, when the server stops.
+    /// Ends every fill the worker has, when the server stops. A taken-over one is recorded first as what is known of it.
     pub async fn stop_all(&self) {
         if let Some(inner) = &self.0 {
             inner.stopping.store(true, Ordering::SeqCst);
             inner.wake.notify_one();
+            take_over::settle_all(inner).await;
             stop_worker_fills(inner).await;
         }
     }
@@ -291,7 +339,7 @@ impl Filling {
     }
 
     /// Whether the job can be filled, or None when the account has no such job.
-    async fn offer_for(
+    pub(crate) async fn offer_for(
         &self,
         store: &Store,
         owner: &Owner,
@@ -308,6 +356,7 @@ impl Filling {
             requisition_id: job.requisition_id.as_deref(),
             queue: job.apply_queue,
             board: job.board.as_deref(),
+            taken_over: job.taken_over.is_some_and(TakenOver::blocks),
             has_profile,
             waiting: self.waiting(),
         });
@@ -375,6 +424,9 @@ impl Filling {
             shown: Shown::default(),
             picture: None,
             closing: false,
+            held_since: None,
+            taking: false,
+            take: None,
         });
         drop(list);
         inner.wake.notify_one();
@@ -389,7 +441,10 @@ impl Filling {
                 .map(|e| (e.session, e.phase))
         };
         if let Some((session, phase)) = session {
-            drop_or_end(inner, session, phase, End::JobChanged);
+            // A job you took over cannot be taken back while it asks, so nothing of yours is closed here.
+            if phase != Phase::TakenOver {
+                drop_or_end(inner, session, phase, End::JobChanged);
+            }
         }
     }
 }
@@ -398,6 +453,12 @@ impl Filling {
 fn drop_or_end(inner: &Arc<Inner>, session: u64, phase: Phase, why: End) {
     if phase == Phase::Waiting {
         inner.list().entries.retain(|e| e.session != session);
+    } else if phase == Phase::Done {
+        let worker_id = inner
+            .list()
+            .of_session(session)
+            .and_then(|e| e.worker_id.take());
+        release(inner, worker_id, phase);
     } else {
         finish(inner, session, why);
     }
@@ -415,13 +476,13 @@ fn release(inner: &Arc<Inner>, worker_id: Option<String>, phase: Phase) {
 
 /// Ends an open or waiting fill: the list says so at once, and then the worker closes the browser and its last picture
 /// is kept.
-fn finish(inner: &Arc<Inner>, session: u64, why: End) {
+pub(crate) fn finish(inner: &Arc<Inner>, session: u64, why: End) {
     finish_as(inner, session, why.as_str(), why);
 }
 
 /// As `finish`, where the list says `reason` and the worker is told `why`.
-fn finish_as(inner: &Arc<Inner>, session: u64, reason: &'static str, why: End) {
-    let worker_id = {
+pub(crate) fn finish_as(inner: &Arc<Inner>, session: u64, reason: &'static str, why: End) {
+    let (worker_id, taken) = {
         let mut list = inner.list();
         let Some(entry) = list.of_session(session) else {
             return;
@@ -432,14 +493,22 @@ fn finish_as(inner: &Arc<Inner>, session: u64, reason: &'static str, why: End) {
         entry.phase = Phase::Ended;
         entry.reason = Some(reason);
         entry.closing = entry.worker_id.is_some();
-        entry.worker_id.clone()
+        let taken = entry.take.is_some().then_some(entry.job_id);
+        if taken.is_some() {
+            // The picture of what you typed goes with the browser.
+            entry.picture = None;
+        }
+        (entry.worker_id.clone(), taken)
     };
     inner.wake.notify_one();
     let Some(id) = worker_id else { return };
     let inner = Arc::clone(inner);
     tokio::spawn(async move {
         let _ = inner.worker.end(&id, why).await;
-        keep_picture(&inner, session, &id).await;
+        match taken {
+            Some(job_id) => take_over::settle(&inner, job_id, &id).await,
+            None => keep_picture(&inner, session, &id).await,
+        }
         if let Some(entry) = inner.list().of_session(session) {
             entry.closing = false;
         }
@@ -505,6 +574,10 @@ async fn schedule(inner: Arc<Inner>) {
     let mut health_at: Option<tokio::time::Instant> = None;
     let mut jobs_at = tokio::time::Instant::now();
     let mut orphans = HashSet::new();
+    // A take-over that was open when the server stopped may have sent something, so it asks.
+    if inner.store.take_overs_unknown().await.is_err() {
+        eprintln!("fill: the open take-overs could not be read");
+    }
     // What the worker has from before this start is stopped before anything starts. What this misses, `reap` ends.
     stop_worker_fills(&inner).await;
     while !inner.stopping.load(Ordering::SeqCst) {
@@ -517,6 +590,7 @@ async fn schedule(inner: Arc<Inner>) {
             }
         }
         forget_old(&inner);
+        release_held(&inner);
         if jobs_at.elapsed() >= inner.timing.job_check {
             jobs_at = tokio::time::Instant::now();
             check_jobs(&inner).await;
@@ -533,10 +607,29 @@ async fn schedule(inner: Arc<Inner>) {
 fn forget_old(inner: &Inner) {
     let now = inner.now();
     let keep = inner.timing.keep;
-    inner
+    inner.list().entries.retain(|e| {
+        e.phase.is_active() || e.holds_finished() || now.saturating_sub(e.pressed) < keep
+    });
+}
+
+/// Closes a finished form's browser once it has been held long enough.
+fn release_held(inner: &Arc<Inner>) {
+    let now = inner.now();
+    let due: Vec<Option<String>> = inner
         .list()
         .entries
-        .retain(|e| e.phase.is_active() || now.saturating_sub(e.pressed) < keep);
+        .iter_mut()
+        .filter(|e| {
+            e.holds_finished()
+                && !e.taking
+                && e.held_since
+                    .is_some_and(|(since, _)| now.saturating_sub(since) >= inner.timing.parked)
+        })
+        .map(|e| e.worker_id.take())
+        .collect();
+    for worker_id in due {
+        release(inner, worker_id, Phase::Done);
+    }
 }
 
 /// Stops the fills whose job is no longer in the apply queue.
@@ -545,7 +638,9 @@ async fn check_jobs(inner: &Arc<Inner>) {
         .list()
         .entries
         .iter()
-        .filter(|e| e.phase.is_active())
+        // A form you took over is not ended because its job changed.
+        .filter(|e| (e.phase.is_active() && e.phase != Phase::TakenOver) || e.holds_finished())
+        .filter(|e| !e.taking)
         .map(|e| (e.session, e.account_id, e.job_id, e.phase))
         .collect();
     for (session, account_id, job_id, phase) in active {
@@ -570,14 +665,6 @@ fn start_next(inner: &Arc<Inner>) {
         .is_none_or(|at| now.saturating_sub(at) >= inner.timing.spacing);
     if !spaced || list.open() >= MAX_OPEN_FILLS {
         return;
-    }
-    // Finished fills that still hold a browser make room.
-    if list.waiting() > 0 {
-        for entry in &mut list.entries {
-            if entry.phase == Phase::Done {
-                release(inner, entry.worker_id.take(), Phase::Done);
-            }
-        }
     }
     let Some(entry) = list.entries.iter_mut().find(|e| e.phase == Phase::Waiting) else {
         return;
@@ -689,6 +776,7 @@ fn phase_of(state: WorkerState) -> Phase {
         WorkerState::Paused => Phase::Paused,
         WorkerState::NeedsYou => Phase::NeedsYou,
         WorkerState::Done => Phase::Done,
+        WorkerState::TakenOver => Phase::TakenOver,
         WorkerState::Ended => Phase::Ended,
     }
 }
@@ -705,7 +793,7 @@ fn take(inner: &Inner, session: u64, report: &Report) -> bool {
     entry.fields.clone_from(&report.fields);
     let phase = phase_of(report.state);
     // Done is shown once its last picture is here.
-    if phase != Phase::Done && phase != Phase::Ended {
+    if phase != Phase::Done && phase != Phase::Ended && phase != Phase::TakenOver {
         entry.phase = phase;
         entry.reason = report.reason.map(|reason| reason.as_str());
     }
@@ -725,7 +813,9 @@ impl Watch for Watched<'_> {
                 .inner
                 .list()
                 .of_session(self.session)
-                .is_some_and(|entry| entry.phase.is_active())
+                .is_some_and(|entry| {
+                    entry.phase.is_active() && entry.phase != Phase::TakenOver && !entry.taking
+                })
     }
 
     fn show(&self, shown: &Shown) {
@@ -749,6 +839,7 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
     );
     let watch = Watched { inner, session };
     let mut parked_since = None;
+    let mut parked_for = Duration::ZERO;
     let mut heard = started;
     let mut pending: Option<(u32, Next)> = None;
     loop {
@@ -756,12 +847,28 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
         if inner.stopping.load(Ordering::SeqCst) {
             return;
         }
-        let current = inner.list().of_session(session).map(|e| e.phase);
-        if !current.is_some_and(Phase::is_active) {
+        let current = inner
+            .list()
+            .of_session(session)
+            .map(|e| (e.phase, e.taking));
+        let Some((phase, taking)) = current else {
+            return;
+        };
+        // A take-over ends the loop for good.
+        if !phase.is_active() || phase == Phase::TakenOver {
             return;
         }
+        if taking {
+            continue;
+        }
         let now = inner.now();
-        if now.saturating_sub(started) >= inner.timing.limit {
+        // The time a fill waits for you is not time it works.
+        let waited = parked_since.map_or(Duration::ZERO, |since| now.saturating_sub(since));
+        if now
+            .saturating_sub(started)
+            .saturating_sub(parked_for + waited)
+            >= inner.timing.limit
+        {
             finish(inner, session, End::TimeLimit);
             return;
         }
@@ -789,7 +896,6 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
             WorkerState::Done | WorkerState::Ended => {
                 keep_picture(inner, session, id).await;
                 let mut list = inner.list();
-                let waiting = list.waiting() > 0;
                 let Some(entry) = list.of_session(session) else {
                     return;
                 };
@@ -798,11 +904,10 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
                 }
                 entry.phase = phase_of(report.state);
                 entry.reason = report.reason.map(|reason| reason.as_str());
-                // A fill that needs you is over, and its browser is closed at once.
-                let needs_you = entry.shown.approved == Some(false);
-                if (waiting || needs_you) && entry.phase == Phase::Done {
-                    let worker_id = entry.worker_id.take();
-                    release(inner, worker_id, Phase::Done);
+                if entry.phase == Phase::Done {
+                    entry.held_since = Some((inner.now(), now_ms()));
+                } else {
+                    entry.held_since = None;
                 }
                 drop(list);
                 inner.wake.notify_one();
@@ -810,17 +915,24 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
             }
             WorkerState::NeedsYou | WorkerState::Paused => {
                 let since = *parked_since.get_or_insert(now);
-                let allowed = if inner.list().waiting() > 0 {
-                    inner.timing.parked_waiting
-                } else {
-                    inner.timing.parked
-                };
-                if now.saturating_sub(since) >= allowed {
+                if let Some(entry) = inner.list().of_session(session) {
+                    entry.held_since.get_or_insert((since, now_ms()));
+                }
+                if now.saturating_sub(since) >= inner.timing.parked {
                     finish(inner, session, End::Parked);
                     return;
                 }
             }
-            _ => parked_since = None,
+            // Taken over while this report was read: the take-over follows it from here.
+            WorkerState::TakenOver => return,
+            _ => {
+                if let Some(since) = parked_since.take() {
+                    parked_for += now.saturating_sub(since);
+                }
+                if let Some(entry) = inner.list().of_session(session) {
+                    entry.held_since = None;
+                }
+            }
         }
         let readable = matches!(report.state, WorkerState::Opening | WorkerState::Filled);
         if readable && report.form_version > planned {
@@ -846,6 +958,11 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
                 }
             };
             if !watch.wanted() {
+                // While a take-over is saved, the answer is thrown away; if it fails, the form is read again.
+                let taking = inner.list().of_session(session).is_some_and(|e| e.taking);
+                if taking {
+                    continue;
+                }
                 return;
             }
             let sent = match &next {
@@ -897,13 +1014,18 @@ fn label(text: &str) -> String {
 }
 
 async fn list_fills(
-    State(_): State<Arc<Shared>>,
+    State(shared): State<Arc<Shared>>,
     Extension(owner): Extension<Owner>,
     filling: Option<Extension<Filling>>,
 ) -> Response {
     let filling = filling_of(filling);
+    let Ok(mut asked) = shared.store.asked_jobs(owner.account_id).await else {
+        return internal("the fills");
+    };
+    let asking: HashSet<i64> = asked.iter().map(|job| job.id).collect();
     let mut fills = Vec::new();
     if let Some(inner) = &filling.0 {
+        let now = inner.now();
         let list = inner.list();
         for entry in list.entries.iter().rev() {
             if entry.account_id != owner.account_id {
@@ -927,8 +1049,13 @@ async fn list_fills(
                     Some(json!({ "label": label(&field.label), "reason": reason }))
                 })
                 .collect();
+            asked.retain(|job| job.id != entry.job_id);
             fills.push(json!({
                 "jobId": entry.job_id.to_string(),
+                "question": asking.contains(&entry.job_id),
+                "connected": entry.take.as_ref().is_some_and(|take| {
+                    entry.phase == Phase::TakenOver && take.is_connected(now, inner.timing.connected)
+                }),
                 "company": entry.company,
                 "title": entry.title,
                 "state": entry.phase.as_str(),
@@ -944,6 +1071,27 @@ async fn list_fills(
                 "failed": failed,
             }));
         }
+    }
+    // A question whose fill the list no longer holds, after a restart or a day, is still asked.
+    for job in asked {
+        fills.push(json!({
+            "jobId": job.id.to_string(),
+            "question": true,
+            "connected": false,
+            "company": job.company,
+            "title": job.title,
+            "state": Phase::Ended.as_str(),
+            "reason": "restarted",
+            "position": null,
+            "filled": 0,
+            "total": 0,
+            "startedAt": started(job.taken_over_at_ms),
+            "step": null,
+            "round": 1,
+            "verdict": null,
+            "problem": null,
+            "failed": [],
+        }));
     }
     json_response(StatusCode::OK, &json!({ "fills": fills }))
 }
@@ -975,7 +1123,7 @@ fn problem_of(entry: &Entry) -> Option<&'static str> {
 }
 
 /// The job page's view of its fill.
-fn fill_json(
+pub(crate) fn fill_json(
     filling: &Filling,
     offered: Offer,
     job: &FillJob,
@@ -983,6 +1131,7 @@ fn fill_json(
     job_id: i64,
 ) -> Value {
     let session = filling.0.as_ref().and_then(|inner| {
+        let now = inner.now();
         let mut list = inner.list();
         list.of_job(account_id, job_id).map(|entry| {
             let shown = matches!(entry.phase, Phase::NeedsYou | Phase::Ended);
@@ -1014,11 +1163,30 @@ fn fill_json(
                 "verdict": verdict_of(entry),
                 "problem": problem_of(entry),
                 "fields": fields,
+                "canTakeOver": entry.can_be_taken(),
+                "heldUntil": held_until(inner, entry, now),
+                "takeOver": entry.take.as_ref().map(|take| take.json(now, &inner.timing)),
             })
         })
     });
     let host = (job.platform == "greenhouse").then_some(FORM_HOST);
     json!({ "offer": offered.as_str(), "host": host, "session": session })
+}
+
+/// Until when the browser is held: from the moment it started waiting for you, or, once taken over, from the last
+/// renewal of your page.
+fn held_until(inner: &Inner, entry: &Entry, now: Duration) -> Option<String> {
+    entry.worker_id.as_ref()?;
+    if !entry.phase.is_active() && !entry.holds_finished() {
+        return None;
+    }
+    let (from, limit) = match (&entry.take, entry.held_since) {
+        (Some(take), _) => (take.renewed, inner.timing.away),
+        (None, Some((since, _))) => (since, inner.timing.parked),
+        (None, None) => return None,
+    };
+    let left = limit.saturating_sub(now.saturating_sub(from));
+    rfc3339(now_ms().saturating_add(i64::try_from(left.as_millis()).unwrap_or(i64::MAX)))
 }
 
 /// The job's offer, or the answer that says why it cannot be read.
@@ -1093,13 +1261,13 @@ async fn fill_again(
         Ok(found) => found,
         Err(answer) => return answer,
     };
-    let active = filling.0.as_ref().is_some_and(|inner| {
+    let held = filling.0.as_ref().is_some_and(|inner| {
         inner
             .list()
             .of_job(owner.account_id, id)
-            .is_some_and(|e| e.phase.is_active())
+            .is_some_and(|e| e.phase.is_active() || e.holds_finished())
     });
-    if !active {
+    if !held {
         let Some(inner) = filling.0.as_ref().filter(|_| offer == Offer::CanStart) else {
             return refusal(
                 StatusCode::CONFLICT,
@@ -1165,13 +1333,18 @@ async fn control(
         let waits = wanted == Action::Pause && step_of(e).is_some_and(|step| step != "filling");
         (e.session, e.phase, e.worker_id.clone(), waits)
     });
-    let Some((session, phase, worker_id, _)) =
-        found.filter(|(_, phase, _, waits)| !waits && phase.allows(wanted))
-    else {
+    let Some((session, phase, worker_id, _)) = found.filter(|(_, phase, _, waits)| {
+        !waits && (phase.allows(wanted) || (wanted == Action::Stop && *phase == Phase::Done))
+    }) else {
         return changed();
     };
     if wanted == Action::Stop {
-        finish(inner, session, End::Stopped);
+        // A finished fill has no more work to stop, but Stop closes the browser it holds.
+        if phase == Phase::Done {
+            drop_or_end(inner, session, phase, End::Stopped);
+        } else {
+            finish(inner, session, End::Stopped);
+        }
     } else {
         let Some(worker_id) = worker_id.filter(|_| phase != Phase::Waiting) else {
             return changed();

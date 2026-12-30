@@ -1,8 +1,8 @@
 // Generated from packages/api/openapi.json. Do not edit by hand.
 
-export type FillOffer = "not_set_up" | "not_yours" | "not_supported" | "not_applied" | "not_listed" | "no_profile" | "full" | "can_start";
+export type FillOffer = "not_set_up" | "not_yours" | "not_supported" | "not_applied" | "answer_first" | "not_listed" | "no_profile" | "full" | "can_start";
 
-export type FillState = "waiting" | "opening" | "filling" | "pausing" | "paused" | "needs_you" | "done" | "ended";
+export type FillState = "waiting" | "opening" | "filling" | "pausing" | "paused" | "needs_you" | "done" | "taken_over" | "ended";
 
 export type FillReason = "captcha" | "check_blocked" | "unknown_page" | "stopped" | "job_changed" | "parked" | "time_limit" | "restarted" | "not_open" | "closed" | "browser_unavailable" | "browser_crashed" | null;
 
@@ -18,6 +18,9 @@ export type FillField = {
 };
 
 export type FillSession = {
+  canTakeOver: boolean;
+  heldUntil: Time | null;
+  takeOver: TakeOverState | null;
   id: string;
   state: FillState;
   reason: FillReason;
@@ -36,6 +39,8 @@ export type Fill = {
 };
 
 export type FillRow = {
+  question: boolean;
+  connected: boolean;
   jobId: string;
   company: string | null;
   title: string | null;
@@ -63,6 +68,122 @@ export type FillControlRequest = {
   action: "pause" | "continue" | "carry_on" | "stop";
 };
 
+export type TakeOverState = {
+  connected: boolean;
+  sends: "none" | "sent" | "failed";
+  blocked: string | null;
+  idleSoon: boolean;
+};
+
+export type FormRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type FormMenu = {
+  id: string;
+  label: string;
+  multiple: boolean;
+  options: readonly {
+    label: string;
+    selected: boolean;
+  }[];
+};
+
+export type FormFileWanted = {
+  id: string;
+  accept: string;
+};
+
+export type FormInput = {
+  boxes: readonly FormRect[];
+  menu: FormMenu | null;
+  file: FormFileWanted | null;
+};
+
+export type TakeOverRequest = {
+  width: number;
+  height: number;
+};
+
+export type TakeOverResponse = {
+  control: string;
+  input: FormInput;
+  fill: Fill;
+};
+
+export type FormInputResponse = {
+  input: FormInput;
+};
+
+export type RenewRequest = {
+  control: string;
+};
+
+export type InputEvent = {
+  kind: "down";
+  x: number;
+  y: number;
+} | {
+  kind: "up";
+  x: number;
+  y: number;
+} | {
+  kind: "move";
+  x: number;
+  y: number;
+} | {
+  kind: "wheel";
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+} | {
+  kind: "text";
+  text: string;
+} | {
+  kind: "paste";
+  text: string;
+} | {
+  kind: "key";
+  key: string;
+  shift: boolean;
+  ctrl: boolean;
+} | {
+  kind: "choose";
+  menu: string;
+  options: readonly number[];
+} | {
+  kind: "resize";
+  width: number;
+  height: number;
+};
+
+export type InputRequest = {
+  control: string;
+  seq: number;
+  seen: {
+    width: number;
+    height: number;
+  };
+  events: readonly InputEvent[];
+};
+
+export type FileRequest = {
+  control: string;
+  box: string;
+  name: string;
+  type: string;
+  data: string;
+};
+
+export type SubmitOutcomeRequest = {
+  answer: "submitted" | "not_submitted";
+  control?: string;
+};
+
 export type Stage = "found" | "shortlisted" | "drafted" | "awaiting_approval" | "ready" | "submitting" | "waiting_code" | "filled" | "with_you" | "submitted" | "confirmed" | "needs_you" | "saved" | "skipped" | "failed";
 
 export type Outcome = "pending" | "callback" | "interview" | "offer" | "rejected" | null;
@@ -74,6 +195,7 @@ export type Time = string;
 export type Url = string;
 
 export type Job = {
+  takeOver?: "open" | "asked" | "submitted" | "not_submitted";
   id: string;
   company: string | null;
   title: string | null;

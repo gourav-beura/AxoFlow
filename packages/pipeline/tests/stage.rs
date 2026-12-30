@@ -84,6 +84,7 @@ pub fn all_steps() -> Vec<Step> {
         Step::CodeFound,
         Step::ConfirmationSeen,
         Step::YouSubmitted,
+        Step::YouSubmittedForm,
         Step::ConfirmationEmail,
         Step::NeedsYou,
         Step::PutBack,
@@ -147,6 +148,15 @@ fn table() -> Vec<(Stage, Step, Stage)> {
         (Stage::Filled, Step::DryRunOff, Stage::AwaitingApproval),
         (Stage::Filled, Step::Skip, Stage::Skipped),
         (Stage::Filled, Step::Save, Stage::Saved),
+        (Stage::Shortlisted, Step::YouSubmittedForm, Stage::Submitted),
+        (Stage::Drafted, Step::YouSubmittedForm, Stage::Submitted),
+        (
+            Stage::AwaitingApproval,
+            Step::YouSubmittedForm,
+            Stage::Submitted,
+        ),
+        (Stage::Ready, Step::YouSubmittedForm, Stage::Submitted),
+        (Stage::NeedsYou, Step::YouSubmittedForm, Stage::Submitted),
         (Stage::WithYou, Step::YouSubmitted, Stage::Submitted),
         (Stage::WithYou, Step::NeedsYou, Stage::NeedsYou),
         (Stage::WithYou, Step::Skip, Stage::Skipped),
@@ -672,6 +682,38 @@ fn a_job_that_needs_you_for_another_reason_cannot_be_asked_again_and_one_maybe_s
         assert_eq!(
             decide(&maybe, &Action::new(step, you(), "x"), T0),
             Err(Refusal::MaybeSubmitted { step }),
+        );
+    }
+}
+
+#[test]
+fn a_form_you_submitted_yourself_is_submitted_as_maybe_submitted_and_only_by_you() {
+    for from in [
+        Stage::Shortlisted,
+        Stage::Drafted,
+        Stage::AwaitingApproval,
+        Stage::Ready,
+        Stage::NeedsYou,
+    ] {
+        let next = go(&fixture(from), Step::YouSubmittedForm, you(), T0);
+        assert_eq!(next.stage(), Stage::Submitted, "{from:?}");
+        assert!(next.maybe_submitted());
+        // What is stored reads back.
+        assert_eq!(
+            JobState::restore(next.stored()),
+            Ok(next.clone()),
+            "{from:?}"
+        );
+        let refused = decide(
+            &fixture(from),
+            &Action::new(Step::YouSubmittedForm, station(), "test"),
+            T0,
+        );
+        assert_eq!(
+            refused,
+            Err(Refusal::NotYou {
+                step: Step::YouSubmittedForm
+            })
         );
     }
 }

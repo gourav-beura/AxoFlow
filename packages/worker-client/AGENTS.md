@@ -6,3 +6,5 @@ The crate `axoflow-worker-client`, layer `adapter`. It calls the apply worker ([
 - A plan carries the values to choose, type or search, and the résumé file's bytes; `finish` ends a filled form ([ADR-0064](../../docs/adr/0064-fill-the-whole-form.md)).
 - No error holds the address, the token, a value or a body.
 - Its tests read the samples in `apps/worker/samples/`, which the worker's tests read too. Change both sides together.
+
+`src/hands.rs` holds the calls of a take-over ([ADR-0065](../../docs/adr/0065-take-over.md)). Its input and file types print no value in `Debug`.

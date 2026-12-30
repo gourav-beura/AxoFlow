@@ -4,10 +4,13 @@ import { platformName } from "../../components/homeFilter.ts";
 
 export function BatchConfirmDialog({
   jobs,
+  hiddenIds,
   onCancel,
   onConfirm,
 }: {
   readonly jobs: readonly Job[];
+  // Selected jobs a filter hides. They are still applied to, and the list says so.
+  readonly hiddenIds: ReadonlySet<string>;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
@@ -37,11 +40,13 @@ export function BatchConfirmDialog({
           AxoFlow will queue each job to write its cover letter and start filling any fillable Greenhouse form. Nothing is submitted.
         </p>
       </div>
-      <ul className="confirm-list">
+      {/* Focusable, so the keyboard can scroll a long list. */}
+      <ul className="confirm-list" tabIndex={0} role="region" aria-label="Jobs to apply to">
         {jobs.map((job) => (
           <li key={job.id}>
             <b>{job.company ?? platformName(job.platform)}</b>
             <span className="small">{job.title}</span>
+            {hiddenIds.has(job.id) ? <span className="small confirm-hidden">Hidden by filters</span> : null}
           </li>
         ))}
       </ul>

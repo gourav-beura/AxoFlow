@@ -9,7 +9,7 @@ import { homeJobHref, type HomeFilters } from "../../components/homeFilter.ts";
 import { inApplyQueue, jobStatus } from "../../components/jobStatus.ts";
 import { ScoreRing } from "../../components/ScoreRing.tsx";
 import { jobText } from "./jobText.ts";
-import { isSelectable } from "./selection.ts";
+import { ineligibleReason, isSelectable } from "./selection.ts";
 
 const HEADINGS = ["Position", "Source", "Match", "Location", "Status", "Found"];
 
@@ -47,9 +47,11 @@ export function JobTable({
       <table className="tbl">
         <thead>
           <tr>
-            {live ? <th scope="col" className="pickcol"><span className="sr">Select</span></th> : null}
-            {HEADINGS.map((heading) => <th key={heading} scope="col">{heading}</th>)}
-            {live ? <th scope="col" className="actcol">Actions</th> : null}
+            {live ? <th scope="col" className="pickcol"><span className="sr tbl-vh">Select</span></th> : null}
+            {HEADINGS.map((heading) => (
+              <th key={heading} scope="col" className={heading === "Status" ? "tbl-status" : heading === "Location" ? "tbl-loc" : undefined}>{heading}</th>
+            ))}
+            {live ? <th scope="col" className="actcol"><span className="tbl-vh-text">Actions</span></th> : null}
           </tr>
         </thead>
         <tbody>
@@ -76,7 +78,7 @@ export function JobTable({
                     ) : null}
                   </td>
                 ) : null}
-                <td>
+                <td className="tbl-pos">
                   <Link to={homeJobHref(job.id, filters)} data-job={job.id} className="lnk">
                     <CompanyMark name={text.name} />
                     <span className="kn">
@@ -85,16 +87,17 @@ export function JobTable({
                     </span>
                   </Link>
                 </td>
-                <td>{text.platform}</td>
-                <td>{job.score === null ? <span className="small when">Not scored</span> : <ScoreRing score={job.score} />}</td>
-                <td className="small">
+                <td className="tbl-src">{text.platform}</td>
+                <td className="tbl-match">{job.score === null ? <span className="small when">Not scored</span> : <ScoreRing score={job.score} />}</td>
+                <td className="small tbl-loc">
                   {text.place} {text.remote ? <span className="chip gray">Remote</span> : null}
                 </td>
-                <td>
+                <td className="tbl-status">
                   <StatusChip status={jobStatus(job)} />
                   {inApplyQueue(job) ? <span className="small tbl-note">Not applied yet</span> : null}
+                  {ineligibleReason(job, queue) === "" || inApplyQueue(job) ? null : <span className="small tbl-note sel-why">{ineligibleReason(job, queue)}</span>}
                 </td>
-                <td className="small when">{found}</td>
+                <td className="small when tbl-found">{found}</td>
                 {live ? (
                   <td className="tbl-acts">
                     <ApplyActions

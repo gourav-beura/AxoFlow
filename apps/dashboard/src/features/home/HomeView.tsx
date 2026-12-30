@@ -25,7 +25,7 @@ import { Filters, SearchField } from "./Filters.tsx";
 import { JobGrid } from "./JobGrid.tsx";
 import { JobTable } from "./JobTable.tsx";
 import { BATCH_CAP, isSelectable, orderedSelection } from "./selection.ts";
-import { SelectionBar } from "./SelectionBar.tsx";
+import { SelectionAnnouncer, SelectionBar } from "./SelectionBar.tsx";
 
 // Where Home was last left. In memory only.
 let left: { readonly query: string; readonly top: number } | undefined;
@@ -142,6 +142,9 @@ export function HomeView({
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
   const [confirming, setConfirming] = useState(false);
   const applySelectedButton = useRef<HTMLButtonElement>(null);
+  // Where focus goes after a full success or Clear selection: the first job shown, never the heading.
+  const focusFirstJob = useRef(false);
+  const [batchSummary, setBatchSummary] = useState("");
 
   const change = (next: Partial<HomeFilters>, addedIds: readonly string[] = []): void => {
     // A new search or filter starts again at the first jobs; a change of view keeps the number shown.
@@ -164,10 +167,19 @@ export function HomeView({
     .sort((a, b) => a.localeCompare(b));
 
   const eligibleIds = new Set(listed.filter((job) => isSelectable(job, queue)).map((job) => job.id));
+  const eligibleKey = [...eligibleIds].join("\u0000");
+  // A selected job that stops being eligible leaves the selection for good, so it does not come back selected.
+  const [eligibleSeen, setEligibleSeen] = useState(eligibleKey);
+  if (eligibleSeen !== eligibleKey) {
+    setEligibleSeen(eligibleKey);
+    const kept = selectedIds.filter((id) => eligibleIds.has(id));
+    if (kept.length !== selectedIds.length) setSelectedIds(kept);
+  }
   const selected = new Set(selectedIds.filter((id) => eligibleIds.has(id)));
   const selectedJobs = orderedSelection(selected, matching, listed);
   const matchingIds = new Set(matching.map((job) => job.id));
-  const hiddenSelected = selectedJobs.filter((job) => !matchingIds.has(job.id)).length;
+  const hiddenIds = new Set(selectedJobs.filter((job) => !matchingIds.has(job.id)).map((job) => job.id));
+  const hiddenSelected = hiddenIds.size;
 
   const toggleSelect = (id: string): void => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
@@ -176,6 +188,7 @@ export function HomeView({
   const clearSelection = (): void => {
     setSelectedIds([]);
     setConfirming(false);
+    focusFirstJob.current = true;
   };
 
   const startBatch = (): void => {
@@ -191,9 +204,15 @@ export function HomeView({
   const runConfirmedBatch = (): void => {
     setConfirming(false);
     if (queue === undefined || selectedJobs.length === 0 || selectedJobs.length > BATCH_CAP || queue.batching) return;
+    const total = selectedJobs.length;
+    setBatchSummary("");
     queue.pressBatch(selectedJobs, (succeededIds) => {
       const done = new Set(succeededIds);
       setSelectedIds((prev) => prev.filter((id) => !done.has(id)));
+      if (succeededIds.length === total) {
+        setBatchSummary(`${String(total)} jobs queued. Nothing is sent.`);
+        focusFirstJob.current = true;
+      }
     });
   };
 
@@ -208,6 +227,16 @@ export function HomeView({
     document.querySelector<HTMLElement>(`a[data-job="${id}"]`)?.focus({ preventScroll: true });
   });
   const { home, onFocus, onBlur } = useKeptFocus();
+  useEffect(() => {
+    if (!focusFirstJob.current) return;
+    focusFirstJob.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && home.current?.contains(active) && !active.closest(".selbar")) return;
+    const first = home.current?.querySelector<HTMLElement>("a[data-job]");
+    (first ?? searchField.current)?.focus({ preventScroll: true });
+  });
+  // The confirm closes by itself when fewer than two selected jobs are left.
+  if (confirming && selectedJobs.length < 2) setConfirming(false);
 
   const status = pull === undefined ? null : <PullStatus pull={pull} matches={jobs.some((job) => job.source === FOUND_SOURCE && !inApplyQueue(job))} />;
 
@@ -230,15 +259,20 @@ export function HomeView({
       ) : null}
       {filling}
       {some ? applyNote : null}
+      {queue === undefined ? null : <SelectionAnnouncer selectedCount={selectedJobs.length} hiddenCount={hiddenSelected} />}
       {queue === undefined ? null : (
         <SelectionBar
           selectedCount={selectedJobs.length}
           hiddenCount={hiddenSelected}
           batching={queue.batching}
+          progress={queue.progress}
           applyButtonRef={applySelectedButton}
           onClear={clearSelection}
           onApply={startBatch}
         />
+      )}
+      {batchSummary === "" || queue?.batching === true ? null : (
+        <p className="small batch-summary" data-batch-summary role="status">{batchSummary}</p>
       )}
       {!some ? (
         <SpotlightCard className="card cardp home-empty">
@@ -302,6 +336,7 @@ export function HomeView({
       {confirming && selectedJobs.length > 1 ? (
         <BatchConfirmDialog
           jobs={selectedJobs}
+          hiddenIds={hiddenIds}
           onCancel={() => {
             setConfirming(false);
             applySelectedButton.current?.focus({ preventScroll: true });

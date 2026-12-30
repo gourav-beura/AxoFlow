@@ -81,16 +81,26 @@ function HomeStateView({ state, retry, onUpdated }: StateProps) {
   const searchRef = useRef(search);
   useLayoutEffect(() => { searchRef.current = search; }, [search]);
   const liveAbort = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => { liveAbort.current?.abort(); }, []);
+  // Set while Home is on screen. A queue answer or fills read that lands after Home is left never navigates.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      liveAbort.current?.abort();
+    };
+  }, []);
 
   // Single Greenhouse Apply opens the Live tab only when that press started or queued a fill.
   const onSingleQueued = (job: Job): void => {
-    if (job.platform.toLowerCase() !== "greenhouse") return;
+    if (!mounted.current || job.platform.toLowerCase() !== "greenhouse") return;
     liveAbort.current?.abort();
     const controller = new AbortController();
     liveAbort.current = controller;
-    void getFills({ signal: controller.signal }).then((outcome) => {
-      if (controller.signal.aborted || !outcome.ok) return;
+    // The same 10 second limit as the app's fills watch.
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+    void getFills({ signal }).then((outcome) => {
+      if (!mounted.current || controller.signal.aborted || !outcome.ok) return;
       if (outcome.value.fills.some((row) => row.jobId === job.id && isRunning(row.state))) {
         void navigate(`${homeJobHref(job.id, homeFilters(searchRef.current))}&tab=live`);
       }

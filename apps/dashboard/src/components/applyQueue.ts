@@ -38,6 +38,8 @@ type Presses = {
   readonly busy: ReadonlyMap<string, QueueMove>;
   // True while a sequential batch Apply is running.
   readonly batching: boolean;
+  // How far a running batch is: the job being queued (from 1) and how many it has.
+  readonly progress: { readonly done: number; readonly total: number } | undefined;
   // The job as the server last answered a press with it.
   readonly answered: ReadonlyMap<string, QueueJob>;
   // The presses that failed, until they are dismissed, the next press, or the page is left.
@@ -46,7 +48,7 @@ type Presses = {
   readonly said: { readonly text: string; readonly turn: number };
 };
 
-const NONE: Presses = { busy: new Map(), batching: false, answered: new Map(), failures: [], said: { text: "", turn: 0 } };
+const NONE: Presses = { busy: new Map(), batching: false, progress: undefined, answered: new Map(), failures: [], said: { text: "", turn: 0 } };
 let presses = NONE;
 const listeners = new Set<() => void>();
 // Reads the data again for the page with the buttons that is open, or undefined while none is.
@@ -101,6 +103,7 @@ async function send<J extends QueueJob>(
   onQueued?: (queued: J) => void,
 ): Promise<void> {
   const sentFor = account;
+  const pageAtSend = openPage;
   update({ ...presses, busy: new Map(presses.busy).set(job.id, move) });
   const outcome = await sends[move](job.id, { signal: new AbortController().signal });
   if (sentFor !== account) return;
@@ -113,7 +116,9 @@ async function send<J extends QueueJob>(
     if (!outcome.ok) {
       const text = failureText(job, move, outcome.failure === "changed");
       failures = [...failures, { jobId: job.id, text }];
-    } else if (move === "queue") {
+    } else if (move === "take-back") {
+      said = { text: "Taken back.", turn: said.turn + 1 };
+    } else {
       const writing = outcome.value.writing ?? null;
       const writes = writing !== null && writing.blocked !== "no_key";
       const text = writes
@@ -126,9 +131,22 @@ async function send<J extends QueueJob>(
   openPage?.();
   // Apply may start a fill and Take back may stop one.
   kickFills();
-  if (openPage !== undefined && outcome.ok && move === "queue") {
+  // Only the page that was open when the press was sent may act on it. A page left and opened again is a new one.
+  if (openPage !== undefined && openPage === pageAtSend && outcome.ok && move === "queue") {
     onQueued?.(outcome.value);
   }
+}
+
+// A job taken back, or otherwise changed, while it waited its turn in the batch is not queued.
+function takenBackSince(job: QueueJob): boolean {
+  const answer = presses.answered.get(job.id);
+  return (
+    answer !== undefined &&
+    answer.applyQueue !== undefined &&
+    answer.applyQueue !== "can_add" &&
+    answer.applyQueue !== job.applyQueue &&
+    Date.parse(answer.updatedAt) >= Date.parse(job.updatedAt)
+  );
 }
 
 async function sendBatch<J extends QueueJob>(
@@ -137,12 +155,31 @@ async function sendBatch<J extends QueueJob>(
   onDone?: (succeededIds: readonly string[]) => void,
 ): Promise<void> {
   const sentFor = account;
-  update({ ...presses, batching: true, failures: [], said: { text: "", turn: presses.said.turn } });
+  // Every job in the batch is busy from the start, so its own Apply does nothing while it waits its turn.
+  const allBusy = new Map(presses.busy);
+  for (const job of jobs) allBusy.set(job.id, "queue");
+  const noun = jobs.length === 1 ? "job" : "jobs";
+  update({
+    ...presses,
+    busy: allBusy,
+    batching: true,
+    progress: { done: 1, total: jobs.length },
+    failures: [],
+    said: { text: `Applying to ${String(jobs.length)} ${noun}.`, turn: presses.said.turn + 1 },
+  });
   const succeeded: string[] = [];
   const batchFailures: Failure[] = [];
+  let at = 0;
   for (const job of jobs) {
     if (sentFor !== account) return;
-    update({ ...presses, busy: new Map(presses.busy).set(job.id, "queue") });
+    at += 1;
+    update({ ...presses, progress: { done: at, total: jobs.length } });
+    if (takenBackSince(job)) {
+      const busy = new Map(presses.busy);
+      busy.delete(job.id);
+      update({ ...presses, busy });
+      continue;
+    }
     const outcome = await sends.queue(job.id, { signal: new AbortController().signal });
     if (sentFor !== account) return;
     const busy = new Map(presses.busy);
@@ -157,11 +194,14 @@ async function sendBatch<J extends QueueJob>(
   }
   if (sentFor !== account) return;
   const reported = openPage !== undefined;
-  const failures = reported ? batchFailures : presses.failures;
+  // Failures that arrived while the batch ran, such as a failed Take back, stay.
+  const failures = reported
+    ? [...presses.failures, ...batchFailures.filter((f) => !presses.failures.some((old) => old.jobId === f.jobId))]
+    : presses.failures;
   const said = reported
     ? { text: batchSummary(succeeded.length, batchFailures.length), turn: presses.said.turn + 1 }
     : presses.said;
-  update({ ...presses, batching: false, failures, said });
+  update({ ...presses, batching: false, progress: undefined, failures, said });
   onDone?.(succeeded);
   openPage?.();
   kickFills();
@@ -174,6 +214,7 @@ function clearNotices(): void {
 export type ApplyQueue<J extends QueueJob = QueueJob> = {
   readonly busy: Presses["busy"];
   readonly batching: boolean;
+  readonly progress: Presses["progress"];
   press(job: J, move: QueueMove): void;
   pressBatch(jobs: readonly J[], onDone?: (succeededIds: readonly string[]) => void): void;
   readonly failures: Presses["failures"];
@@ -191,7 +232,7 @@ export function useApplyQueue<J extends QueueJob>(
   where: "list" | "page",
   onQueued?: (job: J) => void,
 ): { readonly jobs: readonly J[]; readonly queue: ApplyQueue<J> } {
-  const { busy, batching, answered, failures, said } = useSyncExternalStore(subscribe, () => presses, () => presses);
+  const { busy, batching, progress, answered, failures, said } = useSyncExternalStore(subscribe, () => presses, () => presses);
   const latest = useRef(reload);
   const latestQueued = useRef(onQueued);
   useLayoutEffect(() => {
@@ -215,6 +256,7 @@ export function useApplyQueue<J extends QueueJob>(
     queue: {
       busy,
       batching,
+      progress,
       failures,
       said,
       dismiss: clearNotices,
@@ -225,6 +267,8 @@ export function useApplyQueue<J extends QueueJob>(
       },
       pressBatch: (batch, onDone) => {
         if (presses.batching || batch.length === 0) return;
+        // A single Apply still waiting for its answer on one of these jobs finishes first.
+        if (batch.some((job) => presses.busy.has(job.id))) return;
         void sendBatch(batch, sends, onDone);
       },
     },

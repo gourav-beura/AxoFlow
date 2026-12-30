@@ -39,3 +39,14 @@ export function orderedSelection(
   }
   return ordered;
 }
+
+// Why a listed job has no checkbox, in a few words. Empty when it is selectable or the page is a sample build.
+export function ineligibleReason(job: Job, queue: ApplyQueue<Job> | undefined): string {
+  if (queue === undefined || isSelectable(job, queue)) return "";
+  if (job.takeOver === "submitted") return "Submitted";
+  if (job.takeOver === "open" || job.takeOver === "asked") return "Taken over";
+  if (inApplyQueue(job)) return "Queued";
+  if (waitsForReview(job)) return "Waiting for review";
+  if (job.applyQueue === "not_offered") return "Can't be added";
+  return "";
+}

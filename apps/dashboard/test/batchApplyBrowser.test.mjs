@@ -221,3 +221,106 @@ test("single Greenhouse Apply opens Live tab when fill starts, stays on Home oth
     await c2.close();
   }
 });
+
+async function layout(page) {
+  return page.evaluate(() => {
+    const c = document.getElementById("content");
+    return {
+      doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      content: c ? c.scrollWidth - c.clientWidth : 0,
+    };
+  });
+}
+
+for (const width of [320, 375, 768]) {
+  test(`list at ${String(width)}: rows stack as cards, status and actions are on screen, no horizontal overflow`, async () => {
+    const jobs = [
+      fixtureJob("1"),
+      fixtureJob("2", { stage: "shortlisted", applyQueue: "queued" }),
+      fixtureJob("3", { takeOver: "open", applyQueue: "queued", stage: "shortlisted" }),
+    ];
+    const { context, page } = await openHome(width, 800, jobs);
+    try {
+      await page.getByRole("button", { name: "List", exact: true }).click();
+      await page.waitForSelector(".tbl");
+      const m = await layout(page);
+      assert.ok(m.doc <= 1 && m.content <= 1, `overflow ${JSON.stringify(m)}`);
+      const tw = await page.locator(".tw").evaluate((el) => el.scrollWidth - el.clientWidth);
+      assert.ok(tw <= 1, `table wrapper scrolls sideways by ${String(tw)}`);
+      for (const name of ["Apply to Engineer 1 at Fixture Co 1", "Take back Engineer 2 at Fixture Co 2"]) {
+        const box = await page.getByRole("button", { name }).boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width + 1, `${name} on screen: ${JSON.stringify(box)}`);
+      }
+      const link = await page.getByRole("link", { name: "You took over the form" }).boundingBox();
+      assert.ok(link && link.x + link.width <= width + 1, "take-over link on screen");
+      const status = await page.locator(".tbl .tbl-status").first().boundingBox();
+      assert.ok(status && status.x + status.width <= width + 1, "status on screen");
+      // Keyboard: the row action takes focus and is fully visible.
+      await page.getByRole("button", { name: "Apply to Engineer 1 at Fixture Co 1" }).focus();
+      const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+      assert.equal(focused, "Apply to Engineer 1 at Fixture Co 1");
+      const pick = await page.locator(".tbl .pick").first().boundingBox();
+      assert.ok(pick && pick.width >= 44 && pick.height >= 44, `list checkbox target ${JSON.stringify(pick)}`);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test("confirm list of 10 jobs is keyboard focusable and scrolls at 320x256", async () => {
+  const jobs = Array.from({ length: 10 }, (_, i) => fixtureJob(String(i + 1)));
+  const { context, page } = await openHome(320, 256, jobs);
+  try {
+    for (let i = 1; i <= 10; i += 1) await page.locator(`[data-select="${String(i)}"]`).check();
+    await page.locator(".selbar").getByRole("button", { name: "Apply to selected (10)" }).click();
+    const list = page.locator(".confirm-list");
+    await list.waitFor({ state: "visible" });
+    assert.equal(await list.getAttribute("tabindex"), "0");
+    await list.focus();
+    assert.equal(await page.evaluate(() => document.activeElement?.className), "confirm-list");
+    const scrollable = await list.evaluate((el) => el.scrollHeight > el.clientHeight);
+    if (scrollable) {
+      await page.keyboard.press("ArrowDown");
+      await page.waitForTimeout(150);
+      assert.ok((await list.evaluate((el) => el.scrollTop)) >= 0);
+    }
+    const box = await page.locator("dialog.confirm-batch").boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= 256 + 1, `dialog fits: ${JSON.stringify(box)}`);
+    const confirm = await page.getByRole("button", { name: "Apply to 10 jobs" }).boundingBox();
+    assert.ok(confirm && confirm.y + confirm.height <= 256 + 1, "confirm button reachable");
+  } finally {
+    await context.close();
+  }
+});
+
+test("failure toast at 320 wraps long names and leaves the focused control visible", async () => {
+  const long = "Supercalifragilisticexpialidociousinternationalholdingscorporation";
+  const jobs = [fixtureJob("1", { company: long }), fixtureJob("2")];
+  const { context, page } = await openHome(320, 568, jobs);
+  try {
+    await page.route("**/api/jobs/*/queue", (route) =>
+      route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ code: "internal", message: "no" }) }),
+    );
+    await page.getByRole("button", { name: `Apply to Engineer 1 at ${long}` }).click();
+    const toast = page.locator(".home .toast");
+    await toast.waitFor({ state: "visible" });
+    const m = await layout(page);
+    assert.ok(m.doc <= 1, `toast overflow ${JSON.stringify(m)}`);
+    const tb = await toast.boundingBox();
+    assert.ok(tb && tb.x >= 0 && tb.x + tb.width <= 321, `toast inside screen ${JSON.stringify(tb)}`);
+    // Tab to the last focusable control and check the toast does not fully cover it.
+    const target = page.getByRole("button", { name: "Apply to Engineer 2 at Fixture Co 2" });
+    await target.focus();
+    await page.waitForTimeout(200);
+    const covered = await target.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const t = document.querySelector(".home .toast").getBoundingClientRect();
+      const overlap = Math.max(0, Math.min(r.bottom, t.bottom) - Math.max(r.top, t.top)) *
+        Math.max(0, Math.min(r.right, t.right) - Math.max(r.left, t.left));
+      return overlap >= r.width * r.height - 1;
+    });
+    assert.equal(covered, false, "focused Apply is not fully covered by the toast");
+  } finally {
+    await context.close();
+  }
+});

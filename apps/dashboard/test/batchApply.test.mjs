@@ -346,3 +346,214 @@ test("AC13: no invented prototype features on Home", async () => {
   }
   await page.unmount();
 });
+
+const rowOf = (page, id) => page.doc.body.querySelector(`a[data-job="${id}"]`)?.closest("tr");
+const liveTexts = (page) => page.doc.body.querySelectorAll("[aria-live]").map((el) => el.textContent);
+
+test("R24a: list rows keep take-over behaviour: submitted has no Apply, open/asked keep their link, and ineligible rows say why", async () => {
+  const jobs = [
+    job("1"),
+    job("2", { takeOver: "submitted", applyQueue: "can_add" }),
+    job("3", { takeOver: "open", applyQueue: "queued", stage: "shortlisted" }),
+    job("4", { takeOver: "asked", applyQueue: "queued", stage: "shortlisted" }),
+    job("5", { applyQueue: "not_offered" }),
+  ];
+  const page = await open(jobs, "/?view=list");
+  assert.equal(page.button("Apply to Role 2 at Co 2"), undefined, "submitted job has no Apply in list");
+  assert.equal(checkboxFor(page, "2"), null);
+  assert.ok(rowOf(page, "3").querySelectorAll("a").some((a) => a.textContent === "You took over the form"), "open take-over link stays");
+  assert.ok(rowOf(page, "4").querySelectorAll("a").some((a) => a.textContent === "Did you submit it?"), "asked take-over link stays");
+  assert.match(rowOf(page, "2").textContent, /Submitted/);
+  assert.match(rowOf(page, "5").textContent, /Can't be added/);
+  const cards = await open(jobs, "/");
+  const card = (id) => cards.doc.body.querySelector(`a[data-job="${id}"]`).closest("article");
+  assert.match(card("2").textContent, /Submitted/);
+  assert.match(card("5").textContent, /Can't be added/);
+  assert.equal(card("2").querySelector(".pick-ph") !== null, true, "ineligible card header keeps a spacer so headers align");
+  await cards.unmount();
+  await page.unmount();
+});
+
+test("R24b: a press on a list checkbox does not open the job", async () => {
+  const page = await open([job("1"), job("2")], "/?view=list");
+  const box = checkboxFor(page, "1");
+  const row = box.closest("tr");
+  await page.act(() => { page.props(row).onClick({ target: box, currentTarget: row }); });
+  assert.equal(page.address(), "/?view=list");
+  const label = box.closest("label");
+  await page.act(() => { page.props(row).onClick({ target: label, currentTarget: row }); });
+  assert.equal(page.address(), "/?view=list");
+  await page.unmount();
+});
+
+test("R24c: 10 selected may be applied, 11 may not", async () => {
+  const jobs = Array.from({ length: 12 }, (_, i) => job(String(i + 1), { platform: "lever" }));
+  const page = await open(jobs);
+  for (let i = 1; i <= 10; i += 1) await toggle(page, String(i));
+  const ten = page.button("Apply to selected (10)");
+  assert.notEqual(ten.getAttribute("aria-disabled"), "true");
+  await page.click(ten);
+  assert.ok(dialog(page)?.open, "10 opens the confirm");
+  await page.click(page.button("Cancel"));
+  await toggle(page, "11");
+  const eleven = page.button("Apply to selected (11)");
+  assert.equal(eleven.getAttribute("aria-disabled"), "true");
+  assert.equal(eleven.getAttribute("aria-describedby") !== null, true, "Apply to selected points at the cap warning");
+  const cap = page.doc.getElementById(eleven.getAttribute("aria-describedby"));
+  assert.match(cap.textContent, /at most 10/);
+  assert.equal(cap.getAttribute("aria-live"), "polite");
+  await page.unmount();
+});
+
+test("R2: the selection count and hidden count are in a persistent polite atomic live region", async () => {
+  const page = await open([job("1", { company: "Acme" }), job("2", { company: "Beta" })]);
+  const live = () => page.doc.body.querySelector("[data-sel-live]");
+  assert.ok(live(), "live region exists before any selection");
+  assert.equal(live().getAttribute("aria-live"), "polite");
+  assert.equal(live().getAttribute("aria-atomic"), "true");
+  assert.ok(page.doc.body.querySelector("[data-sel-cap]"), "cap live region exists before the cap is passed");
+  await toggle(page, "1");
+  assert.match(live().textContent, /1 selected/);
+  const search = page.doc.body.querySelectorAll("input").find((el) => el.getAttribute("type") === "search" || el.type === "search");
+  await toggle(page, "2");
+  await page.act(() => { search.value = "Acme"; page.props(search).onChange({ target: search }); });
+  assert.match(live().textContent, /2 selected/);
+  assert.match(live().textContent, /1 selected job is hidden by filters/);
+  await page.unmount();
+});
+
+test("R24d: a failed fills read after a single Greenhouse Apply stays on Home", async () => {
+  const page = await open([job("1", { platform: "greenhouse" })]);
+  await page.click(page.button("Apply to Role 1 at Co 1"));
+  await page.answer("/api/jobs/1/queue", 200, queued("1", { applyQueue: "started" }));
+  await page.answer("/api/fills", 500, { code: "internal", message: "no" });
+  assert.equal(page.address(), "/");
+  await page.unmount();
+});
+
+test("R6: leaving Home before the fills read answers does not redirect later", async () => {
+  const page = await open([job("1", { platform: "greenhouse" })]);
+  await page.click(page.button("Apply to Role 1 at Co 1"));
+  await page.answer("/api/jobs/1/queue", 200, queued("1", { applyQueue: "started" }));
+  await page.go("Jobs");
+  assert.equal(page.address(), "/jobs");
+  const waiting = page.requests.find((r) => r.url === "/api/fills" && !r.done);
+  if (waiting !== undefined) await page.answer("/api/fills", 200, { fills: [fillRow("1", "filling")] });
+  await page.tick(50);
+  assert.equal(page.address(), "/jobs", "a late fills answer must not navigate");
+  await page.unmount();
+});
+
+test("R7: a selected job that becomes ineligible is pruned, and does not come back selected", async () => {
+  const page = await open([job("1"), job("2")]);
+  await toggle(page, "1");
+  await toggle(page, "2");
+  await page.tick(30_000);
+  await page.answer("/api/jobs", 200, list([queued("1"), job("2")]));
+  assert.match(selbar(page).textContent, /Apply to selected \(1\)/);
+  await page.tick(30_000);
+  await page.answer("/api/jobs", 200, list([job("1"), job("2")]));
+  assert.match(selbar(page).textContent, /Apply to selected \(1\)/);
+  assert.equal(checkboxFor(page, "1").checked, false, "job 1 does not return selected");
+  await page.unmount();
+});
+
+test("R24e: the confirm lists visible selected jobs first, then hidden ones, and marks the hidden ones", async () => {
+  const page = await open([
+    job("1", { company: "Acme" }),
+    job("2", { company: "Beta" }),
+    job("3", { company: "Gamma" }),
+  ]);
+  await toggle(page, "1");
+  await toggle(page, "2");
+  await toggle(page, "3");
+  const search = page.doc.body.querySelectorAll("input").find((el) => el.getAttribute("type") === "search" || el.type === "search");
+  await page.act(() => { search.value = "Gamma"; page.props(search).onChange({ target: search }); });
+  await page.click(page.button("Apply to selected (3)"));
+  const items = dialog(page).querySelectorAll("li");
+  assert.deepEqual(items.map((li) => li.querySelector("b").textContent), ["Gamma", "Acme", "Beta"]);
+  assert.doesNotMatch(items[0].textContent, /hidden by filters/);
+  assert.match(items[1].textContent, /hidden by filters/i);
+  assert.match(items[2].textContent, /hidden by filters/i);
+  const region = dialog(page).querySelector(".confirm-list");
+  assert.equal(region.getAttribute("tabindex"), "0");
+  assert.equal(region.getAttribute("role"), "region");
+  assert.ok(region.getAttribute("aria-label"));
+  await page.unmount();
+});
+
+test("R8 & R11: every batch job is busy, progress counts, start is announced, and Clear is disabled while running", async () => {
+  const page = await open([job("1", { platform: "lever" }), job("2", { platform: "lever" }), job("3", { platform: "lever" })]);
+  for (const id of ["1", "2", "3"]) await toggle(page, id);
+  await page.click(page.button("Apply to selected (3)"));
+  await page.click(page.button("Apply to 3 jobs"));
+  assert.match(said(page), /Applying to 3 jobs/);
+  assert.match(selbar(page).textContent, /Queuing 1 of 3…/);
+  const later = page.doc.body.querySelector('button[data-job="3"]');
+  assert.ok(later, "job 3 button");
+  assert.equal(later.getAttribute("aria-disabled"), "true", "a job waiting in the batch is busy");
+  await page.click(later);
+  assert.equal(sent(page, "/api/jobs/3/queue").length, 0);
+  const clear = page.doc.body.querySelectorAll("button").find((b) => b.textContent === "Clear selection");
+  assert.ok(clear, "clear button: " + page.doc.body.querySelectorAll("button").map((b) => b.textContent).join("|"));
+  assert.equal(clear.getAttribute("aria-disabled"), "true");
+  await page.click(clear);
+  assert.ok(selbar(page), "Clear does nothing while the batch runs");
+  await page.answer("/api/jobs/1/queue", 200, queued("1", { platform: "lever" }));
+  assert.match(selbar(page).textContent, /Queuing 2 of 3…/);
+  await page.answer("/api/jobs/2/queue", 200, queued("2", { platform: "lever" }));
+  await page.answer("/api/jobs/3/queue", 200, queued("3", { platform: "lever" }));
+  assert.equal(selbar(page), null);
+  const summary = page.doc.body.querySelector("[data-batch-summary]");
+  assert.ok(summary, "visible summary after a full success");
+  assert.match(summary.textContent, /3 jobs queued\. Nothing is sent\./);
+  const active = page.doc.activeElement;
+  assert.notEqual(active, page.doc.body, "focus is not lost");
+  assert.equal(active.tagName === "H1", false, "focus is not sent to the heading");
+  await page.unmount();
+});
+
+test("R8b: a batch does not start while a single Apply for one of its jobs is pending", async () => {
+  const page = await open([job("1", { platform: "lever" }), job("2", { platform: "lever" })]);
+  await toggle(page, "1");
+  await toggle(page, "2");
+  await page.click(page.button("Apply to Role 2 at Co 2"));
+  await page.click(page.button("Apply to selected (2)"));
+  const dlg = dialog(page);
+  if (dlg?.open) await page.click(page.button("Apply to 2 jobs"));
+  assert.equal(sent(page, "/api/jobs/1/queue").length, 0, "batch waits for the pending single Apply");
+  await page.unmount();
+});
+
+test("R20: Clear selection moves focus to a job, not the heading", async () => {
+  const page = await open([job("1"), job("2")]);
+  await toggle(page, "1");
+  const clear = page.button("Clear selection");
+  await page.act(() => { clear.focus(); });
+  await page.click(clear);
+  assert.equal(selbar(page), null);
+  assert.equal(page.doc.activeElement?.getAttribute?.("data-job"), "1");
+  await page.unmount();
+});
+
+test("R23: a successful Take back is announced", async () => {
+  const page = await open([queued("1")]);
+  await page.click(page.button("Take back Role 1 at Co 1"));
+  await page.answer("/api/jobs/1/take-back", 200, job("1", { updatedAt: "2026-12-22T12:00:00.000Z" }));
+  assert.match(said(page), /Taken back/);
+  await page.unmount();
+});
+
+test("R6b: leaving Home and coming back before the queue answers does not redirect", async () => {
+  const page = await open([job("1", { platform: "greenhouse" })]);
+  await page.click(page.button("Apply to Role 1 at Co 1"));
+  await page.go("Jobs");
+  await page.go("Home");
+  await page.answer("/api/jobs", 200, list([job("1", { platform: "greenhouse" })]));
+  await page.answer("/api/jobs/1/queue", 200, queued("1", { applyQueue: "started" }));
+  const waiting = page.requests.find((r) => r.url === "/api/fills" && !r.done);
+  if (waiting !== undefined) await page.answer("/api/fills", 200, { fills: [fillRow("1", "filling")] });
+  await page.tick(50);
+  assert.equal(page.address(), "/", "an answer to a press from the visit that was left must not navigate");
+  await page.unmount();
+});

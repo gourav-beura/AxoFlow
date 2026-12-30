@@ -9,7 +9,7 @@ import { ScoreRing } from "../../components/ScoreRing.tsx";
 import { ApplyActions } from "../../components/ApplyActions.tsx";
 import type { ApplyQueue } from "../../components/applyQueue.ts";
 import { jobText } from "./jobText.ts";
-import { isSelectable } from "./selection.ts";
+import { ineligibleReason, isSelectable } from "./selection.ts";
 
 // A found job that can be added shows Apply, and no Found chip. Every other card names its status in the header.
 function showHeaderStatus(job: Job, queue: ApplyQueue<Job> | undefined): boolean {
@@ -54,6 +54,8 @@ export function JobGrid({
                     onChange={() => { onToggle(job.id); }}
                   />
                 </label>
+              ) : queue !== undefined ? (
+                <span className="pick pick-ph" aria-hidden="true" />
               ) : null}
               <CompanyMark name={text.name} />
               <b className="jc-co" title={text.name}>{text.name}</b>
@@ -89,6 +91,7 @@ export function JobGrid({
                 place="card"
               />
               {isUnlisted(job) ? <p className="small jc-unlisted">{UNLISTED_WARNING}</p> : null}
+              {ineligibleReason(job, queue) === "" ? null : <span className="small sel-why">{ineligibleReason(job, queue)}</span>}
             </div>
           </article>
         );

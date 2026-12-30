@@ -17,6 +17,15 @@ test("the development server proxies /api to the local backend and adds the deve
   const { default: config, apiProxyTarget } = await import(path.join(appDir, "vite.config.ts"));
   assert.equal(apiProxyTarget({}), "http://127.0.0.1:8788");
   assert.equal(apiProxyTarget({ AXOFLOW_DASHBOARD_ADDR: "127.0.0.1:8799" }), "http://127.0.0.1:8799");
+  assert.equal(apiProxyTarget({ AXOFLOW_DASHBOARD_ADDR: "[::1]:8799" }), "http://[::1]:8799");
+  assert.throws(
+    () => apiProxyTarget({ AXOFLOW_DASHBOARD_ADDR: "203.0.113.7:8788" }),
+    /loopback/,
+  );
+  assert.throws(
+    () => apiProxyTarget({ AXOFLOW_DASHBOARD_ADDR: "localhost:8788" }),
+    /loopback/,
+  );
   const api = config.server.proxy["/api"];
   assert.equal(api.target, "http://127.0.0.1:8788");
   assert.equal(api.changeOrigin, true);

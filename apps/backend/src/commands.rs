@@ -25,8 +25,8 @@ pub enum Command {
     Cap(i64),
     /// Adds the fixed set of invented jobs. Refused unless the stand-in stations are set (checked by the caller).
     AddTestJobs,
-    /// Seeds the invented first account, résumé, profile, answers and test jobs. The caller checks stand-in stations
-    /// and loopback addresses before it connects.
+    /// Seeds the invented first account, résumé, profile, answers and test jobs. The caller checks `AXOFLOW_TEST_ENV`,
+    /// stand-in stations and loopback addresses before it connects.
     SeedTestEnv,
     /// Deletes the invented jobs that `add-test-jobs` added, and nothing else.
     RemoveTestJobs,

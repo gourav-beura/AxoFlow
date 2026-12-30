@@ -5,7 +5,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 ## 2026-12-30
 
 **Disposable loopback test environment**
-- `npm run test-env -- start` uses container names `axoflow-env-*` and label `axoflow-env`, not `axoflow-test-*`, so it can run beside `npm run check`. Stop removes only those names. `seed-test-env` refuses unless `AXOFLOW_STATIONS=stand-in` and the database and storage addresses are literal loopback IPs, and never reads `ANTHROPIC_API_KEY`. Production `serve` still builds Claude clients with `Client::new` only. The invented PDF is generated at runtime because `*.pdf` is gitignored.
+- `npm run test-env -- start` uses container names `axoflow-env-*` and label `axoflow-env`, not `axoflow-test-*`, so it can run beside `npm run check`. Stop removes only those names, from a state file it owns, and kills each recorded process group so the Vite child of `npm run dev` goes too. `seed-test-env` refuses unless `AXOFLOW_TEST_ENV=1`, `AXOFLOW_STATIONS=stand-in` and the database and storage addresses are literal loopback IPs, and never reads `ANTHROPIC_API_KEY`. Stand-in plus loopback is also the server `backend.env`. Production `serve` still builds Claude clients with `Client::new` only. The invented PDF is generated at runtime because `*.pdf` is gitignored.
 
 ## 2026-12-28
 

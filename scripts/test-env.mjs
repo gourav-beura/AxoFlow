@@ -5,7 +5,16 @@
 // Usage: node scripts/test-env.mjs start | stop
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +23,7 @@ import { checkDocker, dockerEndpoint, IMAGE, isLocalEndpoint, STORAGE_IMAGE } fr
 
 export const LABEL = "axoflow-env";
 export const EMAIL = "tester@example.com";
+const HARNESS_CONTAINER = /^axoflow-env-[0-9a-f]+(-minio)?$/;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STORAGE_READY =
   'MC_HOST_local="http://$MINIO_ROOT_USER:$MINIO_ROOT_PASSWORD@127.0.0.1:9000" mc --config-dir /tmp/.mc ls local';
@@ -40,14 +50,29 @@ export function scrubChildEnv(env) {
   return out;
 }
 
-function statePath(cwd = process.cwd()) {
+export function statePath(cwd = process.cwd()) {
   const id = createHash("sha256").update(realpathSync(cwd)).digest("hex").slice(0, 16);
   return path.join(os.tmpdir(), `axoflow-env-${id}.json`);
+}
+
+function ownedStateFile(file) {
+  let st;
+  try {
+    st = lstatSync(file);
+  } catch {
+    return false;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) return false;
+  if (typeof process.getuid === "function" && st.uid !== process.getuid()) return false;
+  return true;
 }
 
 function readState(cwd) {
   const file = statePath(cwd);
   if (!existsSync(file)) return null;
+  if (!ownedStateFile(file)) {
+    throw new Error("the recorded test-env run is not a regular file owned by this user");
+  }
   try {
     return JSON.parse(readFileSync(file, "utf8"));
   } catch {
@@ -79,7 +104,11 @@ function writeState(cwd, state) {
 
 function clearState(cwd) {
   const file = statePath(cwd);
-  if (existsSync(file)) unlinkSync(file);
+  if (!existsSync(file)) return;
+  if (!ownedStateFile(file)) {
+    throw new Error("the recorded test-env run is not a regular file owned by this user");
+  }
+  unlinkSync(file);
 }
 
 function docker(args, env) {
@@ -165,7 +194,17 @@ async function waitForStorage(name, env, waitMs) {
   );
 }
 
+function harnessContainer(name) {
+  return typeof name === "string" && HARNESS_CONTAINER.test(name);
+}
+
 function removeContainer(name, env) {
+  if (!harnessContainer(name)) {
+    process.stderr.write(
+      `refusing to remove ${JSON.stringify(name)}: not this run's axoflow-env-* container\n`,
+    );
+    return;
+  }
   const removed = docker(["rm", "-f", name], env);
   if (removed.status !== 0) {
     process.stderr.write(
@@ -227,17 +266,36 @@ function waitUntilListening(child, port, waitMs, what) {
   });
 }
 
-function killPid(pid) {
-  if (!pid) return;
+function ownedPid(pid) {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  if (typeof process.getuid !== "function") return true;
   try {
-    process.kill(pid, "SIGTERM");
+    return lstatSync(`/proc/${pid}`).uid === process.getuid();
   } catch {
-    // already gone
+    return false;
+  }
+}
+
+function killPid(pid) {
+  if (!ownedPid(pid)) return;
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // already gone
+    }
   }
 }
 
 function spawnLogged(command, args, env) {
-  return spawn(command, args, { cwd: ROOT, env, stdio: ["ignore", "inherit", "inherit"] });
+  return spawn(command, args, {
+    cwd: ROOT,
+    env,
+    stdio: ["ignore", "inherit", "inherit"],
+    detached: true,
+  });
 }
 
 function runSync(command, args, env) {
@@ -262,11 +320,14 @@ function stopRun(cwd, baseEnv) {
     process.stderr.write("no test-env run is recorded\n");
     return;
   }
+  if (!harnessContainer(state.postgres) || !harnessContainer(state.minio)) {
+    throw new Error("the recorded test-env run does not name this run's axoflow-env-* containers");
+  }
   killPid(state.backendPid);
   killPid(state.vitePid);
   const env = scrubChildEnv(baseEnv);
-  if (state.minio) removeContainer(state.minio, env);
-  if (state.postgres) removeContainer(state.postgres, env);
+  removeContainer(state.minio, env);
+  removeContainer(state.postgres, env);
   clearState(cwd);
 }
 
@@ -370,6 +431,7 @@ async function startRun(cwd, baseEnv) {
       DATABASE_URL: `postgres://postgres:${password}@127.0.0.1:${dbPort}/postgres`,
       AXOFLOW_TOOLS_TOKEN: token,
       AXOFLOW_STATIONS: "stand-in",
+      AXOFLOW_TEST_ENV: "1",
       AXOFLOW_DASHBOARD_LOGIN: EMAIL,
       AXOFLOW_DASHBOARD_ADDR: `127.0.0.1:${dashboardPort}`,
       AXOFLOW_TOOLS_ADDR: `127.0.0.1:${toolsPort}`,
@@ -384,6 +446,11 @@ async function startRun(cwd, baseEnv) {
       const said = `${seeded.stdout ?? ""}${seeded.stderr ?? ""}`.trim();
       throw new Error(`seed-test-env failed${said ? `: ${lastLine(said)}` : ""}`);
     }
+    const printedEmail = /seeded\s+(\S+@\S+)/.exec(lastLine(seeded.stdout ?? ""))?.[1];
+    if (!printedEmail) {
+      throw new Error("seed-test-env did not print the sign-in email");
+    }
+    childEnv.AXOFLOW_DASHBOARD_LOGIN = printedEmail;
 
     backend = spawnLogged("cargo", ["run", "-q", "-p", "axoflow-backend", "--locked", "--", "serve"], childEnv);
     await waitUntilListening(backend, dashboardPort, waitMs, "the backend dashboard");
@@ -414,7 +481,7 @@ async function startRun(cwd, baseEnv) {
       toolsPort,
       vitePort,
     });
-    process.stdout.write(`http://127.0.0.1:${vitePort}  ${EMAIL}\n`);
+    process.stdout.write(`http://127.0.0.1:${vitePort}  ${printedEmail}\n`);
 
     const finished = await new Promise((resolve) => {
       const onStop = (signal) => resolve(signal);

@@ -20,6 +20,10 @@ pub const MIN_TOKEN_CHARS: usize = 32;
 /// The one station set this build runs.
 pub const STAND_IN: &str = "stand-in";
 
+/// The value `seed-test-env` requires. Stand-in stations and loopback stores are also the server `backend.env`, so
+/// this extra flag is what keeps `docker exec` of the command from writing the invented account there.
+pub const TEST_ENV: &str = "1";
+
 /// The settings a process needs. Commands need only the database; `serve` needs all of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -575,6 +579,19 @@ pub fn stand_in_from_env() -> Result<(), ConfigError> {
     check_stand_in(std::env::var("AXOFLOW_STATIONS").ok().as_deref())
 }
 
+/// The check `seed-test-env` runs first: `AXOFLOW_TEST_ENV` must be `1`. Stand-in stations and loopback addresses
+/// alone are the server `backend.env`.
+pub fn check_test_env(value: Option<&str>) -> Result<(), ConfigError> {
+    match value {
+        Some(TEST_ENV) => Ok(()),
+        Some(_) => Err(ConfigError::Invalid {
+            name: "AXOFLOW_TEST_ENV",
+            reason: "must be 1",
+        }),
+        None => Err(ConfigError::Missing("AXOFLOW_TEST_ENV")),
+    }
+}
+
 /// The settings `seed-test-env` needs: a loopback database URL and a loopback object store. It never reads Claude.
 #[derive(Debug, Clone)]
 pub struct SeedSettings {
@@ -643,11 +660,12 @@ pub fn require_loopback_storage(endpoint: &str) -> Result<(), ConfigError> {
     loopback_ip(host, "AXOFLOW_STORAGE_ENDPOINT")
 }
 
-/// Reads the settings `seed-test-env` needs. Stand-in stations and loopback addresses are checked before a store is
-/// opened. Claude's key is never read.
+/// Reads the settings `seed-test-env` needs. `AXOFLOW_TEST_ENV=1`, stand-in stations and loopback addresses are
+/// checked before a store is opened. Claude's key is never read.
 pub fn seed_test_env_from_lookup(
     get: &impl Fn(&str) -> Option<String>,
 ) -> Result<SeedSettings, ConfigError> {
+    check_test_env(get("AXOFLOW_TEST_ENV").as_deref())?;
     check_stand_in(get("AXOFLOW_STATIONS").as_deref())?;
     let database_url = required(get, "DATABASE_URL")?;
     require_loopback_database(&database_url)?;

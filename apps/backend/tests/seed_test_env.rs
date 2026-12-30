@@ -1,5 +1,5 @@
-//! Isolation of `seed-test-env` (AC8, AC9): it writes only on stand-in stations and loopback addresses, never reads
-//! Claude, and production `serve` still builds Claude clients with `Client::new`.
+//! Isolation of `seed-test-env` (AC8, AC9): it writes only with `AXOFLOW_TEST_ENV=1`, stand-in stations and loopback
+//! addresses, never reads Claude, and production `serve` still builds Claude clients with `Client::new`.
 
 #![allow(
     clippy::unwrap_used,
@@ -188,7 +188,8 @@ async fn the_command_writes_nothing_unless_stand_in_and_loopback() {
         command
             .arg("seed-test-env")
             .env_clear()
-            .env("DATABASE_URL", database);
+            .env("DATABASE_URL", database)
+            .env("AXOFLOW_TEST_ENV", "1");
         if let Some(value) = stations {
             command.env("AXOFLOW_STATIONS", value);
         }
@@ -281,7 +282,7 @@ async fn download(addr: SocketAddr, cookie: &str) -> Answer {
 }
 
 #[test]
-fn seed_lookup_does_not_read_anthropic() {
+fn seed_lookup_refuses_stand_in_and_loopback_without_test_env() {
     let lookup = env(&[
         (
             "DATABASE_URL",
@@ -292,8 +293,57 @@ fn seed_lookup_does_not_read_anthropic() {
         ("AXOFLOW_STORAGE_BUCKET", "seed"),
         ("AXOFLOW_STORAGE_ACCESS_KEY", "keykeykey"),
         ("AXOFLOW_STORAGE_SECRET_KEY", "secretsecret"),
+    ]);
+    let result = settings::seed_test_env_from_lookup(&lookup);
+    assert!(
+        matches!(result, Err(ConfigError::Missing("AXOFLOW_TEST_ENV"))),
+        "stand-in stations and loopback addresses are the server backend.env; seed-test-env must still refuse: {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_command_writes_nothing_without_axoflow_test_env() {
+    let (store, options) = fresh("seed env test-env flag").await;
+    let db = support::db::url_of(&options);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_axoflow-backend"))
+        .arg("seed-test-env")
+        .env_clear()
+        .env("DATABASE_URL", db)
+        .env("AXOFLOW_STATIONS", "stand-in")
+        .env("AXOFLOW_STORAGE_ENDPOINT", "http://127.0.0.1:9")
+        .env("AXOFLOW_STORAGE_BUCKET", "seed-refuse")
+        .env("AXOFLOW_STORAGE_ACCESS_KEY", "testkey")
+        .env("AXOFLOW_STORAGE_SECRET_KEY", "testsecret")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.starts_with("AXOFLOW_TEST_ENV "), "{message}");
+    assert!(store.credentials(EMAIL).await.unwrap().is_none());
+}
+
+#[test]
+fn seed_lookup_does_not_read_anthropic() {
+    let inner = env(&[
+        (
+            "DATABASE_URL",
+            "postgres://axoflow:secret-password@127.0.0.1:5432/axoflow",
+        ),
+        ("AXOFLOW_STATIONS", "stand-in"),
+        ("AXOFLOW_TEST_ENV", "1"),
+        ("AXOFLOW_STORAGE_ENDPOINT", "http://127.0.0.1:9000"),
+        ("AXOFLOW_STORAGE_BUCKET", "seed"),
+        ("AXOFLOW_STORAGE_ACCESS_KEY", "keykeykey"),
+        ("AXOFLOW_STORAGE_SECRET_KEY", "secretsecret"),
         ("ANTHROPIC_API_KEY", "sk-ant-must-not-be-read"),
     ]);
+    let lookup = |name: &str| {
+        assert!(
+            !name.starts_with("ANTHROPIC"),
+            "seed-test-env must not read {name}"
+        );
+        inner(name)
+    };
     let settings = settings::seed_test_env_from_lookup(&lookup).unwrap();
     assert!(settings.database_url.contains("127.0.0.1"));
 }

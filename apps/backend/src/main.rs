@@ -50,8 +50,8 @@ async fn main() -> ExitCode {
 }
 
 async fn seed_command() -> Result<(), String> {
-    // Stand-in stations and loopback addresses are checked before any connection, so a machine with other stations or
-    // a remote database writes nothing.
+    // AXOFLOW_TEST_ENV, stand-in stations and loopback addresses are checked before any connection, so a production
+    // process whose backend.env already has stand-in stations and loopback stores still writes nothing.
     let seed = settings::seed_test_env_from_env().map_err(|error| error.to_string())?;
     let store = Store::connect(&seed.database_url)
         .await

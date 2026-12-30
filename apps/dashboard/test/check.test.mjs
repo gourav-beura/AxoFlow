@@ -32,9 +32,12 @@ function withProject(files, fn) {
   }
 }
 
-function runCheck(dir) {
-  const result = spawnSync(process.execPath, [CHECK, dir], { encoding: "utf8" });
-  return { status: result.status, output: `${result.stdout}${result.stderr}` };
+/** Checker output can be colored when FORCE_COLOR is set, which splits `error TS2322`. */
+const plain = (text) => text.replace(/\u001b\[[0-9;]*m/g, "");
+
+function runCheck(dir, env = process.env) {
+  const result = spawnSync(process.execPath, [CHECK, dir], { encoding: "utf8", env });
+  return { status: result.status, output: plain(`${result.stdout}${result.stderr}`) };
 }
 
 const GOOD = {
@@ -97,6 +100,16 @@ test("an unawaited promise fails the lint", () => {
 
 test("an indexed value used without a check fails the type check", () => {
   expectFailure({ "src/components/bad.ts": "export function first(values: string[]): string {\n  return values[0];\n}\n" }, /error TS2322/);
+});
+
+test("a type error still fails when FORCE_COLOR colors the checker output", () => {
+  withProject({ ...GOOD, "src/components/bad.ts": 'export const count: number = "three";\n' }, (dir) => {
+    const env = { ...process.env, FORCE_COLOR: "1" };
+    delete env.NO_COLOR;
+    const result = runCheck(dir, env);
+    assert.notEqual(result.status, 0, result.output);
+    assert.match(result.output, /error TS2322/);
+  });
 });
 
 test("a feature that imports another feature fails", () => {

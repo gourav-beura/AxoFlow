@@ -196,9 +196,20 @@ describe("filling", () => {
     const people = [0, 1, 2].map((n) => ({ ...PERSON, first_name: `Person${n}`, email: `p${n}@example.com` }));
     const good = [];
     for (const person of people) good.push(await planned(run, site.address("basic", page()), person));
-    const hung = await run.start(
-      site.address("hung", page(`<script>addEventListener("load", () => setTimeout(() => { for (;;); }, 50))</script>`)),
-    );
+    // Hang only after the worker has read the form. A hang 50 ms after load stops that read, and the fill ends
+    // not_open before this test can stop it. The page stays answering until that reading, then this test hangs it.
+    const hung = await run.start(site.address("hung", page()));
+    await until(async () => {
+      const now = await run.report(hung);
+      if (now.state === "ended") throw new Error(`hung fill ended ${now.reason} before the form was read`);
+      return now.formVersion > 0 ? now : null;
+    }, "the hung form");
+    await Promise.race([
+      run.page(hung).evaluate(() => {
+        for (;;);
+      }),
+      new Promise((done) => setTimeout(done, 200)),
+    ]);
     const crashed = await planned(run, site.address("basic", page()));
     assert.deepEqual((await run.call("POST", "/fills", { url: site.address("basic", page()) })).body, { error: "busy" });
     const session = await run.page(crashed).context().newCDPSession(run.page(crashed));

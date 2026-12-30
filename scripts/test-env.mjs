@@ -1,6 +1,6 @@
 // Starts and stops a disposable loopback stack: Postgres, MinIO, the backend and the Vite dashboard.
 // Containers reuse the pinned images from with-test-db.mjs under distinct names (`axoflow-env-*`), so a concurrent
-// `npm run check` is left alone. Stop removes only this run's names. docs/adr/0065-test-env-harness.md
+// `npm run check` is left alone. Stop removes only this run's names. docs/adr/0067-test-env-harness.md
 //
 // Usage: node scripts/test-env.mjs start | stop
 import { spawn, spawnSync } from "node:child_process";

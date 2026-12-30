@@ -19,7 +19,13 @@
         "source": "profile",
         "answer": "Sam",
         "round": 1,
-        "reason": null
+        "reason": null,
+        "key": "f1",
+        "kind": "text",
+        "control": "input",
+        "options": [],
+        "maxLength": null,
+        "multiple": false
       },
       {
         "label": "Why do you want to work here?*",
@@ -29,7 +35,13 @@
         "source": "write",
         "answer": "I have built payment services in Go.",
         "round": 2,
-        "reason": "It does not say why this company."
+        "reason": "It does not say why this company.",
+        "key": "f2",
+        "kind": "long_text",
+        "control": "textarea",
+        "options": [],
+        "maxLength": 600,
+        "multiple": false
       },
       {
         "label": "I acknowledge the privacy notice*",
@@ -39,11 +51,20 @@
         "source": "you",
         "answer": null,
         "round": 1,
-        "reason": "Only you can answer this."
+        "reason": "Only you can answer this.",
+        "key": "f3",
+        "kind": "choice",
+        "control": "checkbox",
+        "options": [
+          "I acknowledge the privacy notice"
+        ],
+        "maxLength": null,
+        "multiple": false
       }
     ],
     "canTakeOver": true,
     "heldUntil": "2026-12-26T12:30:00.000Z",
-    "takeOver": null
+    "takeOver": null,
+    "formVersion": 1
   }
 }

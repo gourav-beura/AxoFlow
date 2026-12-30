@@ -30,7 +30,7 @@ const fill = (state, more = {}) => ({
   host: "job-boards.greenhouse.io",
   session: {
     id: "1-1", state, reason: null, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1, verdict: null,
-    problem: null, canTakeOver: state !== "ended", heldUntil: null, takeOver: null, fields: [], ...more,
+    problem: null, canTakeOver: state !== "ended", heldUntil: null, takeOver: null, formVersion: 1, fields: [], ...more,
   },
 });
 const held = fill("needs_you", { reason: "captcha", heldUntil: "2026-12-26T12:30:00.000Z" });

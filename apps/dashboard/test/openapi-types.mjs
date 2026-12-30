@@ -9,6 +9,8 @@ const DASHBOARD_SCHEMAS = [
   "FillRow",
   "FillList",
   "FillControlRequest",
+  "FillAnswer",
+  "FillAnswersRequest",
   "TakeOverState",
   "FormRect",
   "FormMenu",

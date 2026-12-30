@@ -2,7 +2,8 @@
 //! to the fill list, up to five fills run at once, and the dashboard watches and controls them under `/api/fills` and
 //! `/api/jobs/{id}/fill`. The core says whether a job can be filled; `form_loop` answers, checks and approves the form;
 //! the worker fills. Nothing here submits, and no job's stage or history changes because of a fill. A browser that needs
-//! you, is paused or has finished is held for 30 minutes, for you to take over (`take_over.rs`).
+//! you, is paused or has finished is held for 30 minutes, for you to take over (`take_over.rs`) or to fill the missing
+//! answers on that same held form.
 //!
 //! Fills, their fields, their answers and their last pictures are in memory only, and are shown only to the job's own
 //! account. No log line holds a value, a picture or the token.
@@ -15,10 +16,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use axoflow_db::{FillJob, Owner, Store};
 use axoflow_pipeline::claim::{ApplyQueue, TakenOver};
 use axoflow_pipeline::fill::{
-    FORM_HOST, Facts, MAX_OPEN_FILLS, MAX_WAITING_FILLS, Note, Offer, form_address, offer,
+    Compare, FORM_HOST, Facts, Kind, MAX_OPEN_FILLS, MAX_WAITING_FILLS, Note, Offer, form_address,
+    offer,
 };
+use axoflow_pipeline::formfill::{Control as FieldControl, Source};
 use axoflow_worker_client::{
-    Action, End, Error as WorkerError, Field, Picture, Report, State as WorkerState, Status, Worker,
+    Action, End, Error as WorkerError, Field, PersonValue, Picture, Report, State as WorkerState,
+    Status, Worker,
 };
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
@@ -33,12 +37,14 @@ use tokio::sync::Notify;
 use crate::access::Access;
 use crate::dashboard::{canonical_id, json_response, not_found, rfc3339};
 pub use crate::form_loop::Helpers;
-use crate::form_loop::{Loop, Next, Shown, Step, Watch};
+use crate::form_loop::{Info, Loop, Next, Shown, Step, Watch};
 use crate::take_over;
 use crate::writes::{accept, internal, refusal};
 
 /// The body of a write here is at most a few words.
 const LIMIT: usize = 1024;
+/// The person's missing answers: several long texts, and no file.
+const ANSWERS_LIMIT: usize = 256 * 1024;
 /// The longest label sent, in characters.
 const MAX_LABEL_CHARS: usize = 200;
 
@@ -171,6 +177,10 @@ pub(crate) struct Entry {
     pub(crate) taking: bool,
     /// Set by the take-over, and kept after the fill ends.
     pub(crate) take: Option<take_over::Take>,
+    /// The worker's reading of the form.
+    pub(crate) form_version: u32,
+    /// The person is putting missing answers in: take-over waits.
+    pub(crate) answering: bool,
 }
 
 impl Entry {
@@ -179,6 +189,7 @@ impl Entry {
         self.worker_id.is_some()
             && !self.closing
             && !self.taking
+            && !self.answering
             && matches!(
                 self.phase,
                 Phase::NeedsYou | Phase::Paused | Phase::Done | Phase::TakenOver
@@ -427,6 +438,8 @@ impl Filling {
             held_since: None,
             taking: false,
             take: None,
+            form_version: 0,
+            answering: false,
         });
         drop(list);
         inner.wake.notify_one();
@@ -622,6 +635,7 @@ fn release_held(inner: &Arc<Inner>) {
         .filter(|e| {
             e.holds_finished()
                 && !e.taking
+                && !e.answering
                 && e.held_since
                     .is_some_and(|(since, _)| now.saturating_sub(since) >= inner.timing.parked)
         })
@@ -640,7 +654,7 @@ async fn check_jobs(inner: &Arc<Inner>) {
         .iter()
         // A form you took over is not ended because its job changed.
         .filter(|e| (e.phase.is_active() && e.phase != Phase::TakenOver) || e.holds_finished())
-        .filter(|e| !e.taking)
+        .filter(|e| !e.taking && !e.answering)
         .map(|e| (e.session, e.account_id, e.job_id, e.phase))
         .collect();
     for (session, account_id, job_id, phase) in active {
@@ -791,6 +805,7 @@ fn take(inner: &Inner, session: u64, report: &Report) -> bool {
         return false;
     }
     entry.fields.clone_from(&report.fields);
+    entry.form_version = report.form_version;
     let phase = phase_of(report.state);
     // Done is shown once its last picture is here.
     if phase != Phase::Done && phase != Phase::Ended && phase != Phase::TakenOver {
@@ -992,6 +1007,7 @@ pub(crate) fn routes(store: Store, access: Arc<Access>) -> axum::Router {
         .route("/api/jobs/{id}/fill", get(read_fill).post(fill_again))
         .route("/api/jobs/{id}/fill/frame", get(frame))
         .route("/api/jobs/{id}/fill/control", post(control))
+        .route("/api/jobs/{id}/fill/answers", post(fill_answers))
         .with_state(Arc::new(Shared { store, access }))
 }
 
@@ -1011,6 +1027,48 @@ fn started(ms: i64) -> String {
 
 fn label(text: &str) -> String {
     text.chars().take(MAX_LABEL_CHARS).collect()
+}
+
+fn kind_str(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Text => "text",
+        Kind::Email => "email",
+        Kind::Tel => "tel",
+        Kind::Url => "url",
+        Kind::LongText => "long_text",
+        Kind::Choice => "choice",
+        Kind::File => "file",
+        Kind::Other => "other",
+    }
+}
+
+fn control_str(control: FieldControl) -> &'static str {
+    match control {
+        FieldControl::Input => "input",
+        FieldControl::Textarea => "textarea",
+        FieldControl::Select => "select",
+        FieldControl::Radio => "radio",
+        FieldControl::Checkbox => "checkbox",
+        FieldControl::Combobox => "combobox",
+        FieldControl::File => "file",
+    }
+}
+
+fn search_note(note: Option<Note>) -> bool {
+    matches!(
+        note,
+        Some(
+            Note::NoMatch
+                | Note::SeveralMatches
+                | Note::NoResultInTime
+                | Note::School
+                | Note::SchoolSeveral
+        )
+    )
+}
+
+fn is_search(field: &Field) -> bool {
+    search_note(field.note) || (field.control == FieldControl::Combobox && field.options.is_empty())
 }
 
 async fn list_fills(
@@ -1150,6 +1208,12 @@ pub(crate) fn fill_json(
                         "answer": info.and_then(|info| info.answer.as_deref()),
                         "round": info.map(|info| info.round),
                         "reason": info.and_then(|info| info.reason.as_deref()),
+                        "key": field.key,
+                        "kind": kind_str(field.kind),
+                        "control": control_str(field.control),
+                        "options": field.options,
+                        "maxLength": field.max_length,
+                        "multiple": field.multiple,
                     })
                 })
                 .collect();
@@ -1166,6 +1230,7 @@ pub(crate) fn fill_json(
                 "canTakeOver": entry.can_be_taken(),
                 "heldUntil": held_until(inner, entry, now),
                 "takeOver": entry.take.as_ref().map(|take| take.json(now, &inner.timing)),
+                "formVersion": entry.form_version,
             })
         })
     });
@@ -1439,4 +1504,251 @@ async fn frame(
         return picture_answer(picture);
     }
     picture_answer(kept)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswersBody {
+    #[serde(rename = "formVersion")]
+    form_version: u32,
+    answers: Vec<AnswerItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswerItem {
+    key: String,
+    value: Option<String>,
+    choose: Option<Vec<String>>,
+}
+
+fn person_may_fill(field: &Field, shown: &Shown) -> bool {
+    if field.note == Some(Note::NotNeeded)
+        || field.kind == Kind::File
+        || field.control == FieldControl::File
+        || is_search(field)
+    {
+        return false;
+    }
+    let failed = shown
+        .fields
+        .get(&field.key)
+        .is_some_and(|info| info.reason.is_some());
+    matches!(
+        field.status,
+        Status::LeftForYou | Status::CouldNotFill | Status::Waiting
+    ) || (matches!(field.status, Status::Filled | Status::AlreadyThere) && failed)
+}
+
+fn words_of(item: &AnswerItem) -> Option<String> {
+    if let Some(value) = &item.value {
+        return Some(value.clone());
+    }
+    item.choose.as_ref().map(|choose| choose.join(", "))
+}
+
+/// Puts the person's missing answers into a held finished form. Nothing typed is stored or logged.
+async fn fill_answers(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let body = match accept::<AnswersBody>(&shared.access, request, ANSWERS_LIMIT).await {
+        Ok(body) => body,
+        Err(refused) => return refused,
+    };
+    if body.answers.is_empty() {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "The request is not valid.",
+        );
+    }
+    let filling = filling_of(filling);
+    let Some(id) = job_id(path) else {
+        return not_found();
+    };
+    let (offer, job) = match offered(&shared, &filling, &owner, id).await {
+        Ok(found) => found,
+        Err(answer) => return answer,
+    };
+    let Some(inner) = &filling.0 else {
+        return changed();
+    };
+    let prepared = {
+        let mut list = inner.list();
+        let Some(entry) = list.of_job(owner.account_id, id) else {
+            return changed();
+        };
+        if entry.phase != Phase::Done
+            || entry.take.is_some()
+            || entry.taking
+            || entry.answering
+            || entry.worker_id.is_none()
+            || entry.form_version != body.form_version
+        {
+            return changed();
+        }
+        let mut values = Vec::new();
+        let mut seen = HashSet::new();
+        for item in &body.answers {
+            if !seen.insert(item.key.clone()) {
+                return refusal(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "The request is not valid.",
+                );
+            }
+            let Some(field) = entry.fields.iter().find(|field| field.key == item.key) else {
+                return refusal(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "The request is not valid.",
+                );
+            };
+            if !person_may_fill(field, &entry.shown) {
+                return refusal(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "The request is not valid.",
+                );
+            }
+            match (&item.value, &item.choose) {
+                (Some(value), None) => {
+                    if field.kind == Kind::Choice
+                        || field.control == FieldControl::Select
+                        || field.control == FieldControl::Radio
+                        || field.control == FieldControl::Checkbox
+                        || (field.control == FieldControl::Combobox && !field.options.is_empty())
+                    {
+                        return refusal(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_request",
+                            "The request is not valid.",
+                        );
+                    }
+                    if value.is_empty()
+                        || field
+                            .max_length
+                            .is_some_and(|max| value.chars().count() > max)
+                    {
+                        return refusal(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_request",
+                            "The request is not valid.",
+                        );
+                    }
+                    let compare = if field.kind == Kind::Tel {
+                        Compare::Digits
+                    } else {
+                        Compare::Exact
+                    };
+                    values.push(PersonValue::Text {
+                        key: item.key.clone(),
+                        value: value.clone(),
+                        compare,
+                    });
+                }
+                (None, Some(choose)) => {
+                    if choose.is_empty()
+                        || choose
+                            .iter()
+                            .any(|text| !field.options.iter().any(|option| option == text))
+                        || (!field.multiple && choose.len() != 1)
+                    {
+                        return refusal(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_request",
+                            "The request is not valid.",
+                        );
+                    }
+                    values.push(PersonValue::Choose {
+                        key: item.key.clone(),
+                        choose: choose.clone(),
+                    });
+                }
+                _ => {
+                    return refusal(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_request",
+                        "The request is not valid.",
+                    );
+                }
+            }
+        }
+        entry.answering = true;
+        (entry.session, entry.worker_id.clone(), values, body.answers)
+    };
+    let (session, worker_id, values, answers) = prepared;
+    let Some(worker_id) = worker_id else {
+        if let Some(entry) = inner.list().of_session(session) {
+            entry.answering = false;
+        }
+        return changed();
+    };
+    let outcome = inner
+        .worker
+        .person_fill(&worker_id, body.form_version, &values)
+        .await;
+    match outcome {
+        Ok(report) => {
+            if let Some(entry) = inner.list().of_session(session) {
+                entry.fields.clone_from(&report.fields);
+                entry.form_version = report.form_version;
+                let round = entry.shown.round.max(1);
+                for item in &answers {
+                    if let Some(field) = entry.fields.iter().find(|field| field.key == item.key)
+                        && matches!(field.status, Status::Filled | Status::AlreadyThere)
+                    {
+                        entry.shown.fields.insert(
+                            item.key.clone(),
+                            Info {
+                                source: Source::You,
+                                answer: words_of(item),
+                                round,
+                                reason: None,
+                                note: field.note,
+                            },
+                        );
+                    } else if let Some(info) = entry.shown.fields.get_mut(&item.key) {
+                        info.reason = None;
+                    }
+                }
+                for field in &entry.fields {
+                    entry.shown.fields.entry(field.key.clone()).or_insert(Info {
+                        source: Source::You,
+                        answer: None,
+                        round,
+                        reason: None,
+                        note: field.note,
+                    });
+                }
+                entry.answering = false;
+            }
+            keep_picture(inner, session, &worker_id).await;
+        }
+        Err(
+            WorkerError::FormChanged
+            | WorkerError::Busy
+            | WorkerError::State
+            | WorkerError::Missing,
+        ) => {
+            if let Some(entry) = inner.list().of_session(session) {
+                entry.answering = false;
+            }
+            return changed();
+        }
+        Err(_) => {
+            if let Some(entry) = inner.list().of_session(session) {
+                entry.answering = false;
+            }
+            return unavailable();
+        }
+    }
+    json_response(
+        StatusCode::OK,
+        &fill_json(&filling, offer, &job, owner.account_id, id),
+    )
 }

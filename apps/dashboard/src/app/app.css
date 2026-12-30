@@ -2377,6 +2377,29 @@ textarea.inp {
 .bview .small {
   color: #4f4f54;
 }
+.missfill .misscard .inp,
+.missfill select.inp {
+  min-height: 44px;
+}
+.missfill .missopts .btn {
+  min-height: 44px;
+  white-space: normal;
+}
+.misscheck {
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+}
+.misscheck input {
+  width: 20px;
+  height: 20px;
+}
+.missfill details summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
 .livefields,
 .filling ul {
   list-style: none;

@@ -37,7 +37,8 @@ Target: a working first version in 2 to 3 days.
 - [x] **Built:** `live-fill`: Apply on a Greenhouse job types your contact details into the employer's form, up to five at once, and you watch on the job page. AxoFlow does not submit; you can take over and submit it yourself ([ADR-0062](adr/0062-live-filling.md), [ADR-0065](adr/0065-take-over.md)).
 - [x] **Built:** `fill-whole-form`: the menus, choices, file and written questions are filled too, checked and approved, and the job page says what still needs you. AxoFlow does not submit; you can take over and submit it yourself ([ADR-0064](adr/0064-fill-the-whole-form.md), [ADR-0065](adr/0065-take-over.md)).
 - [x] **Built:** `take-over`: you take over a held form from the dashboard, on a phone or a desktop, solve its CAPTCHA, finish it and submit it yourself ([ADR-0065](adr/0065-take-over.md)). The send hosts are not verified against a real submit.
-- [ ] **Later parts of filling:** review in batches and submit by AxoFlow, more platforms.
+- [x] **Built:** `fill-missing-answers`: on a held Needs-you fill the Live tab can put the person's missing text and choice answers into that same form. Search pick is a later job. Nothing is saved, and take-over stays one-way ([ADR-0066](adr/0066-fill-missing-answers.md)).
+- [ ] **Later parts of filling:** search pick from live results, review in batches and submit by AxoFlow, more platforms.
 - [ ] **Later parts of preparing:** the Review page with batch approval, editing by hand, the résumé order with a PDF, reading and answering form questions.
 - [ ] **Day 2:** the writing, answering and review [skills](skills.md), web search, Scout, Writer and Reviewer on real providers, brief approval in the dashboard, link intake with guided mode, cold-email drafts, Sheet sync.
 - [ ] **Day 3:** filler and gate for Greenhouse in dry run, the live card, then the first real submissions.

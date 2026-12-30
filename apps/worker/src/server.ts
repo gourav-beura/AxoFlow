@@ -10,7 +10,7 @@ import { Fills } from "./fills.ts";
 import { Hands, parseBatch, parseFile, parseSize } from "./hands.ts";
 import { isFormAddress } from "./hosts.ts";
 import type { Health } from "./walls.ts";
-import type { Action, Compare, EndReason, Note, Plan, Value } from "./types.ts";
+import type { Action, Compare, EndReason, Note, PersonPlan, Plan, Value } from "./types.ts";
 
 const VERSION = "1";
 const BODY_LIMIT = 1024 * 1024;
@@ -18,6 +18,8 @@ const BODY_LIMIT = 1024 * 1024;
 const PLAN_LIMIT = 8 * 1024 * 1024;
 /** A batch of the user's input. */
 const INPUT_LIMIT = 128 * 1024;
+/** The person's missing answers: several long texts, and no file. */
+const PERSON_LIMIT = 256 * 1024;
 
 export interface Options {
   token: string;
@@ -134,6 +136,21 @@ export function parsePlan(body: unknown): Plan | null {
     const { key, note } = field;
     if (typeof key !== "string" || !oneOf(note, NOTES)) return null;
     parsed.left.push({ key, note });
+  }
+  return parsed;
+}
+
+/** The person's answers: text or choices only, never a search, a file, or an empty list. */
+export function parsePersonPlan(body: unknown): PersonPlan | null {
+  const plan = members(body, ["formVersion", "values"]);
+  if (plan === null || !Number.isInteger(plan["formVersion"])) return null;
+  const { values } = plan;
+  if (!Array.isArray(values) || values.length === 0) return null;
+  const parsed: PersonPlan = { formVersion: plan["formVersion"] as number, values: [] };
+  for (const entry of values) {
+    const value = parseValue(entry);
+    if (value === null || "search" in value || "exact" in value || "file" in value) return null;
+    parsed.values.push(value);
   }
   return parsed;
 }
@@ -257,6 +274,15 @@ export function createWorker(options: Options): Worker {
       }
       const refused = fill.plan(plan);
       if (refused === null) send(response, 204);
+      else fail(response, 409, refused);
+    } else if (action === "answers" && method === "PUT") {
+      const plan = parsePersonPlan(await body(request, PERSON_LIMIT));
+      if (plan === null) {
+        fail(response, 400, "invalid");
+        return;
+      }
+      const refused = await fill.personFill(plan);
+      if (refused === null) send(response, 200, fill.report());
       else fail(response, 409, refused);
     } else if (action === "control" && method === "POST") {
       const wanted = members(await body(request), ["action"])?.["action"];

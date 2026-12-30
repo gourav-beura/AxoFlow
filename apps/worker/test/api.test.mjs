@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { after, before, describe, it } from "node:test";
 
 import { same, oneLine } from "../src/fill.ts";
-import { parsePlan } from "../src/server.ts";
+import { parsePersonPlan, parsePlan } from "../src/server.ts";
 import { PERSON, TOKEN, fixtures, page, planFor, startWorker, until } from "./support.mjs";
 
 /** The command line and environment of every process this one started, and theirs: the browsers and their screens. */

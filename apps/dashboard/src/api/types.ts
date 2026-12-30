@@ -15,6 +15,12 @@ export type FillField = {
   answer: string | null;
   round: number | null;
   reason: string | null;
+  key: string;
+  kind: "text" | "email" | "tel" | "url" | "long_text" | "choice" | "file" | "other";
+  control: "input" | "textarea" | "select" | "radio" | "checkbox" | "combobox" | "file";
+  options: readonly string[];
+  maxLength: number | null;
+  multiple: boolean;
 };
 
 export type FillSession = {
@@ -30,6 +36,7 @@ export type FillSession = {
   round: number;
   verdict: "approved" | "needs_you" | null;
   problem: "no_key" | "limit_reached" | "model_failed" | "too_many_fields" | "keeps_changing" | null;
+  formVersion: number;
 };
 
 export type Fill = {
@@ -66,6 +73,19 @@ export type FillList = {
 
 export type FillControlRequest = {
   action: "pause" | "continue" | "carry_on" | "stop";
+};
+
+export type FillAnswer = {
+  key: string;
+  value: string;
+} | {
+  key: string;
+  choose: readonly string[];
+};
+
+export type FillAnswersRequest = {
+  formVersion: number;
+  answers: readonly FillAnswer[];
 };
 
 export type TakeOverState = {

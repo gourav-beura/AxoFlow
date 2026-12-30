@@ -2,6 +2,11 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-30
+
+**Missing answers on a held form**
+- A person fill and take-over share one held browser. The worker leaves `done` before the first await of a person fill, so take-over and Fill these cannot both enter. The person-fill body is capped at 256 KiB.
+
 ## 2026-12-28
 
 **Take-over**

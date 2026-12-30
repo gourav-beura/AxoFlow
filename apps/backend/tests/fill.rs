@@ -48,6 +48,9 @@ struct FakeFill {
     state: &'static str,
     reason: Option<&'static str>,
     plan: Option<Value>,
+    /// The person's missing answers, once Fill these ran.
+    answers: Option<Value>,
+    form_version: u32,
     /// The reason it was deleted with.
     ended: Option<String>,
 }
@@ -104,12 +107,19 @@ impl StandIn {
 fn report(fill: &FakeFill) -> Value {
     let planned = fill.plan.is_some();
     let field = |key: &str, id: Value, label: &str, kind: &str| {
-        let typed = planned
+        let typed = (planned
             && fill.plan.as_ref().unwrap()["values"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|value| value["key"] == key);
+                .any(|value| value["key"] == key))
+            || fill.answers.as_ref().is_some_and(|answers| {
+                answers["values"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|value| value["key"] == key)
+            });
         let status = match (planned, typed) {
             (false, _) => "waiting",
             (true, false) => "left_for_you",
@@ -125,7 +135,7 @@ fn report(fill: &FakeFill) -> Value {
         "id": fill.id,
         "state": fill.state,
         "reason": fill.reason,
-        "formVersion": 1,
+        "formVersion": fill.form_version,
         "fields": [
             field("f1", json!("first_name"), "First Name*", "text"),
             field("f2", json!("last_name"), "Last Name*", "text"),
@@ -183,6 +193,8 @@ async fn start(State(worker): State<StandIn>, body: Bytes) -> Response {
         state: "opening",
         reason: None,
         plan: None,
+        answers: None,
+        form_version: 1,
         ended: None,
     });
     if fake.loses_starts {
@@ -231,6 +243,18 @@ async fn plan(State(worker): State<StandIn>, Path(id): Path<String>, body: Bytes
     })
 }
 
+async fn answers(State(worker): State<StandIn>, Path(id): Path<String>, body: Bytes) -> Response {
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    on(&worker, &id, |fill| {
+        if fill.state != "done" {
+            return refused(StatusCode::CONFLICT, "form_changed");
+        }
+        fill.answers = Some(body);
+        fill.form_version = fill.form_version.saturating_add(1);
+        answer(StatusCode::OK, report(fill))
+    })
+}
+
 async fn control(State(worker): State<StandIn>, Path(id): Path<String>, body: Bytes) -> Response {
     let body: Value = serde_json::from_slice(&body).unwrap();
     on(&worker, &id, |fill| {
@@ -256,6 +280,7 @@ async fn stand_in_worker() -> (StandIn, Worker) {
         .route("/fills", get(list).post(start))
         .route("/fills/{id}", get(read).delete(end))
         .route("/fills/{id}/plan", put(plan))
+        .route("/fills/{id}/answers", put(answers))
         .route("/fills/{id}/control", post(control))
         .route("/fills/{id}/frame", get(frame))
         .with_state(worker.clone());
@@ -1061,6 +1086,8 @@ async fn ac12_a_started_backend_stops_the_fills_the_worker_has_and_starts_none()
         state: "filling",
         reason: None,
         plan: None,
+        answers: None,
+        form_version: 1,
         ended: None,
     });
     let filling = Filling::start(store.clone(), client, quick(), TestClock::default().clock());
@@ -1071,4 +1098,98 @@ async fn ac12_a_started_backend_stops_the_fills_the_worker_has_and_starts_none()
     assert_eq!(worker.lock().started, 0);
     assert!(me.first);
     filling.stop_all().await;
+}
+
+#[tokio::test]
+async fn fill_these_puts_only_the_answered_keys_into_the_held_form() {
+    let app = app("fill answers").await;
+    let id = filling_job(&app, "4108").await;
+    app.worker.set("4108", "done", None);
+    reaches(&app, id, "done", None).await;
+    let before = fill_of(&app, id).await;
+    validates(
+        "Fill",
+        &get_path(&app, &format!("/api/jobs/{id}/fill")).await.body,
+    );
+    assert_eq!(before["session"]["fields"][4]["key"], "f5");
+    assert_eq!(before["session"]["formVersion"], 1);
+    let body = json!({
+        "formVersion": 1,
+        "answers": [{ "key": "f5", "value": "I want to work on reliable payment services." }]
+    })
+    .to_string();
+    let answer = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &body,
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    validates("Fill", &answer.body);
+    let sent = app.worker.of("4108").unwrap().answers.unwrap();
+    assert_eq!(sent["values"][0]["key"], "f5");
+    assert_eq!(
+        sent["values"][0]["value"],
+        "I want to work on reliable payment services."
+    );
+    let answers = get_path(&app, "/api/answers").await;
+    assert!(
+        !answers.body.contains("reliable payment"),
+        "{}",
+        answers.body
+    );
+    let too_big = format!(
+        "{{\"formVersion\":1,\"answers\":[{{\"key\":\"f5\",\"value\":\"{}\"}}]}}",
+        "a".repeat(300_000)
+    );
+    let refused = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &too_big,
+    )
+    .await;
+    assert_eq!(refused.status, 413);
+}
+
+#[tokio::test]
+async fn fill_these_is_refused_for_another_account_and_when_the_fill_is_not_held() {
+    let app = app("fill answers refuse").await;
+    let id = filling_job(&app, "4109").await;
+    let body = json!({
+        "formVersion": 1,
+        "answers": [{ "key": "f5", "value": "Hello." }]
+    })
+    .to_string();
+    let early = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &body,
+    )
+    .await;
+    assert_eq!(early.status, 409);
+    app.worker.set("4109", "done", None);
+    reaches(&app, id, "done", None).await;
+    let token = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+    let cookie = format!("__Host-axoflow_session={token}");
+    app.store
+        .create_account(
+            "second@example.com",
+            support::db::NO_PASSWORD,
+            false,
+            axoflow_backend::session::hash_secret(token),
+        )
+        .await
+        .unwrap();
+    let other = send_as(
+        (cookie.as_str(), "c2Vjb25kQGV4YW1wbGUuY29t"),
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &body,
+    )
+    .await;
+    assert_eq!(other.status, 404);
 }

@@ -45,6 +45,7 @@ const EXPECTED_OPERATIONS = {
   "post /api/jobs/{id}/fill": "fillAgain",
   "get /api/jobs/{id}/fill/frame": "getFillFrame",
   "post /api/jobs/{id}/fill/control": "controlFill",
+  "post /api/jobs/{id}/fill/answers": "fillAnswers",
   "post /api/jobs/{id}/fill/take-over": "takeOver",
   "post /api/jobs/{id}/fill/renew": "renewControl",
   "post /api/jobs/{id}/fill/input": "sendInput",
@@ -141,7 +142,7 @@ async function runChecks(dir, errors) {
       if (!op.operationId) fail("openapi.json", `${key} has no operationId`);
       if (!op.summary || /\n/.test(op.summary)) fail("openapi.json", `${key} needs a one-line summary`);
       if (EXPECTED_OPERATIONS[key] !== op.operationId) {
-        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046, ADR-0047, ADR-0049, ADR-0057, ADR-0058, ADR-0060, ADR-0062 or ADR-0065 names`);
+        fail("openapi.json", `${key} is not one of the operations ADR-0026, ADR-0044, ADR-0046, ADR-0047, ADR-0049, ADR-0057, ADR-0058, ADR-0060, ADR-0062, ADR-0065 or the missing-answers fill names`);
       }
 
       if (method === "post" && op.requestBody?.required !== true) {

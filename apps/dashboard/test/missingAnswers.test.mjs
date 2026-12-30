@@ -1,0 +1,111 @@
+// The Live tab's missing-answer cards. Every job and answer here is invented.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
+import { fillField } from "./fillField.mjs";
+import { createApp } from "./render.mjs";
+
+let app;
+before(async () => { app = await createApp(); });
+after(async () => { await app.close(); });
+
+const ID = applicationFound.job.id;
+const application = {
+  ...applicationFound,
+  job: { ...applicationFound.job, platform: "greenhouse", stage: "shortlisted", applyQueue: "started" },
+};
+
+const held = (fields, more = {}) => ({
+  offer: "can_start",
+  host: "job-boards.greenhouse.io",
+  session: {
+    id: "1-1", state: "done", reason: null, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1,
+    verdict: "needs_you", problem: null, canTakeOver: true, heldUntil: "2026-12-26T12:30:00.000Z", takeOver: null,
+    formVersion: 1, fields, ...more,
+  },
+});
+
+async function open(answer) {
+  const page = await app.mount(`/jobs/${ID}?tab=live`);
+  await page.answer(`/api/jobs/${ID}`, 200, application);
+  await page.answer(`/api/jobs/${ID}/fill`, 200, answer);
+  return page;
+}
+
+const live = (page) => page.doc.body.querySelectorAll("div").find((d) => d.getAttribute("data-tab") === "live");
+
+test("a held needs-you fill shows cards for empty fields this job can fill, not for search or files", async () => {
+  const fields = [
+    fillField({ key: "f1", label: "First Name*", status: "filled", answer: "Sam", source: "profile", round: 1 }),
+    fillField({ key: "f2", label: "Why us?*", required: true, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
+    fillField({ key: "f3", label: "Country*", status: "left_for_you", note: "choice", kind: "choice", control: "select", options: ["Canada", "United States"] }),
+    fillField({ key: "f4", label: "City*", status: "left_for_you", note: "no_match", kind: "choice", control: "combobox" }),
+    fillField({ key: "f5", label: "Resume*", status: "left_for_you", note: "file", kind: "file", control: "file" }),
+    fillField({ key: "f6", label: "Website", required: false, status: "left_for_you", note: "not_in_profile" }),
+  ];
+  const page = await open(held(fields));
+  const text = live(page).textContent;
+  assert.match(text, /Needs your answer/);
+  assert.match(text, /Why us\?\*/);
+  assert.match(text, /These answers go into this form. They are not saved for later jobs./);
+  assert.ok(page.button("Fill these"));
+  assert.ok(page.button("Canada"));
+  assert.equal(page.doc.body.querySelectorAll("input").filter((el) => el.getAttribute("aria-label") === "Country*").length, 0);
+  assert.match(text, /Left for you: no search result is your city/);
+  assert.equal(page.button("Show matches"), undefined);
+  assert.match(text, /Optional fields/);
+  assert.doesNotMatch(text, /answer bank/);
+  assert.doesNotMatch(text, /Send to the Writer/);
+  await page.unmount();
+});
+
+test("choosing an option selects it on the card and does not fill the form until Fill these", async () => {
+  const fields = [
+    fillField({ key: "f3", label: "Country*", status: "left_for_you", note: "choice", kind: "choice", control: "select", options: ["Canada", "United States"] }),
+  ];
+  const page = await open(held(fields));
+  await page.click(page.button("Canada"));
+  assert.equal(page.button("Canada").getAttribute("aria-pressed"), "true");
+  assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/answers")).length, 0);
+  await page.click(page.button("Fill these"));
+  const sent = page.requests.find((r) => r.url === `/api/jobs/${ID}/fill/answers`);
+  assert.equal(sent.init.body, JSON.stringify({ formVersion: 1, answers: [{ key: "f3", choose: ["Canada"] }] }));
+  await page.answer(`/api/jobs/${ID}/fill/answers`, 200, held(fields));
+  await page.unmount();
+});
+
+test("when every required field is filled the tab says the form is complete and offers Take over", async () => {
+  const fields = [
+    fillField({ key: "f1", label: "First Name*", status: "filled", answer: "Sam", source: "profile", round: 1 }),
+    fillField({ key: "f6", label: "Website", required: false, status: "left_for_you", note: "not_in_profile" }),
+  ];
+  const page = await open(held(fields));
+  const text = live(page).textContent;
+  assert.match(text, /The form is complete. Take over to review and submit./);
+  assert.doesNotMatch(text, /approved by the Approver/);
+  assert.ok(page.button("Take over"));
+  await page.unmount();
+});
+
+test("the sample build holds no missing-answer cards and no Fill these", async () => {
+  const samples = await createApp({ samples: true });
+  const page = await samples.mount(`/jobs/${ID}?tab=live`);
+  assert.equal(page.button("Fill these"), undefined);
+  assert.equal(page.requests.length, 0);
+  await page.unmount();
+  await samples.close();
+});
+
+test("a filling form shows no missing-answer cards", async () => {
+  const page = await open({
+    offer: "can_start",
+    host: "job-boards.greenhouse.io",
+    session: {
+      id: "1-1", state: "filling", reason: null, startedAt: "2026-12-26T12:00:00.000Z", step: "filling", round: 1,
+      verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1,
+      fields: [fillField({ key: "f2", label: "Why us?", status: "waiting" })],
+    },
+  });
+  assert.equal(page.button("Fill these"), undefined);
+  await page.unmount();
+});

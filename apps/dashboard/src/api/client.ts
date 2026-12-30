@@ -9,6 +9,7 @@ import type {
   Application,
   ApprovalResponse,
   Fill,
+  FillAnswersRequest,
   FillControlRequest,
   FillList,
   FileRequest,
@@ -482,6 +483,25 @@ export function controlFill(
   options: RequestOptions,
 ): Promise<SaveOutcome<Fill>> {
   return save<Fill>(`${fillPath(id)}/control`, { action }, "Fill", options);
+}
+
+// Puts the person's missing answers into the held form. 409 means that the fill has moved on.
+export async function fillAnswers(
+  id: string,
+  body: FillAnswersRequest,
+  options: RequestOptions,
+): Promise<SaveOutcome<Fill>> {
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(60_000)]);
+  const response = await postJson(`${fillPath(id)}/answers`, body, { ...options, signal });
+  if (response?.status === 403) return { ok: false, failure: "forbidden" };
+  if (response?.status === 409) return { ok: false, failure: "changed" };
+  if (response?.status === 400) {
+    const error = await checked<{ message: string }>(response, "Error");
+    if (error !== undefined) return { ok: false, failure: "invalid", message: error.message };
+  }
+  if (response?.status !== 200) return { ok: false, failure: "failed" };
+  const value = await checked<Fill>(response, "Fill");
+  return value === undefined ? { ok: false, failure: "failed" } : { ok: true, value };
 }
 
 // A form you took over (docs/adr/0065-take-over.md). "moved" is that another device has control now, "lapsed" that the

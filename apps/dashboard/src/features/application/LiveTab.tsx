@@ -2,7 +2,7 @@
 // you press Submit in the employer's page yourself (docs/adr/0065-take-over.md).
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { controlFill, fillJob, getFill, type Failure } from "../../api/client.ts";
+import { controlFill, fillAnswers, fillJob, getFill, type Failure } from "../../api/client.ts";
 import type { Fill, FillOffer, FillRow, FillSession, Job } from "../../api/types.ts";
 import { isRunning, kickFills } from "../../components/fills.ts";
 import { useKeptPress } from "../../components/fillsFocus.ts";
@@ -11,7 +11,10 @@ import { Icon } from "../../components/Icon.tsx";
 import { ShinyText } from "../../components/react-bits/ShinyText.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
+import { dropDrafts, draftsOf, keepDrafts, keepRemaining } from "./answersDraft.ts";
 import { LivePicture } from "./LivePicture.tsx";
+import { MissingAnswers } from "./MissingAnswers.tsx";
+import { answersOf, cardsWanted, requiredFilled } from "./missingFill.ts";
 import {
   doneText,
   endedText,
@@ -220,6 +223,12 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   const position = (useFillRows() as readonly FillRow[] | undefined)?.find((row) => row.jobId === jobId)?.position ?? null;
   const hands = useTakeOver(jobId, live);
   const [closing, setClosing] = useState(false);
+  const [drafts, setDrafts] = useState(() => draftsOf(jobId, session.id));
+  const [fillingThese, setFillingThese] = useState(false);
+  const [askTake, setAskTake] = useState(false);
+  const cards = cardsWanted(session);
+  const unsent = Object.values(drafts).some((draft) => draft !== "" && draft !== false
+    && !(Array.isArray(draft) && draft.length === 0));
   // What had been sent when "Not yet" was pressed: the question comes back after a later send.
   const [notYet, setNotYet] = useState<string>();
   const root = useRef<HTMLDivElement>(null);
@@ -233,7 +242,9 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
     || (over && taken !== null && fill.offer !== "answer_first");
   const primary = primaryButton(session, again);
   const needs = state === "needs_you" && session.reason !== null ? NEEDS[session.reason] : undefined;
-  const words = hands.taking
+  const words = fillingThese
+    ? "Filling these"
+    : hands.taking
     ? "Handing you the form"
     : mine
       ? "You’re in control. AxoFlow has stopped."
@@ -241,7 +252,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   // The effect shows a wait that is still going: opening, reading, writing (a model), filling and checking. Waiting for the
   // cover letter is the person's wait, so it stays still.
   // With no step yet the page is still being opened.
-  const moving = hands.taking || (live.sending === undefined && (state === "opening" || state === "filling") &&
+  const moving = fillingThese || hands.taking || (live.sending === undefined && (state === "opening" || state === "filling") &&
     (session.step === null || SHINY_STEPS.includes(session.step)));
   const sends = taken?.sends ?? "none";
   const control = hands.control;
@@ -275,7 +286,11 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
               type="button"
               className="btn pri"
               aria-disabled={hands.taking}
-              onClick={() => { hands.take(root.current?.clientWidth); }}
+              onClick={() => {
+                if (fillingThese) return;
+                if (unsent) setAskTake(true);
+                else hands.take(root.current?.clientWidth);
+              }}
             >
               {mine ? "Take over here" : "Take over"}
             </button>
@@ -325,13 +340,67 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
       {state === "done" ? <p className="card cardp">{doneText(session)}</p> : null}
       {state === "done" && session.verdict === "needs_you" ? (
         <p className="card cardp small">
-          {offered
-            ? "Take over to finish the form and submit it yourself."
-            : leftCount(session.fields) === 0
-              ? "Apply in your own browser."
-              : "The fields left for you cannot be finished here yet. Apply in your own browser."}{" "}
+          {cards && requiredFilled(session.fields)
+            ? "The form is complete. Take over to review and submit."
+            : offered && cards
+              ? "Fill the empty fields here. Take over to use the live page."
+              : offered
+                ? "Take over to finish the form and submit it yourself."
+                : leftCount(session.fields) === 0
+                  ? "Apply in your own browser."
+                  : "The fields left for you cannot be finished here yet. Apply in your own browser."}{" "}
           <PostingLink url={postingUrl} />
         </p>
+      ) : null}
+      {askTake ? (
+        <div className="note warn" role="group" aria-label="Take over">
+          <Icon name="alert" size={18} stroke={2} />
+          <div className="stack">
+            <p>Take over? The answers you have not filled in will not be put on the form.</p>
+            <div className="row wrap">
+              <button
+                type="button"
+                className="btn pri"
+                onClick={() => {
+                  dropDrafts(jobId, session.id);
+                  setDrafts({});
+                  setAskTake(false);
+                  hands.take(root.current?.clientWidth);
+                }}
+              >
+                Take over
+              </button>
+              <button type="button" className="btn sec" onClick={() => { setAskTake(false); }}>Keep filling</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {cards ? (
+        <MissingAnswers
+          fields={session.fields}
+          drafts={drafts}
+          filling={fillingThese}
+          onDraft={(key, next) => {
+            const kept = { ...drafts, [key]: next };
+            setDrafts(kept);
+            keepDrafts(jobId, session.id, kept);
+          }}
+          onFill={() => {
+            const answers = answersOf(session.fields, drafts);
+            if (answers.length === 0 || fillingThese) return;
+            setFillingThese(true);
+            void fillAnswers(jobId, { formVersion: session.formVersion, answers }, { signal: new AbortController().signal })
+              .then((outcome) => {
+                if (outcome.ok) {
+                  live.show(outcome.value);
+                  const left = outcome.value.session?.fields.filter((field) => field.status !== "filled" && field.status !== "already_there").map((field) => field.key) ?? [];
+                  setDrafts(keepRemaining(jobId, session.id, left));
+                }
+                live.reload();
+              })
+              .finally(() => { setFillingThese(false); });
+          }}
+        />
       ) : null}
       {state === "ended" ? (
         <section className="card cardp stack">

@@ -13,6 +13,18 @@ const appDir = path.dirname(fileURLToPath(import.meta.url));
 const DEV_BACKEND = "http://127.0.0.1:8788";
 const DEV_LOGIN = "dev@example.com";
 
+/// The backend dashboard the development `/api` proxy talks to. `AXOFLOW_DASHBOARD_ADDR` follows a harness that picked
+/// another loopback port; with it unset the existing default stays `http://127.0.0.1:8788`.
+export function apiProxyTarget(env: NodeJS.Dict<string> = process.env): string {
+  const addr = env.AXOFLOW_DASHBOARD_ADDR?.trim();
+  if (addr) {
+    return `http://${addr}`;
+  }
+  return DEV_BACKEND;
+}
+
+const backend = apiProxyTarget();
+
 // The data PDF.js asks for only when a PDF needs it: character maps, stand-ins for the standard fonts, and the image
 // decoders that scanned pages use. They are served from the dashboard's own origin, at assets/pdfjs/. The script sandbox
 // (quickjs) is left out.
@@ -53,7 +65,7 @@ export default defineConfig({
     },
     proxy: {
       "/api": {
-        target: DEV_BACKEND,
+        target: backend,
         changeOrigin: true,
         configure: (proxy) => {
           proxy.on("proxyReq", (proxyRequest, incoming) => {
@@ -62,7 +74,7 @@ export default defineConfig({
             // server's own origin becomes the backend's; any other is passed on, and refused.
             const { origin, host } = incoming?.headers ?? {};
             if (origin !== undefined && (origin === `http://${host}` || origin === `https://${host}`)) {
-              proxyRequest.setHeader("Origin", DEV_BACKEND);
+              proxyRequest.setHeader("Origin", backend);
             }
           });
         },

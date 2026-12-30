@@ -286,7 +286,7 @@ packages/api        dashboard API description (OpenAPI) and its samples
 hermes/             runtime skills and cron jobs
 docs/               product, roadmap, decisions
 .agents/skills      skills for coding agents working on this repo
-scripts/            repo tooling
+scripts/            repo tooling (`with-test-db.mjs` for the gate's throwaway Postgres and MinIO; `test-env.mjs` for a disposable loopback stack with a seeded invented account, [ADR-0065](docs/adr/0065-test-env-harness.md))
 ```
 
 JavaScript packages use npm workspaces. Rust uses the Cargo workspace at the root (`Cargo.toml`), and `npm run check` runs its fmt, clippy and tests.

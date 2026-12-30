@@ -118,6 +118,8 @@ Responses are `application/json` with `Cache-Control: no-store`, except the PDF 
 
 ## Run it locally
 
+The one-command path is [docs/test-env.md](../../docs/test-env.md): it starts Postgres, MinIO, the backend and Vite, seeds an invented account with a stored résumé, and prints the dashboard URL. Stop removes only that run.
+
 These commands were run as written. They need Docker and Cargo, and Node 22.18 or later. Without the four `AXOFLOW_STORAGE_*` settings ([docs/deploy.md](../../docs/deploy.md)) reading a résumé is not set up and downloading one answers 503.
 
 ```bash

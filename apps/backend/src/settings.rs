@@ -1,7 +1,7 @@
 //! The settings the tools server takes from the environment. `serve` refuses to start when one is missing or invalid,
 //! and names it without printing its value: the token and the database password never reach a message.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use axoflow_reporting::{Dsn, Umami};
@@ -554,13 +554,13 @@ pub fn parse_dashboard_hosts(text: &str) -> Result<Vec<String>, ConfigError> {
     })
 }
 
-/// The check `add-test-jobs` runs before it writes anything: the stand-in stations must be the ones set.
+/// The check `add-test-jobs` and `seed-test-env` run before they write anything: the stand-in stations must be the ones set.
 pub fn check_stand_in(stations: Option<&str>) -> Result<(), ConfigError> {
     match stations {
         Some(value) if value == STAND_IN => Ok(()),
         Some(_) => Err(ConfigError::Invalid {
             name: "AXOFLOW_STATIONS",
-            reason: "must be stand-in for add-test-jobs",
+            reason: "must be stand-in",
         }),
         None => Err(ConfigError::Missing("AXOFLOW_STATIONS")),
     }
@@ -573,6 +573,130 @@ pub fn check_stand_in(stations: Option<&str>) -> Result<(), ConfigError> {
 )]
 pub fn stand_in_from_env() -> Result<(), ConfigError> {
     check_stand_in(std::env::var("AXOFLOW_STATIONS").ok().as_deref())
+}
+
+/// The settings `seed-test-env` needs: a loopback database URL and a loopback object store. It never reads Claude.
+#[derive(Debug, Clone)]
+pub struct SeedSettings {
+    pub database_url: String,
+    storage: StorageSettings,
+}
+
+impl SeedSettings {
+    /// The store these settings name. Nothing is sent.
+    pub fn open_storage(&self) -> Result<Storage, ConfigError> {
+        self.storage.open()
+    }
+}
+
+/// The database URL must name a literal loopback IP (`127.0.0.1` or `::1`), not a host name and not another address.
+pub fn require_loopback_database(url: &str) -> Result<(), ConfigError> {
+    check_database_url(url)?;
+    let rest = url
+        .strip_prefix("postgres://")
+        .or_else(|| url.strip_prefix("postgresql://"))
+        .ok_or_else(invalid_database)?;
+    let authority = rest
+        .split_once('/')
+        .map(|(head, _)| head)
+        .ok_or_else(invalid_database)?;
+    let hostport = authority
+        .rsplit_once('@')
+        .map(|(_, hostport)| hostport)
+        .ok_or_else(invalid_database)?;
+    let host = match hostport.strip_prefix('[') {
+        Some(bracketed) => bracketed
+            .split_once(']')
+            .map(|(host, _)| host)
+            .ok_or_else(invalid_database)?,
+        None => hostport
+            .rsplit_once(':')
+            .map(|(host, _)| host)
+            .ok_or_else(invalid_database)?,
+    };
+    loopback_ip(host, "DATABASE_URL")
+}
+
+/// The object-store address must be `http://` with a literal loopback IP and a port, not a host name.
+pub fn require_loopback_storage(endpoint: &str) -> Result<(), ConfigError> {
+    let rest = endpoint
+        .strip_prefix("http://")
+        .ok_or_else(invalid_storage)?;
+    let hostport = rest.strip_suffix('/').unwrap_or(rest);
+    if hostport.contains('/')
+        || hostport.contains('?')
+        || hostport.contains('#')
+        || hostport.contains('@')
+    {
+        return Err(invalid_storage());
+    }
+    let (host, port) = match hostport.strip_prefix('[') {
+        Some(bracketed) => {
+            let (host, tail) = bracketed.split_once(']').ok_or_else(invalid_storage)?;
+            (host, tail.strip_prefix(':').ok_or_else(invalid_storage)?)
+        }
+        None => hostport.rsplit_once(':').ok_or_else(invalid_storage)?,
+    };
+    if port.parse::<u16>().is_err() {
+        return Err(invalid_storage());
+    }
+    loopback_ip(host, "AXOFLOW_STORAGE_ENDPOINT")
+}
+
+/// Reads the settings `seed-test-env` needs. Stand-in stations and loopback addresses are checked before a store is
+/// opened. Claude's key is never read.
+pub fn seed_test_env_from_lookup(
+    get: &impl Fn(&str) -> Option<String>,
+) -> Result<SeedSettings, ConfigError> {
+    check_stand_in(get("AXOFLOW_STATIONS").as_deref())?;
+    let database_url = required(get, "DATABASE_URL")?;
+    require_loopback_database(&database_url)?;
+    let endpoint = required(get, "AXOFLOW_STORAGE_ENDPOINT")?;
+    require_loopback_storage(&endpoint)?;
+    let storage =
+        StorageSettings::from_lookup(get)?.ok_or(ConfigError::Missing(STORAGE_NAMES[0]))?;
+    Ok(SeedSettings {
+        database_url,
+        storage,
+    })
+}
+
+/// Reads `seed-test-env` settings from the process environment.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the command reads its settings here, as add-test-jobs does"
+)]
+pub fn seed_test_env_from_env() -> Result<SeedSettings, ConfigError> {
+    seed_test_env_from_lookup(&|name: &str| std::env::var(name).ok())
+}
+
+fn loopback_ip(host: &str, name: &'static str) -> Result<(), ConfigError> {
+    let ip: IpAddr = host.parse().map_err(|_| ConfigError::Invalid {
+        name,
+        reason: "must use a loopback IP address (127.0.0.1, ::1), not a host name",
+    })?;
+    if ip.is_loopback() {
+        Ok(())
+    } else {
+        Err(ConfigError::Invalid {
+            name,
+            reason: "must use a loopback IP address (127.0.0.1, ::1), not a host name",
+        })
+    }
+}
+
+fn invalid_database() -> ConfigError {
+    ConfigError::Invalid {
+        name: "DATABASE_URL",
+        reason: "must be postgres://user:password@ADDRESS:port/database, where ADDRESS is an IP address such as 127.0.0.1 (not localhost)",
+    }
+}
+
+fn invalid_storage() -> ConfigError {
+    ConfigError::Invalid {
+        name: "AXOFLOW_STORAGE_ENDPOINT",
+        reason: "must be http:// with a loopback IP address and a port, not a host name",
+    }
 }
 
 /// Reads `AXOFLOW_TOOLS_HOSTS`: a comma-separated list of host names, each with an optional port, such as

@@ -2,6 +2,11 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-30
+
+**Disposable loopback test environment**
+- `npm run test-env -- start` uses container names `axoflow-env-*` and label `axoflow-env`, not `axoflow-test-*`, so it can run beside `npm run check`. Stop removes only those names. `seed-test-env` refuses unless `AXOFLOW_STATIONS=stand-in` and the database and storage addresses are literal loopback IPs, and never reads `ANTHROPIC_API_KEY`. Production `serve` still builds Claude clients with `Client::new` only. The invented PDF is generated at runtime because `*.pdf` is gitignored.
+
 ## 2026-12-28
 
 **Search boxes that draw their list again**

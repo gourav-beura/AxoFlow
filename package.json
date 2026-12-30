@@ -18,6 +18,7 @@
     "check:lint": "npm run lint --workspaces --if-present && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo clippy -p axoflow-pipeline --lib --locked -- -D warnings",
     "check:js": "node --test 'scripts/test/*.test.mjs' && npm run test --workspaces --if-present",
     "check:rust": "node scripts/with-test-db.mjs -- cargo test --workspace --locked",
+    "test-env": "node scripts/test-env.mjs",
     "coverage:js": "node --test --experimental-test-coverage 'scripts/test/*.test.mjs' && npm run coverage --workspaces --if-present",
     "coverage:rust": "node scripts/with-test-db.mjs -- cargo llvm-cov --workspace --locked && node scripts/with-test-db.mjs -- cargo test --doc --workspace --locked"
   }

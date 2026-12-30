@@ -18,32 +18,11 @@ export type TodaySource = {
   readonly fills: readonly FillRow[];
 };
 
-const SAMPLE_PULL: Pull = {
-  on: false,
-  titlesSaved: false,
-  searched: false,
-  running: null,
-  lastFinished: null,
-  againAt: null,
-  nextAt: "2026-12-30T12:00:00Z",
-  leftOutByLocation: 0,
-  leftOutByOther: 0,
-  notShown: 0,
-};
-
-const SAMPLE_SCORING: Scoring = {
-  state: "off",
-  sent: 0,
-  waiting: 0,
-  stale: 0,
-  nextAt: null,
-};
-
 function SampleToday() {
-  const jobs = useMemo(() => loadDashboard().jobs, []);
+  const sample = useMemo(() => loadDashboard(), []);
   return (
     <PreviewFrame>
-      <TodayView jobs={jobs} pull={SAMPLE_PULL} scoring={SAMPLE_SCORING} fills={[]} />
+      <TodayView jobs={sample.jobs} pull={sample.pull} scoring={sample.scoring} fills={[]} />
     </PreviewFrame>
   );
 }

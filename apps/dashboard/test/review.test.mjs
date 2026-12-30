@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import { createRenderer, visibleText } from "./render.mjs";
@@ -66,4 +67,9 @@ test("Review sample jobs are not the API sample companies, and waiting uses Need
   }, "/review");
   assert.doesNotMatch(visibleText(loaded), /Northwind Analytics/);
   assert.match(visibleText(loaded), new RegExp(`${String(waiting)} of your jobs are waiting`));
+});
+
+test("Review batch checkboxes keep a 44px press place on a narrow screen", () => {
+  const css = readFileSync(new URL("../src/features/review/review.css", import.meta.url), "utf8");
+  assert.match(css, /@media \(max-width: 899px\) \{[\s\S]*\.review-tick \{[^}]*width:\s*44px;[^}]*height:\s*44px;/);
 });

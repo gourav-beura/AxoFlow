@@ -33,6 +33,12 @@
 .review-r:last-child {
   border-bottom: 0;
 }
+.review-tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
 .review-r input {
   width: 18px;
   height: 18px;
@@ -66,6 +72,10 @@
   .review-page .btn,
   .review-page .seg button {
     min-height: 44px;
+  }
+  .review-tick {
+    width: 44px;
+    height: 44px;
   }
   .review-r input {
     width: 18px;

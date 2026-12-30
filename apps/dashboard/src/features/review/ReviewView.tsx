@@ -79,20 +79,22 @@ export function ReviewView({
           <div>
             {batch.map((job) => (
               <div className="review-r" key={job.id}>
-                <input
-                  type="checkbox"
-                  checked={!held.has(job.id)}
-                  aria-label={`Include ${job.company}`}
-                  onChange={() => {
-                    setHeld((now) => {
-                      const next = new Set(now);
-                      if (next.has(job.id)) next.delete(job.id);
-                      else next.add(job.id);
-                      return next;
-                    });
-                    setApproved(false);
-                  }}
-                />
+                <label className="review-tick">
+                  <input
+                    type="checkbox"
+                    checked={!held.has(job.id)}
+                    aria-label={`Include ${job.company}`}
+                    onChange={() => {
+                      setHeld((now) => {
+                        const next = new Set(now);
+                        if (next.has(job.id)) next.delete(job.id);
+                        else next.add(job.id);
+                        return next;
+                      });
+                      setApproved(false);
+                    }}
+                  />
+                </label>
                 <CompanyMark name={job.company} />
                 <span className="review-who">
                   <b>{job.company}</b>

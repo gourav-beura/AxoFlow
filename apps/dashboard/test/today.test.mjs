@@ -106,6 +106,11 @@ test("Today pipeline labels have their own wrapping column and stack at 390px", 
   assert.match(css, /\.today-fun-label \{\s*grid-column:\s*1 \/ -1;/);
 });
 
+test("Today week bars can shrink so a 320px phone does not scroll sideways", () => {
+  assert.match(css, /\.today-bc \{[^}]*min-width:\s*0;/);
+  assert.doesNotMatch(css, /\.today-bc \{[^}]*min-width:\s*2\.2rem;/);
+});
+
 test("the sample site Today uses the sample search and scoring lines, not invented off lines", () => {
   const text = visibleText(samples.html("/today"));
   assert.match(text, /Preview, sample data/);

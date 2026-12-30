@@ -38,7 +38,7 @@ test("the API build's preview pages may show Preview, sample data, and Home stil
   for (const page of ["/", "/jobs", "/profile"]) {
     assert.doesNotMatch(visibleText(live.html(page)), SUBTITLE_NO_SAMPLE, page);
   }
-  for (const page of ["/today", "/review", "/controls"]) {
+  for (const page of ["/review", "/today", "/sources", "/activity", "/outreach", "/controls"]) {
     assert.match(visibleText(live.html(page)), /Preview, sample data/, page);
     assert.doesNotMatch(live.html(page), />Sample data</, page);
   }

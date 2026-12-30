@@ -281,11 +281,13 @@ test("leaving the page stops its timer and visibility listener, and a stub previ
   await page.tick(5 * 30_000);
   assert.equal(page.requests.length, 1, "nothing is requested after the page is left");
 
-  const stub = await mount("/controls");
-  await stub.tick(5 * 30_000);
-  assert.equal(stub.requests.length, 0, "a stub preview page requests nothing");
-  assert.equal(stub.clock.timerCount(), 0, "a stub preview page starts no timer");
-  await stub.unmount();
+  for (const path of ["/sources", "/activity", "/outreach", "/controls"]) {
+    const stub = await mount(path);
+    await stub.tick(5 * 30_000);
+    assert.equal(stub.requests.length, 0, `${path} requests nothing`);
+    assert.equal(stub.clock.timerCount(), 0, `${path} starts no timer`);
+    await stub.unmount();
+  }
 });
 
 test("StrictMode mounting the page twice leaves one timer and one visibility listener", async () => {

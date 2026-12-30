@@ -80,7 +80,7 @@ function Card({
       ) : choice && field.options.length > FEW ? (
         field.multiple ? (
           <details className="missdrop">
-            <summary id={controlId}>{typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined && draft.length > 0
+            <summary id={controlId} aria-label={name}>{typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined && draft.length > 0
               ? draft.join(", ")
               : (field.answer ?? "Choose")}</summary>
             <div className="stack" role="group" aria-label={name}>

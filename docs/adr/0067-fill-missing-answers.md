@@ -4,7 +4,7 @@ Status: Accepted (2026-12-30)
 
 ## Context
 
-[ADR-0065](0065-take-over.md) holds a finished form for 30 minutes so you can take it over. ADR-0066 is reserved for city search and is not on this branch. The Live tab still listed empty fields as plain text, and the only way to finish them was take-over or your own browser. Search pick from live results is a later job.
+[ADR-0065](0065-take-over.md) holds a finished form for 30 minutes so you can take it over. The Live tab still listed empty fields as plain text, and the only way to finish them was take-over or your own browser. Search pick from live results is a later job. The ADR number is assigned at landing.
 
 ## Decision
 

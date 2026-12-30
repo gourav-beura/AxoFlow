@@ -504,6 +504,7 @@ export function LiveTab({
         <NoFill offer={fill.offer} live={live} postingUrl={postingUrl} />
       ) : (
         <Session
+          key={fill.session.id}
           jobId={jobId}
           fill={fill}
           session={fill.session}

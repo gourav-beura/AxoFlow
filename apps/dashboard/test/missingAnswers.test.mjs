@@ -51,6 +51,10 @@ test("a held needs-you fill shows cards for empty fields this job can fill, not 
       multiple: true, options: ["A", "B", "C", "D", "E", "F", "G"],
     }),
     fillField({ key: "f10", label: "Agree*", status: "left_for_you", note: "choice", kind: "choice", control: "checkbox", options: ["Yes"] }),
+    fillField({
+      key: "f11", label: "Office*", status: "left_for_you", note: "choice", kind: "choice", control: "select",
+      options: ["A", "B", "C", "D", "E", "F", "G"],
+    }),
   ];
   const page = await open(held(fields));
   const text = live(page).textContent;
@@ -74,6 +78,9 @@ test("a held needs-you fill shows cards for empty fields this job can fill, not 
   assert.ok(live(page).querySelector(".misscheck"));
   const cards = [...live(page).querySelectorAll(".misscard")].map((card) => card.textContent);
   assert.ok(cards.findIndex((card) => card.includes("Why us?*")) < cards.findIndex((card) => card.includes("Website")));
+  assert.equal(cards.some((card) => card.includes("First Name*")), false);
+  assert.ok([...live(page).querySelectorAll("select")].some((el) => el.getAttribute("id") === "miss-f11"));
+  assert.equal(page.button("G"), undefined);
   await page.unmount();
 });
 

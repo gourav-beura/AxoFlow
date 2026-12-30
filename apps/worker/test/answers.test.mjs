@@ -101,6 +101,7 @@ describe("person answers", () => {
       assert.equal(filled.status, 409);
     } else {
       assert.equal(taken.status, 409);
+      assert.equal(taken.body.error, "busy");
       assert.equal(filled.status, 200);
       const after = await run.call("POST", `/fills/${id}/hands`, { width: 1000, height: 700 });
       assert.equal(after.status, 200);
@@ -110,6 +111,25 @@ describe("person answers", () => {
       });
       assert.equal(refused.status, 409);
     }
+    await run.call("DELETE", `/fills/${id}`, { reason: "stopped" });
+  });
+
+  it("take-over answers 409 busy while a person fill runs, and works after it ends", async () => {
+    const id = await planned(run, site.address("basic", page()), PERSON);
+    const done = await run.reaches(id, "done");
+    const why = done.fields.find((field) => field.domId === "question_2");
+    const filling = run.call("PUT", `/fills/${id}/answers`, {
+      formVersion: done.formVersion,
+      values: [{ key: why.key, value: "A slower answer while take-over waits.", compare: "exact" }],
+    });
+    await until(async () => (await run.report(id)).state === "filling", "filling");
+    const refused = await run.call("POST", `/fills/${id}/hands`, { width: 1000, height: 700 });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.error, "busy");
+    assert.equal((await filling).status, 200);
+    await run.reaches(id, "done");
+    const taken = await run.call("POST", `/fills/${id}/hands`, { width: 1000, height: 700 });
+    assert.equal(taken.status, 200);
     await run.call("DELETE", `/fills/${id}`, { reason: "stopped" });
   });
 

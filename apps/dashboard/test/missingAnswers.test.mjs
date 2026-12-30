@@ -156,9 +156,19 @@ test("Take over is refused while Fill these is running, and the tab says the for
   await page.act(() => { page.props(box).onChange({ target: { value: "Ready to fill." } }); });
   await page.click(page.button("Fill these"));
   assert.match(live(page).textContent, /The form is being filled/);
+  assert.equal(page.button("Take over").getAttribute("aria-disabled"), "true");
+  assert.match(live(page).textContent, /Wait for Fill these to finish/);
   await page.click(page.button("Take over"));
   assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/take-over")).length, 0);
   await page.answer(`/api/jobs/${ID}/fill/answers`, 200, held(fields));
+  await page.answer(`/api/jobs/${ID}/fill`, 200, held(fields));
+  assert.notEqual(page.button("Take over").getAttribute("aria-disabled"), "true");
+  await page.click(page.button("Take over"));
+  const confirm = live(page).querySelector('[aria-label="Take over"]');
+  if (confirm !== null) {
+    await page.click([...confirm.querySelectorAll("button")].find((button) => button.textContent === "Take over"));
+  }
+  assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/take-over")).length, 1);
   await page.unmount();
 });
 
@@ -229,6 +239,27 @@ test("a closed hold says to apply in your own browser and offers no Fill these",
   });
   assert.match(live(page).textContent, /Apply in your own browser/);
   assert.equal(page.button("Fill these"), undefined);
+  await page.unmount();
+});
+
+test("a radio and an already-read menu each have a choice card", async () => {
+  const fields = [
+    fillField({
+      key: "rad1", label: "Shift*", status: "left_for_you", note: "choice", kind: "choice", control: "radio",
+      options: ["Day", "Night"],
+    }),
+    fillField({
+      key: "menu1", label: "Office*", status: "left_for_you", note: "choice", kind: "choice", control: "combobox",
+      options: ["Austin", "Remote"],
+    }),
+  ];
+  const page = await open(held(fields));
+  assert.ok(page.button("Day"));
+  assert.ok(page.button("Night"));
+  assert.ok(page.button("Austin"));
+  assert.ok(page.button("Remote"));
+  assert.equal(live(page).querySelectorAll("textarea").length, 0);
+  assert.equal([...live(page).querySelectorAll("input")].filter((el) => el.getAttribute("type") === "text").length, 0);
   await page.unmount();
 });
 

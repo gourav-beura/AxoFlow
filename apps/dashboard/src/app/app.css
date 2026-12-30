@@ -2392,11 +2392,26 @@ textarea.inp {
   min-height: 44px;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
 }
 .misscheck input {
   width: 20px;
   height: 20px;
   accent-color: var(--accent);
+}
+.misscheck span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 375px) {
+  .misscheck span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 .missfill details summary,
 .missdrop summary {

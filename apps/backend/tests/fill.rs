@@ -1164,6 +1164,35 @@ async fn fill_these_puts_only_the_answered_keys_into_the_held_form() {
     )
     .await;
     assert_eq!(refused.status, 413);
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM application_answers WHERE array_to_string(answer, ' ') ILIKE '%reliable payment%'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, 0);
+}
+
+/// AC10: Fill these writes no typed value to the test output. Langfuse, GlitchTip and Umami are off on this server, so
+/// they receive nothing. The child run is the same test, and its output is what a log would hold.
+#[test]
+fn fill_these_logs_no_typed_value() {
+    let this = std::env::current_exe().unwrap();
+    let output = Command::new(this)
+        .args([
+            "fill_these_puts_only_the_answered_keys_into_the_held_form",
+            "--exact",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{text}");
+    assert!(!text.contains("reliable payment"), "{text}");
 }
 
 #[tokio::test]

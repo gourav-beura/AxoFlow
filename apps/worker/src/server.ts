@@ -322,6 +322,11 @@ export function createWorker(options: Options): Worker {
         fail(response, 400, "invalid");
         return;
       }
+      // A person fill leaves `done` and is filling. Take-over waits, and answers busy rather than state.
+      if (fill.report().state === "filling") {
+        fail(response, 409, "busy");
+        return;
+      }
       if (!(await fill.takeOver())) {
         fail(response, 409, "state");
         return;

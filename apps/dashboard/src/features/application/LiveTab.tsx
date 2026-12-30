@@ -288,7 +288,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
               className="btn pri"
               aria-disabled={hands.taking || fillingThese}
               onClick={() => {
-                if (fillingThese) return;
+                if (fillingThese || hands.taking) return;
                 if (unsent) setAskTake(true);
                 else hands.take(root.current?.clientWidth);
               }}
@@ -308,6 +308,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
       </div>
       {offered && session.heldUntil !== null ? <p className="small">Held until {heldTime(session.heldUntil)}</p> : null}
       {fillingThese ? <p className="small">The form is being filled.</p> : null}
+      {fillingThese && offered ? <p className="small">Wait for Fill these to finish</p> : null}
       {fillNote === undefined ? null : <p role="alert" className="small">{fillNote}</p>}
       {mine ? <p className="small">Submit sends your application to the employer.</p> : null}
       {closing && mine ? (
@@ -364,7 +365,9 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
               <button
                 type="button"
                 className="btn pri"
+                aria-disabled={fillingThese}
                 onClick={() => {
+                  if (fillingThese) return;
                   dropDrafts(jobId, session.id);
                   setDrafts({});
                   setAskTake(false);

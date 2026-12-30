@@ -43,6 +43,10 @@ export function ApplyActions<J extends QueueJob>({
       </span>
     );
   }
+  // Once you say you submitted it, Apply and Take back stay off, whatever the queue still says.
+  if (job.takeOver === "submitted") {
+    return card ? null : <StatusChip status={jobStatus(job)} />;
+  }
   if (!queued && (job.applyQueue !== "can_add" || queue === undefined)) {
     return card ? null : <StatusChip status={jobStatus(job)} />;
   }

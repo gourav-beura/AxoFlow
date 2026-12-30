@@ -2502,7 +2502,8 @@ textarea.inp {
 }
 .takeover .btn,
 .ask .btn,
-.liverow .btn {
+.liverow .btn,
+.note.warn .btn {
   min-height: 44px;
 }
 .hands-say {

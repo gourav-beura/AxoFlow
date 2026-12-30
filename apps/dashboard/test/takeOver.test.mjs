@@ -446,6 +446,45 @@ test("input is sent once, in order, one request at a time, and what failed to se
   answers[2](true);
 });
 
+test("after yes, Apply and Take back are not offered even if the job still says it can be added", async () => {
+  const page = await open(
+    fill("ended", { takeOver: { connected: false, sends: "sent", blocked: null, idleSoon: false } }),
+    { takeOver: "asked", applyQueue: "started" },
+  );
+  await page.click(page.button("Yes, I submitted it"));
+  await page.answer(`/api/jobs/${ID}/submit-outcome`, 200, {
+    ...application().job,
+    stage: "submitted",
+    takeOver: "submitted",
+    applyQueue: "can_add",
+    submittedAt: "2026-12-26T12:10:00.000Z",
+    updatedAt: "2027-01-01T00:00:00.000Z",
+  });
+  const names = page.doc.body.querySelectorAll("button").map((button) => button.textContent);
+  assert.equal(names.includes("Apply"), false);
+  assert.equal(names.includes("Take back"), false);
+  await page.unmount();
+});
+
+test("Close the form and Keep it are 44px targets", async () => {
+  const page = await open(held);
+  await takeOver(page);
+  await page.click(page.button("Stop and close the form"));
+  assert.ok(page.button("Close the form"));
+  assert.ok(page.button("Keep it"));
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.note\.warn \.btn[^{]*\{[^}]*min-height:\s*44px/);
+  await page.unmount();
+});
+
+test("Shift+Escape lands on a control whose name says Shift+Escape", async () => {
+  const page = await open(held, undefined, { width: 390 });
+  await takeOver(page);
+  const home = form(page).querySelector("[data-focus-home]");
+  assert.match(home.getAttribute("aria-label") ?? home.textContent, /Shift\+Escape/);
+  await page.unmount();
+});
+
 test("Filling now says who has the form, and a question counts as needing you", () => {
   const row = { jobId: "1", state: "taken_over", startedAt: "a", verdict: "needs_you", question: false, connected: true };
   assert.equal(rowText(row), "You’re in control");

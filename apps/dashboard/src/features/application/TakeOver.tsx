@@ -140,13 +140,17 @@ function useGrow(full: boolean) {
   useLayoutEffect(() => {
     const element = ref.current;
     if (element === null) return;
-    const from = last.current;
     const changed = was.current !== full;
     was.current = full;
     if (typeof element.animate !== "function") return;
+    // The box on screen now, including a flight still running, so Back reverses from where the view is.
+    const from = element.getBoundingClientRect();
+    if (typeof element.getAnimations === "function") {
+      for (const animation of element.getAnimations()) animation.cancel();
+    }
     const to = element.getBoundingClientRect();
     last.current = to;
-    if (!changed || from === undefined || to.width === 0 || to.height === 0) return;
+    if (!changed || from.width === 0 || from.height === 0 || to.width === 0 || to.height === 0) return;
     const still = media("(prefers-reduced-motion: reduce)")?.matches === true;
     element.animate(
       still
@@ -462,7 +466,7 @@ export function TakeOverView({
     <div className={full ? "takeover full" : "takeover"} ref={root}>
       <div className="hands-bar row wrap">
         {full ? (
-          <button type="button" className="btn sec" data-focus-home="" onClick={() => { void navigate(-1); }}>Leave</button>
+          <button type="button" className="btn sec" data-focus-home="" aria-label="Leave. Shift+Escape returns to AxoFlow." onClick={() => { void navigate(-1); }}>Leave</button>
         ) : narrow ? (
           <button type="button" className="btn pri" onClick={() => { openView(navigate, location); }}>Open the form</button>
         ) : null}
@@ -470,6 +474,7 @@ export function TakeOverView({
           type="button"
           className="btn sec"
           data-focus-home={full ? undefined : ""}
+          aria-label="Keyboard. Shift+Escape returns to AxoFlow."
           onClick={() => { keys.current?.focus({ preventScroll: true }); }}
         >
           Keyboard

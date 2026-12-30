@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type Ref } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { Chip, StatusChip } from "../../components/Chip.tsx";
@@ -41,6 +41,22 @@ function jobsViewFromSearch(search: string): JobsView {
   return value === "list" || value === "timeline" ? value : "board";
 }
 
+// The Jobs address the back link returns to, keeping the view the job was opened from.
+function jobsBackHref(search: string): string {
+  const base = jobsHref(search);
+  if (openedFromHome(search)) return base;
+  const view = jobsViewFromSearch(search);
+  if (view === "board") return base;
+  const [path, query = ""] = base.split("?");
+  const params = new URLSearchParams(query);
+  params.set("view", view);
+  return `${path ?? base}?${params.toString()}`;
+}
+
+// Set when the view switch unmounts while one of its tabs has the focus, as when the window crosses the narrow
+// width and the switch moves to its other place. The switch that mounts next puts the focus back.
+let switchHadFocus = false;
+
 function jobsParams(hidden: boolean, text: string, view: JobsView): string {
   const query = new URLSearchParams();
   if (hidden) query.set("hidden", "1");
@@ -55,6 +71,36 @@ function JobsViewSwitch() {
   const [params, setParams] = useSearchParams();
   const current = jobsViewFromSearch(params.toString());
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const currentRef = useRef(current);
+  // aria-controls names the panel only while it is on the page (not while jobs load or fail to load). The attribute is
+  // set on the tabs directly, after each render, because the panel belongs to the page below.
+  useLayoutEffect(() => {
+    currentRef.current = current;
+  });
+
+  useLayoutEffect(() => {
+    const exists = document.getElementById(`jobs-panel-${current}`) !== null;
+    JOBS_VIEWS.forEach(([key], index) => {
+      const tab = tabRefs.current[index];
+      if (tab === null || tab === undefined) return;
+      if (key === current && exists) tab.setAttribute("aria-controls", `jobs-panel-${key}`);
+      else tab.removeAttribute("aria-controls");
+    });
+  });
+
+  useEffect(() => {
+    if (switchHadFocus) {
+      switchHadFocus = false;
+      const index = JOBS_VIEWS.findIndex(([key]) => key === currentRef.current);
+      tabRefs.current[index]?.focus();
+    }
+    const tabs = tabRefs.current;
+    return () => {
+      const active = document.activeElement;
+      if (active !== null && tabs.some((tab) => tab === active)) switchHadFocus = true;
+    };
+    // Runs once per mount: the switch is mounted again when it moves across the narrow width.
+  }, []);
 
   function selectView(next: JobsView, moveFocus: boolean): void {
     const search = params.toString();
@@ -66,6 +112,7 @@ function JobsViewSwitch() {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const count = JOBS_VIEWS.length;
     let nextIndex: number | undefined;
     if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = (index + 1) % count;
@@ -90,13 +137,13 @@ function JobsViewSwitch() {
             type="button"
             role="tab"
             id={`jobs-tab-${key}`}
-            aria-controls={`jobs-panel-${key}`}
             aria-selected={active}
             tabIndex={active ? 0 : -1}
             onClick={() => { selectView(key, false); }}
             onKeyDown={(event) => { onKeyDown(event, index); }}
+            data-label={label}
           >
-            {label}
+            <span className="seg-label">{label}</span>
           </button>
         );
       })}
@@ -147,7 +194,7 @@ export function Toolbar({
     <header id="toolbar">
       {onJob ? (
         <Link
-          to={fromHome ? homeHref(pathname, search) : jobsHref(search)}
+          to={fromHome ? homeHref(pathname, search) : jobsBackHref(search)}
           state={fromHome ? { restore: true } : undefined}
           className="btn ghost"
         >

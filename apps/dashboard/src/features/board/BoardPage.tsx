@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { getJobs, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
@@ -28,7 +28,7 @@ import { Counter } from "../../components/react-bits/Counter.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { columnForJob, columnsToShow, onDefaultBoard } from "./columns.ts";
-import { JobsListView } from "./JobsListView.tsx";
+import { DEFAULT_SORT, JobsListView, type SortState } from "./JobsListView.tsx";
 import { JobsTimelineView } from "./JobsTimelineView.tsx";
 import { movedJobs } from "./movedJobs.ts";
 
@@ -148,6 +148,26 @@ export function BoardView({
   const moved = useMovedCards(jobs, filterQuery(showHidden, query));
   useMood(jobs.some(isSubmitting) ? "work" : undefined);
   const colsRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // The List's sort lives here, so switching to another view and back keeps it.
+  const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
+  // A tab panel with nothing focusable inside is focusable itself, so keyboard users can reach it. This sets the
+  // attribute on the panel directly, after each render, because it depends on what the panel holds.
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (panel === null) return;
+    const candidates = Array.from(panel.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]"));
+    const contentFocusable = candidates.some(
+      (element) =>
+        element !== panel &&
+        element !== colsRef.current &&
+        !element.hasAttribute("disabled") &&
+        element.getAttribute("tabindex") !== "-1",
+    );
+    if (contentFocusable) panel.removeAttribute("tabindex");
+    else panel.setAttribute("tabindex", "0");
+  });
+
   const focusedCard = useRef<string | undefined>(undefined);
 
   // Runs after each render. Only a focus lost to the page body is put back, so a click on empty space keeps it there.
@@ -167,6 +187,8 @@ export function BoardView({
     }
     card.focus({ preventScroll: true });
   });
+
+  const boardEmpty = matching.length === 0;
 
   return (
     <div id="bview">
@@ -206,7 +228,14 @@ export function BoardView({
         id={`jobs-panel-${view}`}
         aria-labelledby={`jobs-tab-${view}`}
         className="bpanel"
+        ref={panelRef}
       >
+        {view !== "board" && notShown > 0 ? (
+          <p className="small colnote board-notshown">
+            Showing the {found} newest. {notShown.toLocaleString()} more {notShown === 1 ? "matches" : "match"}.
+            Narrow your titles or locations to see fewer.
+          </p>
+        ) : null}
         {view === "list" ? (
           <JobsListView
             jobs={matching}
@@ -214,13 +243,24 @@ export function BoardView({
             searching={searching}
             showHidden={showHidden}
             search={search}
+            sort={sort}
+            onSort={setSort}
           />
         ) : view === "timeline" ? (
-          <JobsTimelineView jobs={matching} searching={searching} search={search} />
+          <JobsTimelineView
+            jobs={matching}
+            totalJobs={jobs.length}
+            searching={searching}
+            showHidden={showHidden}
+            search={search}
+          />
         ) : (
           <div
             id="cols"
             ref={colsRef}
+            tabIndex={boardEmpty ? 0 : undefined}
+            role={boardEmpty ? "region" : undefined}
+            aria-label={boardEmpty ? "Jobs board" : undefined}
             onFocus={(event) => {
               const link = focusedCardOf(event.target);
               if (link !== undefined) focusedCard.current = link;

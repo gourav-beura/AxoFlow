@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent } from "react";
+import { useMemo, type FocusEvent, type MouseEvent } from "react";
 import { Link } from "react-router";
 import type { Job } from "../../api/types.ts";
 import { Chip, StatusChip } from "../../components/Chip.tsx";
@@ -9,9 +9,11 @@ import { isSubmitting, jobStatus } from "../../components/jobStatus.ts";
 import { ScoreRing } from "../../components/ScoreRing.tsx";
 import { BOARD_COLUMNS, columnForJob, FILTER_COLUMNS, type Column } from "./columns.ts";
 
-type SortKey = "company" | "role" | "location" | "status" | "match" | "source";
-type SortDir = "asc" | "desc";
-type SortState = { readonly key: SortKey; readonly dir: SortDir };
+export type SortKey = "company" | "role" | "location" | "status" | "match" | "source";
+export type SortDir = "asc" | "desc";
+export type SortState = { readonly key: SortKey; readonly dir: SortDir };
+
+export const DEFAULT_SORT: SortState = { key: "status", dir: "asc" };
 
 const COLUMN_ORDER: Readonly<Record<Column, number>> = Object.fromEntries(
   [...BOARD_COLUMNS, ...FILTER_COLUMNS].map((col, idx) => [col, idx]),
@@ -26,6 +28,15 @@ const SORTABLE_COLUMNS: readonly (readonly [SortKey, string])[] = [
   ["source", "Source"],
 ];
 
+// The job link keeps the List view, so going back from the job returns to the List.
+export function jobHrefInView(id: string, search: string, view: "list" | "timeline"): string {
+  const href = applicationHref(id, search);
+  const [path, query = ""] = href.split("?");
+  const params = new URLSearchParams(query);
+  params.set("view", view);
+  return `${path ?? href}?${params.toString()}`;
+}
+
 function companyLabel(job: Job): string {
   return job.company ?? platformName(job.platform);
 }
@@ -38,7 +49,9 @@ function locationLabel(job: Job): string {
 function formatShortDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+  if (date.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
+  return date.toLocaleDateString("en-US", options);
 }
 
 function updateText(job: Job): string {
@@ -67,9 +80,13 @@ function compareJobs(a: Job, b: Job, sort: SortState): number {
       break;
     }
     case "match": {
-      const sa = a.score ?? -1;
-      const sb = b.score ?? -1;
-      primary = sa - sb;
+      // Unscored jobs stay last whichever way Match is sorted.
+      if (a.score === null || b.score === null) {
+        if (a.score === null && b.score === null) primary = 0;
+        else return a.score === null ? 1 : -1;
+      } else {
+        primary = a.score - b.score;
+      }
       break;
     }
     case "source":
@@ -91,6 +108,19 @@ function openFromRow(event: MouseEvent<HTMLTableRowElement>): void {
   else link.click();
 }
 
+// On a narrow screen the table scrolls sideways inside its wrapper. When a sort button takes the focus, scroll only
+// this wrapper, sideways, until the button and its outline are fully inside it.
+function revealFocused(event: FocusEvent<HTMLDivElement>): void {
+  const wrap = event.currentTarget;
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || wrap.scrollWidth <= wrap.clientWidth) return;
+  const pad = 4;
+  const outer = wrap.getBoundingClientRect();
+  const inner = target.getBoundingClientRect();
+  if (inner.left - pad < outer.left) wrap.scrollLeft -= outer.left - (inner.left - pad);
+  else if (inner.right + pad > outer.right) wrap.scrollLeft += inner.right + pad - outer.right;
+}
+
 function SortChevron({ dir }: { readonly dir: SortDir }) {
   return (
     <svg
@@ -110,43 +140,40 @@ function SortChevron({ dir }: { readonly dir: SortDir }) {
   );
 }
 
+export function listEmptyMessage(searching: boolean, totalJobs: number, showHidden: boolean): string {
+  if (searching) return "No jobs match your search.";
+  if (totalJobs === 0) return "No jobs yet. Jobs will appear here once a search runs.";
+  if (showHidden) return "No jobs to show.";
+  return "No active jobs to show. Turn on Saved, skipped, and failed to see hidden jobs.";
+}
+
 export function JobsListView({
   jobs,
   totalJobs,
   searching,
   showHidden,
   search,
+  sort,
+  onSort,
 }: {
   readonly jobs: readonly Job[];
   readonly totalJobs: number;
   readonly searching: boolean;
   readonly showHidden: boolean;
   readonly search: string;
+  readonly sort: SortState;
+  readonly onSort: (next: SortState) => void;
 }) {
-  const [sort, setSort] = useState<SortState>({ key: "status", dir: "asc" });
-
   const rows = useMemo(() => [...jobs].sort((a, b) => compareJobs(a, b, sort)), [jobs, sort]);
 
   function toggleSort(key: SortKey): void {
-    setSort((current) => {
-      if (current.key === key) {
-        return { key, dir: current.dir === "asc" ? "desc" : "asc" };
-      }
-      return { key, dir: key === "match" ? "desc" : "asc" };
-    });
+    if (sort.key === key) onSort({ key, dir: sort.dir === "asc" ? "desc" : "asc" });
+    else onSort({ key, dir: key === "match" ? "desc" : "asc" });
   }
 
-  const emptyMessage = searching
-    ? "No jobs match your search."
-    : totalJobs === 0
-      ? "No jobs yet. Jobs will appear here once a search runs."
-      : showHidden
-        ? "No jobs to show."
-        : "No active jobs to show. Turn on Saved, skipped, and failed to see hidden jobs.";
-
   return (
-    <div className="card tw board-tw">
-      <table className="tbl board-tbl">
+    <div className="card tw board-tw" onFocus={revealFocused}>
+      <table className="tbl board-tbl" aria-label="Jobs">
         <thead>
           <tr>
             {SORTABLE_COLUMNS.map(([key, label]) => {
@@ -154,11 +181,7 @@ export function JobsListView({
               const ariaSort = active ? (sort.dir === "asc" ? "ascending" : "descending") : "none";
               return (
                 <th key={key} scope="col" aria-sort={ariaSort}>
-                  <button
-                    type="button"
-                    className="thb"
-                    onClick={() => { toggleSort(key); }}
-                  >
+                  <button type="button" className="thb" onClick={() => { toggleSort(key); }}>
                     {label}
                     {active ? <SortChevron dir={sort.dir} /> : null}
                   </button>
@@ -172,7 +195,7 @@ export function JobsListView({
           {rows.length === 0 ? (
             <tr>
               <td colSpan={7} className="empty">
-                {emptyMessage}
+                {listEmptyMessage(searching, totalJobs, showHidden)}
               </td>
             </tr>
           ) : (
@@ -182,7 +205,7 @@ export function JobsListView({
               return (
                 <tr key={job.id} className="trow" onClick={openFromRow}>
                   <td>
-                    <Link to={applicationHref(job.id, search)} data-job={job.id} className="lnk">
+                    <Link to={jobHrefInView(job.id, search, "list")} data-job={job.id} className="lnk">
                       <CompanyMark name={company} />
                       <b>{company}</b>
                     </Link>

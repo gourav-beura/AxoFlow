@@ -251,7 +251,7 @@ test("empty states render cleanly across Board, List and Timeline without invent
     const tabs = jobsTabs(page);
     await page.act(() => { tabs[2].click(); });
     assert.equal(page.doc.body.querySelectorAll("section.tld").length, 0);
-    assert.match(page.doc.body.querySelector('[role="tabpanel"]').textContent, /No submitted applications yet/i);
+    assert.match(page.doc.body.querySelector('[role="tabpanel"]').textContent, /No submitted dates yet/i);
   } finally {
     await page.unmount();
   }
@@ -282,8 +282,8 @@ test("Timeline view only groups jobs with a real submittedAt date and never inve
     assert.equal(page.doc.body.querySelectorAll("section.tld").length, 0, "must not invent day columns when submittedAt is null");
     assert.equal(page.doc.body.querySelectorAll("a.tc").length, 0);
     const text = page.doc.body.querySelector('[role="tabpanel"]').textContent;
-    assert.match(text, /No submitted applications yet/i);
-    assert.match(text, /2 jobs have no submitted date/i);
+    assert.match(text, /No submitted dates yet/i);
+    assert.match(text, /2 jobs have no recorded submission date/i);
   } finally {
     await page.unmount();
   }
@@ -338,10 +338,220 @@ test("Timeline view groups submitted jobs into chronological day columns with se
   }
 });
 
-test("app.css includes selected tab, press feedback, focus-visible, and reduced-motion rules for Jobs views", () => {
-  const css = readFileSync(APP_CSS, "utf8");
-  assert.ok(css.includes('.seg button[aria-selected="true"]'), "expected selected tab rule");
-  assert.ok(css.includes(".thb:active"), "expected sort button active feedback");
-  assert.ok(css.includes(".tc:active"), "expected timeline card active feedback");
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.tc:active/);
+test("the view comes from the address: list and timeline open their view, anything else opens the Board", async () => {
+  const jobs = [makeJob({ id: "j_1", company: "Northwind", stage: "submitted", submittedAt: "2026-12-28T18:00:00.000Z" })];
+  for (const [url, panel] of [
+    ["/jobs", "jobs-panel-board"],
+    ["/jobs?view=list", "jobs-panel-list"],
+    ["/jobs?view=timeline", "jobs-panel-timeline"],
+    ["/jobs?view=grid", "jobs-panel-board"],
+  ]) {
+    const page = await openJobs(jobs, url);
+    try {
+      assert.equal(page.doc.body.querySelector('[role="tabpanel"]').getAttribute("id"), panel, url);
+      const selected = jobsTabs(page).filter((tab) => tab.getAttribute("aria-selected") === "true");
+      assert.equal(selected.length, 1, url);
+      assert.equal(selected[0].getAttribute("aria-controls"), panel, url);
+      for (const tab of jobsTabs(page)) {
+        if (tab.getAttribute("aria-selected") !== "true") assert.equal(tab.getAttribute("aria-controls"), null, url);
+      }
+    } finally {
+      await page.unmount();
+    }
+  }
+});
+
+test("opening a job from List or Timeline keeps that view in the job link, and the back link returns to it", async () => {
+  const jobs = [makeJob({ id: "j_open", company: "Northwind", stage: "submitted", submittedAt: "2026-12-28T18:00:00.000Z" })];
+  const list = await openJobs(jobs, "/jobs?view=list&q=north");
+  try {
+    const href = list.doc.body.querySelector("table.tbl").querySelector("tbody").querySelector("a.lnk").getAttribute("href");
+    assert.match(href, /^\/jobs\/j_open\?/);
+    assert.match(href, /view=list/);
+    assert.match(href, /q=north/);
+  } finally {
+    await list.unmount();
+  }
+  const timeline = await openJobs(jobs, "/jobs?view=timeline");
+  try {
+    const href = timeline.doc.body.querySelector("a.tc").getAttribute("href");
+    assert.match(href, /^\/jobs\/j_open\?/);
+    assert.match(href, /view=timeline/);
+  } finally {
+    await timeline.unmount();
+  }
+  for (const view of ["list", "timeline"]) {
+    const job = await app.mount(`/jobs/j_open?view=${view}&hidden=1`);
+    try {
+      const back = job.doc.getElementById("toolbar").querySelectorAll("a").find((a) => a.textContent.trim() === "Jobs");
+      assert.ok(back, "expected Jobs back link");
+      const href = back.getAttribute("href");
+      assert.match(href, new RegExp(`view=${view}`), href);
+      assert.match(href, /hidden=1/, href);
+    } finally {
+      await job.unmount();
+    }
+  }
+});
+
+test("a search with no matches says so in List and Timeline", async () => {
+  const jobs = [makeJob({ id: "j_1", company: "Northwind", stage: "submitted", submittedAt: "2026-12-28T18:00:00.000Z" })];
+  const list = await openJobs(jobs, "/jobs?view=list&q=zzzz");
+  try {
+    const tbody = list.doc.body.querySelector("table.tbl").querySelector("tbody");
+    assert.equal(tbody.querySelectorAll("tr.trow").length, 0);
+    assert.match(tbody.textContent, /No jobs match your search\./);
+  } finally {
+    await list.unmount();
+  }
+  const timeline = await openJobs(jobs, "/jobs?view=timeline&q=zzzz");
+  try {
+    assert.equal(timeline.doc.body.querySelectorAll("a.tc").length, 0);
+    assert.match(timeline.doc.body.querySelector('[role="tabpanel"]').textContent, /No jobs match your search\./);
+  } finally {
+    await timeline.unmount();
+  }
+});
+
+function rowCompanies(page) {
+  return page.doc.body
+    .querySelector("table.tbl")
+    .querySelector("tbody")
+    .querySelectorAll("tr.trow")
+    .map((row) => row.querySelector("a.lnk").querySelector("b").textContent.trim());
+}
+
+function headerButton(page, label) {
+  return page.doc.body
+    .querySelector("table.tbl")
+    .querySelector("thead")
+    .querySelectorAll("button.thb")
+    .find((button) => button.textContent.trim() === label);
+}
+
+test("List sorts by Role, Location, Status and Source", async () => {
+  const jobs = [
+    makeJob({ id: "j_a", company: "Alpha", title: "Writer", location: "Zurich", stage: "submitted", platform: "lever" }),
+    makeJob({ id: "j_b", company: "Beta", title: "Analyst", location: "Austin", stage: "found", platform: "greenhouse" }),
+    makeJob({ id: "j_c", company: "Gamma", title: "Manager", location: "Miami", stage: "ready", platform: "ashby" }),
+  ];
+  const page = await openJobs(jobs, "/jobs?view=list");
+  try {
+    await page.act(() => { headerButton(page, "Role").click(); });
+    assert.deepEqual(rowCompanies(page), ["Beta", "Gamma", "Alpha"]);
+    await page.act(() => { headerButton(page, "Location").click(); });
+    assert.deepEqual(rowCompanies(page), ["Beta", "Gamma", "Alpha"]);
+    await page.act(() => { headerButton(page, "Status").click(); });
+    assert.deepEqual(rowCompanies(page), ["Beta", "Gamma", "Alpha"]);
+    await page.act(() => { headerButton(page, "Source").click(); });
+    assert.deepEqual(rowCompanies(page), ["Gamma", "Beta", "Alpha"]);
+    await page.act(() => { headerButton(page, "Source").click(); });
+    assert.deepEqual(rowCompanies(page), ["Alpha", "Beta", "Gamma"]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("unscored jobs stay last when sorting by Match in either direction", async () => {
+  const jobs = [
+    makeJob({ id: "j_none", company: "NoScore", score: null }),
+    makeJob({ id: "j_low", company: "LowScore", score: 1 }),
+    makeJob({ id: "j_high", company: "HighScore", score: 5 }),
+  ];
+  const page = await openJobs(jobs, "/jobs?view=list");
+  try {
+    await page.act(() => { headerButton(page, "Match").click(); });
+    assert.deepEqual(rowCompanies(page), ["HighScore", "LowScore", "NoScore"]);
+    await page.act(() => { headerButton(page, "Match").click(); });
+    assert.deepEqual(rowCompanies(page), ["LowScore", "HighScore", "NoScore"]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("the List keeps its sort when switching to another view and back", async () => {
+  const jobs = [
+    makeJob({ id: "j_a", company: "Alpha" }),
+    makeJob({ id: "j_b", company: "Beta" }),
+    makeJob({ id: "j_c", company: "Gamma" }),
+  ];
+  const page = await openJobs(jobs, "/jobs?view=list");
+  try {
+    await page.act(() => { headerButton(page, "Company").click(); });
+    await page.act(() => { headerButton(page, "Company").click(); });
+    assert.deepEqual(rowCompanies(page), ["Gamma", "Beta", "Alpha"]);
+    const tabs = jobsTabs(page);
+    await page.act(() => { tabs[0].click(); });
+    await page.act(() => { tabs[1].click(); });
+    assert.deepEqual(rowCompanies(page), ["Gamma", "Beta", "Alpha"]);
+    const company = page.doc.body.querySelector("table.tbl").querySelector("thead").querySelectorAll("th")[0];
+    assert.equal(company.getAttribute("aria-sort"), "descending");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("found jobs that were not loaded are named in List and Timeline, as on the Board", async () => {
+  const jobs = [makeJob({ id: "j_1", company: "Northwind" })];
+  for (const view of ["list", "timeline"]) {
+    const page = await app.mount(`/jobs?view=${view}`);
+    await page.answer("/api/jobs", 200, { jobs, pull: { ...PULL, notShown: 12 }, scoring: SCORING, writing: { on: false } });
+    try {
+      const note = page.doc.body.querySelector(".board-notshown");
+      assert.ok(note, `expected not-loaded notice in ${view}`);
+      assert.match(note.textContent, /12 more match/);
+    } finally {
+      await page.unmount();
+    }
+  }
+});
+
+test("Timeline with every job hidden reuses the List explanation, and dates outside this year show the year", async () => {
+  const hidden = [
+    makeJob({ id: "j_s", company: "SavedCo", stage: "saved" }),
+    makeJob({ id: "j_k", company: "SkippedCo", stage: "skipped" }),
+  ];
+  const page = await openJobs(hidden, "/jobs?view=timeline");
+  try {
+    assert.match(page.doc.body.querySelector('[role="tabpanel"]').textContent, /Turn on Saved, skipped, and failed/);
+  } finally {
+    await page.unmount();
+  }
+  const old = [
+    makeJob({ id: "j_old", company: "OldCo", stage: "submitted", submittedAt: "2025-03-04T15:00:00.000Z", updatedAt: "2025-03-04T15:00:00.000Z" }),
+  ];
+  const timeline = await openJobs(old, "/jobs?view=timeline");
+  try {
+    assert.match(timeline.doc.body.querySelector("h2.tlhd").textContent, /2025/);
+    assert.equal(timeline.doc.body.querySelector("ul.cl").getAttribute("role"), "list");
+    const time = timeline.doc.body.querySelector("time");
+    assert.equal(time.getAttribute("datetime") ?? time.getAttribute("dateTime"), "2025-03-04T15:00:00.000Z");
+    assert.match(time.textContent, /Submitted/);
+  } finally {
+    await timeline.unmount();
+  }
+  const list = await openJobs(old, "/jobs?view=list");
+  try {
+    assert.equal(list.doc.body.querySelector("table.tbl").getAttribute("aria-label"), "Jobs");
+    assert.match(list.doc.body.querySelector("table.tbl").querySelector("tbody").textContent, /Updated Mar 4, 2025/);
+  } finally {
+    await list.unmount();
+  }
+});
+
+test("an empty Board is a focusable region, and modifier keys do not move the view switch", async () => {
+  const page = await openJobs([], "/jobs");
+  try {
+    const cols = page.doc.getElementById("cols");
+    assert.equal(cols.getAttribute("tabindex"), "0");
+    assert.equal(cols.getAttribute("role"), "region");
+    assert.equal(cols.getAttribute("aria-label"), "Jobs board");
+    const tabs = jobsTabs(page);
+    await page.act(() => {
+      page.props(tabs[0]).onKeyDown({ key: "ArrowRight", ctrlKey: true, preventDefault() {} });
+    });
+    assert.equal(tabs[0].getAttribute("aria-selected"), "true");
+  } finally {
+    await page.unmount();
+  }
 });

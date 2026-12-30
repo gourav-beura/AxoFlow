@@ -1,17 +1,19 @@
-import { useMemo, type CSSProperties } from "react";
+import { useMemo, useRef, type CSSProperties } from "react";
 import { Link } from "react-router";
 import type { Job } from "../../api/types.ts";
 import { StatusChip } from "../../components/Chip.tsx";
 import { CompanyMark } from "../../components/CompanyMark.tsx";
-import { applicationHref } from "../../components/hiddenFilter.ts";
 import { platformName } from "../../components/homeFilter.ts";
 import { jobStatus } from "../../components/jobStatus.ts";
+import { jobHrefInView, listEmptyMessage } from "./JobsListView.tsx";
+
+type DayJob = { readonly job: Job; readonly timestamp: number; readonly timeLabel: string; readonly iso: string };
 
 type DayGroup = {
   readonly key: string;
   readonly label: string;
   readonly isToday: boolean;
-  readonly jobs: readonly { readonly job: Job; readonly timestamp: number; readonly timeLabel: string }[];
+  readonly jobs: readonly DayJob[];
 };
 
 function localDayKey(date: Date): string {
@@ -22,7 +24,9 @@ function localDayKey(date: Date): string {
 }
 
 function formatDayLabel(date: Date): string {
-  return date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  const options: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" };
+  if (date.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
+  return date.toLocaleDateString("en-US", options);
 }
 
 function formatTimeLabel(date: Date): string {
@@ -31,10 +35,7 @@ function formatTimeLabel(date: Date): string {
 
 function groupBySubmittedDay(jobs: readonly Job[]): { readonly days: readonly DayGroup[]; readonly undatedCount: number } {
   const todayKey = localDayKey(new Date());
-  const buckets = new Map<
-    string,
-    { label: string; isToday: boolean; items: { job: Job; timestamp: number; timeLabel: string }[] }
-  >();
+  const buckets = new Map<string, { label: string; isToday: boolean; items: DayJob[] }>();
   let undatedCount = 0;
 
   for (const job of jobs) {
@@ -51,14 +52,10 @@ function groupBySubmittedDay(jobs: readonly Job[]): { readonly days: readonly Da
     const key = localDayKey(parsed);
     let bucket = buckets.get(key);
     if (bucket === undefined) {
-      bucket = {
-        label: formatDayLabel(parsed),
-        isToday: key === todayKey,
-        items: [],
-      };
+      bucket = { label: formatDayLabel(parsed), isToday: key === todayKey, items: [] };
       buckets.set(key, bucket);
     }
-    bucket.items.push({ job, timestamp, timeLabel: formatTimeLabel(parsed) });
+    bucket.items.push({ job, timestamp, timeLabel: formatTimeLabel(parsed), iso: job.submittedAt });
   }
 
   const days: DayGroup[] = Array.from(buckets.entries())
@@ -73,24 +70,36 @@ function groupBySubmittedDay(jobs: readonly Job[]): { readonly days: readonly Da
   return { days, undatedCount };
 }
 
+function undatedSentence(count: number): string {
+  return `${String(count)} ${count === 1 ? "job has" : "jobs have"} no recorded submission date.`;
+}
+
 export function JobsTimelineView({
   jobs,
+  totalJobs,
   searching,
+  showHidden,
   search,
 }: {
   readonly jobs: readonly Job[];
+  readonly totalJobs: number;
   readonly searching: boolean;
+  readonly showHidden: boolean;
   readonly search: string;
 }) {
   const { days, undatedCount } = useMemo(() => groupBySubmittedDay(jobs), [jobs]);
+  const latestDay = useRef<HTMLElement>(null);
 
   if (days.length === 0) {
-    const message =
-      searching && jobs.length === 0
-        ? "No jobs match your search."
-        : undatedCount > 0
-          ? `No submitted applications yet. ${String(undatedCount)} ${undatedCount === 1 ? "job has" : "jobs have"} no submitted date yet, so the timeline stays empty until an application is sent.`
-          : "No submitted applications yet. Jobs appear on the timeline once they have a submitted date.";
+    let message: string;
+    if (jobs.length === 0 && (searching || totalJobs > 0)) {
+      // Nothing matches, or every job is hidden: say the same as the List.
+      message = listEmptyMessage(searching, totalJobs, showHidden);
+    } else if (undatedCount > 0) {
+      message = `No submitted dates yet. ${undatedSentence(undatedCount)}`;
+    } else {
+      message = "No submitted dates yet. Jobs appear on the timeline once they have a submitted date.";
+    }
     return (
       <div className="card cardp tl-empty">
         <p className="empty">{message}</p>
@@ -99,29 +108,54 @@ export function JobsTimelineView({
   }
 
   return (
-    <>
+    <div className="tlstack">
+      <div className="tlbar">
+        {undatedCount > 0 ? (
+          <p className="small tl-note">
+            {undatedCount} {undatedCount === 1 ? "job" : "jobs"} without a submitted date{" "}
+            {undatedCount === 1 ? "is" : "are"} not placed on the timeline.
+          </p>
+        ) : (
+          <span />
+        )}
+        {days.length > 1 ? (
+          <button
+            type="button"
+            className="btn sec tl-latest"
+            onClick={() => {
+              latestDay.current?.scrollIntoView({ block: "nearest", inline: "end" });
+            }}
+          >
+            Go to latest
+          </button>
+        ) : null}
+      </div>
       <div className="tlw">
-        {days.map((day) => (
+        {days.map((day, index) => (
           <section
             key={day.key}
+            ref={index === days.length - 1 ? latestDay : undefined}
             className={day.isToday ? "tld today" : "tld"}
             aria-label={day.isToday ? `${day.label}, Today` : day.label}
           >
             <div className="tlh">
-              <span>
+              <h2 className="tlhd">
                 {day.label}
                 {day.isToday ? " · Today" : ""}
+              </h2>
+              <span>
+                {day.jobs.length}
+                <span className="sr"> {day.jobs.length === 1 ? "job" : "jobs"}</span>
               </span>
-              <span>{day.jobs.length}</span>
             </div>
-            <ul className="cl">
-              {day.jobs.map(({ job, timeLabel }) => {
+            <ul className="cl" role="list">
+              {day.jobs.map(({ job, timeLabel, iso }) => {
                 const company = job.company ?? platformName(job.platform);
                 const status = jobStatus(job);
                 const style = { "--st": `var(--dot-${status.tone})` } as CSSProperties;
                 return (
                   <li key={job.id}>
-                    <Link to={applicationHref(job.id, search)} data-job={job.id} className="tc" style={style}>
+                    <Link to={jobHrefInView(job.id, search, "timeline")} data-job={job.id} className="tc" style={style}>
                       <span className="kh">
                         <CompanyMark name={company} />
                         <span className="kn">
@@ -130,7 +164,10 @@ export function JobsTimelineView({
                         </span>
                       </span>
                       <StatusChip status={status} />
-                      <span className="small">{timeLabel}</span>
+                      <time className="small" dateTime={iso}>
+                        <span className="sr">Submitted </span>
+                        {timeLabel}
+                      </time>
                     </Link>
                   </li>
                 );
@@ -139,12 +176,6 @@ export function JobsTimelineView({
           </section>
         ))}
       </div>
-      {undatedCount > 0 ? (
-        <p className="small tl-note">
-          {undatedCount} {undatedCount === 1 ? "job" : "jobs"} without a submitted date{" "}
-          {undatedCount === 1 ? "is" : "are"} not placed on the timeline.
-        </p>
-      ) : null}
-    </>
+    </div>
   );
 }

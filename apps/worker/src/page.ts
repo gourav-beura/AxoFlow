@@ -29,7 +29,7 @@ export function guard({ captcha, toggle }: { captcha: readonly string[]; toggle:
       return lifted;
     },
     set(value: boolean) {
-      lifted = value === true;
+      lifted = value;
     },
   });
   window.addEventListener(
@@ -48,7 +48,10 @@ export function guard({ captcha, toggle }: { captcha: readonly string[]; toggle:
     terminate(): void {}
   }
   Object.defineProperty(window, "Worker", { value: Idle, writable: false, configurable: false });
+  // Saved before the guard replaces them. Calling through the prototype later would recurse into the guard.
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the native submit is saved before the guard replaces it
   const nativeSubmit = HTMLFormElement.prototype.submit;
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the native requestSubmit is saved before the guard replaces it
   const nativeRequestSubmit = HTMLFormElement.prototype.requestSubmit;
   Object.defineProperty(HTMLFormElement.prototype, "submit", {
     value(this: HTMLFormElement): void {

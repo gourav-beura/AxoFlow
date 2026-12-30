@@ -5,8 +5,8 @@ import type { Control, Kind } from "./types.ts";
 
 /**
  * Runs before any of the page's scripts, in every frame: WebRTC is removed everywhere, and outside CAPTCHA frames a
- * form cannot be submitted. A take-over lifts that and sets it again with an event named `toggle`, a word that the page
- * cannot guess. The network checks stand whether or not this does (docs/adr/0065-take-over.md).
+ * form cannot be submitted. A take-over lifts that and sets it again on a window property named `toggle`, a word that
+ * the page cannot guess. The network checks stand whether or not this does (docs/adr/0065-take-over.md).
  */
 export function guard({ captcha, toggle }: { captcha: readonly string[]; toggle: string }): void {
   const gone = [
@@ -22,8 +22,15 @@ export function guard({ captcha, toggle }: { captcha: readonly string[]; toggle:
   const host = location.hostname;
   if (captcha.some((name) => (name.startsWith("*.") ? host.endsWith(name.slice(1)) : host === name))) return;
   let lifted = false;
-  window.addEventListener(toggle, (event) => {
-    lifted = (event as CustomEvent<boolean>).detail;
+  Object.defineProperty(window, toggle, {
+    configurable: false,
+    enumerable: false,
+    get() {
+      return lifted;
+    },
+    set(value: boolean) {
+      lifted = value === true;
+    },
   });
   window.addEventListener(
     "submit",
@@ -41,16 +48,22 @@ export function guard({ captcha, toggle }: { captcha: readonly string[]; toggle:
     terminate(): void {}
   }
   Object.defineProperty(window, "Worker", { value: Idle, writable: false, configurable: false });
-  for (const name of ["submit", "requestSubmit"] as const) {
-    const own = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name)?.value as (...args: unknown[]) => void;
-    Object.defineProperty(HTMLFormElement.prototype, name, {
-      value(this: HTMLFormElement, ...args: unknown[]): void {
-        if (lifted) Reflect.apply(own, this, args);
-      },
-      writable: false,
-      configurable: false,
-    });
-  }
+  const nativeSubmit = HTMLFormElement.prototype.submit;
+  const nativeRequestSubmit = HTMLFormElement.prototype.requestSubmit;
+  Object.defineProperty(HTMLFormElement.prototype, "submit", {
+    value(this: HTMLFormElement): void {
+      if (lifted) nativeSubmit.call(this);
+    },
+    writable: false,
+    configurable: false,
+  });
+  Object.defineProperty(HTMLFormElement.prototype, "requestSubmit", {
+    value(this: HTMLFormElement, submitter?: HTMLElement): void {
+      if (lifted) nativeRequestSubmit.call(this, submitter);
+    },
+    writable: false,
+    configurable: false,
+  });
   Object.defineProperty(window, "open", { value: () => null, writable: false, configurable: false });
   // With three arguments, `document.open` opens a window too. A window that got past this is held by the browser's check,
   // and its opener waits with it.
@@ -65,9 +78,9 @@ export function guard({ captcha, toggle }: { captcha: readonly string[]; toggle:
   Object.defineProperty(Navigator.prototype, "sendBeacon", { value: () => false, writable: false, configurable: false });
 }
 
-/** Tells the guard of one frame whether the lift holds. The only event the worker itself raises in a page. */
+/** Tells the guard of one frame whether the lift holds. The only write the worker itself makes on the page. */
 export function setGuard({ name, detail }: { name: string; detail: boolean }): void {
-  window.dispatchEvent(new CustomEvent(name, { detail }));
+  (window as unknown as Record<string, boolean>)[name] = detail;
 }
 
 export interface ReadField {

@@ -242,7 +242,7 @@ export function TakeOverView({
     return () => {
       for (const element of hidden) element.removeAttribute("inert");
     };
-  }, [full]);
+  }, [full, root]);
 
   const latest = useRef(hands);
   useLayoutEffect(() => { latest.current = hands; });

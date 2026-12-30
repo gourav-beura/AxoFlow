@@ -1,9 +1,11 @@
-import { useMemo, useRef } from "react";
-import { useLocation } from "react-router";
-import { getFill, getJobs, queueJob, takeBackJob, type Failure } from "../../api/client.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useLocation, useNavigate } from "react-router";
+import { getFill, getFills, getJobs, queueJob, takeBackJob, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { loadDashboard } from "../../api/load.ts";
 import type { Job, Pull, Scoring } from "../../api/types.ts";
+import { isRunning } from "../../components/fills.ts";
+import { homeFilters, homeJobHref } from "../../components/homeFilter.ts";
 import { isBeingWritten } from "../../components/jobStatus.ts";
 import { KeepFocus } from "../../components/KeepFocus.tsx";
 import { REFRESH_INTERVAL_MS, WRITING_INTERVAL_MS } from "../../components/liveResource.ts";
@@ -75,8 +77,34 @@ const SENDS = { queue: queueJob, "take-back": takeBackJob };
 
 function HomeStateView({ state, retry, onUpdated }: StateProps) {
   const search = useLocation().search;
+  const navigate = useNavigate();
+  const searchRef = useRef(search);
+  useLayoutEffect(() => { searchRef.current = search; }, [search]);
+  const liveAbort = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => { liveAbort.current?.abort(); }, []);
+
+  // Single Greenhouse Apply opens the Live tab only when that press started or queued a fill.
+  const onSingleQueued = (job: Job): void => {
+    if (job.platform.toLowerCase() !== "greenhouse") return;
+    liveAbort.current?.abort();
+    const controller = new AbortController();
+    liveAbort.current = controller;
+    void getFills({ signal: controller.signal }).then((outcome) => {
+      if (controller.signal.aborted || !outcome.ok) return;
+      if (outcome.value.fills.some((row) => row.jobId === job.id && isRunning(row.state))) {
+        void navigate(`${homeJobHref(job.id, homeFilters(searchRef.current))}&tab=live`);
+      }
+    });
+  };
+
   usePageStatus(loadStatusText(state));
-  const { jobs, queue } = useApplyQueue(state.status === "ready" ? state.value.jobs : NO_JOBS, onUpdated, SENDS, "list");
+  const { jobs, queue } = useApplyQueue(
+    state.status === "ready" ? state.value.jobs : NO_JOBS,
+    onUpdated,
+    SENDS,
+    "list",
+    onSingleQueued,
+  );
   useMood(moodFor(state, jobs));
   return (
     <KeepFocus ready={state.status === "ready"}>

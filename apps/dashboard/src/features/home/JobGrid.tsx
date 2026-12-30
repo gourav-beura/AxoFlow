@@ -9,6 +9,7 @@ import { ScoreRing } from "../../components/ScoreRing.tsx";
 import { ApplyActions } from "../../components/ApplyActions.tsx";
 import type { ApplyQueue } from "../../components/applyQueue.ts";
 import { jobText } from "./jobText.ts";
+import { isSelectable } from "./selection.ts";
 
 // A found job that can be added shows Apply, and no Found chip. Every other card names its status in the header.
 function showHeaderStatus(job: Job, queue: ApplyQueue<Job> | undefined): boolean {
@@ -21,21 +22,39 @@ export function JobGrid({
   filters,
   added,
   queue,
+  selected,
+  onToggle,
 }: {
   readonly jobs: readonly Job[];
   readonly filters: HomeFilters;
   readonly added: readonly string[];
   // Passed in by the live page only, so a sample build has no button and sends nothing.
   readonly queue: ApplyQueue<Job> | undefined;
+  readonly selected: ReadonlySet<string>;
+  readonly onToggle: (id: string) => void;
 }) {
   return (
     <div className="jg">
       {jobs.map((job) => {
         const text = jobText(job, filters.location);
         const reason = job.match === null ? "" : cardReason(job.match);
+        const selectable = isSelectable(job, queue);
+        const picked = selectable && selected.has(job.id);
+        const classes = ["card", "jc", added.includes(job.id) ? "added" : "", picked ? "picked" : ""].filter(Boolean).join(" ");
         return (
-          <article key={job.id} className={added.includes(job.id) ? "card jc added" : "card jc"}>
+          <article key={job.id} className={classes}>
             <div className="jc-h">
+              {selectable ? (
+                <label className="pick">
+                  <input
+                    type="checkbox"
+                    data-select={job.id}
+                    checked={picked}
+                    aria-label={`Select ${text.title} at ${text.name}`}
+                    onChange={() => { onToggle(job.id); }}
+                  />
+                </label>
+              ) : null}
               <CompanyMark name={text.name} />
               <b className="jc-co" title={text.name}>{text.name}</b>
               {showHeaderStatus(job, queue) ? (

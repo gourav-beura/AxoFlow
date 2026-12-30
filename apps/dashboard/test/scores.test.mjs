@@ -113,7 +113,7 @@ test("a card shows the ring and the reason, or says it is not scored", async () 
 test("the list has a Match column", async () => {
   const page = await open([job("a", 4), job("b", null)], "/?view=list");
   const headings = page.doc.body.querySelectorAll("th").map((th) => th.textContent);
-  assert.deepEqual(headings, ["Position", "Source", "Match", "Location", "Status", "Found"]);
+  assert.deepEqual(headings, ["Select", "Position", "Source", "Match", "Location", "Status", "Found", "Actions"]);
   assert.equal(page.doc.body.querySelector(".ring").textContent, "80%");
   assert.match(text(page), /Not scored/);
   await page.unmount();

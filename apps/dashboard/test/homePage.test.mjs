@@ -182,7 +182,7 @@ test("a card says one place and how many more, what it knows, and nothing invent
   assert.equal(card(first).querySelectorAll(".chip.gray").length, 1, "the Remote chip");
   assert.equal(card(first).querySelector("button").textContent, "Apply", "Apply is the only primary action");
   assert.equal(card(first).querySelectorAll("button.pri, a.btn.pri").length, 1);
-  assert.equal(card(first).querySelectorAll("input").length, 0);
+  assert.equal(card(first).querySelectorAll("input[data-select]").length, 1, "eligible card has its selection checkbox");
   assert.match(second.textContent, /Location not stated/);
   assert.match(second.textContent, /Workday posting/);
   assert.equal(card(second).querySelector(".jc-co").textContent, "Workday", "no company: the platform's name");
@@ -231,13 +231,8 @@ test("nothing from the prototype that needs a made-up value or does nothing", as
       view,
     );
     const names = page.doc.getElementById("content").querySelectorAll("button").map((b) => b.textContent);
-    // A found job's one action is Apply, on its card only.
-    // Run now sits under the search line, and a found job's one action is Apply, on its card only.
-    assert.deepEqual(
-      names,
-      view === "Cards" ? ["Remote only", "Cards", "List", "Run now", "Apply"] : ["Remote only", "Cards", "List", "Run now"],
-      view,
-    );
+    // Run now sits under the search line, and a found job's one action is Apply, in both Cards and List views.
+    assert.deepEqual(names, ["Remote only", "Cards", "List", "Run now", "Apply"], view);
   }
   await page.unmount();
 });
@@ -290,7 +285,7 @@ test("cards and list show the same jobs, mark the pressed view and give one link
   assert.deepEqual(rows.map((row) => row.querySelectorAll("a").length), [1, 1, 1]);
   assert.deepEqual(
     page.doc.body.querySelectorAll("th").map((th) => th.textContent),
-    ["Position", "Source", "Match", "Location", "Status", "Found"],
+    ["Select", "Position", "Source", "Match", "Location", "Status", "Found", "Actions"],
   );
   assert.equal(links(page)[0].getAttribute("href"), "/jobs/j0?from=home&q=co&view=list");
   await page.click(page.button("Cards"));
@@ -574,7 +569,7 @@ test("the list's Source and Location cells read as the card does", async () => {
   );
   const cells = () =>
     page.doc.body.querySelectorAll("tbody")[0].querySelectorAll("tr").map((row) => {
-      const [, source, , location] = row.querySelectorAll("td");
+      const [, , source, , location] = row.querySelectorAll("td");
       return [source.textContent, location.textContent.trim(), location.querySelectorAll(".chip.gray").length];
     });
   assert.deepEqual(cells(), [

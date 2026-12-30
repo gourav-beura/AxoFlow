@@ -388,7 +388,7 @@ test("a queued job does not count as a match of the latest search", async () => 
 test("the list view, the board and the job page say Queued and that nothing is applied", async () => {
   const table = await open([queued("1")], "/?view=list");
   assert.match(content(table), /Queued ?Not applied yet/);
-  assert.equal(takeBack(table, "1"), undefined);
+  assert.ok(takeBack(table, "1"), "list row offers Take back for a queued job");
   await table.unmount();
 
   const board = await open([queued("1"), job("2", { stage: "shortlisted", applyQueue: "not_offered" })], "/jobs");

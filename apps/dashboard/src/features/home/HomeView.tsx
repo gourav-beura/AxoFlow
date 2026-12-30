@@ -20,9 +20,12 @@ import { Counter } from "../../components/react-bits/Counter.tsx";
 import { SpotlightCard } from "../../components/react-bits/SpotlightCard.tsx";
 import { Toast } from "../../components/Toast.tsx";
 import type { ApplyQueue } from "../../components/applyQueue.ts";
+import { BatchConfirmDialog } from "./BatchConfirmDialog.tsx";
 import { Filters, SearchField } from "./Filters.tsx";
 import { JobGrid } from "./JobGrid.tsx";
 import { JobTable } from "./JobTable.tsx";
+import { BATCH_CAP, isSelectable, orderedSelection } from "./selection.ts";
+import { SelectionBar } from "./SelectionBar.tsx";
 
 // Where Home was last left. In memory only.
 let left: { readonly query: string; readonly top: number } | undefined;
@@ -135,6 +138,10 @@ export function HomeView({
   const filters = state.filters;
   // The jobs that "Show more" has just added. Held by ID, so a refresh that moves the others does not fade them in.
   const [added, setAdded] = useState<readonly string[]>([]);
+  // Selected eligible job IDs, in memory only (not written to URL or browser storage).
+  const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
+  const [confirming, setConfirming] = useState(false);
+  const applySelectedButton = useRef<HTMLButtonElement>(null);
 
   const change = (next: Partial<HomeFilters>, addedIds: readonly string[] = []): void => {
     // A new search or filter starts again at the first jobs; a change of view keeps the number shown.
@@ -155,6 +162,40 @@ export function HomeView({
   const notShown = pull?.notShown ?? 0;
   const sources = [...new Set([...listed.map((job) => job.platform), ...(filters.source === "" ? [] : [filters.source])])]
     .sort((a, b) => a.localeCompare(b));
+
+  const eligibleIds = new Set(listed.filter((job) => isSelectable(job, queue)).map((job) => job.id));
+  const selected = new Set(selectedIds.filter((id) => eligibleIds.has(id)));
+  const selectedJobs = orderedSelection(selected, matching, listed);
+  const matchingIds = new Set(matching.map((job) => job.id));
+  const hiddenSelected = selectedJobs.filter((job) => !matchingIds.has(job.id)).length;
+
+  const toggleSelect = (id: string): void => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const clearSelection = (): void => {
+    setSelectedIds([]);
+    setConfirming(false);
+  };
+
+  const startBatch = (): void => {
+    if (queue === undefined || selectedJobs.length === 0 || selectedJobs.length > BATCH_CAP || queue.batching) return;
+    if (selectedJobs.length === 1) {
+      const only = selectedJobs[0];
+      if (only !== undefined) queue.press(only, "queue");
+      return;
+    }
+    setConfirming(true);
+  };
+
+  const runConfirmedBatch = (): void => {
+    setConfirming(false);
+    if (queue === undefined || selectedJobs.length === 0 || selectedJobs.length > BATCH_CAP || queue.batching) return;
+    queue.pressBatch(selectedJobs, (succeededIds) => {
+      const done = new Set(succeededIds);
+      setSelectedIds((prev) => prev.filter((id) => !done.has(id)));
+    });
+  };
 
   useKeptPlace(homeQuery(filters));
   const searchField = useRef<HTMLInputElement>(null);
@@ -188,7 +229,17 @@ export function HomeView({
         </p>
       ) : null}
       {filling}
-      {some && filters.view !== "list" ? applyNote : null}
+      {some ? applyNote : null}
+      {queue === undefined ? null : (
+        <SelectionBar
+          selectedCount={selectedJobs.length}
+          hiddenCount={hiddenSelected}
+          batching={queue.batching}
+          applyButtonRef={applySelectedButton}
+          onClear={clearSelection}
+          onApply={startBatch}
+        />
+      )}
       {!some ? (
         <SpotlightCard className="card cardp home-empty">
           <Axolotl size={72} />
@@ -210,9 +261,23 @@ export function HomeView({
           </button>
         </SpotlightCard>
       ) : filters.view === "list" ? (
-        <JobTable jobs={shown} filters={filters} added={added} />
+        <JobTable
+          jobs={shown}
+          filters={filters}
+          added={added}
+          queue={queue}
+          selected={selected}
+          onToggle={toggleSelect}
+        />
       ) : (
-        <JobGrid jobs={shown} filters={filters} added={added} queue={queue} />
+        <JobGrid
+          jobs={shown}
+          filters={filters}
+          added={added}
+          queue={queue}
+          selected={selected}
+          onToggle={toggleSelect}
+        />
       )}
       {some && rest > 0 ? (
         <div>
@@ -233,6 +298,16 @@ export function HomeView({
           {notShown.toLocaleString()} more {notShown === 1 ? "job that matches your answers is" : "jobs that match your answers are"}{" "}
           not loaded. Search, filters and sorting cover the {listed.length} loaded jobs only.
         </p>
+      ) : null}
+      {confirming && selectedJobs.length > 1 ? (
+        <BatchConfirmDialog
+          jobs={selectedJobs}
+          onCancel={() => {
+            setConfirming(false);
+            applySelectedButton.current?.focus({ preventScroll: true });
+          }}
+          onConfirm={runConfirmedBatch}
+        />
       ) : null}
       {queue === undefined ? null : (
         <p className="sr" data-said aria-live="polite">

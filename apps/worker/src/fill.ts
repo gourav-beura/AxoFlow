@@ -258,7 +258,7 @@ export class Fill {
     page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
     page.on("crash", () => void this.end("browser_crashed"));
     page.on("response", (response) => {
-      this.lift.answered(response.request().method(), response.url(), response.status());
+      if (this.lift.taken) this.lift.answered(response.request().method(), response.url(), response.status());
     });
     // A page that a submit opens starts blocked, as every page does.
     page.on("framenavigated", (frame) => {
@@ -315,8 +315,12 @@ export class Fill {
         request.method() === "POST" &&
         request.frame() === this.page?.mainFrame() &&
         this.upload.permits("page", request.method(), url, request.postDataBuffer(), this.upload.mainFrame);
-      if (!requestAllowed(hosts, request.method(), url) && !uploading() && !this.lift.permits(request.method(), url)) {
-        this.lift.refused(request.method(), url);
+      if (
+        !requestAllowed(hosts, request.method(), url) &&
+        !uploading() &&
+        !(this.lift.taken && this.lift.permits(request.method(), url))
+      ) {
+        if (this.lift.taken) this.lift.refused(request.method(), url);
         if (listed(parse(url)?.hostname ?? "", hosts.checks)) this.checkAsked = true;
         if (request.isNavigationRequest()) this.turnedAway += 1;
         await route.abort("blockedbyclient");
@@ -329,7 +333,7 @@ export class Fill {
         const stays =
           frame.page() !== this.page ||
           (this.formRead &&
-            !this.lift.navigable(url) &&
+            !(this.lift.taken && this.lift.navigable(url)) &&
             (frame === main ||
               !(isCaptchaUrl(hosts, url) && (frame.url() === "" || frame.url() === "about:blank" || isCaptchaUrl(hosts, frame.url())))));
         if (stays) {

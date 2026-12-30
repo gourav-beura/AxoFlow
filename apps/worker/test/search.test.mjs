@@ -209,9 +209,35 @@ describe("a search box", () => {
   }
 
   it("chooses a menu's option that is drawn again just before the click", async () => {
-    const { field, shown } = await fill("menu", { "": ["Yes", "No"] }, { choose: ["Yes"] }, { menu: true, redraw: true });
-    assert.equal(field.status, "filled", JSON.stringify(field));
-    assert.equal(shown, "Yes");
+    // FAST menuWait is 500 ms. The fixture redraws the option on the first matches() just before the click, and that
+    // stale click can take about 400 ms, so the retry often starts after the 500 ms window. Production menuWait is
+    // 2000 ms; only this test uses that wait, so the retry can read the list again. Other tests keep FAST.
+    const menuRun = await startWorker({ hosts: FORM_HOSTS, timings: { menuWait: 2000 } });
+    try {
+      const fields = `<label for="first_name">First Name*</label><input id="first_name">
+  <label for="email">Email*</label><input id="email" type="email">
+  ${search("place", { "": ["Yes", "No"] }, { menu: true, redraw: true })}
+  <label for="last_name">Last Name*</label><input id="last_name">`;
+      const id = await menuRun.start(site.address("menu", () => page("", fields)));
+      const report = await until(async () => {
+        const now = await menuRun.report(id);
+        return now.formVersion >= 1 ? now : null;
+      }, "reading");
+      const answer = await menuRun.call("PUT", `/fills/${id}/plan`, {
+        formVersion: report.formVersion,
+        values: [{ key: by(report, "place").key, choose: ["Yes"] }],
+        left: [],
+      });
+      assert.equal(answer.status, 204, JSON.stringify(answer.body));
+      const done = await menuRun.reaches(id, "done");
+      const field = by(done, "place");
+      const shown = await menuRun.page(id).evaluate(() => document.querySelector("#place")?.closest(".control")?.querySelector(".single")?.textContent ?? "");
+      await menuRun.call("DELETE", `/fills/${id}`, { reason: "finished" });
+      assert.equal(field.status, "filled", JSON.stringify(field));
+      assert.equal(shown, "Yes");
+    } finally {
+      await menuRun.close();
+    }
   });
 
   it("says that a result could not be clicked without blaming the city", async () => {

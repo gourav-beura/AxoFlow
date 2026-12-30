@@ -31,7 +31,7 @@ after(async () => {
  * `hang` names typed texts that never answer, so the search wait ends with no result. A non-empty prefix of one of
  * those texts also hangs, so a later keystroke cannot redraw the list. `late` shows those texts that long after the
  * first query, even if a later query has already been typed, and they stay listed. `wipe` redraws a list that says
- * there is no result that long after the late texts have been shown.
+ * there is no result as soon as the late texts have been shown, before the list can settle.
  */
 const search = (id, results, { delay = 0, busy = false, silent = false, open = null, linked = false, drop = false, redraw = false, shift = false, menu = false, hang = [], late = null, grow = null, wipe = null } = {}) => `<label for="${id}">Search*</label>
   <div class="control"><div class="value"><span class="single"></span><input id="${id}" role="combobox" autocomplete="off"></div></div>
@@ -46,7 +46,6 @@ const search = (id, results, { delay = 0, busy = false, silent = false, open = n
     let list = null;
     let pending;
     let lateTimer;
-    let wipeTimer;
     let redrawn = false;
     let shifted = false;
     let first = true;
@@ -101,10 +100,7 @@ const search = (id, results, { delay = 0, busy = false, silent = false, open = n
         lateTimer = setTimeout(() => {
           arrived = late.texts;
           show(arrived);
-          if (wipe !== null) {
-            clearTimeout(wipeTimer);
-            wipeTimer = setTimeout(() => { wiped = true; arrived = null; show([]); }, wipe.after);
-          }
+          if (wipe !== null) { wiped = true; arrived = null; show([]); }
         }, late.after);
       }
       if (wiped) { show([]); return; }
@@ -467,7 +463,7 @@ describe("a search box", () => {
     const { field, shown, typed } = await fill("late_wipe", {}, PLACE, {
       hang: ["Chicago", "Chicago IL"],
       late: { after: 2000, texts: [CITY] },
-      wipe: { after: 200 },
+      wipe: true,
     });
     assert.equal(field.status, "left_for_you", JSON.stringify(field));
     assert.equal(field.note, "no_result_in_time", JSON.stringify(field));

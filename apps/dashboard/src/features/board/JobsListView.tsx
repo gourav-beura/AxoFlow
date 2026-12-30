@@ -56,7 +56,8 @@ function formatShortDate(iso: string): string {
 
 function updateText(job: Job): string {
   if (isSubmitting(job)) return "Submitting";
-  if (job.activity !== null && job.activity !== "") return job.activity;
+  // The status chip already shows the activity for most jobs; the Update slot then keeps the actual date.
+  if (job.activity !== null && job.activity !== "" && jobStatus(job).label !== job.activity) return job.activity;
   const formatted = formatShortDate(job.updatedAt);
   return formatted === "" ? "Updated" : `Updated ${formatted}`;
 }
@@ -181,6 +182,7 @@ export function JobsListView({
 
   return (
     <div className="card tw board-tw" onFocus={revealFocused}>
+      <div className="jl-sort-label">Sort by</div>
       <table className="tbl board-tbl" aria-label="Jobs" role="table">
         <thead role="rowgroup">
           <tr role="row">
@@ -196,7 +198,7 @@ export function JobsListView({
                 </th>
               );
             })}
-            <th scope="col" role="columnheader">Update</th>
+            <th scope="col" role="columnheader" className="jl-update-head"><span className="jl-update-label">Update</span></th>
           </tr>
         </thead>
         <tbody role="rowgroup">
@@ -227,11 +229,13 @@ export function JobsListView({
                   <td role="cell" className="small jl-loc">
                     {(() => {
                       const place = job.location !== null ? job.location.trim() : "";
-                      const remoteText = place.toLowerCase() === "remote";
+                      const namedRemote = /(?:^|[^\p{L}\p{N}])remote(?:$|[^\p{L}\p{N}])/iu.test(place);
                       if (job.remote === true) {
+                        if (place.toLowerCase() === "remote") return <span className="chip gray">Remote</span>;
+                        if (namedRemote) return place;
                         return (
                           <>
-                            {place !== "" && !remoteText ? <>{place} </> : null}
+                            {place !== "" ? <>{place} </> : null}
                             <span className="chip gray">Remote</span>
                           </>
                         );

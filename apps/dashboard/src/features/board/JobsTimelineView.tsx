@@ -125,7 +125,16 @@ export function JobsTimelineView({
             onClick={() => {
               const heading = latestHeading.current;
               if (heading === null) return;
-              heading.scrollIntoView({ block: "start", inline: "nearest" });
+              // Scroll only the timeline, to the start of the day, so the whole section and the focus ring are visible.
+              const section = heading.closest("section");
+              const container = heading.closest(".tlw");
+              if (section !== null && container !== null) {
+                const outer = container.getBoundingClientRect();
+                const inner = section.getBoundingClientRect();
+                container.scrollTop += inner.top - outer.top - container.clientTop;
+                if (inner.left < outer.left) container.scrollLeft -= outer.left - inner.left;
+                else if (inner.right > outer.right) container.scrollLeft += inner.right - outer.right;
+              }
               heading.focus({ preventScroll: true });
             }}
           >

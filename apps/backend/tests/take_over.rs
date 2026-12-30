@@ -528,6 +528,24 @@ async fn asks(app: &App, id: i64) -> bool {
 }
 
 #[tokio::test]
+async fn fill_again_does_not_close_a_held_finished_form() {
+    let app = app("take over held done").await;
+    let id = pulled(&app, "9061").await;
+    assert_eq!(press(&app, id, "queue").await.status, 200);
+    reaches(&app, id, "needs_you", Some("captcha")).await;
+    app.worker.change("9061", |fill| fill.state = "done");
+    reaches(&app, id, "done", None).await;
+    let before = fill_of(&app, id).await;
+    assert_eq!(before["session"]["canTakeOver"], true);
+    let started = app.worker.lock().started;
+    let again = post_to(&app, id, "fill", &json!({})).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    assert_eq!(app.worker.lock().started, started);
+    assert_eq!(app.worker.of("9061").ended, None);
+    assert_eq!(fill_of(&app, id).await["session"]["canTakeOver"], true);
+}
+
+#[tokio::test]
 async fn taking_over_keeps_a_shortlisted_job_started_and_the_fill_offer() {
     let app = app("take over stays started").await;
     let id = held(&app, "9051").await;

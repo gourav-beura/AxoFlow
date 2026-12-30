@@ -2490,3 +2490,170 @@ textarea.inp {
   border-color: transparent;
   color: var(--orange-fg);
 }
+
+/* Jobs page Board / List / Timeline views (prototype v2: .seg, .tw, .tbl, .thb, .tlw, .tld, .tlh, .tc). */
+.seg button[aria-selected="true"] {
+  background: var(--surface);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+.seg button:focus-visible,
+.thb:focus-visible,
+.tc:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bpanel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.board-tw {
+  margin: 0 20px 20px;
+}
+.board-tbl th:nth-child(4) {
+  width: 140px;
+}
+.board-tbl th:nth-child(5) {
+  width: 100px;
+}
+.thb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.thb:hover {
+  color: var(--ink);
+  background: var(--fill);
+}
+.thb:active {
+  transform: scale(0.97);
+}
+.tlw {
+  flex: 1;
+  min-height: 340px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+  padding: 0 20px 20px;
+  overflow-x: auto;
+  align-items: start;
+}
+.tld {
+  background: var(--col);
+  border-radius: 12px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.tld.today {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.tlh {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 2px 4px;
+  font-weight: 600;
+}
+.tlh span:last-child {
+  font-size: 12px;
+  color: var(--sec);
+}
+.tld ul.cl {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tc {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--st, var(--line2));
+  color: var(--ink);
+  text-decoration: none;
+  text-align: left;
+}
+.tc:hover {
+  border-color: var(--line2);
+  border-left-color: var(--st, var(--line2));
+}
+.tc:active {
+  transform: scale(0.985);
+}
+.tc .kh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tc .kn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tc .kn b {
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.tc .kn .r {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sec);
+  overflow-wrap: anywhere;
+}
+.tc .chip {
+  align-self: flex-start;
+}
+.tl-empty {
+  margin: 0 20px 20px;
+}
+.tl-note {
+  margin: 0 20px 20px;
+}
+@media (max-width: 899px) {
+  .board-tw,
+  .tl-empty,
+  .tl-note {
+    margin: 0 16px 16px;
+  }
+  .tlw {
+    grid-template-columns: 1fr;
+    padding: 0 16px 16px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .thb,
+  .tc {
+    transition: transform 100ms ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thb:active,
+  .tc:active {
+    transform: none;
+    opacity: 0.7;
+  }
+}
+[data-reduced-motion="reduce"] .thb:active,
+[data-reduced-motion="reduce"] .tc:active {
+  transform: none;
+  opacity: 0.7;
+}

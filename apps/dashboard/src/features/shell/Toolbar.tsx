@@ -1,8 +1,8 @@
-import { useState, useSyncExternalStore, type Ref } from "react";
+import { useRef, useState, useSyncExternalStore, type KeyboardEvent, type Ref } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { Chip, StatusChip } from "../../components/Chip.tsx";
-import { filterQuery, includeHidden, jobsHref, searchText } from "../../components/hiddenFilter.ts";
+import { includeHidden, jobsHref, searchText } from "../../components/hiddenFilter.ts";
 import { homeHref, openedFromHome } from "../../components/homeFilter.ts";
 import { Icon } from "../../components/Icon.tsx";
 import type { JobReport } from "../../components/JobHeadingContext.tsx";
@@ -28,6 +28,82 @@ function useNarrow(): boolean {
   );
 }
 
+type JobsView = "board" | "list" | "timeline";
+
+const JOBS_VIEWS: readonly (readonly [JobsView, string])[] = [
+  ["board", "Board"],
+  ["list", "List"],
+  ["timeline", "Timeline"],
+];
+
+function jobsViewFromSearch(search: string): JobsView {
+  const value = new URLSearchParams(search).get("view");
+  return value === "list" || value === "timeline" ? value : "board";
+}
+
+function jobsParams(hidden: boolean, text: string, view: JobsView): string {
+  const query = new URLSearchParams();
+  if (hidden) query.set("hidden", "1");
+  if (text !== "") query.set("q", text);
+  if (view !== "board") query.set("view", view);
+  const encoded = query.toString();
+  return encoded === "" ? "" : `?${encoded}`;
+}
+
+// Switches between Board, List and Timeline on /jobs while preserving active search and hidden-jobs filters.
+function JobsViewSwitch() {
+  const [params, setParams] = useSearchParams();
+  const current = jobsViewFromSearch(params.toString());
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  function selectView(next: JobsView, moveFocus: boolean): void {
+    const search = params.toString();
+    setParams(jobsParams(includeHidden(search), searchText(search), next), { replace: true });
+    if (moveFocus) {
+      const index = JOBS_VIEWS.findIndex(([key]) => key === next);
+      tabRefs.current[index]?.focus();
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
+    const count = JOBS_VIEWS.length;
+    let nextIndex: number | undefined;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = (index + 1) % count;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") nextIndex = (index - 1 + count) % count;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = count - 1;
+    if (nextIndex === undefined) return;
+    const entry = JOBS_VIEWS[nextIndex];
+    if (entry === undefined) return;
+    event.preventDefault();
+    selectView(entry[0], true);
+  }
+
+  return (
+    <div className="seg" role="tablist" aria-label="Jobs view">
+      {JOBS_VIEWS.map(([key, label], index) => {
+        const active = current === key;
+        return (
+          <button
+            key={key}
+            ref={(element) => { tabRefs.current[index] = element; }}
+            type="button"
+            role="tab"
+            id={`jobs-tab-${key}`}
+            aria-controls={`jobs-panel-${key}`}
+            aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            onClick={() => { selectView(key, false); }}
+            onKeyDown={(event) => { onKeyDown(event, index); }}
+          >
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 // Filters the jobs already loaded. The text is held here while it is typed, and written to the address.
 function Search() {
   const [params, setParams] = useSearchParams();
@@ -41,8 +117,9 @@ function Search() {
         aria-label="Search jobs"
         value={value}
         onChange={(event) => {
+          const search = params.toString();
           setValue(event.target.value);
-          setParams(filterQuery(includeHidden(params.toString()), event.target.value), { replace: true });
+          setParams(jobsParams(includeHidden(search), event.target.value, jobsViewFromSearch(search)), { replace: true });
         }}
       />
     </label>
@@ -61,9 +138,11 @@ export function Toolbar({
 }) {
   const { pathname, search } = useLocation();
   const onJob = jobPath(pathname);
+  const onJobs = pathname === "/jobs" || pathname === "/jobs/";
   const fromHome = onJob && openedFromHome(search);
   const narrow = useNarrow();
-  const searchField = pathname === "/jobs" || pathname === "/jobs/" ? <Search /> : null;
+  const viewSwitch = onJobs ? <JobsViewSwitch /> : null;
+  const searchField = onJobs ? <Search /> : null;
   return (
     <header id="toolbar">
       {onJob ? (
@@ -79,6 +158,7 @@ export function Toolbar({
       <h1 id="view-heading" className="ttl" tabIndex={-1} ref={headingRef}>
         {title}
       </h1>
+      {narrow ? null : viewSwitch}
       {narrow ? null : searchField}
       {job === undefined ? null : (
         <>
@@ -98,7 +178,8 @@ export function Toolbar({
         <ThemeSwitch />
         <AccountMenu />
       </div>
-      {/* On its own line below, so last in the page too. */}
+      {/* On their own line below, so last in the page too. */}
+      {narrow ? viewSwitch : null}
       {narrow ? searchField : null}
     </header>
   );

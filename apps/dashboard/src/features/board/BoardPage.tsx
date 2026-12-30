@@ -28,10 +28,27 @@ import { Counter } from "../../components/react-bits/Counter.tsx";
 import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { columnForJob, columnsToShow, onDefaultBoard } from "./columns.ts";
+import { JobsListView } from "./JobsListView.tsx";
+import { JobsTimelineView } from "./JobsTimelineView.tsx";
 import { movedJobs } from "./movedJobs.ts";
 
 // The sample site searches for nothing, so it has no search state.
 type BoardData = { readonly jobs: readonly Job[]; readonly pull?: Pull };
+type JobsView = "board" | "list" | "timeline";
+
+function jobsViewFromSearch(search: string): JobsView {
+  const value = new URLSearchParams(search).get("view");
+  return value === "list" || value === "timeline" ? value : "board";
+}
+
+function jobsParams(hidden: boolean, text: string, view: JobsView): string {
+  const query = new URLSearchParams();
+  if (hidden) query.set("hidden", "1");
+  if (text !== "") query.set("q", text);
+  if (view !== "board") query.set("view", view);
+  const encoded = query.toString();
+  return encoded === "" ? "" : `?${encoded}`;
+}
 
 export function BoardPage() {
   return SAMPLE_DATA ? <SampleBoard /> : <LiveBoard />;
@@ -115,12 +132,14 @@ export function BoardView({
   readonly pull?: Pull | undefined;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
+  const search = searchParams.toString();
+  const view = jobsViewFromSearch(search);
   // Found jobs past the most the list holds. They count, and are not shown.
   const notShown = pull?.notShown ?? 0;
   // A queued job is no match of the latest search, and is not one of the found jobs the list limits.
   const found = jobs.filter((job) => job.source === FOUND_SOURCE && !inApplyQueue(job)).length;
-  const showHidden = includeHidden(searchParams.toString());
-  const query = searchText(searchParams.toString());
+  const showHidden = includeHidden(search);
+  const query = searchText(search);
   const searching = query.trim() !== "";
   const columns = columnsToShow(showHidden);
   const visible = showHidden ? jobs : jobs.filter(onDefaultBoard);
@@ -133,6 +152,7 @@ export function BoardView({
 
   // Runs after each render. Only a focus lost to the page body is put back, so a click on empty space keeps it there.
   useEffect(() => {
+    if (view !== "board") return;
     const cols = colsRef.current;
     const link = focusedCard.current;
     if (cols === null || link === undefined) return;
@@ -174,7 +194,7 @@ export function BoardView({
             aria-checked={showHidden}
             aria-label="Show saved, skipped, and failed"
             onClick={() => {
-              setSearchParams(filterQuery(!showHidden, query), { replace: true });
+              setSearchParams(jobsParams(!showHidden, query, view), { replace: true });
             }}
           />
           <span className="small">Saved, skipped, and failed</span>
@@ -182,68 +202,87 @@ export function BoardView({
       </div>
       {pull === undefined ? null : <PullStatus pull={pull} matches={found > 0} />}
       <div
-        id="cols"
-        ref={colsRef}
-        onFocus={(event) => {
-          const link = focusedCardOf(event.target);
-          if (link !== undefined) focusedCard.current = link;
-        }}
-        onBlur={(event) => {
-          if (focusLeft(event)) focusedCard.current = undefined;
-        }}
+        role="tabpanel"
+        id={`jobs-panel-${view}`}
+        aria-labelledby={`jobs-tab-${view}`}
+        className="bpanel"
       >
-        {columns.map((column) => {
-          // The total is the column's, whatever the search hides.
-          const hidden = column === "Found" ? notShown : 0;
-          const total = visible.filter((job) => columnForJob(job) === column).length + hidden;
-          const cards = matching.filter((job) => columnForJob(job) === column);
-          return (
-            <section
-              key={column}
-              className="col"
-              aria-label={column}
-              data-column={column}
-            >
-              <div className="colh">
-                <span>{column}</span>
-                <span>{total}</span>
-              </div>
-              <div className="cl">
-                {cards.length === 0 ? (
-                  <div className="empty">Nothing here</div>
-                ) : null}
-                {cards.map((job) => (
-                  <JobCard
-                    key={job.id}
-                    to={applicationHref(job.id, searchParams.toString())}
-                    company={job.company}
-                    title={job.title}
-                    platform={job.platform}
-                    stage={job.stage}
-                    outcome={job.outcome}
-                    activity={job.activity}
-                    moved={moved.has(job.id)}
-                    paused={job.paused}
-                    guided={job.guided}
-                    applyQueue={job.applyQueue}
-                    writing={job.writing}
-                    found={
-                      column === "Found"
-                        ? { location: job.location, remote: job.remote === true, foundAt: job.foundAt }
-                        : undefined
-                    }
-                  />
-                ))}
-                {hidden > 0 ? (
-                  <p className="small colnote">
-                    Showing the {found} newest. {hidden.toLocaleString()} more {hidden === 1 ? "matches" : "match"}.
-                    Narrow your titles or locations to see fewer.
-                  </p>
-                ) : null}
-              </div>
-            </section>
-          );
-        })}
+        {view === "list" ? (
+          <JobsListView
+            jobs={matching}
+            totalJobs={jobs.length}
+            searching={searching}
+            showHidden={showHidden}
+            search={search}
+          />
+        ) : view === "timeline" ? (
+          <JobsTimelineView jobs={matching} searching={searching} search={search} />
+        ) : (
+          <div
+            id="cols"
+            ref={colsRef}
+            onFocus={(event) => {
+              const link = focusedCardOf(event.target);
+              if (link !== undefined) focusedCard.current = link;
+            }}
+            onBlur={(event) => {
+              if (focusLeft(event)) focusedCard.current = undefined;
+            }}
+          >
+            {columns.map((column) => {
+              // The total is the column's, whatever the search hides.
+              const hidden = column === "Found" ? notShown : 0;
+              const total = visible.filter((job) => columnForJob(job) === column).length + hidden;
+              const cards = matching.filter((job) => columnForJob(job) === column);
+              return (
+                <section
+                  key={column}
+                  className="col"
+                  aria-label={column}
+                  data-column={column}
+                >
+                  <div className="colh">
+                    <span>{column}</span>
+                    <span>{total}</span>
+                  </div>
+                  <div className="cl">
+                    {cards.length === 0 ? (
+                      <div className="empty">Nothing here</div>
+                    ) : null}
+                    {cards.map((job) => (
+                      <JobCard
+                        key={job.id}
+                        to={applicationHref(job.id, search)}
+                        company={job.company}
+                        title={job.title}
+                        platform={job.platform}
+                        stage={job.stage}
+                        outcome={job.outcome}
+                        activity={job.activity}
+                        moved={moved.has(job.id)}
+                        paused={job.paused}
+                        guided={job.guided}
+                        applyQueue={job.applyQueue}
+                        writing={job.writing}
+                        found={
+                          column === "Found"
+                            ? { location: job.location, remote: job.remote === true, foundAt: job.foundAt }
+                            : undefined
+                        }
+                      />
+                    ))}
+                    {hidden > 0 ? (
+                      <p className="small colnote">
+                        Showing the {found} newest. {hidden.toLocaleString()} more {hidden === 1 ? "matches" : "match"}.
+                        Narrow your titles or locations to see fewer.
+                      </p>
+                    ) : null}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

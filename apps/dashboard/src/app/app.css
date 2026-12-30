@@ -2634,6 +2634,9 @@ textarea.inp {
   .tl-note {
     margin: 0 16px 16px;
   }
+  .board-tbl .empty {
+    text-align: left;
+  }
   .tlw {
     grid-template-columns: 1fr;
     padding: 0 16px 16px;

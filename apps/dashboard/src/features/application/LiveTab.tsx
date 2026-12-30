@@ -285,7 +285,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
             <button
               type="button"
               className="btn pri"
-              aria-disabled={hands.taking}
+              aria-disabled={hands.taking || fillingThese}
               onClick={() => {
                 if (fillingThese) return;
                 if (unsent) setAskTake(true);
@@ -306,6 +306,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
         </span>
       </div>
       {offered && session.heldUntil !== null ? <p className="small">Held until {heldTime(session.heldUntil)}</p> : null}
+      {fillingThese ? <p className="small">The form is being filled.</p> : null}
       {mine ? <p className="small">Submit sends your application to the employer.</p> : null}
       {closing && mine ? (
         <div className="note warn" role="group" aria-label="Close the form">

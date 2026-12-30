@@ -96,6 +96,40 @@ test("the sample build holds no missing-answer cards and no Fill these", async (
   await samples.close();
 });
 
+test("Take over with unsent drafts asks first, and confirming discards them", async () => {
+  const fields = [
+    fillField({ key: "f2", label: "Why us?*", required: true, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
+  ];
+  const page = await open(held(fields));
+  const box = live(page).querySelector("textarea");
+  await page.act(() => { page.props(box).onChange({ target: { value: "A draft that is not filled yet." } }); });
+  await page.click(page.button("Take over"));
+  assert.match(live(page).textContent, /The answers you have not filled in will not be put on the form/);
+  assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/take-over")).length, 0);
+  await page.click(page.button("Keep filling"));
+  assert.equal(live(page).querySelector("textarea").value, "A draft that is not filled yet.");
+  await page.click(page.button("Take over"));
+  const confirm = live(page).querySelector('[aria-label="Take over"]');
+  await page.click([...confirm.querySelectorAll("button")].find((button) => button.textContent === "Take over"));
+  assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/take-over")).length, 1);
+  await page.unmount();
+});
+
+test("Take over is refused while Fill these is running, and the tab says the form is being filled", async () => {
+  const fields = [
+    fillField({ key: "f2", label: "Why us?*", required: true, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
+  ];
+  const page = await open(held(fields));
+  const box = live(page).querySelector("textarea");
+  await page.act(() => { page.props(box).onChange({ target: { value: "Ready to fill." } }); });
+  await page.click(page.button("Fill these"));
+  assert.match(live(page).textContent, /The form is being filled/);
+  await page.click(page.button("Take over"));
+  assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/take-over")).length, 0);
+  await page.answer(`/api/jobs/${ID}/fill/answers`, 200, held(fields));
+  await page.unmount();
+});
+
 test("a filling form shows no missing-answer cards", async () => {
   const page = await open({
     offer: "can_start",

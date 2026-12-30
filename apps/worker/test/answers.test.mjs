@@ -100,6 +100,40 @@ describe("person answers", () => {
     await finish(id);
   });
 
+  it("a follow-up field revealed by an answer appears after the reread", async () => {
+    const fields = `
+      <label for="first_name">First Name*</label><input id="first_name" required>
+      <label for="last_name">Last Name*</label><input id="last_name">
+      <label for="email">Email*</label><input id="email" type="email">
+      <label for="country">Country*</label><input id="country" role="combobox">
+      <label for="phone">Phone*</label><input id="phone" type="tel">
+      <label for="resume">Resume/CV*</label><input id="resume" type="file" style="position:absolute;width:1px;height:1px;opacity:0">
+      <label for="question_1">LinkedIn Profile</label><input id="question_1">
+      <label for="question_2">Why us?</label><textarea id="question_2"></textarea>
+      <div id="follow" style="display:none">
+        <label for="question_3">Which team?</label><input id="question_3">
+      </div>`;
+    const extra = `<script>
+      const why = document.querySelector("#question_2");
+      const follow = document.querySelector("#follow");
+      const show = () => { follow.style.display = why.value ? "block" : "none"; };
+      why.addEventListener("input", show);
+      show();
+    </script>`;
+    const id = await planned(run, site.address("basic", page(extra, fields)), PERSON);
+    const done = await run.reaches(id, "done");
+    assert.equal(done.fields.find((field) => field.domId === "question_3"), undefined);
+    const why = done.fields.find((field) => field.domId === "question_2");
+    const filled = await run.call("PUT", `/fills/${id}/answers`, {
+      formVersion: done.formVersion,
+      values: [{ key: why.key, value: "I like the work.", compare: "exact" }],
+    });
+    assert.equal(filled.status, 200, JSON.stringify(filled.body));
+    const revealed = filled.body.fields.find((field) => field.domId === "question_3");
+    assert.equal(revealed?.status, "left_for_you");
+    await finish(id);
+  });
+
   it("a person fill does not submit the fixture form", async () => {
     const from = site.requests.length;
     const id = await planned(run, site.address("basic", page(`<script>

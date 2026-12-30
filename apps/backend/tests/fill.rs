@@ -20,7 +20,9 @@ use std::time::Duration;
 use axoflow_backend::access::Access;
 use axoflow_backend::dashboard::router;
 use axoflow_backend::fill::{Clock, Filling, Timing};
-use axoflow_backend::settings::Dashboard;
+use axoflow_backend::reports;
+use axoflow_backend::settings::{Dashboard, ReportingSettings, TracingSettings};
+use axoflow_backend::tracing::Tracer;
 use axoflow_db::Store;
 use axoflow_pipeline::profile::Details;
 use axoflow_resume::ClaudeReader;
@@ -1173,33 +1175,138 @@ async fn fill_these_puts_only_the_answered_keys_into_the_held_form() {
     assert_eq!(stored, 0);
 }
 
-/// AC10: Fill these writes no typed value to the test output, and the stand-ins for Langfuse, GlitchTip and Umami
-/// receive no request that holds it. The child run is the same test, and its output is what a log would hold.
-#[test]
-fn fill_these_logs_no_typed_value() {
-    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
-    for _ in 0..3 {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let seen = Arc::clone(&seen);
-        std::thread::spawn(move || {
-            for _ in 0..20 {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let mut bytes = vec![0; 8192];
-                        let read = stream.read(&mut bytes).unwrap_or(0);
-                        seen.lock()
-                            .unwrap()
-                            .push(String::from_utf8_lossy(&bytes[..read]).into_owned());
-                        let _ = stream.write_all(
-                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                        );
-                    }
-                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
-                }
-            }
-        });
+/// Records every request a stand-in service receives.
+async fn recorder() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&seen);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut bytes = vec![0; 16384];
+            let read = tokio::io::AsyncReadExt::read(&mut stream, &mut bytes)
+                .await
+                .unwrap_or(0);
+            kept.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&bytes[..read]).into_owned());
+            let _ = tokio::io::AsyncWriteExt::write_all(
+                &mut stream,
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+        }
+    });
+    (addr, seen)
+}
+
+/// AC10: Fill these writes no typed value to the test output, and Langfuse, GlitchTip and Umami, turned on for this
+/// server, receive no request that holds it.
+#[tokio::test]
+async fn fill_these_logs_no_typed_value() {
+    let (langfuse, langfuse_seen) = recorder().await;
+    let (glitchtip, glitchtip_seen) = recorder().await;
+    let (umami, umami_seen) = recorder().await;
+    let tracing = TracingSettings::from_lookup(&|name: &str| match name {
+        "AXOFLOW_LANGFUSE_URL" => Some(format!("http://{langfuse}/llmops")),
+        "AXOFLOW_LANGFUSE_PROJECT_ID" => Some("invented-project".to_string()),
+        "AXOFLOW_LANGFUSE_SECRET_KEY" => Some("sk-lf-invented-never-real".to_string()),
+        _ => None,
+    })
+    .unwrap();
+    let dsn = format!("http://abc123@{glitchtip}/errors/2");
+    let umami_url = format!("http://{umami}");
+    let reporting = ReportingSettings::from_lookup(&|name: &str| match name {
+        "GLITCHTIP_DSN" => Some(dsn.clone()),
+        "UMAMI_URL" => Some(umami_url.clone()),
+        "UMAMI_WEBSITE_ID" => Some("01234567-89ab-cdef-0123-456789abcdef".to_string()),
+        _ => None,
+    });
+    let tracer = Tracer::start(tracing.as_ref()).unwrap();
+    let reporter = reports::start(&reporting);
+
+    let (store, options) = fresh("fill answers logs").await;
+    let pool = server_pool(options).await;
+    let me = sign_in(&store).await;
+    store
+        .save_profile(
+            &me,
+            None,
+            None,
+            Details {
+                name: Some("Zoe Private".to_string()),
+                email: Some(EMAIL.to_string()),
+                phone: Some(PHONE.to_string()),
+                ..Details::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (worker, client) = stand_in_worker().await;
+    let clock = TestClock::default();
+    let filling = Filling::start(store.clone(), client, quick(), clock.clock());
+    let access = Access::new(&Dashboard {
+        login: LOGIN.to_string(),
+        addr: "127.0.0.1:8131".parse().unwrap(),
+        hosts: Vec::new(),
+        files: None,
+    });
+    let app_router = reports::with_reporter(
+        router(
+            store.clone(),
+            None,
+            access,
+            None::<ClaudeReader>,
+            None,
+            false,
+        )
+        .layer(axum::Extension(filling.clone()))
+        .layer(axum::Extension(tracer)),
+        reporter,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app_router).await.unwrap();
+    });
+    let app = App {
+        addr,
+        store,
+        pool,
+        worker,
+        clock,
+    };
+    let id = filling_job(&app, "4111").await;
+    app.worker.set("4111", "done", None);
+    reaches(&app, id, "done", None).await;
+    let answer = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &json!({
+            "formVersion": 1,
+            "answers": [{ "key": "f5", "value": "I want to work on reliable payment services." }]
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    for (name, seen) in [
+        ("Langfuse", langfuse_seen),
+        ("GlitchTip", glitchtip_seen),
+        ("Umami", umami_seen),
+    ] {
+        let received = seen.lock().unwrap().join("\n");
+        assert!(
+            !received.contains("reliable payment"),
+            "{name} received {received}"
+        );
     }
+
     let this = std::env::current_exe().unwrap();
     let output = Command::new(this)
         .args([
@@ -1209,7 +1316,6 @@ fn fill_these_logs_no_typed_value() {
         ])
         .output()
         .unwrap();
-    std::thread::sleep(Duration::from_millis(50));
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -1217,8 +1323,6 @@ fn fill_these_logs_no_typed_value() {
     );
     assert!(output.status.success(), "{text}");
     assert!(!text.contains("reliable payment"), "{text}");
-    let received = seen.lock().unwrap().join("\n");
-    assert!(!received.contains("reliable payment"), "{received}");
 }
 
 #[tokio::test]

@@ -57,19 +57,20 @@ function Card({
   readonly onDraft: (next: Draft) => void;
 }) {
   const name = field.label;
+  const controlId = `miss-${field.key}`;
   const lone = field.control === "checkbox" && !field.multiple && field.options.length <= 1;
   const choice = field.options.length > 0 && !lone;
   return (
     <section className="card cardp stack misscard">
       <div className="row"><Chip label="Needs your answer" tone="orange" icon="alert" /></div>
-      <div>{field.label}</div>
+      <label htmlFor={controlId}>{field.label}</label>
       {lone ? (
         <label className="row misscheck">
           <input
+            id={controlId}
             type="checkbox"
             checked={draft === true || (draft === undefined && field.answer !== null)}
             disabled={disabled}
-            aria-label={name}
             onChange={(event) => { onDraft(event.target.checked); }}
           />
           <span>{field.options[0] ?? field.label}</span>
@@ -102,8 +103,8 @@ function Card({
           </details>
         ) : (
           <select
+            id={controlId}
             className="inp"
-            aria-label={name}
             disabled={disabled}
             value={typeof draft === "string" ? draft : (field.answer ?? "")}
             onChange={(event) => { onDraft(event.target.value); }}
@@ -116,8 +117,8 @@ function Card({
         <ChoiceButtons field={field} draft={draft} disabled={disabled} onPick={onDraft} />
       ) : field.kind === "long_text" || field.control === "textarea" ? (
         <textarea
+          id={controlId}
           className="inp"
-          aria-label={name}
           disabled={disabled}
           maxLength={field.maxLength ?? undefined}
           value={typeof draft === "string" ? draft : (field.answer ?? "")}
@@ -125,8 +126,8 @@ function Card({
         />
       ) : (
         <input
+          id={controlId}
           className="inp"
-          aria-label={name}
           disabled={disabled}
           maxLength={field.maxLength ?? undefined}
           value={typeof draft === "string" ? draft : (field.answer ?? "")}

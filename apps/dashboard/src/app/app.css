@@ -2399,9 +2399,9 @@ textarea.inp {
 }
 .misscheck {
   min-height: 44px;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   max-width: 100%;
   min-width: 0;
 }
@@ -2411,6 +2411,7 @@ textarea.inp {
   accent-color: var(--accent);
 }
 .misscheck span {
+  flex: 1;
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;

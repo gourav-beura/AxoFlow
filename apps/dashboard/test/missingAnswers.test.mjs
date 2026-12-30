@@ -66,8 +66,8 @@ test("a held needs-you fill shows cards for empty fields this job can fill, not 
   assert.doesNotMatch(text, /answer bank/);
   assert.doesNotMatch(text, /Send to the Writer/);
   assert.equal(live(page).querySelectorAll("textarea").length, 1);
-  assert.equal(live(page).querySelectorAll("input").filter((el) => el.getAttribute("aria-label") === "Why us?*").length, 1);
-  assert.equal([...live(page).querySelectorAll("input, textarea, select")].some((el) => el.getAttribute("aria-label") === "Follow-up"), false);
+  assert.equal([...live(page).querySelectorAll("label")].filter((el) => el.textContent === "Why us?*").length, 2);
+  assert.equal([...live(page).querySelectorAll("label")].some((el) => el.textContent === "Follow-up"), false);
   assert.ok(live(page).querySelector("details.missdrop"));
   assert.equal(live(page).querySelector("select[multiple]"), null);
   assert.match(text, /Agree\*/);

@@ -3017,3 +3017,85 @@ textarea.inp {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Phone list: each row becomes a stacked card, so every field stays on screen without sideways scrolling. */
+@media (max-width: 899px) {
+  .board-tw {
+    overflow-x: hidden;
+  }
+  .board-tbl {
+    min-width: 0;
+    width: 100%;
+  }
+  .board-tbl thead,
+  .board-tbl tbody,
+  .board-tbl tr,
+  .board-tbl th,
+  .board-tbl td {
+    display: block;
+  }
+  .board-tbl thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .board-tbl thead th {
+    position: static;
+    padding: 0;
+    border-bottom: 0;
+    width: auto;
+  }
+  .board-tbl tbody tr.trow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding: 12px;
+    border-bottom: 1px solid var(--line);
+    align-items: center;
+  }
+  .board-tbl tbody tr.trow td {
+    padding: 0;
+    border-bottom: 0;
+    min-width: 0;
+  }
+  .board-tbl .jl-company,
+  .board-tbl .jl-role,
+  .board-tbl .jl-loc {
+    grid-column: 1 / -1;
+  }
+  .board-tbl .jl-status {
+    grid-column: 1;
+  }
+  .board-tbl .jl-match {
+    grid-column: 2;
+    justify-self: end;
+  }
+  .board-tbl .jl-source {
+    grid-column: 1;
+    color: var(--sec);
+    font-size: 12px;
+  }
+  .board-tbl .jl-update {
+    grid-column: 2;
+    justify-self: end;
+    color: var(--sec);
+  }
+  .board-tbl td:first-child {
+    min-width: 0;
+  }
+  .board-tbl .lnk,
+  .board-tbl .lnk b,
+  .board-tbl .jl-role,
+  .board-tbl .jl-loc {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .board-tbl .jl-company .lnk {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+}

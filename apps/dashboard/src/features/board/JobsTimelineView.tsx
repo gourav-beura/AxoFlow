@@ -125,7 +125,7 @@ export function JobsTimelineView({
             onClick={() => {
               const heading = latestHeading.current;
               if (heading === null) return;
-              heading.scrollIntoView({ block: "nearest", inline: "end" });
+              heading.scrollIntoView({ block: "start", inline: "nearest" });
               heading.focus({ preventScroll: true });
             }}
           >

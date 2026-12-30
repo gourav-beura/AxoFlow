@@ -181,14 +181,14 @@ export function JobsListView({
 
   return (
     <div className="card tw board-tw" onFocus={revealFocused}>
-      <table className="tbl board-tbl" aria-label="Jobs">
-        <thead>
-          <tr>
+      <table className="tbl board-tbl" aria-label="Jobs" role="table">
+        <thead role="rowgroup">
+          <tr role="row">
             {SORTABLE_COLUMNS.map(([key, label]) => {
               const active = sort.key === key;
               const ariaSort = active ? (sort.dir === "asc" ? "ascending" : "descending") : "none";
               return (
-                <th key={key} scope="col" aria-sort={ariaSort}>
+                <th key={key} scope="col" role="columnheader" aria-sort={ariaSort}>
                   <button type="button" className="thb" onClick={() => { toggleSort(key); }}>
                     {label}
                     {active ? <SortChevron dir={sort.dir} /> : null}
@@ -196,13 +196,13 @@ export function JobsListView({
                 </th>
               );
             })}
-            <th scope="col">Update</th>
+            <th scope="col" role="columnheader">Update</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {rows.length === 0 ? (
-            <tr>
-              <td colSpan={7} className="empty">
+            <tr role="row">
+              <td colSpan={7} role="cell" className="empty">
                 {listEmptyMessage(searching, totalJobs, showHidden)}
               </td>
             </tr>
@@ -211,8 +211,8 @@ export function JobsListView({
               const company = companyLabel(job);
               const status = jobStatus(job);
               return (
-                <tr key={job.id} className="trow" onClick={openFromRow}>
-                  <td>
+                <tr key={job.id} role="row" className="trow" onClick={openFromRow}>
+                  <td role="cell" className="jl-company">
                     <Link
                       to={jobHrefInView(job.id, search, "list")}
                       data-job={job.id}
@@ -223,36 +223,42 @@ export function JobsListView({
                       <b>{company}</b>
                     </Link>
                   </td>
-                  <td id={`jobs-role-${job.id}`}>{job.title ?? "Untitled role"}</td>
-                  <td className="small">
-                    {job.location !== null && job.location.trim() !== "" ? job.location : job.remote === true ? "" : "Not listed"}
-                    {job.remote === true ? (
-                      <>
-                        {job.location !== null && job.location.trim() !== "" ? " " : null}
-                        <span className="chip gray">Remote</span>
-                      </>
-                    ) : null}
+                  <td role="cell" className="jl-role" id={`jobs-role-${job.id}`}>{job.title ?? "Untitled role"}</td>
+                  <td role="cell" className="small jl-loc">
+                    {(() => {
+                      const place = job.location !== null ? job.location.trim() : "";
+                      const remoteText = place.toLowerCase() === "remote";
+                      if (job.remote === true) {
+                        return (
+                          <>
+                            {place !== "" && !remoteText ? <>{place} </> : null}
+                            <span className="chip gray">Remote</span>
+                          </>
+                        );
+                      }
+                      return place !== "" ? place : "Not listed";
+                    })()}
                   </td>
-                  <td>
+                  <td role="cell" className="jl-status">
                     <span className="row wrap">
                       <StatusChip status={status} />
                       {job.paused ? <Chip label="Paused" tone="orange" /> : null}
                     </span>
                   </td>
-                  <td>
+                  <td role="cell" className="jl-match">
                     {job.score === null ? (
                       <span className="small when">Not scored</span>
                     ) : (
                       <ScoreRing score={job.score} />
                     )}
                   </td>
-                  <td>
+                  <td role="cell" className="jl-source">
                     <span className="row wrap">
                       <span>{platformName(job.platform)}</span>
                       {job.guided ? <Chip label="Guided" tone="gray" /> : null}
                     </span>
                   </td>
-                  <td className="small">{updateText(job)}</td>
+                  <td role="cell" className="small jl-update">{updateText(job)}</td>
                 </tr>
               );
             })

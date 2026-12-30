@@ -152,7 +152,7 @@ export function TodayView({
             <h2 className="h">Applications</h2>
             <div className="today-goal">
               <div>
-                <span className="today-ring" style={ringStyle} role="img" aria-label={`${String(PREVIEW_APPLIED_TODAY)} of ${String(PREVIEW_CAP)} preview applied today`}>
+                <span className="ring xl" style={ringStyle} role="img" aria-label={`${String(PREVIEW_APPLIED_TODAY)} of ${String(PREVIEW_CAP)} preview applied today`}>
                   <span>
                     <b>{PREVIEW_APPLIED_TODAY}</b>
                     <small>of {PREVIEW_CAP}</small>

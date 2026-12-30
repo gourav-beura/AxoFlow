@@ -63,30 +63,35 @@
   flex: 1 1 240px;
   min-width: 0;
 }
-.today-ring {
-  --p: 0;
-  width: 88px;
-  height: 88px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--track) 0);
+.today-page .ring.xl {
+  width: 116px;
+  height: 116px;
+  font-size: 28px;
 }
-.today-ring > span {
-  width: 68px;
-  height: 68px;
-  border-radius: 50%;
-  background: var(--surface);
-  display: grid;
-  place-items: center;
-  text-align: center;
+.today-page .ring.xl::before {
+  inset: 11px;
+}
+.today-page .ring.xl > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.today-page .ring.xl b {
+  font-size: 28px;
+  line-height: 28px;
   font-weight: 600;
+}
+.today-page .ring.xl small {
+  font-size: 12px;
+  color: var(--sec);
+  font-weight: 400;
 }
 .today-bars {
   display: flex;
   gap: 8px;
   align-items: flex-end;
-  min-height: 88px;
+  height: 150px;
   width: 100%;
   margin: 0;
   padding: 0;
@@ -98,21 +103,23 @@
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  height: 100%;
   min-width: 0;
 }
 .today-bt {
+  flex: 1;
   width: 100%;
-  height: 64px;
   display: flex;
   align-items: flex-end;
-  background: var(--col);
-  border-radius: 6px;
+  justify-content: center;
+  min-height: 0;
 }
 .today-bt > i {
   display: block;
   width: 100%;
+  max-width: 30px;
   background: var(--accent);
-  border-radius: 6px;
+  border-radius: 6px 6px 2px 2px;
 }
 .today-bots {
   display: grid;

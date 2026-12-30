@@ -111,6 +111,19 @@ test("Today week bars can shrink so a 320px phone does not scroll sideways", () 
   assert.doesNotMatch(css, /\.today-bc \{[^}]*min-width:\s*2\.2rem;/);
 });
 
+test("Today uses the prototype xl ring and week-bar sizes", async () => {
+  const html = await live.component("/src/features/today/TodayView.tsx", "TodayView", {
+    jobs: jobsSample.jobs,
+    pull: jobsSample.pull,
+    scoring: jobsSample.scoring,
+    fills: [],
+  }, "/today");
+  assert.match(html, /class="ring xl"/);
+  assert.match(css, /\.today-page \.ring\.xl \{[^}]*width:\s*116px;[^}]*height:\s*116px;/);
+  assert.match(css, /\.today-bars \{[^}]*height:\s*150px;/);
+  assert.match(css, /\.today-bt > i \{[^}]*max-width:\s*30px;/);
+});
+
 test("the sample site Today uses the sample search and scoring lines, not invented off lines", () => {
   const text = visibleText(samples.html("/today"));
   assert.match(text, /Preview, sample data/);

@@ -1,6 +1,6 @@
 # ADR-0064: Apply fills the whole form, checks it and says what still needs you
 
-Status: Accepted (2026-12-27). Changed by [ADR-0065](0065-take-over.md): the finished form is held for you, and you can take it over and submit it. Changed by [ADR-0066](0066-location-address-by-code.md): code also places street, a bare address and the postal code, chooses one matching city on a location select or a shown location list, and still keeps street and postal code from the models.
+Status: Accepted (2026-12-27). Changed by [ADR-0065](0065-take-over.md): the finished form is held for you, and you can take it over and submit it. Changed by [ADR-0067](0067-location-address-by-code.md): code also places street, a bare address and the postal code, chooses one matching city on a location select or a shown location list, and still keeps street and postal code from the models.
 
 ## Context
 

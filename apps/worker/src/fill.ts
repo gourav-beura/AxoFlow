@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { launch } from "./browser.ts";
 import type { Launched, Screen } from "./browser.ts";
-import { attach, chooseGroup, chooseMenu, chooseSelect, isName, isPlace, menuOptions, search } from "./choose.ts";
+import { attach, chooseGroup, chooseMenu, chooseSelect, isExactPlace, isName, isPlace, menuOptions, search } from "./choose.ts";
 import type { Outcome } from "./choose.ts";
 import { isCaptchaUrl, Lift, listed, parse, requestAllowed, UploadWindow } from "./hosts.ts";
 import type { Hosts } from "./hosts.ts";
@@ -759,7 +759,8 @@ export class Fill {
     wanted: { query: string; retry: string | null; matches: string[][] },
   ): Promise<void> {
     const pick = (text: string) => isPlace(text, wanted.matches);
-    await this.pickResult(field, box, pick, wanted.query, wanted.retry, (failed) => FAILURE_NOTE[failed]);
+    const exact = (text: string) => isExactPlace(text, wanted.matches);
+    await this.pickResult(field, box, pick, wanted.query, wanted.retry, (failed) => FAILURE_NOTE[failed], exact);
   }
 
   /**
@@ -777,6 +778,7 @@ export class Fill {
     query: string,
     retry: string | null,
     reason: (failed: "no_match" | "several" | "no_result" | "not_clicked") => Note | null,
+    prefer?: (text: string) => boolean,
   ): Promise<void> {
     const ours = this.put.get(field.key) ?? [];
     if (ours.length > 0 && (await this.chosen(box, field, ours)).includes(ours[0] ?? "")) {
@@ -787,10 +789,16 @@ export class Fill {
       this.hasOtherText(field);
       return;
     }
-    const attempt = (text: string) => search(box, pick, () => this.keys(box, oneLine(text)), this.searchWaits());
+    const attempt = (text: string) => search(box, pick, () => this.keys(box, oneLine(text)), this.searchWaits(), prefer);
     let outcome: Outcome = await attempt(query);
-    // The city alone may be no match, so the region is typed after it once more.
-    if ("failed" in outcome && outcome.failed === "no_match" && retry !== null) outcome = await attempt(retry);
+    // The city alone may be no match or give no result in time, so the region is typed after it once more.
+    if (
+      "failed" in outcome &&
+      (outcome.failed === "no_match" || outcome.failed === "no_result") &&
+      retry !== null
+    ) {
+      outcome = await attempt(retry);
+    }
     if ("failed" in outcome) {
       field.status = "left_for_you";
       field.note = reason(outcome.failed);

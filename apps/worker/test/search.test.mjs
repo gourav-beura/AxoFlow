@@ -28,17 +28,24 @@ after(async () => {
  * `redraw` puts a new element in place of the first result that the worker is about to click, and `shift` puts another
  * result above it once the worker has read it twice, which is when it takes the list as settled. Each happens once, as
  * when a late answer draws the list again. `menu` shows the results of the empty text when the box is clicked.
+ * `hang` names typed texts that never answer, so the search wait ends with no result. `late` shows those texts that
+ * long after the first query, even if a later query has already been typed.
  */
-const search = (id, results, { delay = 0, busy = false, silent = false, open = null, linked = false, drop = false, redraw = false, shift = false, menu = false } = {}) => `<label for="${id}">Search*</label>
+const search = (id, results, { delay = 0, busy = false, silent = false, open = null, linked = false, drop = false, redraw = false, shift = false, menu = false, hang = [], late = null } = {}) => `<label for="${id}">Search*</label>
   <div class="control"><div class="value"><span class="single"></span><input id="${id}" role="combobox" autocomplete="off"></div></div>
   <script>(() => {
     const results = ${JSON.stringify(results)};
+    const hang = ${JSON.stringify(hang)}.map((text) => text.toLowerCase());
+    const late = ${JSON.stringify(late)};
     const input = document.getElementById("${id}");
+    window.typed = window.typed ?? [];
     let list = null;
     let pending;
+    let lateTimer;
     let redrawn = false;
     let shifted = false;
-    const show = () => {
+    let first = true;
+    const show = (texts) => {
       list?.remove();
       list = document.createElement("div"); list.id = "${id}-places"; list.setAttribute("role", "listbox");
       const make = (text) => {
@@ -61,7 +68,7 @@ const search = (id, results, { delay = 0, busy = false, silent = false, open = n
         } });
         return option;
       };
-      for (const text of results[input.value.trim().toLowerCase()] ?? []) {
+      for (const text of texts ?? results[input.value.trim().toLowerCase()] ?? []) {
         const option = make(text);
         if (${linked}) { const link = document.createElement("a"); link.href = "#"; link.append(option); list.append(link); }
         else list.append(option);
@@ -76,8 +83,16 @@ const search = (id, results, { delay = 0, busy = false, silent = false, open = n
       input.closest(".control").append(list); input.setAttribute("aria-controls", list.id);
       input.setAttribute("aria-expanded", "true");
     }
-    if (${menu}) input.addEventListener("click", show);
+    if (${menu}) input.addEventListener("click", () => show());
     input.addEventListener("input", () => {
+      window.typed.push(input.value);
+      const query = input.value.trim().toLowerCase();
+      if (late !== null && first) {
+        first = false;
+        clearTimeout(lateTimer);
+        lateTimer = setTimeout(() => show(late.texts), late.after);
+      }
+      if (hang.includes(query)) { input.setAttribute("aria-busy", "true"); return; }
       if (${silent}) return;
       if (${busy}) { input.setAttribute("aria-busy", "true"); return; }
       if (open !== null) {
@@ -95,12 +110,23 @@ const search = (id, results, { delay = 0, busy = false, silent = false, open = n
   })();</script>`;
 
 const CITY = "Chicago, Illinois, United States";
+const CITY_OF = "City of Chicago, Illinois, United States";
+const PLACE = { search: { query: "Chicago", retry: "Chicago IL", matches: [["Chicago"], ["IL", "Illinois"], ["United States"]] } };
 const cities = {
   // The city alone finds only a place that is not this city, and the city with its region finds this one.
   retry: { chicago: ["Chicago Heights, Illinois, United States"], "chicago il": [CITY] },
   nomatch: { chicago: ["Chicago Heights, Illinois, United States"], "chicago il": ["Chicago Heights, Illinois, United States"] },
   several: { chicago: [CITY, CITY] },
   none: {},
+  timeoutRetry: { "chicago il": [CITY] },
+  timeoutNomatch: { "chicago il": ["Chicago Heights, Illinois, United States"] },
+  timeoutSeveral: { "chicago il": [CITY, CITY] },
+  cityOf: { chicago: [CITY_OF] },
+  both: { chicago: [CITY, CITY_OF, "North Chicago, Illinois, United States"] },
+  twoCityOf: { chicago: [CITY_OF, "city of chicago, illinois, united states"] },
+  near: { chicago: ["North Chicago, Illinois, United States", "Chicago Heights, Illinois, United States", "West Chicago, Illinois, United States"] },
+  wrongRegion: { chicago: ["City of Chicago, Indiana, United States"] },
+  spaced: { chicago: ["city of  chicago, illinois, united states"] },
 };
 
 const by = (report, domId) => report.fields.find((field) => field.domId === domId);
@@ -124,8 +150,9 @@ async function fill(name, results, value, options = {}) {
   assert.equal(answer.status, 204, JSON.stringify(answer.body));
   const done = await run.reaches(id, "done");
   const shown = await run.page(id).evaluate(() => document.querySelector("#place")?.closest(".control")?.querySelector(".single")?.textContent ?? "");
+  const typed = await run.page(id).evaluate(() => window.typed ?? []);
   await run.call("DELETE", `/fills/${id}`, { reason: "finished" });
-  return { field: by(done, "place"), shown };
+  return { field: by(done, "place"), shown, typed };
 }
 
 describe("a search box", () => {
@@ -275,5 +302,127 @@ describe("a search box", () => {
     assert.equal(late.field.status, "left_for_you");
     assert.equal(late.field.note, "no_result_in_time", JSON.stringify(late.field));
     assert.equal(late.shown, "");
+  });
+
+  it("types the region once after a timeout and chooses the one matching place", async () => {
+    const { field, shown, typed } = await fill("timeout_retry", cities.timeoutRetry, PLACE, { hang: ["Chicago"] });
+    assert.equal(field.status, "filled", JSON.stringify(field));
+    assert.equal(shown, CITY);
+    assert.ok(typed.some((text) => text.trim() === "Chicago IL"), JSON.stringify(typed));
+  });
+
+  it("does not type a second query after a timeout when the plan has no retry", async () => {
+    const { field, shown, typed } = await fill("timeout_noretry", cities.none, {
+      search: { query: "Chicago", retry: null, matches: [["Chicago"], ["IL", "Illinois"]] },
+    }, { hang: ["Chicago"] });
+    assert.equal(field.status, "left_for_you");
+    assert.equal(field.note, "no_result_in_time", JSON.stringify(field));
+    assert.equal(shown, "");
+    assert.equal(typed.some((text) => text.trim() === "Chicago IL"), false, JSON.stringify(typed));
+  });
+
+  it("still requires a unique match after a timeout retry", async () => {
+    const none = await fill("timeout_nomatch", cities.timeoutNomatch, PLACE, { hang: ["Chicago"] });
+    assert.equal(none.field.status, "left_for_you");
+    assert.equal(none.field.note, "no_match", JSON.stringify(none.field));
+    assert.equal(none.shown, "");
+
+    const two = await fill("timeout_several", cities.timeoutSeveral, PLACE, { hang: ["Chicago"] });
+    assert.equal(two.field.status, "left_for_you");
+    assert.equal(two.field.note, "several_matches", JSON.stringify(two.field));
+    assert.equal(two.shown, "");
+  });
+
+  it("does not type the region after several matches", async () => {
+    const { field, shown, typed } = await fill("several_noretry", cities.several, PLACE);
+    assert.equal(field.note, "several_matches");
+    assert.equal(shown, "");
+    assert.equal(typed.some((text) => text.trim() === "Chicago IL"), false, JSON.stringify(typed));
+  });
+
+  it("does not type a second school query after a timeout", async () => {
+    const name = "University of Michigan - Ann Arbor";
+    const { field, typed } = await fill("school_timeout_retry", {}, { exact: { query: name, name } }, { hang: [name] });
+    assert.equal(field.note, "no_result_in_time", JSON.stringify(field));
+    assert.equal(typed.some((text) => text.trim() !== "" && !name.toLowerCase().startsWith(text.trim().toLowerCase())), false, JSON.stringify(typed));
+  });
+
+  it("chooses the one City of form of the city", async () => {
+    const { field, shown } = await fill("city_of", cities.cityOf, PLACE);
+    assert.equal(field.status, "filled", JSON.stringify(field));
+    assert.equal(shown, CITY_OF);
+  });
+
+  it("prefers the exact city when the City of form is also listed", async () => {
+    const { field, shown } = await fill("both_forms", cities.both, PLACE);
+    assert.equal(field.status, "filled", JSON.stringify(field));
+    assert.equal(shown, CITY);
+  });
+
+  it("chooses nothing when two City of forms are equally good", async () => {
+    const { field, shown } = await fill("two_city_of", cities.twoCityOf, PLACE);
+    assert.equal(field.status, "left_for_you");
+    assert.equal(field.note, "several_matches", JSON.stringify(field));
+    assert.equal(shown, "");
+  });
+
+  it("does not take City of a near name, or another prefix, for the city", async () => {
+    const heights = await fill("city_of_heights", {
+      chicago: ["City of Chicago Heights, Illinois, United States"],
+      "chicago il": ["City of Chicago Heights, Illinois, United States"],
+    }, PLACE);
+    assert.equal(heights.field.note, "no_match", JSON.stringify(heights.field));
+    assert.equal(heights.shown, "");
+
+    const town = await fill("town_of", {
+      chicago: ["Town of Chicago, Illinois, United States"],
+      "chicago il": ["Town of Chicago, Illinois, United States"],
+    }, PLACE);
+    assert.equal(town.field.note, "no_match", JSON.stringify(town.field));
+    assert.equal(town.shown, "");
+  });
+
+  it("does not take a near name for the city", async () => {
+    const { field, shown } = await fill("near", cities.near, PLACE);
+    assert.equal(field.status, "left_for_you");
+    assert.equal(field.note, "no_match", JSON.stringify(field));
+    assert.equal(shown, "");
+  });
+
+  it("does not take City of the city in another region", async () => {
+    const { field, shown } = await fill("wrong_region", cities.wrongRegion, PLACE);
+    assert.equal(field.status, "left_for_you");
+    assert.equal(field.note, "no_match", JSON.stringify(field));
+    assert.equal(shown, "");
+  });
+
+  it("takes City of the city with different case and extra spaces", async () => {
+    const { field, shown } = await fill("spaced", cities.spaced, PLACE);
+    assert.equal(field.status, "filled", JSON.stringify(field));
+    assert.equal(shown, "city of  chicago, illinois, united states");
+  });
+
+  it("matches late first-query results that arrive during the retry by the same place rule", async () => {
+    const match = await fill("late_city", {}, PLACE, {
+      hang: ["Chicago", "Chicago IL"],
+      late: { after: 2000, texts: [CITY] },
+    });
+    assert.equal(match.field.status, "filled", JSON.stringify(match.field));
+    assert.equal(match.shown, CITY);
+
+    const cityOf = await fill("late_city_of", {}, PLACE, {
+      hang: ["Chicago", "Chicago IL"],
+      late: { after: 2000, texts: [CITY_OF] },
+    });
+    assert.equal(cityOf.field.status, "filled", JSON.stringify(cityOf.field));
+    assert.equal(cityOf.shown, CITY_OF);
+
+    const near = await fill("late_near", {}, PLACE, {
+      hang: ["Chicago", "Chicago IL"],
+      late: { after: 2000, texts: ["North Chicago, Illinois, United States"] },
+    });
+    assert.equal(near.field.status, "left_for_you");
+    assert.equal(near.field.note, "no_match", JSON.stringify(near.field));
+    assert.equal(near.shown, "");
   });
 });

@@ -181,18 +181,40 @@ export async function chooseMenu(
   }
 }
 
-/** Whether an option is the place: its first part is the first name, and each group has one of its parts. */
-export function isPlace(option: string, matches: readonly (readonly string[])[]): boolean {
-  const parts = option.split(",").map((part) => part.trim().toLowerCase());
-  const names = (group: readonly string[]) => group.map((name) => name.toLowerCase());
+const words = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** The comma-separated parts of an option, each in lower case with its spaces collapsed. */
+function placeParts(option: string): string[] {
+  return option.split(",").map(words);
+}
+
+/** Whether the first part is the city itself, not a `City of` form. */
+export function isExactPlace(option: string, matches: readonly (readonly string[])[]): boolean {
   const [first] = matches;
-  if (first === undefined || !names(first).includes(parts[0] ?? "")) return false;
-  return matches.every((group) => names(group).some((name) => parts.includes(name)));
+  if (first === undefined) return false;
+  const head = placeParts(option)[0] ?? "";
+  return first.map(words).includes(head) && isPlace(option, matches);
+}
+
+/**
+ * Whether an option is the place: its first part is the first name, or `City of` and that name, and each group has one
+ * of its parts. Near names such as `North Chicago` do not pass. Prefixes other than `City of ` do not pass.
+ */
+export function isPlace(option: string, matches: readonly (readonly string[])[]): boolean {
+  const parts = placeParts(option);
+  const names = (group: readonly string[]) => group.map(words);
+  const [first] = matches;
+  if (first === undefined) return false;
+  const head = parts[0] ?? "";
+  const cities = names(first);
+  const named = cities.includes(head) || cities.some((city) => head === `city of ${city}`);
+  if (!named) return false;
+  // The first group is already the city (or `City of` that city). Later groups still need a matching part.
+  return matches.slice(1).every((group) => names(group).some((name) => parts.includes(name)));
 }
 
 /** Whether an option is the name: letter case and repeated spaces aside, the whole text is the same. */
 export function isName(option: string, name: string): boolean {
-  const words = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
   return words(option) === words(name);
 }
 
@@ -210,6 +232,7 @@ export async function search(
   passes: (text: string) => boolean,
   type: () => Promise<void>,
   waits: Waits,
+  prefer?: (text: string) => boolean,
 ): Promise<Outcome> {
   let chosen: string | null = null;
   try {
@@ -220,7 +243,11 @@ export async function search(
       waits,
       async () => {
         const shown = await options(box, waits, (all) => all.some(passes));
-        const found = shown.texts.flatMap((text, index) => (passes(text) ? [index] : []));
+        let found = shown.texts.flatMap((text, index) => (passes(text) ? [index] : []));
+        if (found.length > 1 && prefer !== undefined) {
+          const better = found.filter((index) => prefer(shown.texts[index] ?? ""));
+          if (better.length === 1) found = better;
+        }
         if (found.length > 1) return { failed: "several" };
         const [index] = found;
         const text = index === undefined ? undefined : shown.texts[index];

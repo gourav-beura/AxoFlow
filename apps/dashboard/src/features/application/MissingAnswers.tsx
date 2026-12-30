@@ -16,7 +16,9 @@ function ChoiceButtons({
   readonly disabled: boolean;
   readonly onPick: (next: Draft) => void;
 }) {
-  const chosen = typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined ? draft : typeof draft === "string" ? [draft] : [];
+  const chosen = typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined
+    ? draft
+    : typeof draft === "string" ? [draft] : field.answer === null ? [] : [field.answer];
   return (
     <div className="row wrap missopts" role="group" aria-label={field.label}>
       {field.options.map((option) => {
@@ -65,7 +67,7 @@ function Card({
         <label className="row misscheck">
           <input
             type="checkbox"
-            checked={draft === true}
+            checked={draft === true || (draft === undefined && field.answer !== null)}
             disabled={disabled}
             aria-label={name}
             onChange={(event) => { onDraft(event.target.checked); }}
@@ -75,7 +77,7 @@ function Card({
       ) : choice && field.options.length > FEW ? (
         field.multiple ? (
           <details className="missdrop">
-            <summary>{typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined && draft.length > 0
+            <summary aria-label={name}>{typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined && draft.length > 0
               ? draft.join(", ")
               : "Choose"}</summary>
             <div className="stack" role="group" aria-label={name}>

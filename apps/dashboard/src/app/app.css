@@ -2396,11 +2396,13 @@ textarea.inp {
 .misscheck input {
   width: 20px;
   height: 20px;
+  accent-color: var(--accent);
 }
 .missfill details summary,
 .missdrop summary {
   min-height: 44px;
   display: list-item;
+  padding-top: 12px;
   cursor: pointer;
 }
 .missdrop {

@@ -449,7 +449,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
       ) : (
         <>
           {notices}
-          <LivePicture key={`${session.id}-${String(session.formVersion)}`} jobId={jobId} host={fill.host} shown={shown} saved={state === "done"} />
+          <LivePicture key={session.id} jobId={jobId} host={fill.host} shown={shown} saved={state === "done"} version={session.formVersion} />
           {/* A device without control answers too: the server refuses while another one is connected. */}
           {mine && sends !== "none" && notYet !== sends ? (
             <SubmitQuestion jobId={jobId} onAnswered={onAnswered} onNotYet={() => { setNotYet(sends); }} />

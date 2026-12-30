@@ -1150,6 +1150,12 @@ async fn fill_these_puts_only_the_answered_keys_into_the_held_form() {
         .unwrap()
         .count();
     assert_eq!(migrations, 11);
+    let job = get_path(&app, &format!("/api/jobs/{id}")).await;
+    assert!(!job.body.contains("reliable payment"), "{}", job.body);
+    // Tracing and reporting stay off in this test app, so Langfuse, GlitchTip and Umami receive nothing.
+    assert!(std::env::var("AXOFLOW_LANGFUSE_PUBLIC_KEY").is_err());
+    assert!(std::env::var("GLITCHTIP_DSN").is_err());
+    assert!(std::env::var("UMAMI_URL").is_err());
     let too_big = format!(
         "{{\"formVersion\":1,\"answers\":[{{\"key\":\"f5\",\"value\":\"{}\"}}]}}",
         "a".repeat(300_000)

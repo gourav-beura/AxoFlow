@@ -232,6 +232,41 @@ test("a closed hold says to apply in your own browser and offers no Fill these",
   await page.unmount();
 });
 
+test("a checkbox group allows several picks", async () => {
+  const fields = [
+    fillField({
+      key: "grp1", label: "Teams*", status: "left_for_you", note: "choice", kind: "choice", control: "checkbox",
+      multiple: true, options: ["Red", "Blue"],
+    }),
+  ];
+  const page = await open(held(fields));
+  await page.click(page.button("Red"));
+  await page.click(page.button("Blue"));
+  assert.equal(page.button("Red").getAttribute("aria-pressed"), "true");
+  assert.equal(page.button("Blue").getAttribute("aria-pressed"), "true");
+  await page.click(page.button("Fill these"));
+  const sent = page.requests.find((r) => r.url === `/api/jobs/${ID}/fill/answers`);
+  assert.deepEqual(JSON.parse(sent.init.body).answers, [{ key: "grp1", choose: ["Red", "Blue"] }]);
+  await page.answer(`/api/jobs/${ID}/fill/answers`, 200, held(fields));
+  await page.unmount();
+});
+
+test("after Fill these the Live tab asks for the picture again", async () => {
+  const fields = [
+    fillField({ key: "pic1", label: "Why us?*", required: true, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
+  ];
+  const page = await open(held(fields));
+  const before = page.requests.filter((r) => r.url.startsWith(`/api/jobs/${ID}/fill/frame`)).length;
+  const box = live(page).querySelector("textarea");
+  await page.act(() => { page.props(box).onChange({ target: { value: "Because." } }); });
+  await page.click(page.button("Fill these"));
+  await page.answer(`/api/jobs/${ID}/fill/answers`, 200, held(fields, { formVersion: 2 }));
+  await page.answer(`/api/jobs/${ID}/fill`, 200, held(fields, { formVersion: 2 }));
+  const after = page.requests.filter((r) => r.url.startsWith(`/api/jobs/${ID}/fill/frame`)).length;
+  assert.ok(after > before);
+  await page.unmount();
+});
+
 test("a filling form shows no missing-answer cards", async () => {
   const page = await open({
     offer: "can_start",

@@ -22,6 +22,7 @@ export function LivePicture({
   host,
   shown,
   saved,
+  version,
   surface,
 }: {
   readonly jobId: string;
@@ -30,6 +31,8 @@ export function LivePicture({
   readonly shown: boolean;
   // A finished fill shows its last picture.
   readonly saved: boolean;
+  // A new reading after Fill these asks for the picture again, and keeps the last one until it arrives.
+  readonly version?: number;
   // Set while you have the form: what the picture does with your presses.
   readonly surface?: ImgHTMLAttributes<HTMLImageElement> | undefined;
 }) {
@@ -48,7 +51,7 @@ export function LivePicture({
       setTimeout: (run, ms) => window.setTimeout(run, ms),
       clearTimeout: (id) => { window.clearTimeout(id); },
     });
-  }, [jobId, watching, saved]);
+  }, [jobId, watching, saved, version]);
 
   // Each picture's address is let go when the next one takes its place, and when the frame goes.
   useEffect(() => {

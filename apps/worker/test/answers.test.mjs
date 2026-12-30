@@ -130,6 +130,36 @@ describe("person answers", () => {
     await finish(id);
   });
 
+  it("a foreign-text key is left and the other key in the same press still fills", async () => {
+    const fields = `
+      <label for="first_name">First Name*</label><input id="first_name" required>
+      <label for="last_name">Last Name*</label><input id="last_name">
+      <label for="email">Email*</label><input id="email" type="email">
+      <label for="country">Country*</label><input id="country" role="combobox">
+      <label for="phone">Phone*</label><input id="phone" type="tel">
+      <label for="resume">Resume/CV*</label><input id="resume" type="file" style="position:absolute;width:1px;height:1px;opacity:0">
+      <label for="question_1">LinkedIn Profile</label><input id="question_1">
+      <label for="question_2">Why us?</label><textarea id="question_2"></textarea>
+      <label for="question_4">Portfolio</label><input id="question_4">`;
+    const id = await planned(run, site.address("basic", page("", fields)), PERSON);
+    const done = await run.reaches(id, "done");
+    const why = done.fields.find((field) => field.domId === "question_2");
+    const portfolio = done.fields.find((field) => field.domId === "question_4");
+    await run.page(id).evaluate(() => { document.querySelector("#question_2").value = "Someone else typed this"; });
+    const filled = await run.call("PUT", `/fills/${id}/answers`, {
+      formVersion: done.formVersion,
+      values: [
+        { key: why.key, value: "Mine", compare: "exact" },
+        { key: portfolio.key, value: "https://zoe.example", compare: "exact" },
+      ],
+    });
+    assert.equal(filled.status, 200, JSON.stringify(filled.body));
+    const boxes = await run.boxes(id);
+    assert.equal(boxes.question_2, "Someone else typed this");
+    assert.equal(boxes.question_4, "https://zoe.example");
+    await finish(id);
+  });
+
   it("a follow-up field revealed by an answer appears after the reread", async () => {
     const fields = `
       <label for="first_name">First Name*</label><input id="first_name" required>

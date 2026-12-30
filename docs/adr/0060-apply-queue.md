@@ -25,4 +25,8 @@ Keeping the job held means the queue needs no database change and cannot start w
 - The apply worker must decide how held jobs reach it.
 - A queued job's `reason` stays why it matched. Its history records each press.
 - A card is no longer one link: its coloured top is the link, and the footer beside it holds the actions.
+
+## Later
+
+Home cards now put the company and status on top, and the body is the link. Apply stays the only primary action.
 - [ADR-0062](0062-live-filling.md) makes Apply on a Greenhouse job also fill the contact details of the employer's form. Nothing is submitted.

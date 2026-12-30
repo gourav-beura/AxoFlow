@@ -168,14 +168,21 @@ test("a card says one place and how many more, what it knows, and nothing invent
     job("3", { location: "Remote - US", remote: true }),
   ]);
   const [first, second, third] = links(page);
-  // The coloured top is the link; the company and the status sit in the footer beside it, in the same card.
+  // The body is the link; the header holds the company, and the footer holds Apply.
   const card = (link) => link.closest("article");
+  assert.equal(first.className.includes("jc-b"), true, "the body is the link");
+  assert.equal(card(first).querySelector(".jc-h").querySelector(".jc-co").textContent, "acme");
+  assert.equal(card(first).querySelector(".jc-h").querySelector(".chip"), null, "a found job with Apply has no Found chip");
+  assert.match(first.querySelector("h2").textContent, /Backend Engineer/);
   assert.match(first.textContent, /Austin, TX \+2 more/);
   assert.match(first.textContent, /Found today · Greenhouse/);
   assert.match(first.textContent, /Read description/);
   assert.equal(first.querySelectorAll("a, button").length, 0, "one keyboard stop");
+  assert.equal(card(first).querySelector(".jc-b").contains(card(first).querySelector("button")), false, "Apply is not in the link");
   assert.equal(card(first).querySelectorAll(".chip.gray").length, 1, "the Remote chip");
-  assert.equal(card(first).querySelector("button").textContent, "Apply", "Apply stands where the Found status was");
+  assert.equal(card(first).querySelector("button").textContent, "Apply", "Apply is the only primary action");
+  assert.equal(card(first).querySelectorAll("button.pri, a.btn.pri").length, 1);
+  assert.equal(card(first).querySelectorAll("input").length, 0);
   assert.match(second.textContent, /Location not stated/);
   assert.match(second.textContent, /Workday posting/);
   assert.equal(card(second).querySelector(".jc-co").textContent, "Workday", "no company: the platform's name");
@@ -183,6 +190,19 @@ test("a card says one place and how many more, what it knows, and nothing invent
   assert.equal(card(third).querySelectorAll(".chip.gray").length, 0, "no Remote chip: the place says Remote");
   await type(page, "Location", "pune");
   assert.match(links(page)[0].textContent, /Pune, India \+2 more/);
+  await page.unmount();
+});
+
+test("a queued card puts the status in the header and Take back as a quiet action", async () => {
+  const page = await open([
+    job("1", { stage: "shortlisted", applyQueue: "queued", updatedAt: "2026-12-21T12:00:00.000Z" }),
+  ]);
+  const card = links(page)[0].closest("article");
+  assert.match(card.querySelector(".jc-h").textContent, /Queued/);
+  assert.match(card.querySelector(".jc-f").textContent, /Not applied yet/);
+  assert.equal(card.querySelector(".takeback").textContent, "Take back");
+  assert.equal(card.querySelector(".takeback").className.includes("pri"), false);
+  assert.equal(card.querySelector(".apply"), null);
   await page.unmount();
 });
 
@@ -471,8 +491,10 @@ test("on a phone the controls are 44px, the fields 16px, and reduced motion hold
   const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
   assert.match(css, /@media \(max-width: 899px\) \{\s*\.hbar \.search\.big::after \{\s*display: none;\s*\}\s*\.fsel \{\s*height: 44px;[^}]*font-size: 16px;/);
   assert.match(css, /\.hbar \.search\.big \{[^}]*height: 44px;/);
-  assert.match(css, /\.jc-top:active,\s*\.fsel:active,\s*\.sw:active/);
-  assert.match(css, /\[data-reduced-motion="reduce"\] \.jc-top:active,/);
+  assert.match(css, /\.jc-b:active,\s*\.fsel:active,\s*\.sw:active/);
+  assert.match(css, /\[data-reduced-motion="reduce"\] \.jc-b:active,/);
+  assert.match(css, /\.jc-f \.apply \{[^}]*min-width:/);
+  assert.doesNotMatch(css, /\.jc-top/);
   assert.match(css, /prefers-reduced-motion: no-preference\) \{[\s\S]*?\.added \{\s*animation: fade 180ms ease;/);
 });
 

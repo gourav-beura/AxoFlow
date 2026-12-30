@@ -26,4 +26,4 @@ The list already holds every job at once (300 at most), so filtering needs no re
 
 [ADR-0058](0058-match-scores.md) made the match score real, so Home shows it and orders by it, with "Newest" as the other order.
 
-[ADR-0060](0060-apply-queue.md) added Apply and Take back to a card, so a card is no longer one link.
+[ADR-0060](0060-apply-queue.md) added Apply and Take back to a card, so a card is no longer one link. Home cards later put the company and status on top, with the body as the link.

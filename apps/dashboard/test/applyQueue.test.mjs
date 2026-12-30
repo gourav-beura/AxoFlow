@@ -73,6 +73,7 @@ test("a card that can be added has Apply beside a link that holds no button", as
   const link = page.doc.body.querySelector('a[data-job="1"]');
   assert.equal(link.querySelector("button"), null);
   assert.match(link.textContent, /co1/);
+  assert.equal(link.closest("article").querySelector(".jc-co").textContent, "co1");
   assert.equal(apply(page, "1").textContent, "Apply");
   assert.equal(takeBack(page, "1"), undefined);
   assert.doesNotMatch(content(page), /queued/);
@@ -97,7 +98,8 @@ test("Apply is busy at once, then the card says Queued, keeps its place and the 
   assert.equal(takeBack(page, "1"), button);
   assert.equal(button.textContent, "Take back");
   assert.equal(page.doc.activeElement, button);
-  assert.match(content(page), /Queued ?Not applied yet/);
+  assert.match(page.doc.body.querySelector(".jc-h").textContent, /Queued/);
+  assert.match(page.doc.body.querySelector(".jc-f").textContent, /Not applied yet/);
   assert.match(content(page), new RegExp(`1 job queued\\. ${WARNING}`));
   assert.equal(said(page), "Queued. Nothing is sent.");
   assert.deepEqual(cards(page), ["1", "2"]);
@@ -406,7 +408,8 @@ test("the list view, the board and the job page say Queued and that nothing is a
 
 test("a sample build shows the chips and words, with no button and nothing sent", async () => {
   const page = await samples.mount("/");
-  assert.match(content(page), /Queued ?Not applied yet/);
+  assert.match(content(page), /Queued/);
+  assert.match(content(page), /Not applied yet/);
   assert.match(content(page), /Found/);
   assert.equal(page.doc.body.querySelectorAll("button").filter((b) => /^(Apply|Take back)/.test(b.textContent)).length, 0);
   assert.equal(page.requests.length, 0);

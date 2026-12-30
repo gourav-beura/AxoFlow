@@ -434,6 +434,9 @@ describe("the door", () => {
     const phone = await takeOver(id, { width: 390, height: 700 });
     assert.notEqual(phone.control, laptop.control);
     assert.equal((await input(id, laptop.control)).status, 409);
+    assert.equal((await run.call("POST", `/fills/${id}/hands/file`, {
+      control: laptop.control, box: "none", name: "cv.pdf", type: "application/pdf", data: "YQ==",
+    })).status, 409);
     assert.equal((await laptop.renew()).status, 409);
     assert.equal((await phone.renew()).status, 200);
     assert.equal(await run.page(id).evaluate(() => innerWidth), 390);

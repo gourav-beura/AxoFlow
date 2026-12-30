@@ -143,8 +143,9 @@ function useGrow(full: boolean) {
     const changed = was.current !== full;
     was.current = full;
     if (typeof element.animate !== "function") return;
-    // The box on screen now, including a flight still running, so Back reverses from where the view is.
-    const from = element.getBoundingClientRect();
+    const flying = typeof element.getAnimations === "function" && element.getAnimations().length > 0;
+    // A flight still running starts from the box on screen. The first open starts from the frame's last box.
+    const from = flying ? element.getBoundingClientRect() : (last.current ?? element.getBoundingClientRect());
     if (typeof element.getAnimations === "function") {
       for (const animation of element.getAnimations()) animation.cancel();
     }

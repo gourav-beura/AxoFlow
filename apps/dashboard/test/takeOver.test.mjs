@@ -308,6 +308,28 @@ test("after Not yet on a closed form, Did you submit it is a 44px target", async
   await page.unmount();
 });
 
+test("a held finished form offers Take over and not Fill again", async () => {
+  const page = await open(fill("done", {
+    verdict: "approved",
+    canTakeOver: true,
+    heldUntil: "2026-12-26T12:30:00.000Z",
+  }));
+  assert.ok(page.button("Take over"));
+  assert.equal(page.button("Fill again"), undefined);
+  await page.unmount();
+});
+
+test("StarBorder holds still while the form is reconnecting", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.takeover:has\(\.hands-lost\) \.star-border__light::before\s*\{[^}]*animation:\s*none/);
+});
+
+test("the phone full-screen view and its menu clear the home indicator", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.takeover\.full\s*\{[^}]*padding-bottom:\s*env\(safe-area-inset-bottom\)/);
+  assert.match(css, /\.takeover\.full \.hands-menu\s*\{[^}]*bottom:\s*calc\(8px \+ env\(safe-area-inset-bottom\)\)/);
+});
+
 test("Fill again is offered after a take-over closed with nothing sent", async () => {
   const page = await open({
     ...fill("ended", {

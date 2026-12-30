@@ -2516,6 +2516,10 @@ textarea.inp {
   transform: none;
   opacity: 1;
 }
+/* While the form is reconnecting the picture takes no input, so the light holds still. */
+.takeover:has(.hands-lost) .star-border__light::before {
+  animation: none;
+}
 .takeover .star-border__light {
   border-radius: 14px;
 }
@@ -2617,6 +2621,7 @@ textarea.inp {
   gap: 0;
   background: var(--bg);
   overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom);
 }
 .takeover.full .hands-bar {
   flex: none;
@@ -2666,7 +2671,7 @@ textarea.inp {
   position: absolute;
   left: 8px;
   right: 8px;
-  bottom: 8px;
+  bottom: calc(8px + env(safe-area-inset-bottom));
   z-index: 2;
 }
 /* The 2px focus ring sits inside the clipped frame. */

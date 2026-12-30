@@ -1173,10 +1173,33 @@ async fn fill_these_puts_only_the_answered_keys_into_the_held_form() {
     assert_eq!(stored, 0);
 }
 
-/// AC10: Fill these writes no typed value to the test output. Langfuse, GlitchTip and Umami are off on this server, so
-/// they receive nothing. The child run is the same test, and its output is what a log would hold.
+/// AC10: Fill these writes no typed value to the test output, and the stand-ins for Langfuse, GlitchTip and Umami
+/// receive no request that holds it. The child run is the same test, and its output is what a log would hold.
 #[test]
 fn fill_these_logs_no_typed_value() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    for _ in 0..3 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let seen = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut bytes = vec![0; 8192];
+                        let read = stream.read(&mut bytes).unwrap_or(0);
+                        seen.lock()
+                            .unwrap()
+                            .push(String::from_utf8_lossy(&bytes[..read]).into_owned());
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
+        });
+    }
     let this = std::env::current_exe().unwrap();
     let output = Command::new(this)
         .args([
@@ -1186,6 +1209,7 @@ fn fill_these_logs_no_typed_value() {
         ])
         .output()
         .unwrap();
+    std::thread::sleep(Duration::from_millis(50));
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -1193,6 +1217,8 @@ fn fill_these_logs_no_typed_value() {
     );
     assert!(output.status.success(), "{text}");
     assert!(!text.contains("reliable payment"), "{text}");
+    let received = seen.lock().unwrap().join("\n");
+    assert!(!received.contains("reliable payment"), "{received}");
 }
 
 #[tokio::test]

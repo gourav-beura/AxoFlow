@@ -185,6 +185,9 @@ test("Fill these with no answer says so, and a refused Fill these shows why", as
   await page.click(page.button("Fill these"));
   await page.answer(`/api/jobs/${ID}/fill/answers`, 409, { error: "fill_changed", message: "The fill has moved on." });
   assert.match(live(page).textContent, /This form has moved on/);
+  await page.answer(`/api/jobs/${ID}/fill`, 200, held(fields, { formVersion: 2 }));
+  assert.doesNotMatch(live(page).textContent, /This form has moved on/);
+  assert.ok(page.button("Fill these"));
   await page.unmount();
 });
 

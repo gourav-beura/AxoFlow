@@ -2405,13 +2405,13 @@ textarea.inp {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+  white-space: normal;
 }
-@media (max-width: 375px) {
-  .misscheck span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+.missdrop {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 12px;
 }
 .missfill details summary,
 .missdrop summary {
@@ -2419,9 +2419,6 @@ textarea.inp {
   display: list-item;
   padding-top: 12px;
   cursor: pointer;
-}
-.missdrop {
-  width: 100%;
 }
 .livefields,
 .filling ul {

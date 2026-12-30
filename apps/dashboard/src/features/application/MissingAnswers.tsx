@@ -79,7 +79,7 @@ function Card({
           <details className="missdrop">
             <summary aria-label={name}>{typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined && draft.length > 0
               ? draft.join(", ")
-              : "Choose"}</summary>
+              : (field.answer ?? "Choose")}</summary>
             <div className="stack" role="group" aria-label={name}>
               {field.options.map((option) => {
                 const chosen = typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined ? draft : [];
@@ -105,7 +105,7 @@ function Card({
             className="inp"
             aria-label={name}
             disabled={disabled}
-            value={typeof draft === "string" ? draft : ""}
+            value={typeof draft === "string" ? draft : (field.answer ?? "")}
             onChange={(event) => { onDraft(event.target.value); }}
           >
             <option value="">Choose</option>

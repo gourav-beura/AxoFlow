@@ -226,8 +226,12 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   const [drafts, setDrafts] = useState(() => draftsOf(jobId, session.id));
   const [fillingThese, setFillingThese] = useState(false);
   const [fillNote, setFillNote] = useState<string>();
+  const [noteVersion, setNoteVersion] = useState<number>();
   const [askTake, setAskTake] = useState(false);
   const cards = cardsWanted(session);
+  const shownNote = fillNote === "This form has moved on." && noteVersion !== session.formVersion
+    ? undefined
+    : fillNote;
   const unsent = Object.values(drafts).some((draft) => draft !== "" && draft !== false
     && !(Array.isArray(draft) && draft.length === 0));
   // What had been sent when "Not yet" was pressed: the question comes back after a later send.
@@ -309,7 +313,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
       {offered && session.heldUntil !== null ? <p className="small">Held until {heldTime(session.heldUntil)}</p> : null}
       {fillingThese ? <p className="small">The form is being filled.</p> : null}
       {fillingThese && offered ? <p className="small">Wait for Fill these to finish</p> : null}
-      {fillNote === undefined ? null : <p role="alert" className="small">{fillNote}</p>}
+      {shownNote === undefined ? null : <p role="alert" className="small">{shownNote}</p>}
       {mine ? <p className="small">Submit sends your application to the employer.</p> : null}
       {closing && mine ? (
         <div className="note warn" role="group" aria-label="Close the form">
@@ -410,6 +414,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
                   setFillNote(outcome.failure === "changed"
                     ? "This form has moved on."
                     : "Couldn't fill these. Try again.");
+                  setNoteVersion(session.formVersion);
                 }
                 live.reload();
               })

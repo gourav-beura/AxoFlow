@@ -18,7 +18,9 @@ function ChoiceButtons({
 }) {
   const chosen = typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined
     ? draft
-    : typeof draft === "string" ? [draft] : field.answer === null ? [] : [field.answer];
+    : typeof draft === "string" ? [draft]
+      : field.answer === null ? []
+        : field.multiple ? field.answer.split(", ") : [field.answer];
   return (
     <div className="row wrap missopts" role="group" aria-labelledby={`miss-${field.key}-name`}>
       {field.options.map((option) => {
@@ -85,7 +87,9 @@ function Card({
               : (field.answer ?? "Choose")}</summary>
             <div className="stack" role="group" aria-label={name}>
               {field.options.map((option) => {
-                const chosen = typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined ? draft : [];
+                const chosen = typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined
+                  ? draft
+                  : field.answer === null ? [] : field.answer.split(", ");
                 const on = chosen.includes(option);
                 return (
                   <label key={option} className="row misscheck">

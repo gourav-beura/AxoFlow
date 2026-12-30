@@ -313,6 +313,19 @@ test("after Fill these the Live tab asks for the picture again", async () => {
   await page.unmount();
 });
 
+test("a failed multi-select with more than six options starts with the worker's picks", async () => {
+  const fields = [
+    fillField({
+      key: "many1", label: "Teams*", status: "left_for_you", note: "choice", kind: "choice", control: "select",
+      multiple: true, options: ["A", "B", "C", "D", "E", "F", "G"], answer: "A, C", reason: "The form did not take this.",
+    }),
+  ];
+  const page = await open(held(fields));
+  const boxes = [...live(page).querySelectorAll("input")].filter((el) => page.props(el).type === "checkbox");
+  assert.equal(boxes.filter((el) => page.props(el).checked).length, 2);
+  await page.unmount();
+});
+
 test("a filling form shows no missing-answer cards", async () => {
   const page = await open({
     offer: "can_start",

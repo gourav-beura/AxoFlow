@@ -242,7 +242,12 @@ export async function search(
     const outcome = await again<Outcome | "stale">(
       waits,
       async () => {
-        const shown = await options(box, waits, (all) => all.some(passes));
+        const shown = await options(box, waits, (all) => {
+          if (!all.some(passes)) return false;
+          // Keep waiting while only a `City of` form has passed: the exact city may still arrive in this wait.
+          if (prefer !== undefined && !all.some(prefer)) return false;
+          return true;
+        });
         let found = shown.texts.flatMap((text, index) => (passes(text) ? [index] : []));
         if (found.length > 1 && prefer !== undefined) {
           const better = found.filter((index) => prefer(shown.texts[index] ?? ""));

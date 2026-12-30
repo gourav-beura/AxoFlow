@@ -10,7 +10,7 @@ Status: Accepted (2026-12-30)
 
 1. **Timeout retries once.** When a city search ends with `no_match` or `no_result_in_time` and the plan has a `retry` string, the worker types that retry once. It does not retry after `several_matches` or a refused click. A school search is not retried.
 2. **A clear `City of` form can pass.** The first part may be the city, or `City of` and that city, letter case and spaces aside. Each other group (region, country) still has to match some part. Near names such as `North Chicago` fail. Prefixes other than `City of ` fail.
-3. **The exact city wins.** When both the exact city and the `City of` form appear, the exact city is chosen. Two equal `City of` variants choose nothing.
+3. **The exact city wins.** When both the exact city and the `City of` form appear, the exact city is chosen. If only the `City of` form has appeared, the search keeps waiting within `searchWait` in case the exact city arrives. Two equal `City of` variants choose nothing.
 4. **Late results keep the same rule.** Results of the first query that arrive during the retry still have to pass this match.
 
 Clicks, ARIA option reads, host lists, Enter, and JavaScript value setting stay as ADR-0064 left them.

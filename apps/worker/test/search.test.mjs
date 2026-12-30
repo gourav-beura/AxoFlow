@@ -31,12 +31,13 @@ after(async () => {
  * `hang` names typed texts that never answer, so the search wait ends with no result. `late` shows those texts that
  * long after the first query, even if a later query has already been typed.
  */
-const search = (id, results, { delay = 0, busy = false, silent = false, open = null, linked = false, drop = false, redraw = false, shift = false, menu = false, hang = [], late = null } = {}) => `<label for="${id}">Search*</label>
+const search = (id, results, { delay = 0, busy = false, silent = false, open = null, linked = false, drop = false, redraw = false, shift = false, menu = false, hang = [], late = null, grow = null } = {}) => `<label for="${id}">Search*</label>
   <div class="control"><div class="value"><span class="single"></span><input id="${id}" role="combobox" autocomplete="off"></div></div>
   <script>(() => {
     const results = ${JSON.stringify(results)};
     const hang = ${JSON.stringify(hang)}.map((text) => text.toLowerCase());
     const late = ${JSON.stringify(late)};
+    const grow = ${JSON.stringify(grow)};
     const input = document.getElementById("${id}");
     window.typed = window.typed ?? [];
     let list = null;
@@ -106,6 +107,10 @@ const search = (id, results, { delay = 0, busy = false, silent = false, open = n
         return;
       }
       show();
+      if (grow !== null) {
+        clearTimeout(pending);
+        pending = setTimeout(() => show(grow.texts), grow.after);
+      }
     });
   })();</script>`;
 
@@ -359,6 +364,14 @@ describe("a search box", () => {
     assert.equal(shown, CITY);
   });
 
+  it("prefers an exact city that arrives after a City of form in the same wait", async () => {
+    const { field, shown } = await fill("later_exact", cities.cityOf, PLACE, {
+      grow: { after: 300, texts: [CITY_OF, CITY] },
+    });
+    assert.equal(field.status, "filled", JSON.stringify(field));
+    assert.equal(shown, CITY);
+  });
+
   it("chooses nothing when two City of forms are equally good", async () => {
     const { field, shown } = await fill("two_city_of", cities.twoCityOf, PLACE);
     assert.equal(field.status, "left_for_you");
@@ -424,5 +437,13 @@ describe("a search box", () => {
     assert.equal(near.field.status, "left_for_you");
     assert.equal(near.field.note, "no_match", JSON.stringify(near.field));
     assert.equal(near.shown, "");
+
+    const two = await fill("late_two_city_of", {}, PLACE, {
+      hang: ["Chicago", "Chicago IL"],
+      late: { after: 2000, texts: [CITY_OF, "city of chicago, illinois, united states"] },
+    });
+    assert.equal(two.field.status, "left_for_you");
+    assert.equal(two.field.note, "several_matches", JSON.stringify(two.field));
+    assert.equal(two.shown, "");
   });
 });

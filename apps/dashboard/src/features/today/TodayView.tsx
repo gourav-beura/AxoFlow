@@ -157,17 +157,19 @@ export function TodayView({
                 </span>
                 <div className="small">Preview cap</div>
               </div>
-              <ul className="today-bars" aria-label="Preview applications per day">
-                {PREVIEW_WEEK.map((n, i) => (
-                  <li className="today-bc" key={DAYS[i]}>
-                    <span className="small">{n}</span>
-                    <div className="today-bt">
-                      <i style={{ height: `${String(Math.max(8, (n / weekMax) * 100))}%` }} />
-                    </div>
-                    <span className="small">{DAYS[i]} {n}</span>
-                  </li>
-                ))}
-              </ul>
+              <div className="today-goalb">
+                <ul className="today-bars" aria-label="Preview applications per day">
+                  {PREVIEW_WEEK.map((n, i) => (
+                    <li className="today-bc" key={DAYS[i] ?? String(i)} aria-label={`${DAYS[i] ?? ""} ${String(n)}`}>
+                      <span className="small">{n}</span>
+                      <div className="today-bt">
+                        <i style={{ height: `${String(Math.max(8, (n / weekMax) * 100))}%` }} />
+                      </div>
+                      <span className="small">{DAYS[i] ?? ""}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
           </section>
         </div>

@@ -210,8 +210,10 @@ test("Review reads GET /api/jobs and sends no write", async () => {
   assert.equal(page.requests[0].init.method, "GET");
   assert.doesNotMatch(bodyText(page.doc), /Cedar Analytics/);
   await page.answer(0, 200, jobsSample);
+  const waiting = jobsSample.jobs.filter((job) =>
+    job.stage === "awaiting_approval" || job.stage === "needs_you" || job.stage === "with_you").length;
   assert.match(bodyText(page.doc), /Preview, sample data/);
-  assert.match(bodyText(page.doc), /of your jobs are waiting/);
+  assert.match(bodyText(page.doc), new RegExp(`${String(waiting)} of your jobs are waiting`));
   assert.match(bodyText(page.doc), /Cedar Analytics/);
   assert.doesNotMatch(bodyText(page.doc), /Northwind Analytics/);
   const before = page.requests.length;
@@ -224,6 +226,13 @@ test("Review reads GET /api/jobs and sends no write", async () => {
   assert.match(bodyText(page.doc), /Preview only/);
   assert.equal(page.requests.length, before, "Review presses send no request");
   assert.equal(page.requests.every((request) => request.init.method === "GET"), true);
+  await page.click(linkNamed(page.doc.getElementById("tabbar"), "Jobs"));
+  await page.answer(page.requests.length - 1, 200, jobsSample);
+  await page.click(linkNamed(page.doc.getElementById("tabbar"), "Review"));
+  await page.answer(page.requests.length - 1, 200, jobsSample);
+  const again = page.doc.querySelectorAll("input").find((input) => input.getAttribute("aria-label") === "Include Cedar Analytics");
+  assert.equal(again?.checked, true, "leaving Review drops the tick");
+  assert.doesNotMatch(bodyText(page.doc), /Preview only/);
   await page.unmount();
 });
 
@@ -241,6 +250,24 @@ test("Today reads GET /api/jobs and GET /api/fills and sends no write", async ()
   await page.click(page.doc.querySelectorAll("button").find((button) => button.textContent.includes("Harbor Notes")));
   assert.match(bodyText(page.doc), /Could you share two times/);
   assert.equal(page.requests.length, before, "choosing a preview reply sends no request");
+  await page.click(linkNamed(page.doc.getElementById("tabbar"), "Jobs"));
+  await page.answer(page.requests.length - 1, 200, jobsSample);
+  await page.click(linkNamed(page.doc.getElementById("tabbar"), "Today"));
+  const todayJobs = page.requests.findIndex((request, index) => index >= before && request.url === "/api/jobs");
+  const todayFills = page.requests.findIndex((request, index) => index >= before && request.url === "/api/fills");
+  await page.answer(todayJobs, 200, jobsSample);
+  await page.answer(todayFills, 200, { fills: [] });
+  assert.match(bodyText(page.doc), /We have your application/);
+  await page.unmount();
+});
+
+test("Today shows Retry when fills fail, and does not invent fills", async () => {
+  const page = await mount("/today");
+  await page.answer(page.requests.findIndex((request) => request.url === "/api/jobs"), 200, jobsSample);
+  await page.answer(page.requests.findIndex((request) => request.url === "/api/fills"), 500);
+  assert.match(bodyText(page.doc), /Couldn't load this page/);
+  assert.ok(buttonNamed(page.doc, "Retry"));
+  assert.doesNotMatch(bodyText(page.doc), /Filling now/);
   await page.unmount();
 });
 

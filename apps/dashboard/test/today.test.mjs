@@ -34,11 +34,12 @@ test("Today keeps real counts and preview sections apart, and the cap ring is pr
     fills: [{ jobId: "j_001", company: "A", title: "B", state: "filling", reason: null, position: 1, filled: 1, total: 2, startedAt: "2026-12-30T12:00:00Z", step: "filling", round: 1, verdict: null, problem: null, failed: [] }],
   }, "/today");
   const text = visibleText(html);
-  const appliedToday = jobsSample.jobs.filter((job) => job.submittedAt !== null && new Date(job.submittedAt).toDateString() === new Date().toDateString()).length;
   const needYou = countColumn(jobsSample.jobs, "Needs you");
   const found = countColumn(jobsSample.jobs, "Found") + pull.notShown;
+  const dateText = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   assert.match(text, /Your jobs/);
-  assert.match(text, new RegExp(`Applied today\\s+${String(appliedToday)}`));
+  assert.match(text, new RegExp(dateText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(text, /Applied today\s+0/);
   assert.match(text, new RegExp(`Need you\\s+${String(needYou)}`));
   assert.match(text, /Filling now\s+1/);
   assert.match(text, /The Found count includes them/);
@@ -54,7 +55,21 @@ test("Today keeps real counts and preview sections apart, and the cap ring is pr
     assert.match(html, /class="today-fun-n"/);
   }
   assert.match(html, /aria-pressed="true"/);
-  assert.match(text, /Mon /);
+  assert.match(html, /aria-label="Mon 2"/);
+});
+
+test("Today counts a job submitted on the local day as applied today", async () => {
+  const submitted = jobsSample.jobs.find((job) => job.submittedAt !== null);
+  assert.ok(submitted);
+  const jobs = jobsSample.jobs.map((job) =>
+    job.id === submitted.id ? { ...job, submittedAt: new Date().toISOString() } : job);
+  const html = await live.component("/src/features/today/TodayView.tsx", "TodayView", {
+    jobs,
+    pull: jobsSample.pull,
+    scoring: jobsSample.scoring,
+    fills: [],
+  }, "/today");
+  assert.match(visibleText(html), /Applied today\s+1/);
 });
 
 test("Today loading and empty states keep the preview label", async () => {

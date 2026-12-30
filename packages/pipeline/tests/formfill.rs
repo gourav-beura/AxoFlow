@@ -187,13 +187,18 @@ fn rules_answer_how_heard_and_marketing_and_leave_consent() {
 fn location_is_placed_from_the_address_with_each_part_to_match() {
     let field = item("Location (City)*", Control::Combobox, &[]);
     let Decision::Place {
-        value: Value::Search { query, matches, .. },
+        value: Value::Search {
+            query,
+            retry,
+            matches,
+        },
         source,
     } = one(&field, &[])
     else {
         panic!("not searched");
     };
     assert_eq!((query.as_str(), source), ("Chicago", Source::Profile));
+    assert_eq!(retry.as_deref(), Some("Chicago IL"));
     assert!(matches[1].contains(&"illinois".to_string()));
     assert!(matches[2].contains(&"united states".to_string()));
     let country = item(

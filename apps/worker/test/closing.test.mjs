@@ -62,6 +62,12 @@ async function gone(id) {
 
 const REPEATS = 10;
 
+/** Plan-to-done waits for the two floods whose measured p95, rounded up, plus 50% is over the default 30 s. Capped at 60 s. */
+const DONE_WAIT = {
+  "a removed frame's keepalive posts": 47_000,
+  "a frame of its own that posts until it goes": 33_000,
+};
+
 /** The processes of a group that can still run. One that is dead and not yet collected cannot. */
 const running = (group) =>
   execFileSync("ps", ["-A", "-o", "pgid=,stat="], { encoding: "utf8" })
@@ -77,8 +83,12 @@ describe("nothing is sent while a fill ends", () => {
         const from = site.requests.length;
         const id = await planned(run, site.address("closing", hostile(script)));
         // Every other round is stopped while it types.
-        if (round % 2 === 0) await run.reaches(id, "done");
-        else await until(async () => (await run.boxes(id)).email !== "", "typing");
+        if (round % 2 === 0) {
+          await until(async () => {
+            const now = await run.report(id);
+            return now.state === "done" && now.reason === null ? now : null;
+          }, `done : ${id}`, DONE_WAIT[name] ?? 30_000);
+        } else await until(async () => (await run.boxes(id)).email !== "", "typing");
         await pause(300);
         await run.call("DELETE", `/fills/${id}`, { reason: round % 2 === 0 ? "finished" : "stopped" });
         await gone(id);

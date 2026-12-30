@@ -158,13 +158,14 @@ export async function createApp({ samples = false } = {}) {
   return {
     renderer,
     React,
-    async mount(url, { strict = false } = {}) {
+    async mount(url, { strict = false, width } = {}) {
       live.forgetCachedPages();
       draft.reset();
       answersDraft.reset();
       forgetPresses();
       const clock = fakeClock();
       const window = dom.createFakeWindow(clock);
+      if (width !== undefined) window.innerWidth = width;
       dom.installGlobals(window);
       const requests = [];
       globalThis.fetch = (path, init) =>

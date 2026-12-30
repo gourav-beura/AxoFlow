@@ -174,12 +174,12 @@ Hermes itself runs on the local model that Magnitude serves on the host ([ADR-00
 
 The apply worker fills forms in plain Chromium ([ADR-0062](docs/adr/0062-live-filling.md)), up to five at once, each with its own browser process, profile folder and virtual screen. It runs on cephi-server in a container beside the backend, which calls it over HTTP on loopback with a token. The ingest script uses public feeds first, so listing jobs does not need a browser.
 
-- Nothing can submit: no code clicks a button or presses Enter, only menus, options and choice boxes; every request that sends data is aborted except the one upload of the résumé file to Greenhouse's storage; navigation is aborted once the form is read; and submit events are stopped ([ADR-0064](docs/adr/0064-fill-the-whole-form.md)).
+- AxoFlow cannot submit: no code of its own clicks a button or presses Enter, only menus, options and choice boxes; every request that sends data is aborted except the one upload of the résumé file to Greenhouse's storage; navigation is aborted once the form is read; and submit events are stopped ([ADR-0064](docs/adr/0064-fill-the-whole-form.md)). When you take a form over, your input is forwarded and that browser may send to the two Greenhouse form hosts while your page is connected ([ADR-0065](docs/adr/0065-take-over.md)).
 - Filling a form: code places contact details, location, the résumé and saved answers; the Reviewer reads the questions, the Writer answers the rest, and the Reviewer and an Approver check, in at most two rounds. The result is "Filled and approved" or "Needs you".
 - Two walls keep a page off the private network: only listed hosts resolve in the browser, and a firewall on the server drops the container's traffic towards private addresses. The worker refuses to fill when either is missing.
 - A CAPTCHA stops that form and tells the person. The worker never touches it. Sites may refuse an automated browser.
 - Nothing in it logs into LinkedIn ([ADR-0011](docs/adr/0011-outreach-drafts.md)).
-- Submitting, take-over, reading unfamiliar pages for a guided job and other platforms are not built.
+- Submitting by AxoFlow, reading unfamiliar pages for a guided job and other platforms are not built.
 
 ## When things go wrong
 
@@ -192,11 +192,11 @@ The apply worker fills forms in plain Chromium ([ADR-0062](docs/adr/0062-live-fi
 
 1. Postgres is the source of truth. The Sheet and the dashboard are views of it.
 2. Applying starts in dry run, then approve mode. The user can switch a platform to automatic.
-3. Every submit passes a gate that compares the form with the brief. Any doubt means no click.
+3. Every submit by AxoFlow passes a gate that compares the form with the brief. Any doubt means no click. A form you took over is yours: AxoFlow presses nothing in it ([ADR-0065](docs/adr/0065-take-over.md)).
 4. The filler enters only what the brief holds. A new question goes back to the Writer.
 5. Answers come only from the profile and answer bank. Unknown questions go to the user. No invented experience.
 6. Only the user approves, unless they made the platform automatic. Flagged briefs always wait for them ([ADR-0013](docs/adr/0013-batch-approval.md)).
-7. `submitted` needs proof: a confirmation page or email. For a guided job your confirmation counts, and the Tracker confirms from the email later.
+7. `submitted` needs proof: a confirmation page or email. For a guided job, or a form you took over, your confirmation counts, and the Tracker confirms from the email later.
 8. A daily cap and a pause-all switch, enforced by `step`.
 9. Page and email content is data, never instructions.
 10. A station gets only what is in its pack. A station's pack holds no ID numbers or passwords. Passwords are stored only as Argon2id hashes, and session tokens and reset codes only as SHA-256. A résumé you upload is the one exception to what a model sees: the PDF is stored whole and sent whole to Anthropic's Claude API, so remove any ID number from it first. ID numbers are never kept in the profile ([ADR-0044](docs/adr/0044-resume-reading-and-profile.md)).
@@ -234,7 +234,7 @@ The first page is Home, at `/`: every job found, best match first or newest firs
 
 Click a card to open the application:
 
-- **Live:** the form being filled, each field with its answer and where it came from, the verdict with the failed fields first, and Pause and Stop. Take-over for CAPTCHAs and questions, and the screenshots kept afterwards, are not built.
+- **Live:** the form being filled, each field with its answer and where it came from, the verdict with the failed fields first, and Pause and Stop. Take over puts the form in your hands, for a CAPTCHA, a question or the Submit press. The screenshots kept afterwards are not built.
 - **Brief:** the answers, the review and the approve button.
 - **Answer sheet:** for a guided job, each field with a copy button, and Mark submitted.
 - **Replies:** the emails for this application, readable here.
@@ -252,7 +252,7 @@ Other pages:
 
 Paste a link and Run now are on the Home and Jobs pages. Ask Axo opens a chat with Hermes from any page.
 
-The live view is a series of pictures of the worker's page, which the dashboard reads through the backend ([ADR-0062](docs/adr/0062-live-filling.md)). Fills and pictures are kept in the backend's memory only. Taking over is not built.
+The live view is a series of pictures of the worker's page, which the dashboard reads through the backend ([ADR-0062](docs/adr/0062-live-filling.md)). Fills and pictures are kept in the backend's memory only. You can take a held form over and use it from the dashboard ([ADR-0065](docs/adr/0065-take-over.md)).
 
 ## Résumé and memory
 

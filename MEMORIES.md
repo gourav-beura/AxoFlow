@@ -2,7 +2,19 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-30
+
+**Take-over**
+- `closing.test.mjs` waits 30 seconds for a fill of a page that posts on a 1 ms timer. Parsing the lift on every blocked request, a window listener for the take-over toggle, and `Reflect.apply` on the guarded `submit` methods made that fill miss the wait on this VM, while `dev` still finished in time. The lift is asked only after take-over, the toggle is a window property, and the guarded methods call the native ones directly.
+
 ## 2026-12-28
+
+**Take-over**
+- The dashboard's fake DOM has no `matchMedia`, `visualViewport`, `ResizeObserver`, `setPointerCapture` or `animate`, so the take-over view guards each. The phone view is checked in a real browser only.
+- A test that reads the source for input calls (`takeover.test.mjs`, `tests/take_over.rs`) fails on a new use of `.keyboard`, `.mouse`, `insertText`, `setFiles` or a worker input call outside their files.
+- A database test allows one `UPDATE jobs` statement in the adapter, so the take-over's columns are on `job_work`.
+- Taking over does not un-release the job. Pickup skips `take_over` other than `not_submitted`. Shift+Escape focuses a control in the take-over bar (`data-focus-home` on Leave or Keyboard), not the Live tab behind a full-screen phone view.
+
 
 **Search boxes that draw their list again**
 - Playwright's click on an element handle fails with "Element is not attached to the DOM" when the page drew the option again after it was read. A fixture that shows its results on a timer per keystroke does this under load: it passed on the Mac and failed on a 2-core runner. To repeat such a failure, pin the test and a few busy loops to two cores with `taskset -c 0,1`.

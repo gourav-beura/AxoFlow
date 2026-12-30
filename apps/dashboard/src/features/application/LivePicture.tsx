@@ -1,12 +1,13 @@
-// The browser frame of the prototype, with the live picture of the employer's page. The picture takes no input, and
-// nothing lies on top of it.
-import { useEffect, useState, useSyncExternalStore } from "react";
+// The browser frame of the prototype, with the live picture of the employer's page. The picture takes input only once you
+// took the form over (TakeOver.tsx), through `surface`.
+import { useEffect, useState, useSyncExternalStore, type ImgHTMLAttributes } from "react";
 import { getFillFrame } from "../../api/client.ts";
 import { Chip } from "../../components/Chip.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { watchFrames } from "./liveFrames.ts";
 
 export const PICTURE_NAME = "The employer's page, live. The fields are listed below.";
+export const HANDS_NAME = "The employer's page. Press it to use it.";
 export const WHOLE_NAME = "The whole form as AxoFlow left it. The fields are listed below.";
 
 function subscribeVisibility(run: () => void): () => void {
@@ -21,6 +22,7 @@ export function LivePicture({
   host,
   shown,
   saved,
+  surface,
 }: {
   readonly jobId: string;
   readonly host: string | null;
@@ -28,6 +30,8 @@ export function LivePicture({
   readonly shown: boolean;
   // A finished fill shows its last picture.
   readonly saved: boolean;
+  // Set while you have the form: what the picture does with your presses.
+  readonly surface?: ImgHTMLAttributes<HTMLImageElement> | undefined;
 }) {
   const [picture, setPicture] = useState<string>();
   const [reconnecting, setReconnecting] = useState(false);
@@ -77,7 +81,11 @@ export function LivePicture({
         {picture === undefined ? (
           <p className="small">No picture yet.</p>
         ) : (
-          <img src={picture} alt={saved ? WHOLE_NAME : PICTURE_NAME} width={1280} height={800} />
+          surface === undefined ? (
+            <img src={picture} alt={saved ? WHOLE_NAME : PICTURE_NAME} width={1280} height={800} />
+          ) : (
+            <img src={picture} alt={HANDS_NAME} {...surface} />
+          )
         )}
       </div>
     </div>

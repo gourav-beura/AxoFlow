@@ -404,10 +404,27 @@ export function createFakeWindow(clock) {
     removeEventListener: (type, listener) => { listeners.get(type)?.delete(listener); },
     document,
     event: undefined,
+    innerWidth: 1280,
+    innerHeight: 800,
     setTimeout: (run, ms) => clock.setTimeout(run, ms),
     clearTimeout: (id) => { clock.clearTimeout(id); },
     setInterval: (run, ms) => clock.setInterval(run, ms),
     clearInterval: (id) => { clock.clearInterval(id); },
+    matchMedia(query) {
+      const text = String(query);
+      const max = /\(max-width:\s*(\d+)px\)/.exec(text);
+      const min = /\(min-width:\s*(\d+)px\)/.exec(text);
+      return {
+        matches: max !== null
+          ? window.innerWidth <= Number(max[1])
+          : min !== null && window.innerWidth >= Number(min[1]),
+        media: text,
+        addEventListener() {},
+        removeEventListener() {},
+        addListener() {},
+        removeListener() {},
+      };
+    },
     // The classes the page code and react-dom test an object against with instanceof.
     Node: FakeNode,
     Element: FakeElement,

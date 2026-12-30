@@ -16,6 +16,7 @@ const STATES: { readonly [state in FillState]: string } = {
   paused: "Paused",
   needs_you: "Needs you",
   done: "Filled",
+  taken_over: "You took over this form",
   ended: "Stopped filling",
 };
 
@@ -57,11 +58,17 @@ export function primaryButton(session: FillSession, again: boolean): PrimaryButt
     : undefined;
 }
 
+// The second sentence of a note while the browser is held, so that you can take the form over.
+export const HELD_NEEDS: { readonly [reason: string]: string | undefined } = {
+  captcha: "AxoFlow never does that for you. Take over and do the check yourself, or carry on if you see no check.",
+  unknown_page: "Look at the page below. Take over to finish it yourself, or try reading it again.",
+};
+
 // The bold sentence and the rest of the note shown while a fill needs you.
 export const NEEDS: { readonly [reason: string]: readonly [string, string] | undefined } = {
   captcha: [
     "This page wants to check that you are human.",
-    "AxoFlow never does that for you, and you can't do it here yet. Apply in your own browser, or carry on if you see no check.",
+    "AxoFlow never does that for you. Apply in your own browser, or carry on if you see no check.",
   ],
   check_blocked: [
     "This page can't be finished here.",

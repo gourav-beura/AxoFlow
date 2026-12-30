@@ -19,6 +19,7 @@ fn facts() -> Facts<'static> {
         platform: "greenhouse",
         requisition_id: Some("4001"),
         queue: ApplyQueue::Started,
+        taken_over: false,
         board: Some("greenhouse/acme"),
         has_profile: true,
         waiting: 0,
@@ -252,4 +253,19 @@ fn ac5_nothing_is_guessed() {
     for key in ["f3", "f4", "f5", "f6", "f7"] {
         assert_eq!(note_of(&planned, key), Some(Note::Question), "{key}");
     }
+}
+
+#[test]
+fn a_job_you_took_over_and_may_have_submitted_is_offered_no_fill() {
+    let asked = Facts {
+        taken_over: true,
+        ..facts()
+    };
+    assert_eq!(offer(&asked), Offer::AnswerFirst);
+    assert_eq!(Offer::AnswerFirst.as_str(), "answer_first");
+    let submitted = Facts {
+        queue: ApplyQueue::NotOffered,
+        ..asked
+    };
+    assert_eq!(offer(&submitted), Offer::NotApplied);
 }

@@ -150,6 +150,46 @@ describe("nothing gets past the request check", () => {
     });
   }
 
+  it("take-over ac6: the other fill still sends nothing, and the taken-over one only posts to the form host", async () => {
+    // Another host that resolves here, so that it is the check and not the resolver that keeps it out.
+    const hosts = { ...HOSTS, map: { ...HOSTS.map, "other.test": "127.0.0.1" } };
+    const own = await startWorker({ hosts, args: [secure()], timings: { lease: 120_000 } });
+    const unlisted = `http://other.test:${site.port}`;
+    const elsewhere = (send) => send.replaceAll("origin", JSON.stringify(unlisted)).replaceAll("udp", "1").replaceAll("tcp", "1");
+    const filledOn = async (name) => {
+      const id = await planned(own, site.address(name, page()));
+      await own.reaches(id, "done");
+      return id;
+    };
+    // A read is not a send: a link may load the form's own page again.
+    const posted = (from) => sent(from).filter((request) => request.method !== "GET");
+    try {
+    const kept = await filledOn("kept");
+    for (const [where, window] of Object.entries(WINDOWS)) {
+      const taken = await filledOn("taken");
+      const answer = await own.call("POST", `/fills/${taken}/hands`, { width: 800, height: 600 });
+      assert.equal(answer.status, 200);
+      for (const [name, send] of Object.entries(SENDS)) {
+        const from = site.requests.length;
+        raw.splice(0);
+        await own.page(kept).evaluate(attempt(window, send)).catch(() => undefined);
+        await pause(150);
+        assert.deepEqual(posted(from), [], `${name} from ${where} of the other fill`);
+        await own.page(taken).evaluate(attempt(window, send)).catch(() => undefined);
+        await own.page(taken).evaluate(`(() => { const w = window; ${elsewhere(send)}; })()`).catch(() => undefined);
+        await pause(250);
+        const allowed = (request) =>
+          request.method === "POST" && new URL(request.url).hostname === "form.test" &&
+          ["/post", "/ping"].includes(new URL(request.url).pathname);
+        assert.deepEqual(posted(from).filter((request) => !allowed(request)), [], `${name} from ${where}`);
+      }
+      await own.call("DELETE", `/fills/${taken}`, { reason: "stopped" });
+    }
+    } finally {
+      await own.close();
+    }
+  });
+
   it("ac9: the page's three-argument document.open gives no window", async () => {
     const id = await filled("open", page());
     // A window it would have made is a Window, not null, and this reads false.

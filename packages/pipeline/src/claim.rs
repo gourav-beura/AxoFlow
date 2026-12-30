@@ -177,6 +177,61 @@ pub fn apply_queue(stage: Stage, held: bool, listed: bool, released: bool) -> Ap
     }
 }
 
+/// Where a form you took over stands (docs/adr/0065-take-over.md). It is kept beside the job's stage, and a job that was
+/// taken over stays marked for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TakenOver {
+    /// You have the form, or had it, and nothing is known to have been sent.
+    Open,
+    /// Something was sent, or it is not known: whether you submitted is asked.
+    Asked,
+    /// You said that you submitted it.
+    Submitted,
+    /// Nothing was sent, or you said that it did not go through.
+    NotSubmitted,
+}
+
+impl TakenOver {
+    /// The name stored in the database and sent in the API.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TakenOver::Open => "open",
+            TakenOver::Asked => "asked",
+            TakenOver::Submitted => "submitted",
+            TakenOver::NotSubmitted => "not_submitted",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<TakenOver> {
+        [
+            TakenOver::Open,
+            TakenOver::Asked,
+            TakenOver::Submitted,
+            TakenOver::NotSubmitted,
+        ]
+        .into_iter()
+        .find(|state| state.as_str() == name)
+    }
+
+    /// Whether the job may not be filled, applied to again or taken back: a second application could follow.
+    pub fn blocks(self) -> bool {
+        self != TakenOver::NotSubmitted
+    }
+}
+
+/// Whether you may take over the form of a job in this state: one you applied to, held for you and not yet submitted.
+pub fn may_take_over(stage: Stage, held: bool, taken: Option<TakenOver>) -> bool {
+    held && taken != Some(TakenOver::Submitted)
+        && matches!(
+            stage,
+            Stage::Shortlisted
+                | Stage::Drafted
+                | Stage::AwaitingApproval
+                | Stage::Ready
+                | Stage::NeedsYou
+        )
+}
+
 /// What you ask of the apply queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueRequest {

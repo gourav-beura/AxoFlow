@@ -20,6 +20,8 @@ export const stepText = (row: FillRow): string | undefined =>
 
 // The state in words, for every state but typing, which counts.
 export function rowText(row: FillRow): string {
+  if (row.question) return "Did you submit it?";
+  if (row.state === "taken_over") return row.connected ? "You’re in control" : "Held for you";
   if (row.state === "waiting") {
     return row.position === null ? "Waiting" : `Waiting, ${ordinal(row.position)} in line`;
   }

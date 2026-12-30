@@ -1,0 +1,30 @@
+{
+  "control": "c-7f3a",
+  "seq": 1,
+  "seen": {
+    "width": 390,
+    "height": 700
+  },
+  "events": [
+    {
+      "kind": "down",
+      "x": 40,
+      "y": 200
+    },
+    {
+      "kind": "up",
+      "x": 40,
+      "y": 200
+    },
+    {
+      "kind": "text",
+      "text": "Sam"
+    },
+    {
+      "kind": "key",
+      "key": "Tab",
+      "shift": false,
+      "ctrl": false
+    }
+  ]
+}

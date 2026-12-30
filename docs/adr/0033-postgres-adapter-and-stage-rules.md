@@ -40,6 +40,7 @@ A move marked "you" is yours. A station that asks for one is refused with `NotYo
 | Code needed / code found | station | `submitting` / `waiting_code` | `waiting_code` / `submitting` |
 | Confirmation seen | station | `submitting` | `submitted` |
 | You submitted it | you | `with_you` | `submitted`, marked maybe submitted |
+| You submitted the form ([ADR-0065](0065-take-over.md)) | you | `shortlisted`, `drafted`, `awaiting_approval`, `ready`, `needs_you` | `submitted`, marked maybe submitted |
 | Confirmation email | station | `submitted` | `confirmed` |
 | Needs you | station | `found`, `shortlisted`, `drafted`, `awaiting_approval`, `ready`, `submitting`, `waiting_code`, `with_you` | `needs_you` |
 | Put back, after your reply | you | `needs_you`, not maybe submitted | the stage it left |

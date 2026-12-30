@@ -34,6 +34,19 @@ export function ApplyActions<J extends QueueJob>({
     );
   }
   const queued = inApplyQueue(job);
+  // A form you took over and have not answered for is neither filled again nor taken back.
+  if (job.takeOver === "open" || job.takeOver === "asked") {
+    return (
+      <span className="jc-acts">
+        {card ? null : <StatusChip status={jobStatus(job)} />}
+        <Link className="small textlink" to={to}>{job.takeOver === "asked" ? "Did you submit it?" : "You took over the form"}</Link>
+      </span>
+    );
+  }
+  // Once you say you submitted it, Apply and Take back stay off, whatever the queue still says.
+  if (job.takeOver === "submitted") {
+    return card ? null : <StatusChip status={jobStatus(job)} />;
+  }
   if (!queued && (job.applyQueue !== "can_add" || queue === undefined)) {
     return card ? null : <StatusChip status={jobStatus(job)} />;
   }

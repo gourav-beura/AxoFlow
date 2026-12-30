@@ -1,6 +1,6 @@
 // The worker's words, as its HTTP API uses them (docs/adr/0062-live-filling.md).
 
-export type State = "opening" | "filling" | "pausing" | "paused" | "needs_you" | "filled" | "done" | "ended";
+export type State = "opening" | "filling" | "pausing" | "paused" | "needs_you" | "filled" | "done" | "taken_over" | "ended";
 export type Reason =
   | "captcha"
   | "check_blocked"
@@ -56,6 +56,8 @@ export interface Report {
   reason: Reason | null;
   formVersion: number;
   fields: Field[];
+  /** Null until the user takes over. It stays after the fill ends. */
+  takeOver: { connected: boolean; sends: "none" | "sent" | "failed"; blocked: string | null } | null;
 }
 
 /**

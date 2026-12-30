@@ -61,6 +61,9 @@
         "round": 1,
         "reason": null
       }
-    ]
+    ],
+    "canTakeOver": true,
+    "heldUntil": "2026-12-26T12:30:00.000Z",
+    "takeOver": null
   }
 }

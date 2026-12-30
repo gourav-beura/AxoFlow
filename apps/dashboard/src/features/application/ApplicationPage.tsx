@@ -1,10 +1,10 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router";
 import { getApplication, getFill, queueJob, takeBackJob, type Failure } from "../../api/client.ts";
 import { SAMPLE_DATA } from "../../api/config.ts";
 import { applicationView, type ApplicationView } from "../../api/load.ts";
 import type { Application, Job } from "../../api/load.ts";
-import type { Answer, Brief, Flag } from "../../api/types.ts";
+import type { Answer, Brief, Flag, Job as ApiJob } from "../../api/types.ts";
 import { ApplyActions } from "../../components/ApplyActions.tsx";
 import { ApplyNote } from "../../components/ApplyNote.tsx";
 import { useApplyQueue, type ApplyQueue } from "../../components/applyQueue.ts";
@@ -42,6 +42,7 @@ import { LetterSection } from "./Letter.tsx";
 import { LiveTab, useLiveFill, useNoFill, type LiveFill } from "./LiveTab.tsx";
 import { useLetterPresses, type LetterPresses } from "./letterPresses.ts";
 import { Progress } from "./Progress.tsx";
+import { SubmitQuestion } from "./SubmitQuestion.tsx";
 
 const FLAGS: { readonly [flag in Flag]: string } = {
   question: "A question for you",
@@ -292,12 +293,46 @@ function latest(job: Job, answered: Job | undefined): Job {
   return answered !== undefined && Date.parse(answered.updatedAt) > Date.parse(job.updatedAt) ? answered : job;
 }
 
-// Live comes first on a job you applied to on a platform whose forms AxoFlow fills.
-const canBeFilled = (job: Job): boolean => job.platform.toLowerCase() === "greenhouse" && job.applyQueue === "started";
+// Live comes first on a job you applied to on a platform whose forms AxoFlow fills. An open take-over keeps
+// the tab even if a reload still says queued: taking over does not un-release, and the form is still yours.
+const holdingForm = (job: Job): boolean => job.takeOver === "open" || job.takeOver === "asked";
+const canBeFilled = (job: Job): boolean =>
+  job.platform.toLowerCase() === "greenhouse" && (job.applyQueue === "started" || holdingForm(job));
 
 // A sample build holds no code that sends, so it has no Live tab.
 const useFill = SAMPLE_DATA ? useNoFill : useLiveFill;
 const LiveSection = SAMPLE_DATA ? () => null : LiveTab;
+
+// "Did you submit it?" for a form that is closed, above the tabs. The Live tab asks while you still have the form.
+function ClosedQuestion({ jobId, onAnswered }: { readonly jobId: string; readonly onAnswered: (job: ApiJob) => void }) {
+  const [notYet, setNotYet] = useState(false);
+  return (
+    <div className="pad ask">
+      {notYet ? (
+        <button type="button" className="btn sec" onClick={() => { setNotYet(false); }}>Did you submit it?</button>
+      ) : (
+        <SubmitQuestion jobId={jobId} onAnswered={onAnswered} onNotYet={() => { setNotYet(true); }} />
+      )}
+    </div>
+  );
+}
+const Question = SAMPLE_DATA ? () => null : ClosedQuestion;
+
+function asks(job: Job, { state }: LiveFill): boolean {
+  if (job.takeOver === "submitted" || job.takeOver === "not_submitted") return false;
+  const session = state.status === "ready" ? state.value.session : null;
+  if (session?.state === "taken_over") return false;
+  return job.takeOver === "asked" || (session?.state === "ended" && (session.takeOver?.sends ?? "none") !== "none");
+}
+
+function TakenNote({ job }: { readonly job: Job }) {
+  if (job.takeOver !== "submitted" || job.submittedAt === null) return null;
+  return (
+    <div className="pad queued-note">
+      <p className="note ok">You submitted this on {when(job.submittedAt)}. No confirmation email has been checked.</p>
+    </div>
+  );
+}
 
 function opening({ state }: LiveFill, asked: boolean): string | null | undefined {
   if (asked) return "live";
@@ -360,7 +395,9 @@ export function ApplicationBody({
   readonly applyNote?: ReactNode;
 }) {
   const { posting } = application;
-  const job = latest(application.job, presses?.done?.job);
+  // Your answer to "Did you submit it?" stands while the page's own copy is older.
+  const [answered, setAnswered] = useState<Job>();
+  const job = latest(latest(application.job, presses?.done?.job), answered);
   const shown = { ...application, job };
   const filled = !sample && presses !== undefined && canBeFilled(job);
   const live = useFill(filled ? job.id : undefined);
@@ -373,7 +410,7 @@ export function ApplicationBody({
   const liveTab: Tab = {
     id: "live",
     label: "Live",
-    content: (visible) => <LiveSection jobId={job.id} live={live} shown={visible} postingUrl={posting.url} />,
+    content: (visible) => <LiveSection jobId={job.id} live={live} shown={visible} postingUrl={posting.url} onAnswered={setAnswered} />,
   };
   const side = (
     <>
@@ -384,9 +421,11 @@ export function ApplicationBody({
   return (
     <>
       {queue === undefined ? null : <JobActions job={job} queue={queue} note={applyNote} />}
-      {(isQueued(job) && job.writing === null) || isUnlisted(job) ? (
+      {!sample && asks(job, live) ? <Question jobId={job.id} onAnswered={setAnswered} /> : null}
+      <TakenNote job={job} />
+      {(isQueued(job) && job.writing === null && job.takeOver === undefined) || isUnlisted(job) ? (
         <div className="pad queued-note">
-          {isQueued(job) && job.writing === null ? (
+          {isQueued(job) && job.writing === null && job.takeOver === undefined ? (
             <p className="note">
               Queued. AxoFlow can&apos;t submit applications yet, so nothing is sent. You can take it back.
             </p>

@@ -121,9 +121,9 @@ test("the first load shows Loading jobs in the status line, with no count, colum
 });
 
 test("the status line is one region from the first page, and keeps its node when its text changes", async () => {
-  const page = await mount("/review");
+  const page = await mount("/controls");
   const region = statusRegion(page.doc);
-  assert.ok(region, "the placeholder page already has the status region");
+  assert.ok(region, "the stub preview page already has the status region");
   assert.equal(region.textContent, "");
   await page.click(linkNamed(page.doc.getElementById("tabbar"), "Jobs"));
   assert.equal(statusRegion(page.doc), region, "the same node carries the loading text");
@@ -203,7 +203,31 @@ test("the reload asks every 30 seconds while the tab is visible, asks at once on
   await page.unmount();
 });
 
-test("leaving the page stops its timer and visibility listener, and the placeholder pages send nothing", async () => {
+test("Review reads GET /api/jobs and sends no write", async () => {
+  const page = await mount("/review");
+  assert.equal(page.requests.length, 1);
+  assert.equal(page.requests[0].url, "/api/jobs");
+  assert.equal(page.requests[0].init.method, "GET");
+  await page.answer(0, 200, jobsSample);
+  assert.match(bodyText(page.doc), /Preview, sample data/);
+  assert.match(bodyText(page.doc), /of your jobs/);
+  assert.equal(page.requests.every((request) => request.init.method === "GET"), true);
+  await page.unmount();
+});
+
+test("Today reads GET /api/jobs and GET /api/fills and sends no write", async () => {
+  const page = await mount("/today");
+  const urls = page.requests.map((request) => request.url).sort();
+  assert.deepEqual(urls, ["/api/fills", "/api/jobs"]);
+  assert.equal(page.requests.every((request) => request.init.method === "GET"), true);
+  await page.answer(page.requests.findIndex((request) => request.url === "/api/jobs"), 200, jobsSample);
+  await page.answer(page.requests.findIndex((request) => request.url === "/api/fills"), 200, { fills: [] });
+  assert.match(bodyText(page.doc), /Preview, sample data/);
+  assert.match(bodyText(page.doc), /Pipeline right now/);
+  await page.unmount();
+});
+
+test("leaving the page stops its timer and visibility listener, and a stub preview page sends nothing", async () => {
   const page = await mount("/jobs");
   await page.answer(0, 200, jobsSample);
   assert.equal(page.clock.timerCount(), 1, "the interval is the only timer");
@@ -213,11 +237,11 @@ test("leaving the page stops its timer and visibility listener, and the placehol
   await page.tick(5 * 30_000);
   assert.equal(page.requests.length, 1, "nothing is requested after the page is left");
 
-  const placeholder = await mount("/review");
-  await placeholder.tick(5 * 30_000);
-  assert.equal(placeholder.requests.length, 0, "a placeholder page requests nothing");
-  assert.equal(placeholder.clock.timerCount(), 0, "a placeholder page starts no timer");
-  await placeholder.unmount();
+  const stub = await mount("/controls");
+  await stub.tick(5 * 30_000);
+  assert.equal(stub.requests.length, 0, "a stub preview page requests nothing");
+  assert.equal(stub.clock.timerCount(), 0, "a stub preview page starts no timer");
+  await stub.unmount();
 });
 
 test("StrictMode mounting the page twice leaves one timer and one visibility listener", async () => {

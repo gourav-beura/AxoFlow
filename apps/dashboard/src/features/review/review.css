@@ -1,0 +1,74 @@
+.review-page {
+  max-width: 820px;
+}
+.review-wait {
+  margin: 0;
+}
+.review-h,
+.review-f {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+}
+.review-h {
+  border-bottom: 1px solid var(--line);
+}
+.review-h .sp {
+  margin-left: auto;
+}
+.review-f {
+  border-top: 1px solid var(--line);
+}
+.review-r {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.review-r:last-child {
+  border-bottom: 0;
+}
+.review-r input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  flex: none;
+}
+.review-who {
+  flex: 1;
+  min-width: 150px;
+}
+.review-who b,
+.review-who span {
+  display: block;
+}
+.review-why {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.review-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+.review-note {
+  margin: 0;
+}
+@media (max-width: 899px) {
+  .review-r input,
+  .review-page .btn,
+  .review-page .seg button {
+    min-height: 44px;
+  }
+  .review-r input {
+    width: 44px;
+    height: 44px;
+  }
+}

@@ -209,7 +209,7 @@ The apply worker fills forms in plain Chromium ([ADR-0062](docs/adr/0062-live-fi
 
 The dashboard uses JSON over HTTP, with Server-Sent Events for changes. It sends what you did and never sets a stage ([ADR-0026](docs/adr/0026-dashboard-api.md)). The contract is the API description in [packages/api/openapi.json](packages/api/openapi.json), with samples beside it.
 
-The app looks and moves like the [prototype](apps/dashboard/design/prototype/), and shows only real data ([ADR-0045](docs/adr/0045-dashboard-follows-the-prototype.md)).
+The app looks and moves like the [prototype](apps/dashboard/design/prototype/), and shows only real data ([ADR-0045](docs/adr/0045-dashboard-follows-the-prototype.md)). Review, Today, Sources, Activity, Outreach, and Controls are preview pages until their backends exist: they may show labelled invented data, and they do not change Home, the board, Profile, or the job page ([ADR-0067](docs/adr/0067-preview-dashboard-pages.md)).
 
 Home's "Run now" starts the same company board search as the 6 AM, 12 PM and 6 PM times. The backend records it and the pull task reads the boards, so there is one reader; the button is off for 30 minutes after a search and in the 20 minutes before a scheduled one ([ADR-0063](docs/adr/0063-run-now.md)).
 

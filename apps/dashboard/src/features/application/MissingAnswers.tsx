@@ -20,7 +20,7 @@ function ChoiceButtons({
     ? draft
     : typeof draft === "string" ? [draft] : field.answer === null ? [] : [field.answer];
   return (
-    <div className="row wrap missopts" role="group" aria-label={field.label}>
+    <div className="row wrap missopts" role="group" aria-labelledby={`miss-${field.key}-name`}>
       {field.options.map((option) => {
         const on = chosen.includes(option);
         return (
@@ -63,7 +63,9 @@ function Card({
   return (
     <section className="card cardp stack misscard">
       <div className="row"><Chip label="Needs your answer" tone="orange" icon="alert" /></div>
-      <label htmlFor={controlId}>{field.label}</label>
+      {choice && field.options.length <= FEW
+        ? <p id={`${controlId}-name`}>{field.label}</p>
+        : <label htmlFor={controlId}>{field.label}</label>}
       {lone ? (
         <label className="row misscheck">
           <input
@@ -78,7 +80,7 @@ function Card({
       ) : choice && field.options.length > FEW ? (
         field.multiple ? (
           <details className="missdrop">
-            <summary aria-label={name}>{typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined && draft.length > 0
+            <summary id={controlId}>{typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined && draft.length > 0
               ? draft.join(", ")
               : (field.answer ?? "Choose")}</summary>
             <div className="stack" role="group" aria-label={name}>

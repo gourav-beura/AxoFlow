@@ -33,12 +33,12 @@ async function judge(session: CDPSession, hosts: Hosts, upload: UploadWindow, li
   const read = READS.includes(method) && !isRestricted(hosts, url);
   if (read || requestAllowed(hosts, method, url) || upload.permits("browser", method, url, bodyOf(request), frameId)) {
     await session.send("Fetch.continueRequest", { requestId });
-  } else if (lift.permits(method, url)) {
+  } else if (lift.taken && lift.permits(method, url)) {
     // Counted before it goes, so that a send is never missed.
     lift.left();
     await session.send("Fetch.continueRequest", { requestId });
   } else {
-    lift.refused(method, url);
+    if (lift.taken) lift.refused(method, url);
     await session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
   }
 }

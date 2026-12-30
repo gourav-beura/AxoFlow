@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
+import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import takeOverSample from "../../../packages/api/samples/take-over.json" with { type: "json" };
 import { alertsBetween, needsYou } from "../src/components/fills.ts";
 import {
@@ -505,6 +506,37 @@ test("Shift+Escape lands on a control whose name says Shift+Escape", async () =>
   const home = form(page).querySelector("[data-focus-home]");
   assert.match(home.getAttribute("aria-label") ?? home.textContent, /Shift\+Escape/);
   await page.unmount();
+});
+
+test("a taken-over Home card shows the status once, the take-over link, and no Apply or Take back", async () => {
+  for (const [takeOver, link] of [["open", "You took over the form"], ["asked", "Did you submit it?"]]) {
+    const page = await app.mount("/");
+    await page.answer("/api/jobs", 200, {
+      ...jobsSample,
+      jobs: [{
+        ...applicationFound.job,
+        id: "1",
+        company: "acme",
+        title: "Backend Engineer",
+        platform: "greenhouse",
+        stage: "shortlisted",
+        applyQueue: "started",
+        writing: null,
+        takeOver,
+      }],
+    });
+    if (page.requests.some((request) => request.url === "/api/fills" && !request.done)) {
+      await page.answer("/api/fills", 200, { fills: [] });
+    }
+    const card = page.doc.body.querySelector("a[data-job]")?.closest("article");
+    assert.ok(card, takeOver);
+    assert.equal(card.querySelector(".jc-h").querySelectorAll(".chip").length, 1, "the status is in the header once");
+    assert.equal(card.querySelector(".jc-f").querySelectorAll(".chip").length, 0, "the footer does not repeat the status");
+    assert.equal(card.querySelector(".jc-f").querySelector("a")?.textContent, link);
+    assert.equal(card.querySelector("button"), null);
+    assert.equal([...card.querySelectorAll("button, a")].some((node) => /^(Apply|Take back)$/.test(node.textContent)), false);
+    await page.unmount();
+  }
 });
 
 test("Filling now says who has the form, and a question counts as needing you", () => {

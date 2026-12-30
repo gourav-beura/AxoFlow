@@ -410,7 +410,8 @@ test("a sample build shows the chips and words, with no button and nothing sent"
   const page = await samples.mount("/");
   assert.match(content(page), /Queued/);
   assert.match(content(page), /Not applied yet/);
-  assert.match(content(page), /Found/);
+  const headers = page.doc.body.querySelectorAll(".jc-h").map((header) => header.textContent);
+  assert.equal(headers.some((text) => text.includes("Found")), true, "a sample found card names Found in the header");
   assert.equal(page.doc.body.querySelectorAll("button").filter((b) => /^(Apply|Take back)/.test(b.textContent)).length, 0);
   assert.equal(page.requests.length, 0);
   await page.unmount();

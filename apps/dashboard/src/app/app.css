@@ -1641,7 +1641,7 @@ textarea.inp {
   flex-direction: column;
   min-width: 0;
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
   color: var(--ink);
 }
 .jc:hover {
@@ -1700,7 +1700,7 @@ textarea.inp {
   display: -webkit-box;
   overflow: hidden;
   overflow-wrap: anywhere;
-  color: inherit;
+  color: var(--sec);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;

@@ -496,6 +496,26 @@ test("on a phone the controls are 44px, the fields 16px, and reduced motion hold
   assert.match(css, /\.jc-f \.apply \{[^}]*min-width:/);
   assert.doesNotMatch(css, /\.jc-top/);
   assert.match(css, /prefers-reduced-motion: no-preference\) \{[\s\S]*?\.added \{\s*animation: fade 180ms ease;/);
+  const phone = [...css.matchAll(/@media \(max-width: 899px\) \{\n([\s\S]*?)\n\}/g)].map((match) => match[1]).join("\n");
+  assert.match(phone, /\.inp,\s*\.btn \{\s*min-height: 44px;/);
+  assert.match(phone, /\.home:has\(\.toastbox\) \{\s*padding-bottom: calc\(168px \+ env\(safe-area-inset-bottom\)\);/);
+  assert.doesNotMatch(css, /\.jc \{[^}]*overflow:\s*hidden/);
+});
+
+test("a letter that waits puts its status in the header and Review as a quiet action", async () => {
+  const page = await open([
+    job("1", {
+      stage: "awaiting_approval",
+      applyQueue: "started",
+      writing: { state: "waiting_approval", round: 1, blocked: null, nextAt: null, timeZone: "America/Chicago", problem: null },
+    }),
+  ]);
+  const card = links(page)[0].closest("article");
+  assert.match(card.querySelector(".jc-h").textContent, /Waiting for your approval/);
+  const review = card.querySelectorAll("a").find((link) => link.textContent === "Review");
+  assert.equal(review.className.includes("pri"), false, "Review is not a second primary");
+  assert.equal(card.querySelector(".apply"), null);
+  await page.unmount();
 });
 
 // The sizes themselves were measured in a browser at 390 wide; these hold the rules that give them.

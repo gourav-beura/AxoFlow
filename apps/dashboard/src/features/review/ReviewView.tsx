@@ -106,6 +106,7 @@ export function ReviewView({
                 <button
                   type="button"
                   className="btn ghost"
+                  aria-label={`View brief for ${job.company}`}
                   onClick={() => {
                     setOpenId(job.id);
                   }}
@@ -161,6 +162,7 @@ export function ReviewView({
                 <button
                   type="button"
                   className="btn sec"
+                  aria-label={`Review ${job.company}`}
                   onClick={() => {
                     setOpenId(job.id);
                   }}

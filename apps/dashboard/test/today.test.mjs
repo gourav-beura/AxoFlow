@@ -102,7 +102,7 @@ test("Today pipeline labels have their own wrapping column and stack at 390px", 
   }
   assert.match(css, /\.today-fun \{[^}]*grid-template-columns:\s*minmax\(7\.5rem, 11rem\) minmax\(0, 1fr\) auto;/);
   assert.match(css, /\.today-fun-label \{[^}]*overflow-wrap:\s*anywhere;/);
-  assert.match(css, /@media \(max-width: 390px\) \{\s*\.today-fun \{\s*grid-template-columns:\s*minmax\(0, 1fr\) auto;/);
+  assert.match(css, /@media \(max-width: 430px\) \{\s*\.today-fun \{\s*grid-template-columns:\s*minmax\(0, 1fr\) auto;/);
   assert.match(css, /\.today-fun-label \{\s*grid-column:\s*1 \/ -1;/);
 });
 
@@ -112,7 +112,9 @@ test("the sample site Today uses the sample search and scoring lines, not invent
   assert.doesNotMatch(text, /The company board search is off/);
   assert.doesNotMatch(text, /Match scores are off/);
   assert.match(text, /Last search finished/);
-  assert.match(text, /Scoring 1 jobs, 2 waiting/);
+  assert.doesNotMatch(text, /12\/25\/2026, 12:00:00 AM/);
+  assert.match(text, /Scoring 1 job, 2 waiting/);
+  assert.doesNotMatch(text, /Scoring 1 jobs/);
 });
 
 test("Today error state keeps the preview label and Retry", async () => {

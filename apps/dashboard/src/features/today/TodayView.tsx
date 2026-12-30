@@ -4,6 +4,7 @@ import { Axolotl } from "../../components/Axolotl.tsx";
 import { Chip } from "../../components/Chip.tsx";
 import { BOARD_COLUMNS, columnForJob } from "../../components/jobColumn.ts";
 import { PreviewMark } from "../../components/PreviewFrame.tsx";
+import { nextTime } from "../../components/PullStatus.tsx";
 import {
   PREVIEW_APPLIED_TODAY,
   PREVIEW_BOTS,
@@ -23,7 +24,9 @@ function localDay(value: string): string {
 function scoringLine(scoring: Scoring): string {
   if (scoring.state === "off") return "Match scores are off.";
   if (scoring.state === "needs_profile") return "Match scores wait for a saved profile.";
-  if (scoring.state === "working") return `Scoring ${String(scoring.sent)} jobs, ${String(scoring.waiting)} waiting.`;
+  if (scoring.state === "working") {
+    return `Scoring ${String(scoring.sent)} ${scoring.sent === 1 ? "job" : "jobs"}, ${String(scoring.waiting)} waiting.`;
+  }
   if (scoring.state === "limit_reached") return "Today's match-score limit is reached.";
   if (scoring.state === "unavailable") return "Match scores are unavailable.";
   return "Match scores are idle.";
@@ -35,9 +38,9 @@ function pullLine(pull: Pull): string {
     return `Search running: ${String(pull.running.boardsRead)} of ${String(pull.running.boards)} boards read.`;
   }
   if (pull.lastFinished !== null) {
-    return `Last search finished. Next search at ${new Date(pull.nextAt).toLocaleString()}.`;
+    return `Last search finished. Next search at ${nextTime(pull.nextAt)}.`;
   }
-  return `Next search at ${new Date(pull.nextAt).toLocaleString()}.`;
+  return `Next search at ${nextTime(pull.nextAt)}.`;
 }
 
 export function TodayView({

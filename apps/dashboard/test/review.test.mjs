@@ -41,6 +41,8 @@ test("Review loading, empty, error, preview label, invented jobs, and the real w
   assert.match(loaded, /Change mode/);
   assert.match(loaded, /href="\/controls"/);
   assert.doesNotMatch(loaded, /href="\/jobs\//);
+  assert.match(loaded, /aria-label="View brief for Cedar Analytics"/);
+  assert.match(loaded, /aria-label="Review Pebble Health"/);
 
   const empty = await live.component("/src/features/review/ReviewView.tsx", "ReviewView", {
     waitingCount: 0,

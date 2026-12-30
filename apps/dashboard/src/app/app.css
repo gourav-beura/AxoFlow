@@ -260,7 +260,7 @@ svg {
 .ibtn:active,
 .seg button:active,
 .kc:active,
-.jc-top:active,
+.jc-b:active,
 .fsel:active,
 .star-border:active,
 .sw:active,
@@ -1640,59 +1640,50 @@ textarea.inp {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 6px;
+  padding: 0;
+  overflow: visible;
   color: var(--ink);
 }
 .jc:hover {
   border-color: var(--line2);
 }
-.jc-top {
+.jc-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.jc-st {
+  flex: none;
+  max-width: 55%;
+}
+.jc-st .chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jc-b {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-  border-radius: 10px;
-  text-decoration: none;
-}
-.jc-top.a0 {
-  background: var(--blue-bg);
-  color: var(--blue-fg);
-}
-.jc-top.a1 {
-  background: var(--orange-bg);
-  color: var(--orange-fg);
-}
-.jc-top.a2 {
-  background: var(--green-bg);
-  color: var(--green-fg);
-}
-.jc-top.a3 {
-  background: var(--pur-bg);
-  color: var(--pur-fg);
-}
-.jc-top.a4 {
-  background: var(--gray-bg);
-  color: var(--gray-fg);
-}
-.jc-h {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
-}
-.jc-where {
-  display: flex;
-  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px 10px;
   min-width: 0;
-  overflow-wrap: anywhere;
-}
-.jc-where .small {
+  text-decoration: none;
   color: inherit;
+  cursor: pointer;
 }
-/* The chip would vanish into a gray card's top, so it sits on the surface colour. */
-.jc-h .chip.gray {
-  background: var(--surface);
+.jc-t {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.jc-m {
+  color: var(--sec);
+  overflow-wrap: anywhere;
 }
 .jc-place {
   display: flex;
@@ -1702,14 +1693,14 @@ textarea.inp {
 }
 .jc-unscored {
   flex: none;
-  color: inherit;
+  color: var(--sec);
 }
 /* Two lines at most, then cut. */
 .jc-why {
   display: -webkit-box;
   overflow: hidden;
   overflow-wrap: anywhere;
-  color: inherit;
+  color: var(--sec);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
@@ -1757,18 +1748,19 @@ textarea.inp {
   font-weight: 400;
 }
 .jc h2 {
-  margin: 6px 0 0;
-  font-size: 17px;
-  line-height: 22px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 21px;
+  font-weight: 600;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 .jc .jc-d {
   align-self: flex-start;
   min-height: 28px;
-  margin-top: auto;
-  padding-left: 0;
-  color: inherit;
+  margin-top: 4px;
+  color: var(--accent-text);
+  font-weight: 600;
 }
 .jc .jc-d:active {
   transform: none;
@@ -1778,20 +1770,23 @@ textarea.inp {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 10px 6px 4px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--line);
+  min-height: 46px;
 }
 .jc-co {
-  flex: 1 1 calc(100% - 44px);
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 600;
 }
 .jc-f > .chip,
 .jc-acts {
   margin-left: auto;
 }
-/* The queued chip, its words and the button stay at the right, also on a second row. */
+/* Quiet actions stay at the start; Apply stays at the right, also on a second row. */
 .jc-acts {
   display: flex;
   flex-wrap: wrap;
@@ -1800,8 +1795,17 @@ textarea.inp {
   gap: 8px;
   min-width: 0;
 }
+.jc-f .jc-acts {
+  width: 100%;
+  margin-left: 0;
+}
+.jc-f .takeback,
+.jc-f .btn.sec {
+  margin-right: auto;
+}
 /* Wide enough for the words each button says while it sends, so it keeps its width. */
-.jc-acts .apply {
+.jc-acts .apply,
+.jc-f .apply {
   min-width: 6em;
 }
 .jc-acts .takeback {
@@ -1893,11 +1897,16 @@ textarea.inp {
   .toastbox {
     bottom: calc(76px + env(safe-area-inset-bottom));
   }
+  /* Tab bar, toast and a gap, so the last card's Apply can scroll clear of both. */
+  .home:has(.toastbox) {
+    padding-bottom: calc(168px + env(safe-area-inset-bottom));
+  }
   .toast button {
     min-width: 44px;
     min-height: 44px;
   }
 }
+.jc-h .chip,
 .jc-f .chip {
   height: auto;
   min-height: 20px;
@@ -2047,7 +2056,7 @@ textarea.inp {
   .ibtn,
   .seg button,
   .kc,
-  .jc-top,
+  .jc-b,
   .fsel,
   .star-border,
   #tabbar a {
@@ -2090,7 +2099,7 @@ textarea.inp {
   .ibtn:active,
   .seg button:active,
   .kc:active,
-  .jc-top:active,
+  .jc-b:active,
   .fsel:active,
   .sw:active,
   #tabbar a:active {
@@ -2111,7 +2120,7 @@ textarea.inp {
 [data-reduced-motion="reduce"] .nav:active,
 [data-reduced-motion="reduce"] .btn:active,
 [data-reduced-motion="reduce"] .kc:active,
-[data-reduced-motion="reduce"] .jc-top:active,
+[data-reduced-motion="reduce"] .jc-b:active,
 [data-reduced-motion="reduce"] .fsel:active,
 [data-reduced-motion="reduce"] .ibtn:active,
 [data-reduced-motion="reduce"] .seg button:active,
@@ -2536,7 +2545,8 @@ textarea.inp {
 }
 .takeover .btn,
 .ask .btn,
-.liverow .btn {
+.liverow .btn,
+.note.warn .btn {
   min-height: 44px;
 }
 .hands-say {
@@ -2548,6 +2558,10 @@ textarea.inp {
 [data-reduced-motion="reduce"] .takeover .star-border:active {
   transform: none;
   opacity: 1;
+}
+/* While the form is reconnecting the picture takes no input, so the light holds still. */
+.takeover:has(.hands-lost) .star-border__light::before {
+  animation: none;
 }
 .takeover .star-border__light {
   border-radius: 14px;
@@ -2650,6 +2664,7 @@ textarea.inp {
   gap: 0;
   background: var(--bg);
   overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom);
 }
 .takeover.full .hands-bar {
   flex: none;
@@ -2699,7 +2714,7 @@ textarea.inp {
   position: absolute;
   left: 8px;
   right: 8px;
-  bottom: 8px;
+  bottom: calc(8px + env(safe-area-inset-bottom));
   z-index: 2;
 }
 /* The 2px focus ring sits inside the clipped frame. */

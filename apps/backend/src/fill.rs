@@ -1326,13 +1326,13 @@ async fn fill_again(
         Ok(found) => found,
         Err(answer) => return answer,
     };
-    let active = filling.0.as_ref().is_some_and(|inner| {
+    let held = filling.0.as_ref().is_some_and(|inner| {
         inner
             .list()
             .of_job(owner.account_id, id)
-            .is_some_and(|e| e.phase.is_active())
+            .is_some_and(|e| e.phase.is_active() || e.holds_finished())
     });
-    if !active {
+    if !held {
         let Some(inner) = filling.0.as_ref().filter(|_| offer == Offer::CanStart) else {
             return refusal(
                 StatusCode::CONFLICT,

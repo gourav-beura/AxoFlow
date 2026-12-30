@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
+import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import takeOverSample from "../../../packages/api/samples/take-over.json" with { type: "json" };
 import { alertsBetween, needsYou } from "../src/components/fills.ts";
 import {
@@ -308,6 +309,28 @@ test("after Not yet on a closed form, Did you submit it is a 44px target", async
   await page.unmount();
 });
 
+test("a held finished form offers Take over and not Fill again", async () => {
+  const page = await open(fill("done", {
+    verdict: "approved",
+    canTakeOver: true,
+    heldUntil: "2026-12-26T12:30:00.000Z",
+  }));
+  assert.ok(page.button("Take over"));
+  assert.equal(page.button("Fill again"), undefined);
+  await page.unmount();
+});
+
+test("StarBorder holds still while the form is reconnecting", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.takeover:has\(\.hands-lost\) \.star-border__light::before\s*\{[^}]*animation:\s*none/);
+});
+
+test("the phone full-screen view and its menu clear the home indicator", () => {
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.takeover\.full\s*\{[^}]*padding-bottom:\s*env\(safe-area-inset-bottom\)/);
+  assert.match(css, /\.takeover\.full \.hands-menu\s*\{[^}]*bottom:\s*calc\(8px \+ env\(safe-area-inset-bottom\)\)/);
+});
+
 test("Fill again is offered after a take-over closed with nothing sent", async () => {
   const page = await open({
     ...fill("ended", {
@@ -444,6 +467,76 @@ test("input is sent once, in order, one request at a time, and what failed to se
   sender.push([{ kind: "key", key: "Tab", shift: false, ctrl: false }], seen);
   assert.equal(batches[2].seq, 3);
   answers[2](true);
+});
+
+test("after yes, Apply and Take back are not offered even if the job still says it can be added", async () => {
+  const page = await open(
+    fill("ended", { takeOver: { connected: false, sends: "sent", blocked: null, idleSoon: false } }),
+    { takeOver: "asked", applyQueue: "started" },
+  );
+  await page.click(page.button("Yes, I submitted it"));
+  await page.answer(`/api/jobs/${ID}/submit-outcome`, 200, {
+    ...application().job,
+    stage: "submitted",
+    takeOver: "submitted",
+    applyQueue: "can_add",
+    submittedAt: "2026-12-26T12:10:00.000Z",
+    updatedAt: "2027-01-01T00:00:00.000Z",
+  });
+  const names = page.doc.body.querySelectorAll("button").map((button) => button.textContent);
+  assert.equal(names.includes("Apply"), false);
+  assert.equal(names.includes("Take back"), false);
+  await page.unmount();
+});
+
+test("Close the form and Keep it are 44px targets", async () => {
+  const page = await open(held);
+  await takeOver(page);
+  await page.click(page.button("Stop and close the form"));
+  assert.ok(page.button("Close the form"));
+  assert.ok(page.button("Keep it"));
+  const css = readFileSync(new URL("../src/app/app.css", import.meta.url), "utf8");
+  assert.match(css, /\.note\.warn \.btn[^{]*\{[^}]*min-height:\s*44px/);
+  await page.unmount();
+});
+
+test("Shift+Escape lands on a control whose name says Shift+Escape", async () => {
+  const page = await open(held, undefined, { width: 390 });
+  await takeOver(page);
+  const home = form(page).querySelector("[data-focus-home]");
+  assert.match(home.getAttribute("aria-label") ?? home.textContent, /Shift\+Escape/);
+  await page.unmount();
+});
+
+test("a taken-over Home card shows the status once, the take-over link, and no Apply or Take back", async () => {
+  for (const [takeOver, link] of [["open", "You took over the form"], ["asked", "Did you submit it?"]]) {
+    const page = await app.mount("/");
+    await page.answer("/api/jobs", 200, {
+      ...jobsSample,
+      jobs: [{
+        ...applicationFound.job,
+        id: "1",
+        company: "acme",
+        title: "Backend Engineer",
+        platform: "greenhouse",
+        stage: "shortlisted",
+        applyQueue: "started",
+        writing: null,
+        takeOver,
+      }],
+    });
+    if (page.requests.some((request) => request.url === "/api/fills" && !request.done)) {
+      await page.answer("/api/fills", 200, { fills: [] });
+    }
+    const card = page.doc.body.querySelector("a[data-job]")?.closest("article");
+    assert.ok(card, takeOver);
+    assert.equal(card.querySelector(".jc-h").querySelectorAll(".chip").length, 1, "the status is in the header once");
+    assert.equal(card.querySelector(".jc-f").querySelectorAll(".chip").length, 0, "the footer does not repeat the status");
+    assert.equal(card.querySelector(".jc-f").querySelector("a")?.textContent, link);
+    assert.equal(card.querySelector("button"), null);
+    assert.equal([...card.querySelectorAll("button, a")].some((node) => /^(Apply|Take back)$/.test(node.textContent)), false);
+    await page.unmount();
+  }
 });
 
 test("Filling now says who has the form, and a question counts as needing you", () => {

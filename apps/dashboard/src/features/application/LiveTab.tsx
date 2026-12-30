@@ -243,8 +243,8 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   const offered = session.canTakeOver && !mine;
   // Fill again follows the offer, and after a take-over that closed with nothing sent or that you said did not go
   // through: a shortlisted job is queued again until it is re-released, and must still be offered (AC11, AC14).
-  const again = fill.offer === "can_start"
-    || (over && taken !== null && fill.offer !== "answer_first");
+  const again = !offered && (fill.offer === "can_start"
+    || (over && taken !== null && fill.offer !== "answer_first"));
   const primary = primaryButton(session, again);
   const needs = state === "needs_you" && session.reason !== null ? NEEDS[session.reason] : undefined;
   const words = fillingThese

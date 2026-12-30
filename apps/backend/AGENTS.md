@@ -8,6 +8,8 @@ The dashboard listener (`127.0.0.1:8788` by default and `127.0.0.1:8131` on the 
 
 `take_over.rs` holds `/api/jobs/{id}/fill/take-over`, `renew`, `input`, `file` and `/submit-outcome` ([ADR-0065](../../docs/adr/0065-take-over.md)). The take-over is saved before the worker is asked to lift anything. No input, file or name is stored or logged.
 
+`take_over.rs` holds `/api/jobs/{id}/fill/take-over`, `renew`, `input`, `file` and `/submit-outcome` ([ADR-0065](../../docs/adr/0065-take-over.md)). The take-over is saved before the worker is asked to lift anything. No input, file or name is stored or logged.
+
 `GET /api/jobs` is the only compressed route, and `list_answer.rs` gives it its tag, its 304 and its `Server-Timing` steps ([ADR-0059](../../docs/adr/0059-faster-job-list.md)). Do not compress a route that holds a secret or personal data or answers typed input. A step added to the list gets its own name in `Server-Timing`. The body must be the same bytes for the same state. The list computes a posting's mark only for text it has not marked, so keep whole-description work out of that read.
 
 A job is `remote` in the API when its stored location says so ([ADR-0053](../../docs/adr/0053-places-the-boards-state.md)).

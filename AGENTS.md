@@ -24,7 +24,7 @@ Before saying a change is done, run `npm run check:remote` ([ADR-0043](docs/adr/
 
 ## Software factory
 
-Features are built through the Cephi software factory (`/factory`, [ADR-0015](docs/adr/0015-software-factory.md)). Its gate is `npm run check:remote`, set in `factory/config.json`. Each job is implemented on its own feature branch, a factory job on `factory/<id>`, started from `dev`. Push that feature branch and open a pull request into `dev`. Do not commit on `dev`, and do not push `dev` ([ADR-0035](docs/adr/0035-pull-requests-into-dev.md)). On a new checkout, run `skills/factory/install.sh <this repo>` from the `cephi-software-factory` repo.
+Features are built through the Cephi software factory (`/factory`, [ADR-0015](docs/adr/0015-software-factory.md)). Its gate is `npm run check:remote`, set in `factory/config.json`. Each job is implemented on its own feature branch, a factory job on `factory/<id>`, started from `dev`. Push that feature branch and open a pull request into `dev`. Do not commit on `dev`, and do not push `dev` ([ADR-0035](docs/adr/0035-pull-requests-into-dev.md)). On a new checkout, run `skills/factory/install.sh <this repo>` from the private [axoflow-factory](https://github.com/gourav-beura/axoflow-factory) repo, a copy of the Cephi factory and the skills its jobs use.
 
 ## Boundaries
 

@@ -74,18 +74,30 @@ function Card({
         </label>
       ) : choice && field.options.length > FEW ? (
         field.multiple ? (
-          <select
-            className="inp"
-            multiple
-            aria-label={name}
-            disabled={disabled}
-            value={typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined ? [...draft] : []}
-            onChange={(event) => {
-              onDraft([...event.target.selectedOptions].map((option) => option.value));
-            }}
-          >
-            {field.options.map((option) => <option key={option} value={option}>{option}</option>)}
-          </select>
+          <details className="missdrop">
+            <summary>{typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined && draft.length > 0
+              ? draft.join(", ")
+              : "Choose"}</summary>
+            <div className="stack" role="group" aria-label={name}>
+              {field.options.map((option) => {
+                const chosen = typeof draft !== "string" && typeof draft !== "boolean" && draft !== undefined ? draft : [];
+                const on = chosen.includes(option);
+                return (
+                  <label key={option} className="row misscheck">
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      disabled={disabled}
+                      onChange={() => {
+                        onDraft(on ? chosen.filter((item) => item !== option) : [...chosen, option]);
+                      }}
+                    />
+                    <span>{option}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </details>
         ) : (
           <select
             className="inp"
@@ -119,6 +131,9 @@ function Card({
           onChange={(event) => { onDraft(event.target.value); }}
         />
       )}
+      {field.reason === null || draft !== undefined ? null : (
+        <p className="small">Change this answer, then Fill these.</p>
+      )}
     </section>
   );
 }
@@ -151,7 +166,7 @@ export function MissingAnswers({
         />
       ))}
       {optional.length === 0 ? null : (
-        <details className="card cardp">
+        <details className="missmore">
           <summary>Optional fields</summary>
           <div className="stack">
             {optional.map((field) => (
@@ -168,7 +183,7 @@ export function MissingAnswers({
       )}
       <p className="small">These answers go into this form. They are not saved for later jobs.</p>
       <div className="row">
-        <button type="button" className="btn pri" aria-disabled={filling} onClick={() => { if (!filling) onFill(); }}>
+        <button type="button" className="btn pri missgo" aria-disabled={filling} onClick={() => { if (!filling) onFill(); }}>
           Fill these
         </button>
       </div>

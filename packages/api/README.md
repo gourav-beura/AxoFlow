@@ -1,6 +1,6 @@
 # Dashboard API: guide for the frontend
 
-The backend serves five endpoints for accounts and sessions, two for the board and the job page, four for the profile, two for the application answers, one for reports and five for filling an employer's form, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
+The backend serves five endpoints for accounts and sessions, two for the board and the job page, four for the profile, two for the application answers, one for reports and six for filling an employer's form, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
 
 ## Where it is
 

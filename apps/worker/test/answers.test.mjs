@@ -49,11 +49,41 @@ describe("person answers", () => {
     assert.ok(filled.body.formVersion > done.formVersion);
     const again = await run.call("PUT", `/fills/${id}/answers`, {
       formVersion: filled.body.formVersion,
-      values: [{ key: linked.key, value: "https://linkedin.com/in/zoe-example", compare: "exact" }],
+      values: [{ key: linked.key, value: "A later LinkedIn.", compare: "exact" }],
     });
-    // LinkedIn was already filled by the first plan, so the backend would refuse; the worker fills the key it is given
-    // only when the box still holds what it put there or is empty.
     assert.equal(again.status, 200);
+    await finish(id);
+  });
+
+  it("a second Fill these can fill the other empty field later", async () => {
+    const fields = `
+      <label for="first_name">First Name*</label><input id="first_name" required>
+      <label for="last_name">Last Name*</label><input id="last_name">
+      <label for="email">Email*</label><input id="email" type="email">
+      <label for="country">Country*</label><input id="country" role="combobox">
+      <label for="phone">Phone*</label><input id="phone" type="tel">
+      <label for="resume">Resume/CV*</label><input id="resume" type="file" style="position:absolute;width:1px;height:1px;opacity:0">
+      <label for="question_1">LinkedIn Profile</label><input id="question_1">
+      <label for="question_2">Why us?</label><textarea id="question_2"></textarea>
+      <label for="question_4">Portfolio</label><input id="question_4">`;
+    const id = await planned(run, site.address("basic", page("", fields)), PERSON);
+    const done = await run.reaches(id, "done");
+    const why = done.fields.find((field) => field.domId === "question_2");
+    const portfolio = done.fields.find((field) => field.domId === "question_4");
+    const first = await run.call("PUT", `/fills/${id}/answers`, {
+      formVersion: done.formVersion,
+      values: [{ key: why.key, value: "I like the work.", compare: "exact" }],
+    });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal((await run.boxes(id)).question_4, "");
+    const second = await run.call("PUT", `/fills/${id}/answers`, {
+      formVersion: first.body.formVersion,
+      values: [{ key: portfolio.key, value: "https://zoe.example", compare: "exact" }],
+    });
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    const boxes = await run.boxes(id);
+    assert.equal(boxes.question_2, "I like the work.");
+    assert.equal(boxes.question_4, "https://zoe.example");
     await finish(id);
   });
 
@@ -137,6 +167,8 @@ describe("person answers", () => {
   it("a person fill does not submit the fixture form", async () => {
     const from = site.requests.length;
     const id = await planned(run, site.address("basic", page(`<script>
+      window.entered = 0;
+      document.addEventListener("keydown", (event) => { if (event.key === "Enter") window.entered += 1; });
       document.querySelector("form").addEventListener("submit", (event) => { event.preventDefault(); fetch("/apply", { method: "POST" }); });
     </script>`)), PERSON);
     const done = await run.reaches(id, "done");
@@ -147,6 +179,7 @@ describe("person answers", () => {
     });
     await until(async () => (await run.report(id)).state === "done", "done again");
     assert.equal(site.requests.slice(from).filter((request) => request.method === "POST").length, 0);
+    assert.equal(await run.page(id).evaluate(() => window.entered), 0);
     await finish(id);
   });
 });

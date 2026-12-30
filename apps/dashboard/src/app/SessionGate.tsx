@@ -7,6 +7,7 @@ import { forgetCachedPages } from "../components/liveResource.ts";
 import { FailureMessage, focusPageHeading, FORBIDDEN_MESSAGE } from "../components/LoadStatus.tsx";
 import { SessionContext } from "../components/SessionContext.tsx";
 import { AccountScreen } from "../features/account/AccountScreen.tsx";
+import { forgetDrafts } from "../features/application/answersDraft.ts";
 import { answersDraft } from "../features/profile/answersDraft.ts";
 import { draft } from "../features/profile/draft.ts";
 
@@ -21,6 +22,7 @@ type Gate =
 function forget(): void {
   draft.reset();
   answersDraft.reset();
+  forgetDrafts();
   forgetCachedPages();
 }
 

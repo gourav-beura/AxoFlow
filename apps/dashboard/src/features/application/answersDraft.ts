@@ -17,6 +17,10 @@ export function dropDrafts(jobId: string, sessionId: string): void {
   held.delete(idOf(jobId, sessionId));
 }
 
+export function forgetDrafts(): void {
+  held.clear();
+}
+
 export function keepRemaining(
   jobId: string,
   sessionId: string,

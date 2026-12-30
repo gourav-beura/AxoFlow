@@ -2381,8 +2381,11 @@ textarea.inp {
 .missfill select.inp {
   min-height: 44px;
 }
-.missfill .missopts .btn {
+.missfill .missopts .btn,
+.missfill .missgo {
+  height: auto;
   min-height: 44px;
+  max-width: 100%;
   white-space: normal;
 }
 .misscheck {
@@ -2394,11 +2397,14 @@ textarea.inp {
   width: 20px;
   height: 20px;
 }
-.missfill details summary {
+.missfill details summary,
+.missdrop summary {
   min-height: 44px;
-  display: flex;
-  align-items: center;
+  display: list-item;
   cursor: pointer;
+}
+.missdrop {
+  width: 100%;
 }
 .livefields,
 .filling ul {

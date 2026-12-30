@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
+import takeOverSample from "../../../packages/api/samples/take-over.json" with { type: "json" };
 import { fillField } from "./fillField.mjs";
 import { createApp } from "./render.mjs";
 
@@ -15,11 +16,12 @@ const application = {
   job: { ...applicationFound.job, platform: "greenhouse", stage: "shortlisted", applyQueue: "started" },
 };
 
+let sessions = 0;
 const held = (fields, more = {}) => ({
   offer: "can_start",
   host: "job-boards.greenhouse.io",
   session: {
-    id: "1-1", state: "done", reason: null, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1,
+    id: `1-${++sessions}`, state: "done", reason: null, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1,
     verdict: "needs_you", problem: null, canTakeOver: true, heldUntil: "2026-12-26T12:30:00.000Z", takeOver: null,
     formVersion: 1, fields, ...more,
   },
@@ -42,6 +44,13 @@ test("a held needs-you fill shows cards for empty fields this job can fill, not 
     fillField({ key: "f4", label: "City*", status: "left_for_you", note: "no_match", kind: "choice", control: "combobox" }),
     fillField({ key: "f5", label: "Resume*", status: "left_for_you", note: "file", kind: "file", control: "file" }),
     fillField({ key: "f6", label: "Website", required: false, status: "left_for_you", note: "not_in_profile" }),
+    fillField({ key: "f7", label: "Why us?*", required: true, status: "left_for_you", note: "question" }),
+    fillField({ key: "f8", label: "Follow-up", status: "left_for_you", note: "not_needed" }),
+    fillField({
+      key: "f9", label: "Teams*", status: "left_for_you", note: "choice", kind: "choice", control: "select",
+      multiple: true, options: ["A", "B", "C", "D", "E", "F", "G"],
+    }),
+    fillField({ key: "f10", label: "Agree*", status: "left_for_you", note: "choice", kind: "choice", control: "checkbox", options: ["Yes"] }),
   ];
   const page = await open(held(fields));
   const text = live(page).textContent;
@@ -56,6 +65,29 @@ test("a held needs-you fill shows cards for empty fields this job can fill, not 
   assert.match(text, /Optional fields/);
   assert.doesNotMatch(text, /answer bank/);
   assert.doesNotMatch(text, /Send to the Writer/);
+  assert.equal(live(page).querySelectorAll("textarea").length, 1);
+  assert.equal(live(page).querySelectorAll("input").filter((el) => el.getAttribute("aria-label") === "Why us?*").length, 1);
+  assert.equal([...live(page).querySelectorAll("input, textarea, select")].some((el) => el.getAttribute("aria-label") === "Follow-up"), false);
+  assert.ok(live(page).querySelector("details.missdrop"));
+  assert.equal(live(page).querySelector("select[multiple]"), null);
+  assert.match(text, /Agree\*/);
+  assert.ok(live(page).querySelector(".misscheck"));
+  const cards = [...live(page).querySelectorAll(".misscard")].map((card) => card.textContent);
+  assert.ok(cards.findIndex((card) => card.includes("Why us?*")) < cards.findIndex((card) => card.includes("Website")));
+  await page.unmount();
+});
+
+test("Fill these does not send a search key", async () => {
+  const fields = [
+    fillField({ key: "f3", label: "Country*", status: "left_for_you", note: "choice", kind: "choice", control: "select", options: ["Canada", "United States"] }),
+    fillField({ key: "f4", label: "City*", status: "left_for_you", note: "no_match", kind: "choice", control: "combobox" }),
+  ];
+  const page = await open(held(fields));
+  await page.click(page.button("Canada"));
+  await page.click(page.button("Fill these"));
+  const sent = page.requests.find((r) => r.url === `/api/jobs/${ID}/fill/answers`);
+  assert.equal(JSON.parse(sent.init.body).answers.some((answer) => answer.key === "f4"), false);
+  await page.answer(`/api/jobs/${ID}/fill/answers`, 200, held(fields));
   await page.unmount();
 });
 
@@ -127,6 +159,76 @@ test("Take over is refused while Fill these is running, and the tab says the for
   await page.click(page.button("Take over"));
   assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/take-over")).length, 0);
   await page.answer(`/api/jobs/${ID}/fill/answers`, 200, held(fields));
+  await page.unmount();
+});
+
+test("Fill these with no answer says so, and a refused Fill these shows why", async () => {
+  const fields = [
+    fillField({ key: "empty1", label: "Why us?*", required: true, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
+  ];
+  const page = await open(held(fields));
+  await page.click(page.button("Fill these"));
+  assert.match(live(page).textContent, /Answer at least one field/);
+  assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/answers")).length, 0);
+  const box = live(page).querySelector("textarea");
+  await page.act(() => { page.props(box).onChange({ target: { value: "Ready." } }); });
+  await page.click(page.button("Fill these"));
+  await page.answer(`/api/jobs/${ID}/fill/answers`, 409, { error: "fill_changed", message: "The fill has moved on." });
+  assert.match(live(page).textContent, /This form has moved on/);
+  await page.unmount();
+});
+
+test("after take-over the missing-answer cards hide and stay hidden on a later open", async () => {
+  const fields = [
+    fillField({ key: "take1", label: "Why us?*", required: true, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
+  ];
+  const page = await open(held(fields));
+  assert.ok(page.button("Take over"));
+  await page.click(page.button("Take over"));
+  assert.equal(page.requests.some((r) => r.url.endsWith("/fill/take-over")), true, page.requests.map((r) => r.url).join(","));
+  await page.answer(`/api/jobs/${ID}/fill/take-over`, 200, {
+    ...takeOverSample,
+    fill: held(fields, { state: "taken_over", canTakeOver: true, takeOver: { connected: true, sends: "none", blocked: null, idleSoon: false } }),
+  });
+  assert.equal(page.button("Fill these"), undefined);
+  assert.doesNotMatch(live(page).textContent, /Needs your answer/);
+  await page.unmount();
+  const again = await open(held(fields, { state: "taken_over", canTakeOver: true, takeOver: { connected: false, sends: "none", blocked: null, idleSoon: false } }));
+  assert.equal(again.button("Fill these"), undefined);
+  await again.unmount();
+});
+
+test("a revealed follow-up appears as a card after Fill these", async () => {
+  const before = [
+    fillField({ key: "f2", label: "Why us?*", required: true, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
+  ];
+  const after = [
+    fillField({ key: "f2", label: "Why us?*", required: true, status: "filled", answer: "Because.", source: "you", round: 1, kind: "long_text", control: "textarea" }),
+    fillField({ key: "f11", label: "Which team?*", required: true, status: "left_for_you", note: "question" }),
+  ];
+  const page = await open(held(before));
+  const box = live(page).querySelector("textarea");
+  await page.act(() => { page.props(box).onChange({ target: { value: "Because." } }); });
+  await page.click(page.button("Fill these"));
+  await page.answer(`/api/jobs/${ID}/fill/answers`, 200, held(after, { formVersion: 2 }));
+  await page.answer(`/api/jobs/${ID}/fill`, 200, held(after, { formVersion: 2 }));
+  assert.match(live(page).textContent, /Which team\?\*/);
+  assert.match(live(page).textContent, /Needs your answer/);
+  await page.unmount();
+});
+
+test("a closed hold says to apply in your own browser and offers no Fill these", async () => {
+  const page = await open({
+    offer: "can_start",
+    host: "job-boards.greenhouse.io",
+    session: {
+      id: "1-1", state: "ended", reason: "parked", startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1,
+      verdict: "needs_you", problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1,
+      fields: [fillField({ key: "f2", label: "Why us?*", status: "left_for_you", note: "question" })],
+    },
+  });
+  assert.match(live(page).textContent, /Apply in your own browser/);
+  assert.equal(page.button("Fill these"), undefined);
   await page.unmount();
 });
 

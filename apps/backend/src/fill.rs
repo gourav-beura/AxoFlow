@@ -1712,7 +1712,11 @@ async fn fill_answers(
                                 note: field.note,
                             },
                         );
-                    } else if let Some(info) = entry.shown.fields.get_mut(&item.key) {
+                    } else if let Some(field) =
+                        entry.fields.iter().find(|field| field.key == item.key)
+                        && matches!(field.status, Status::Filled | Status::AlreadyThere)
+                        && let Some(info) = entry.shown.fields.get_mut(&item.key)
+                    {
                         info.reason = None;
                     }
                 }

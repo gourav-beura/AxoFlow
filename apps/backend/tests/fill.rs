@@ -1139,6 +1139,17 @@ async fn fill_these_puts_only_the_answered_keys_into_the_held_form() {
         "{}",
         answers.body
     );
+    let profile = get_path(&app, "/api/profile").await;
+    assert!(
+        !profile.body.contains("reliable payment"),
+        "{}",
+        profile.body
+    );
+    let migrations = std::fs::read_dir("packages/db/migrations")
+        .or_else(|_| std::fs::read_dir("../../packages/db/migrations"))
+        .unwrap()
+        .count();
+    assert_eq!(migrations, 11);
     let too_big = format!(
         "{{\"formVersion\":1,\"answers\":[{{\"key\":\"f5\",\"value\":\"{}\"}}]}}",
         "a".repeat(300_000)
@@ -1192,4 +1203,29 @@ async fn fill_these_is_refused_for_another_account_and_when_the_fill_is_not_held
     )
     .await;
     assert_eq!(other.status, 404);
+}
+
+#[tokio::test]
+async fn fill_these_is_refused_after_the_hold_closes() {
+    let app = app("fill answers hold").await;
+    let id = filling_job(&app, "4110").await;
+    app.worker.set("4110", "done", None);
+    reaches(&app, id, "done", None).await;
+    app.clock.advance(30 * 60);
+    until("the hold to close", async || {
+        app.worker.of("4110").unwrap().ended.is_some()
+    })
+    .await;
+    let refused = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &json!({
+            "formVersion": 1,
+            "answers": [{ "key": "f5", "value": "Too late." }]
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(refused.status, 409);
 }

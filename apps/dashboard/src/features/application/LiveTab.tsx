@@ -14,7 +14,7 @@ import { useLiveResource } from "../../components/useLiveResource.ts";
 import { dropDrafts, draftsOf, keepDrafts, keepRemaining } from "./answersDraft.ts";
 import { LivePicture } from "./LivePicture.tsx";
 import { MissingAnswers } from "./MissingAnswers.tsx";
-import { answersOf, cardsWanted, requiredFilled } from "./missingFill.ts";
+import { answersOf, canFill, cardsWanted, requiredFilled } from "./missingFill.ts";
 import {
   doneText,
   endedText,
@@ -225,6 +225,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   const [closing, setClosing] = useState(false);
   const [drafts, setDrafts] = useState(() => draftsOf(jobId, session.id));
   const [fillingThese, setFillingThese] = useState(false);
+  const [fillNote, setFillNote] = useState<string>();
   const [askTake, setAskTake] = useState(false);
   const cards = cardsWanted(session);
   const unsent = Object.values(drafts).some((draft) => draft !== "" && draft !== false
@@ -307,6 +308,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
       </div>
       {offered && session.heldUntil !== null ? <p className="small">Held until {heldTime(session.heldUntil)}</p> : null}
       {fillingThese ? <p className="small">The form is being filled.</p> : null}
+      {fillNote === undefined ? null : <p role="alert" className="small">{fillNote}</p>}
       {mine ? <p className="small">Submit sends your application to the employer.</p> : null}
       {closing && mine ? (
         <div className="note warn" role="group" aria-label="Close the form">
@@ -388,14 +390,23 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
           }}
           onFill={() => {
             const answers = answersOf(session.fields, drafts);
-            if (answers.length === 0 || fillingThese) return;
+            if (fillingThese) return;
+            if (answers.length === 0) {
+              setFillNote("Answer at least one field.");
+              return;
+            }
+            setFillNote(undefined);
             setFillingThese(true);
             void fillAnswers(jobId, { formVersion: session.formVersion, answers }, { signal: new AbortController().signal })
               .then((outcome) => {
                 if (outcome.ok) {
                   live.show(outcome.value);
-                  const left = outcome.value.session?.fields.filter((field) => field.status !== "filled" && field.status !== "already_there").map((field) => field.key) ?? [];
+                  const left = outcome.value.session?.fields.filter((field) => canFill(field)).map((field) => field.key) ?? [];
                   setDrafts(keepRemaining(jobId, session.id, left));
+                } else {
+                  setFillNote(outcome.failure === "changed"
+                    ? "This form has moved on."
+                    : "Couldn't fill these. Try again.");
                 }
                 live.reload();
               })
@@ -410,7 +421,11 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
               ? `${endedText(session.reason)} Nothing was sent.`
               : `The form was closed. What you typed is gone.${sends === "none" ? " Nothing was sent." : ""}`}
           </p>
-          {refusesBrowsers(session.reason) ? (
+          {session.reason === "parked" ? (
+            <p className="small">
+              Apply in your own browser. <PostingLink url={postingUrl} />
+            </p>
+          ) : refusesBrowsers(session.reason) ? (
             <p className="small">
               Some sites refuse automated browsers. You can apply in your own browser. <PostingLink url={postingUrl} />
             </p>
@@ -434,7 +449,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
       ) : (
         <>
           {notices}
-          <LivePicture key={session.id} jobId={jobId} host={fill.host} shown={shown} saved={state === "done"} />
+          <LivePicture key={`${session.id}-${String(session.formVersion)}`} jobId={jobId} host={fill.host} shown={shown} saved={state === "done"} />
           {/* A device without control answers too: the server refuses while another one is connected. */}
           {mine && sends !== "none" && notYet !== sends ? (
             <SubmitQuestion jobId={jobId} onAnswered={onAnswered} onNotYet={() => { setNotYet(sends); }} />

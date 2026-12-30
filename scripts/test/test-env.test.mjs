@@ -1,5 +1,6 @@
-// Tests for scripts/test-env.mjs. They use a fake `docker` command on PATH, so they need no Docker daemon.
-// Cargo and npm are faked the same way, so start does not build the backend or Vite.
+// Tests for scripts/test-env.mjs. Most cases use a fake `docker` command on PATH, so they need no Docker daemon.
+// Cargo and npm are faked the same way, so those starts do not build the backend or Vite.
+// The live sign-in case starts the real disposable stack.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -12,7 +13,9 @@ import { IMAGE, STORAGE_IMAGE } from "../with-test-db.mjs";
 import { statePath } from "../test-env.mjs";
 
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "test-env.mjs");
+const SEEDED_EMAIL = "tester@example.com";
 const SEEDED_PASSWORD = "axoflow-test-env-1";
+const SESSION_COOKIE = "__Host-axoflow_session";
 
 function fakeDocker(dir) {
   const log = path.join(dir, "docker.log");
@@ -252,7 +255,7 @@ async function startUntilPrinted(dir, env, timeoutMs = 30_000) {
   });
   const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
   const deadline = Date.now() + timeoutMs;
-  while (!stdout.includes("http://127.0.0.1:") && Date.now() < deadline) {
+  while (!/http:\/\/127\.0\.0\.1:\d+\s+\S+@\S+/.test(stdout) && Date.now() < deadline) {
     const ended = await Promise.race([exited.then((r) => r), new Promise((r) => setTimeout(() => r(null), 50))]);
     if (ended) {
       return { child, stdout, stderr, exited: Promise.resolve(ended), ended };
@@ -460,14 +463,12 @@ test("stop does not follow a state symlink", async () => {
 
 test("the printed dashboard URL signs in with the seeded credentials and shows seeded jobs from the live API", async () => {
   await withTempDirAsync(async (dir) => {
-    fakeDocker(dir);
-    fakeCargo(dir);
-    fakeNpm(dir);
-    const env = binEnv(dir);
-    const { child, stdout, stderr, exited, ended } = await startUntilPrinted(dir, env);
+    const env = { ...process.env, HOME: dir };
+    const { child, stdout, stderr, exited, ended } = await startUntilPrinted(dir, env, 600_000);
     try {
       assert.equal(ended, null, `start stayed up: ${stdout}\n${stderr}`);
-      const { url } = printed(stdout);
+      const { url, email } = printed(stdout);
+      assert.equal(email, SEEDED_EMAIL);
       const page = await fetch(url);
       assert.equal(page.status, 200);
       const html = await page.text();
@@ -475,19 +476,36 @@ test("the printed dashboard URL signs in with the seeded credentials and shows s
       assert.equal(html.includes("Northwind Analytics"), false);
       const login = await fetch(new URL("/api/session", url), {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: "tester@example.com", password: SEEDED_PASSWORD }),
+        headers: {
+          "content-type": "application/json",
+          origin: url,
+        },
+        body: JSON.stringify({ email: SEEDED_EMAIL, password: SEEDED_PASSWORD }),
       });
       const loginBody = await login.text();
       assert.equal(login.status, 200, loginBody);
-      const cookie = (login.headers.getSetCookie?.() ?? []).join("; ") || login.headers.get("set-cookie") || "";
-      assert.match(cookie, /axoflow-session=/);
-      const jobs = await fetch(new URL("/api/jobs", url), { headers: { cookie } });
+      const setCookie = login.headers.getSetCookie?.() ?? [];
+      const cookieHeader = setCookie.join("\n") || login.headers.get("set-cookie") || "";
+      assert.match(cookieHeader, new RegExp(`(?:^|\\n)${SESSION_COOKIE}=`));
+      assert.equal(cookieHeader.includes("axoflow-session="), false);
+      const token = new RegExp(`${SESSION_COOKIE}=([^;\\s]+)`).exec(cookieHeader)?.[1];
+      assert.ok(token, cookieHeader);
+      const jobs = await fetch(new URL("/api/jobs", url), {
+        headers: { cookie: `${SESSION_COOKIE}=${token}` },
+      });
       const jobsBody = await jobs.text();
       assert.equal(jobs.status, 200, jobsBody);
       const body = JSON.parse(jobsBody);
-      assert.equal(body.jobs[0].company, "Harbor Logistics (test)");
-      assert.equal(body.jobs[0].title, "Platform Engineer");
+      assert.equal(Array.isArray(body.jobs), true, jobsBody);
+      assert.equal(
+        body.jobs.some((job) => job.company === "Northwind Analytics"),
+        false,
+        jobsBody,
+      );
+      const seeded = body.jobs.find(
+        (job) => job.company === "Harbor Logistics (test)" && job.title === "Platform Engineer",
+      );
+      assert.ok(seeded, jobsBody);
     } finally {
       stop(dir, env);
       child.kill("SIGTERM");

@@ -16,7 +16,7 @@ export function PreviewFrame({
   readonly onRetry?: () => void;
 }) {
   return (
-    <div className="pad stack preview-page">
+    <div className="pad stack preview-frame">
       <p className="preview-label">{PREVIEW_LABEL}</p>
       {failed === true && onRetry !== undefined ? (
         <FailureMessage

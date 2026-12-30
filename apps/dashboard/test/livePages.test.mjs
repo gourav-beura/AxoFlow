@@ -208,9 +208,21 @@ test("Review reads GET /api/jobs and sends no write", async () => {
   assert.equal(page.requests.length, 1);
   assert.equal(page.requests[0].url, "/api/jobs");
   assert.equal(page.requests[0].init.method, "GET");
+  assert.doesNotMatch(bodyText(page.doc), /Cedar Analytics/);
   await page.answer(0, 200, jobsSample);
   assert.match(bodyText(page.doc), /Preview, sample data/);
-  assert.match(bodyText(page.doc), /of your jobs/);
+  assert.match(bodyText(page.doc), /of your jobs are waiting/);
+  assert.match(bodyText(page.doc), /Cedar Analytics/);
+  assert.doesNotMatch(bodyText(page.doc), /Northwind Analytics/);
+  const before = page.requests.length;
+  const tick = page.doc.querySelectorAll("input").find((input) => input.getAttribute("aria-label") === "Include Cedar Analytics");
+  await page.click(tick);
+  await page.click(page.doc.querySelectorAll("button").find((button) => button.textContent === "10"));
+  await page.click(page.doc.querySelectorAll("button").find((button) => button.textContent === "View brief"));
+  assert.match(bodyText(page.doc), /Preview brief/);
+  await page.click(page.doc.querySelectorAll("button").find((button) => /^Approve /.test(button.textContent)));
+  assert.match(bodyText(page.doc), /Preview only/);
+  assert.equal(page.requests.length, before, "Review presses send no request");
   assert.equal(page.requests.every((request) => request.init.method === "GET"), true);
   await page.unmount();
 });
@@ -220,10 +232,15 @@ test("Today reads GET /api/jobs and GET /api/fills and sends no write", async ()
   const urls = page.requests.map((request) => request.url).sort();
   assert.deepEqual(urls, ["/api/fills", "/api/jobs"]);
   assert.equal(page.requests.every((request) => request.init.method === "GET"), true);
+  assert.doesNotMatch(bodyText(page.doc), /Pipeline right now/);
   await page.answer(page.requests.findIndex((request) => request.url === "/api/jobs"), 200, jobsSample);
   await page.answer(page.requests.findIndex((request) => request.url === "/api/fills"), 200, { fills: [] });
   assert.match(bodyText(page.doc), /Preview, sample data/);
   assert.match(bodyText(page.doc), /Pipeline right now/);
+  const before = page.requests.length;
+  await page.click(page.doc.querySelectorAll("button").find((button) => button.textContent.includes("Harbor Notes")));
+  assert.match(bodyText(page.doc), /Could you share two times/);
+  assert.equal(page.requests.length, before, "choosing a preview reply sends no request");
   await page.unmount();
 });
 

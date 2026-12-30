@@ -17,6 +17,8 @@ after(async () => {
 test("Review loading, empty, error, preview label, invented jobs, and the real waiting line", async () => {
   const loading = live.html("/review");
   assert.match(visibleText(loading), /Preview, sample data/);
+  assert.doesNotMatch(visibleText(loading), /Cedar Analytics/);
+  assert.doesNotMatch(loading, /preview-page/);
 
   const loaded = await live.component("/src/features/review/ReviewView.tsx", "ReviewView", {
     waitingCount: 2,
@@ -35,6 +37,9 @@ test("Review loading, empty, error, preview label, invented jobs, and the real w
   assert.match(loaded, /Look at these one by one/);
   assert.equal(loaded.includes(`Include ${flagged[0].company}`), false);
   assert.match(loaded, new RegExp(`Include ${batch[0].company}`));
+  assert.match(loaded, /Change mode/);
+  assert.match(loaded, /href="\/controls"/);
+  assert.doesNotMatch(loaded, /href="\/jobs\//);
 
   const empty = await live.component("/src/features/review/ReviewView.tsx", "ReviewView", {
     waitingCount: 0,
@@ -60,5 +65,5 @@ test("Review sample jobs are not the API sample companies, and waiting uses Need
     jobs: PREVIEW_JOBS,
   }, "/review");
   assert.doesNotMatch(visibleText(loaded), /Northwind Analytics/);
-  assert.match(visibleText(loaded), new RegExp(`${String(waiting)} of your jobs`));
+  assert.match(visibleText(loaded), new RegExp(`${String(waiting)} of your jobs are waiting`));
 });

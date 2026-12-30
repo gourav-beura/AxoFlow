@@ -49,6 +49,7 @@ test("Home, Jobs, Profile and a job page show no preview label or preview compan
   for (const page of ["/", "/jobs", "/profile", "/jobs/12"]) {
     const text = visibleText(live.html(page));
     assert.doesNotMatch(text, /Preview, sample data/, page);
+    assert.doesNotMatch(live.html(page), /preview-frame/, page);
     for (const marker of FIXTURE_MARKERS) {
       assert.equal(text.includes(marker), false, `${page} ${marker}`);
     }

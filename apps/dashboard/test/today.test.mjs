@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import { createRenderer, visibleText } from "./render.mjs";
+import { columnForJob } from "../src/components/jobColumn.ts";
 
 const css = readFileSync(new URL("../src/features/today/today.css", import.meta.url), "utf8");
 
@@ -21,25 +22,55 @@ const pull = {
   notShown: 4,
 };
 
+function countColumn(jobs, column) {
+  return jobs.filter((job) => columnForJob(job) === column).length;
+}
+
 test("Today keeps real counts and preview sections apart, and the cap ring is preview", async () => {
   const html = await live.component("/src/features/today/TodayView.tsx", "TodayView", {
     jobs: jobsSample.jobs,
     pull,
     scoring: jobsSample.scoring,
-    fills: [],
+    fills: [{ jobId: "j_001", company: "A", title: "B", state: "filling", reason: null, position: 1, filled: 1, total: 2, startedAt: "2026-12-30T12:00:00Z", step: "filling", round: 1, verdict: null, problem: null, failed: [] }],
   }, "/today");
   const text = visibleText(html);
+  const appliedToday = jobsSample.jobs.filter((job) => job.submittedAt !== null && new Date(job.submittedAt).toDateString() === new Date().toDateString()).length;
+  const needYou = countColumn(jobsSample.jobs, "Needs you");
+  const found = countColumn(jobsSample.jobs, "Found") + pull.notShown;
   assert.match(text, /Your jobs/);
-  assert.match(text, /Applied today/);
+  assert.match(text, new RegExp(`Applied today\\s+${String(appliedToday)}`));
+  assert.match(text, new RegExp(`Need you\\s+${String(needYou)}`));
+  assert.match(text, /Filling now\s+1/);
   assert.match(text, /The Found count includes them/);
+  assert.match(html, new RegExp(`aria-label="Found: ${String(found)}"`));
   assert.match(text, /Preview, sample data/);
   assert.match(text, /Preview cap/);
   assert.match(text, /Cedar Analytics/);
   assert.doesNotMatch(text, /Run now/);
   assert.match(html, /data-pipeline/);
-  assert.match(html, /today-fun-label/);
-  assert.match(text, /Applied today/);
-  assert.match(text, /Need you/);
+  for (const column of ["Found", "Preparing", "Needs you", "Ready", "Applied", "Replies"]) {
+    assert.match(html, new RegExp(`class="today-fun-label">${column}<`));
+    assert.match(html, /class="today-fun-bar"/);
+    assert.match(html, /class="today-fun-n"/);
+  }
+  assert.match(html, /aria-pressed="true"/);
+  assert.match(text, /Mon /);
+});
+
+test("Today loading and empty states keep the preview label", async () => {
+  const loading = live.html("/today");
+  assert.match(visibleText(loading), /Preview, sample data/);
+  assert.doesNotMatch(visibleText(loading), /Pipeline right now/);
+  assert.doesNotMatch(loading, /preview-page/);
+
+  const empty = await live.component("/src/features/today/TodayView.tsx", "TodayView", {
+    jobs: [],
+    pull: { ...jobsSample.pull, notShown: 0 },
+    scoring: jobsSample.scoring,
+    fills: [],
+  }, "/today");
+  assert.match(visibleText(empty), /No jobs yet/);
+  assert.match(visibleText(empty), /Preview cap/);
 });
 
 test("Today pipeline labels have their own wrapping column and stack at 390px", () => {

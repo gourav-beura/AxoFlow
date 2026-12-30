@@ -74,6 +74,11 @@ export function TodayView({
   return (
     <div className="stack today-page">
       <p className="today-date small">{dateText}</p>
+      {jobs.length === 0 ? (
+        <section className="card cardp">
+          <p>No jobs yet.</p>
+        </section>
+      ) : null}
       <section className="stack">
         <h2 className="h">Your jobs</h2>
         <div className="today-kpis">
@@ -152,17 +157,17 @@ export function TodayView({
                 </span>
                 <div className="small">Preview cap</div>
               </div>
-              <div className="today-bars" role="img" aria-label="Preview applications per day">
+              <ul className="today-bars" aria-label="Preview applications per day">
                 {PREVIEW_WEEK.map((n, i) => (
-                  <div className="today-bc" key={DAYS[i]}>
+                  <li className="today-bc" key={DAYS[i]}>
                     <span className="small">{n}</span>
                     <div className="today-bt">
                       <i style={{ height: `${String(Math.max(8, (n / weekMax) * 100))}%` }} />
                     </div>
-                    <span className="small">{DAYS[i]}</span>
-                  </div>
+                    <span className="small">{DAYS[i]} {n}</span>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           </section>
         </div>
@@ -178,6 +183,7 @@ export function TodayView({
                   key={item.id}
                   type="button"
                   className={item.id === reply?.id ? "on" : undefined}
+                  aria-pressed={item.id === reply?.id}
                   onClick={() => {
                     setReadId(item.id);
                   }}

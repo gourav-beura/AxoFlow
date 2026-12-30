@@ -62,13 +62,16 @@
   margin: 0;
 }
 @media (max-width: 899px) {
-  .review-r input,
   .review-page .btn,
   .review-page .seg button {
     min-height: 44px;
   }
   .review-r input {
-    width: 44px;
-    height: 44px;
+    width: 18px;
+    height: 18px;
+    /* A 44px place to press around the 18px box, as the app's other small controls do. */
+    padding: 13px;
+    margin: -13px;
+    box-sizing: content-box;
   }
 }

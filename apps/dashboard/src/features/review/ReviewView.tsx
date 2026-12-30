@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Axolotl } from "../../components/Axolotl.tsx";
 import { Chip } from "../../components/Chip.tsx";
@@ -21,6 +21,7 @@ export function ReviewView({
   const [held, setHeld] = useState<ReadonlySet<string>>(new Set());
   const [approved, setApproved] = useState(false);
   const [openId, setOpenId] = useState<string | undefined>(undefined);
+  const briefRef = useRef<HTMLElement>(null);
 
   const clean = useMemo(() => jobs.filter((job) => job.flags.length === 0), [jobs]);
   const flagged = useMemo(() => jobs.filter((job) => job.flags.length > 0), [jobs]);
@@ -28,12 +29,16 @@ export function ReviewView({
   const selected = batch.filter((job) => !held.has(job.id)).length;
   const open = jobs.find((job) => job.id === openId);
 
+  useEffect(() => {
+    if (openId === undefined) return;
+    briefRef.current?.scrollIntoView({ block: "nearest" });
+    briefRef.current?.focus();
+  }, [openId]);
+
   return (
     <div className="stack review-page">
       <p className="review-wait">
-        {waitingCount === 1
-          ? "1 of your jobs is waiting. Open them on the "
-          : `${String(waitingCount)} of your jobs are waiting. Open them on the `}
+        {`${String(waitingCount)} of your jobs are waiting. Open them on the `}
         <Link to="/jobs">Jobs board</Link>
       </p>
       <PreviewMark>The lists below are preview jobs, not your real applications.</PreviewMark>
@@ -166,7 +171,7 @@ export function ReviewView({
         </section>
       ) : null}
       {open === undefined ? null : (
-        <section className="card cardp stack">
+        <section className="card cardp stack" ref={briefRef} tabIndex={-1}>
           <b>
             {open.company} · {open.title}
           </b>

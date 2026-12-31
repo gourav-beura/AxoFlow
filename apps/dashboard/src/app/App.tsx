@@ -2,12 +2,17 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { getFills } from "../api/client.ts";
 import { SAMPLE_DATA } from "../api/config.ts";
 import { FillsWatch } from "../components/fillsWatch.tsx";
+import { ActivityPage } from "../features/activity/ActivityPage.tsx";
 import { ApplicationPage } from "../features/application/ApplicationPage.tsx";
 import { BoardPage } from "../features/board/BoardPage.tsx";
+import { ControlsPage } from "../features/controls/ControlsPage.tsx";
 import { HomePage } from "../features/home/HomePage.tsx";
-import { PlaceholderPage } from "../features/shell/PlaceholderPage.tsx";
+import { OutreachPage } from "../features/outreach/OutreachPage.tsx";
 import { ProfilePage } from "../features/profile/ProfilePage.tsx";
+import { ReviewPage } from "../features/review/ReviewPage.tsx";
 import { Shell } from "../features/shell/Shell.tsx";
+import { SourcesPage } from "../features/sources/SourcesPage.tsx";
+import { TodayPage } from "../features/today/TodayPage.tsx";
 import { FirstOpen } from "./FirstOpen.tsx";
 import { PageViews } from "./PageViews.tsx";
 import { SessionGate } from "./SessionGate.tsx";
@@ -24,13 +29,13 @@ export function AppRoutes() {
         <Route path="/" element={<HomePage />} />
         <Route path="/home" element={<Navigate to="/" replace />} />
         <Route path="/jobs" element={<BoardPage />} />
-        <Route path="/review" element={<PlaceholderPage name="Review" />} />
-        <Route path="/today" element={<PlaceholderPage name="Today" />} />
-        <Route path="/sources" element={<PlaceholderPage name="Sources" />} />
+        <Route path="/review" element={<ReviewPage />} />
+        <Route path="/today" element={<TodayPage />} />
+        <Route path="/sources" element={<SourcesPage />} />
         <Route path="/profile" element={<ProfilePage />} />
-        <Route path="/activity" element={<PlaceholderPage name="Activity" />} />
-        <Route path="/outreach" element={<PlaceholderPage name="Outreach" />} />
-        <Route path="/controls" element={<PlaceholderPage name="Controls" />} />
+        <Route path="/activity" element={<ActivityPage />} />
+        <Route path="/outreach" element={<OutreachPage />} />
+        <Route path="/controls" element={<ControlsPage />} />
         <Route path="/jobs/:id" element={<ApplicationPage />} />
       </Route>
     </Routes>

@@ -2302,7 +2302,7 @@
       "post": {
         "operationId": "fillAnswers",
         "summary": "Put the person's missing answers into the held form.",
-        "description": "Fill these. Only the keys the person answered. 409 fill_changed when the browser is gone, the version moved, the fill is not a held done fill, the fill is taken over, or Fill these is already running. The body is at most 256 KiB. Nothing typed is stored or logged. Needs Origin to be the dashboard's own.",
+        "description": "Fill these. Only the keys the person answered. A search field takes {\"key\",\"picked\"} after Show matches. 409 fill_changed when the browser is gone, the version moved, the fill is not a held done fill, the fill is taken over, shared control is on, or Fill these is already running. The body is at most 256 KiB. Nothing typed is stored or logged. Needs Origin to be the dashboard's own.",
         "parameters": [
           {
             "$ref": "#/components/parameters/AccountOfWrite"
@@ -2337,6 +2337,80 @@
                 "examples": {
                   "fill-not-approved": {
                     "externalValue": "samples/fill-not-approved.json"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/FillChanged"
+          },
+          "503": {
+            "$ref": "#/components/responses/FillUnavailable"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/matches": {
+      "post": {
+        "operationId": "fillMatches",
+        "summary": "Type a query into a held search box and return the option texts.",
+        "description": "Show matches. Types the query into that field, reads the options the page shows, and returns those texts. No option is chosen. 409 fill_changed when the browser is gone, the version moved, the fill is not a held done fill, the fill is taken over, shared control is on, or Fill these or Show matches is already running. Nothing of the query or the results is stored or logged. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountOfWrite"
+          },
+          {
+            "$ref": "#/components/parameters/JobId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FillMatchesRequest"
+              },
+              "examples": {
+                "request-fill-matches": {
+                  "externalValue": "samples/request-fill-matches.json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The option texts the page showed, or why none came.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FillMatches"
+                },
+                "examples": {
+                  "fill-matches": {
+                    "externalValue": "samples/fill-matches.json"
                   }
                 }
               }
@@ -5153,7 +5227,7 @@
               "maxLength": 200
             },
             "maxItems": 300,
-            "description": "The option texts already read from the form. A search box has none until a later job."
+            "description": "The option texts already read from the form. A search box has none until Show matches."
           },
           "maxLength": {
             "anyOf": [
@@ -6120,6 +6194,26 @@
                 }
               }
             }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "picked"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "picked": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            }
           }
         ]
       },
@@ -6142,6 +6236,63 @@
             "items": {
               "$ref": "#/components/schemas/FillAnswer"
             }
+          }
+        }
+      },
+      "FillMatchesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "formVersion",
+          "key",
+          "query"
+        ],
+        "properties": {
+          "formVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "FillMatches": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "options",
+          "reason"
+        ],
+        "properties": {
+          "options": {
+            "type": "array",
+            "maxItems": 300,
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_match",
+                  "no_result_in_time"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       }

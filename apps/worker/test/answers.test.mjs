@@ -29,6 +29,10 @@ describe("person answers", () => {
     );
     assert.equal(parsePersonPlan({ formVersion: 1, values: [] }), null);
     assert.equal(parsePersonPlan({ formVersion: 1, values: [{ key: "f1", search: { query: "x", retry: null, matches: [] } }] }), null);
+    assert.deepEqual(
+      parsePersonPlan({ formVersion: 1, values: [{ key: "f1", pick: { query: "Chicago", text: "Chicago, Illinois, United States" } }] }),
+      { formVersion: 1, values: [{ key: "f1", pick: { query: "Chicago", text: "Chicago, Illinois, United States" } }] },
+    );
   });
 
   it("fills only the answered keys on a held done form, rereads, and stays done", async () => {

@@ -52,6 +52,8 @@ struct FakeFill {
     plan: Option<Value>,
     /// The person's missing answers, once Fill these ran.
     answers: Option<Value>,
+    /// The last Show matches request.
+    matches: Option<Value>,
     form_version: u32,
     /// The reason it was deleted with.
     ended: Option<String>,
@@ -122,6 +124,7 @@ fn report(fill: &FakeFill) -> Value {
                     .iter()
                     .any(|value| value["key"] == key)
             });
+        let _ = fill.matches.as_ref();
         let status = match (planned, typed) {
             (false, _) => "waiting",
             (true, false) => "left_for_you",
@@ -133,7 +136,7 @@ fn report(fill: &FakeFill) -> Value {
                 "control": if kind == "long_text" { "textarea" } else { "input" }, "options": [], "maxLength": null,
                 "multiple": false, "acceptsPdf": false })
     };
-    json!({
+    let mut report = json!({
         "id": fill.id,
         "state": fill.state,
         "reason": fill.reason,
@@ -149,7 +152,25 @@ fn report(fill: &FakeFill) -> Value {
         "formRead": fill.form_version > 0,
         "share": null,
         "personEdits": [],
-    })
+    });
+    if fill.url.ends_with("token=4113") || fill.url.ends_with("token=4114") {
+        let planned = fill.plan.is_some();
+        let filled = fill.answers.as_ref().is_some_and(|answers| {
+            answers["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value["key"] == "f6")
+        });
+        let fields = report["fields"].as_array_mut().unwrap();
+        fields.push(json!({
+            "key": "f6", "domId": "city", "label": "City*", "kind": "choice", "required": true,
+            "status": if filled && fill.state == "done" { "filled" } else if planned { "left_for_you" } else { "waiting" },
+            "note": if filled { Value::Null } else if planned { json!("no_match") } else { Value::Null },
+            "control": "combobox", "options": [], "maxLength": null, "multiple": false, "acceptsPdf": false
+        }));
+    }
+    report
 }
 
 fn answer(status: StatusCode, value: Value) -> Response {
@@ -200,6 +221,7 @@ async fn start(State(worker): State<StandIn>, body: Bytes) -> Response {
         reason: None,
         plan: None,
         answers: None,
+        matches: None,
         form_version: 1,
         ended: None,
     });
@@ -249,6 +271,23 @@ async fn plan(State(worker): State<StandIn>, Path(id): Path<String>, body: Bytes
     })
 }
 
+async fn matches(State(worker): State<StandIn>, Path(id): Path<String>, body: Bytes) -> Response {
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    on(&worker, &id, |fill| {
+        if fill.state != "done" {
+            return refused(StatusCode::CONFLICT, "form_changed");
+        }
+        fill.matches = Some(body);
+        answer(
+            StatusCode::OK,
+            json!({
+                "options": ["Chicago, Illinois, United States", "Chicago Heights, Illinois, United States"],
+                "reason": null
+            }),
+        )
+    })
+}
+
 async fn answers(State(worker): State<StandIn>, Path(id): Path<String>, body: Bytes) -> Response {
     let body: Value = serde_json::from_slice(&body).unwrap();
     on(&worker, &id, |fill| {
@@ -291,6 +330,7 @@ async fn stand_in_worker() -> (StandIn, Worker) {
         .route("/fills/{id}", get(read).delete(end))
         .route("/fills/{id}/plan", put(plan))
         .route("/fills/{id}/answers", put(answers))
+        .route("/fills/{id}/matches", put(matches))
         .route("/fills/{id}/control", post(control))
         .route("/fills/{id}/frame", get(frame))
         .with_state(worker.clone());
@@ -1097,6 +1137,7 @@ async fn ac12_a_started_backend_stops_the_fills_the_worker_has_and_starts_none()
         reason: None,
         plan: None,
         answers: None,
+        matches: None,
         form_version: 1,
         ended: None,
     });
@@ -1421,4 +1462,98 @@ async fn fill_these_that_meets_a_captcha_leaves_the_form_needing_you() {
     assert_eq!(fill["session"]["state"], "needs_you");
     assert_eq!(fill["session"]["reason"], "captcha");
     assert_eq!(fill["session"]["verdict"], Value::Null);
+}
+
+#[tokio::test]
+async fn show_matches_returns_the_live_option_texts_and_a_guessed_pick_is_refused() {
+    let app = app("fill matches").await;
+    let id = filling_job(&app, "4113").await;
+    app.worker.set("4113", "done", None);
+    reaches(&app, id, "done", None).await;
+    let listed = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/matches"),
+        &json!({ "formVersion": 1, "key": "f6", "query": "Chicago" }).to_string(),
+    )
+    .await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    validates("FillMatches", &listed.body);
+    assert!(
+        listed.body.contains("Chicago, Illinois, United States"),
+        "{}",
+        listed.body
+    );
+    let sent = app.worker.of("4113").unwrap().matches.unwrap();
+    assert_eq!(sent["query"], "Chicago");
+    assert_eq!(sent["key"], "f6");
+    let guessed = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &json!({
+            "formVersion": 1,
+            "answers": [{ "key": "f6", "picked": "A guessed city" }]
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(guessed.status, 400, "{}", guessed.body);
+    let picked = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &json!({
+            "formVersion": 1,
+            "answers": [{ "key": "f6", "picked": "Chicago, Illinois, United States" }]
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(picked.status, 200, "{}", picked.body);
+    let answers = app.worker.of("4113").unwrap().answers.unwrap();
+    assert_eq!(
+        answers["values"][0]["pick"]["text"],
+        "Chicago, Illinois, United States"
+    );
+    assert_eq!(answers["values"][0]["pick"]["query"], "Chicago");
+    let stored = get_path(&app, "/api/answers").await;
+    assert!(!stored.body.contains("Chicago"), "{}", stored.body);
+}
+
+#[tokio::test]
+async fn show_matches_is_refused_for_another_account_and_when_the_fill_is_not_held() {
+    let app = app("fill matches refuse").await;
+    let id = filling_job(&app, "4114").await;
+    let body = json!({ "formVersion": 1, "key": "f6", "query": "Chicago" }).to_string();
+    let early = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/matches"),
+        &body,
+    )
+    .await;
+    assert_eq!(early.status, 409);
+    app.worker.set("4114", "done", None);
+    reaches(&app, id, "done", None).await;
+    let token = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+    let cookie = format!("__Host-axoflow_session={token}");
+    app.store
+        .create_account(
+            "second-matches@example.com",
+            support::db::NO_PASSWORD,
+            false,
+            axoflow_backend::session::hash_secret(token),
+        )
+        .await
+        .unwrap();
+    let other = send_as(
+        (cookie.as_str(), "c2Vjb25kLW1hdGNoZXNAZXhhbXBsZS5jb20"),
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/matches"),
+        &body,
+    )
+    .await;
+    assert_eq!(other.status, 404);
 }

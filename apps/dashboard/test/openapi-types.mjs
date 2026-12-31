@@ -11,6 +11,8 @@ const DASHBOARD_SCHEMAS = [
   "FillControlRequest",
   "FillAnswer",
   "FillAnswersRequest",
+  "FillMatchesRequest",
+  "FillMatches",
   "TakeOverState",
   "ShareState",
   "ShareRequest",

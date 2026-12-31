@@ -1,6 +1,6 @@
 # ADR-0062: Apply fills the employer's form in plain Chromium; AxoFlow does not submit it
 
-Status: Accepted (2026-12-26). Changed by [ADR-0064](0064-fill-the-whole-form.md): the whole form is filled, menus are clicked and the résumé is uploaded. AxoFlow still does not submit. Changed by [ADR-0065](0065-take-over.md): you can take over a form and submit it yourself. Changed by [ADR-0069](0069-fill-missing-answers.md): you can fill missing text and choice answers on that held form before take-over. Changed by [ADR-0072](0072-share-live-control.md): after the first read you can operate the live page with Submit locked, then hand control back.
+Status: Accepted (2026-12-26). Changed by [ADR-0064](0064-fill-the-whole-form.md): the whole form is filled, menus are clicked and the résumé is uploaded. AxoFlow still does not submit. Changed by [ADR-0065](0065-take-over.md): you can take over a form and submit it yourself. Changed by [ADR-0069](0069-fill-missing-answers.md): you can fill missing text and choice answers on that held form before take-over. Changed by [ADR-0072](0072-share-live-control.md): after the first read you can operate the live page with Submit locked, then hand control back. Changed by [ADR-0073](0073-pick-search-results.md): you can pick a search result on that held form.
 
 ## Context
 

@@ -8,7 +8,7 @@
 //! Fills, their fields, their answers and their last pictures are in memory only, and are shown only to the job's own
 //! account. No log line holds a value, a picture or the token.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -191,6 +191,8 @@ pub(crate) struct Entry {
     pub(crate) person_edited: bool,
     /// Field keys the person edited, for the loop and the field list.
     pub(crate) person_edits: Vec<String>,
+    /// Last Show matches texts per search key. Memory only; never logged.
+    pub(crate) last_matches: HashMap<String, (String, Vec<String>)>,
 }
 
 /// Shared control as the list follows it. Blocks stay on.
@@ -485,6 +487,7 @@ impl Filling {
             share: None,
             person_edited: false,
             person_edits: Vec::new(),
+            last_matches: HashMap::new(),
         });
         drop(list);
         inner.wake.notify_one();
@@ -1100,6 +1103,7 @@ pub(crate) fn routes(store: Store, access: Arc<Access>) -> axum::Router {
         .route("/api/jobs/{id}/fill/frame", get(frame))
         .route("/api/jobs/{id}/fill/control", post(control))
         .route("/api/jobs/{id}/fill/answers", post(fill_answers))
+        .route("/api/jobs/{id}/fill/matches", post(fill_matches))
         .with_state(Arc::new(Shared { store, access }))
 }
 
@@ -1630,7 +1634,20 @@ struct AnswerItem {
     key: String,
     value: Option<String>,
     choose: Option<Vec<String>>,
+    picked: Option<String>,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatchesBody {
+    #[serde(rename = "formVersion")]
+    form_version: u32,
+    key: String,
+    query: String,
+}
+
+/// The body of Show matches: a key and a query.
+const MATCHES_LIMIT: usize = 4 * 1024;
 
 fn person_may_fill(field: &Field, shown: &Shown) -> bool {
     if field.note == Some(Note::NotNeeded)
@@ -1654,7 +1671,31 @@ fn words_of(item: &AnswerItem) -> Option<String> {
     if let Some(value) = &item.value {
         return Some(value.clone());
     }
+    if let Some(picked) = &item.picked {
+        return Some(picked.clone());
+    }
     item.choose.as_ref().map(|choose| choose.join(", "))
+}
+
+fn person_may_pick(field: &Field, shown: &Shown) -> bool {
+    is_search(field) && person_left(field, shown)
+}
+
+fn person_left(field: &Field, shown: &Shown) -> bool {
+    if field.note == Some(Note::NotNeeded)
+        || field.kind == Kind::File
+        || field.control == FieldControl::File
+    {
+        return false;
+    }
+    let failed = shown
+        .fields
+        .get(&field.key)
+        .is_some_and(|info| info.reason.is_some());
+    matches!(
+        field.status,
+        Status::LeftForYou | Status::CouldNotFill | Status::Waiting
+    ) || (matches!(field.status, Status::Filled | Status::AlreadyThere) && failed)
 }
 
 /// Puts the person's missing answers into a held finished form. Nothing typed is stored or logged.
@@ -1696,6 +1737,7 @@ async fn fill_answers(
             || entry.take.is_some()
             || entry.taking
             || entry.answering
+            || entry.sharing
             || entry.worker_id.is_none()
             || entry.form_version != body.form_version
         {
@@ -1718,15 +1760,15 @@ async fn fill_answers(
                     "The request is not valid.",
                 );
             };
-            if !person_may_fill(field, &entry.shown) {
-                return refusal(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_request",
-                    "The request is not valid.",
-                );
-            }
-            match (&item.value, &item.choose) {
-                (Some(value), None) => {
+            match (&item.value, &item.choose, &item.picked) {
+                (Some(value), None, None) => {
+                    if !person_may_fill(field, &entry.shown) {
+                        return refusal(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_request",
+                            "The request is not valid.",
+                        );
+                    }
                     if field.kind == Kind::Choice
                         || field.control == FieldControl::Select
                         || field.control == FieldControl::Radio
@@ -1761,7 +1803,14 @@ async fn fill_answers(
                         compare,
                     });
                 }
-                (None, Some(choose)) => {
+                (None, Some(choose), None) => {
+                    if !person_may_fill(field, &entry.shown) {
+                        return refusal(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_request",
+                            "The request is not valid.",
+                        );
+                    }
                     if choose.is_empty()
                         || choose
                             .iter()
@@ -1777,6 +1826,34 @@ async fn fill_answers(
                     values.push(PersonValue::Choose {
                         key: item.key.clone(),
                         choose: choose.clone(),
+                    });
+                }
+                (None, None, Some(picked)) => {
+                    if !person_may_pick(field, &entry.shown) || picked.is_empty() {
+                        return refusal(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_request",
+                            "The request is not valid.",
+                        );
+                    }
+                    let Some((query, options)) = entry.last_matches.get(&item.key) else {
+                        return refusal(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_request",
+                            "The request is not valid.",
+                        );
+                    };
+                    if !options.iter().any(|option| option == picked) {
+                        return refusal(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_request",
+                            "The request is not valid.",
+                        );
+                    }
+                    values.push(PersonValue::Pick {
+                        key: item.key.clone(),
+                        query: query.clone(),
+                        text: picked.clone(),
                     });
                 }
                 _ => {
@@ -1807,6 +1884,7 @@ async fn fill_answers(
             if let Some(entry) = inner.list().of_session(session) {
                 entry.fields.clone_from(&report.fields);
                 entry.form_version = report.form_version;
+                entry.last_matches.clear();
                 match report.state {
                     WorkerState::NeedsYou => {
                         entry.phase = Phase::NeedsYou;
@@ -1878,4 +1956,115 @@ async fn fill_answers(
         StatusCode::OK,
         &fill_json(&filling, offer, &job, owner.account_id, id),
     )
+}
+
+/// Types a query into a held search box and returns the option texts. Nothing typed is stored or logged.
+async fn fill_matches(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let body = match accept::<MatchesBody>(&shared.access, request, MATCHES_LIMIT).await {
+        Ok(body) => body,
+        Err(refused) => return refused,
+    };
+    if body.key.is_empty() || body.query.is_empty() || body.query.chars().count() > 200 {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "The request is not valid.",
+        );
+    }
+    let filling = filling_of(filling);
+    let Some(id) = job_id(path) else {
+        return not_found();
+    };
+    match offered(&shared, &filling, &owner, id).await {
+        Ok(_) => {}
+        Err(answer) => return answer,
+    }
+    let Some(inner) = &filling.0 else {
+        return changed();
+    };
+    let prepared = {
+        let mut list = inner.list();
+        let Some(entry) = list.of_job(owner.account_id, id) else {
+            return changed();
+        };
+        if entry.phase != Phase::Done
+            || entry.take.is_some()
+            || entry.taking
+            || entry.answering
+            || entry.sharing
+            || entry.worker_id.is_none()
+            || entry.form_version != body.form_version
+        {
+            return changed();
+        }
+        let Some(field) = entry.fields.iter().find(|field| field.key == body.key) else {
+            return refusal(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "The request is not valid.",
+            );
+        };
+        if !person_may_pick(field, &entry.shown) {
+            return refusal(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "The request is not valid.",
+            );
+        }
+        entry.answering = true;
+        (entry.session, entry.worker_id.clone())
+    };
+    let (session, worker_id) = prepared;
+    let Some(worker_id) = worker_id else {
+        if let Some(entry) = inner.list().of_session(session) {
+            entry.answering = false;
+        }
+        return changed();
+    };
+    let outcome = inner
+        .worker
+        .person_matches(&worker_id, body.form_version, &body.key, &body.query)
+        .await;
+    match outcome {
+        Ok(listed) => {
+            if let Some(entry) = inner.list().of_session(session) {
+                entry.last_matches.insert(
+                    body.key.clone(),
+                    (body.query.clone(), listed.options.clone()),
+                );
+                entry.answering = false;
+            }
+            keep_picture(inner, session, &worker_id).await;
+            json_response(
+                StatusCode::OK,
+                &json!({
+                    "options": listed.options,
+                    "reason": listed.reason,
+                }),
+            )
+        }
+        Err(
+            WorkerError::FormChanged
+            | WorkerError::Busy
+            | WorkerError::State
+            | WorkerError::Missing,
+        ) => {
+            if let Some(entry) = inner.list().of_session(session) {
+                entry.answering = false;
+            }
+            changed()
+        }
+        Err(_) => {
+            if let Some(entry) = inner.list().of_session(session) {
+                entry.answering = false;
+            }
+            unavailable()
+        }
+    }
 }

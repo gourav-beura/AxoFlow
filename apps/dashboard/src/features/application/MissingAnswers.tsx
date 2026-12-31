@@ -1,9 +1,15 @@
 // The Live tab's cards for fields the person can fill on a held form. Answers stay in memory until Fill these.
 import { Chip } from "../../components/Chip.tsx";
 import type { FillField } from "../../api/types.ts";
-import { optionalCards, requiredCards, type Draft } from "./missingFill.ts";
+import { isSearch, optionalCards, requiredCards, type Draft } from "./missingFill.ts";
 
 const FEW = 6;
+
+export type SearchLook = {
+  readonly query: string;
+  readonly options: readonly string[];
+  readonly reason: "no_match" | "no_result_in_time" | null;
+};
 
 function ChoiceButtons({
   field,
@@ -44,6 +50,76 @@ function ChoiceButtons({
         );
       })}
     </div>
+  );
+}
+
+function SearchCard({
+  field,
+  draft,
+  query,
+  look,
+  disabled,
+  onQuery,
+  onShow,
+  onDraft,
+}: {
+  readonly field: FillField;
+  readonly draft: Draft | undefined;
+  readonly query: string;
+  readonly look: SearchLook | undefined;
+  readonly disabled: boolean;
+  readonly onQuery: (next: string) => void;
+  readonly onShow: () => void;
+  readonly onDraft: (next: Draft) => void;
+}) {
+  const controlId = `miss-${field.key}`;
+  const picked = typeof draft === "string" ? draft : "";
+  const miss = look === undefined || look.options.length > 0
+    ? undefined
+    : look.reason === "no_result_in_time"
+      ? "No search result came in time."
+      : "The page showed no match.";
+  return (
+    <section className="card cardp stack misscard">
+      <div className="row"><Chip label="Needs your answer" tone="orange" icon="alert" /></div>
+      <label htmlFor={controlId}>{field.label}</label>
+      <div className="row wrap">
+        <input
+          id={controlId}
+          className="inp"
+          disabled={disabled}
+          placeholder="type to search"
+          value={query}
+          onChange={(event) => { onQuery(event.target.value); }}
+        />
+        <button
+          type="button"
+          className="btn sec"
+          aria-disabled={disabled || query.trim() === ""}
+          onClick={() => { if (!disabled && query.trim() !== "") onShow(); }}
+        >
+          Show matches
+        </button>
+      </div>
+      {look === undefined || look.options.length === 0 ? null : (
+        <div className="row wrap missopts" role="group" aria-label={`${field.label} matches`}>
+          {look.options.map((option) => (
+            <button
+              key={option}
+              type="button"
+              className={picked === option ? "btn pri" : "btn sec"}
+              aria-pressed={picked === option}
+              aria-disabled={disabled}
+              onClick={() => { if (!disabled) onDraft(option); }}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+      )}
+      {miss === undefined ? null : <p className="small">{miss}</p>}
+      {picked === "" ? null : <p className="small">Picked: {picked}</p>}
+    </section>
   );
 }
 
@@ -150,43 +226,58 @@ function Card({
 export function MissingAnswers({
   fields,
   drafts,
+  queries,
+  looks,
   filling,
   onDraft,
+  onQuery,
+  onShow,
   onFill,
 }: {
   readonly fields: readonly FillField[];
   readonly drafts: { readonly [key: string]: Draft | undefined };
+  readonly queries: { readonly [key: string]: string | undefined };
+  readonly looks: { readonly [key: string]: SearchLook | undefined };
   readonly filling: boolean;
   readonly onDraft: (key: string, next: Draft) => void;
+  readonly onQuery: (key: string, next: string) => void;
+  readonly onShow: (key: string) => void;
   readonly onFill: () => void;
 }) {
   const required = requiredCards(fields);
   const optional = optionalCards(fields);
   if (required.length === 0 && optional.length === 0) return null;
+  const card = (field: FillField) => isSearch(field)
+    ? (
+      <SearchCard
+        key={field.key}
+        field={field}
+        draft={drafts[field.key]}
+        query={queries[field.key] ?? ""}
+        look={looks[field.key]}
+        disabled={filling}
+        onQuery={(next) => { onQuery(field.key, next); }}
+        onShow={() => { onShow(field.key); }}
+        onDraft={(next) => { onDraft(field.key, next); }}
+      />
+    )
+    : (
+      <Card
+        key={field.key}
+        field={field}
+        draft={drafts[field.key]}
+        disabled={filling}
+        onDraft={(next) => { onDraft(field.key, next); }}
+      />
+    );
   return (
     <div className="stack missfill">
-      {required.map((field) => (
-        <Card
-          key={field.key}
-          field={field}
-          draft={drafts[field.key]}
-          disabled={filling}
-          onDraft={(next) => { onDraft(field.key, next); }}
-        />
-      ))}
+      {required.map(card)}
       {optional.length === 0 ? null : (
         <details className="missmore">
           <summary>Optional fields</summary>
           <div className="stack">
-            {optional.map((field) => (
-              <Card
-                key={field.key}
-                field={field}
-                draft={drafts[field.key]}
-                disabled={filling}
-                onDraft={(next) => { onDraft(field.key, next); }}
-              />
-            ))}
+            {optional.map(card)}
           </div>
         </details>
       )}

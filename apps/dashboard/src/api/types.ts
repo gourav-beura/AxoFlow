@@ -85,11 +85,25 @@ export type FillAnswer = {
 } | {
   key: string;
   choose: readonly string[];
+} | {
+  key: string;
+  picked: string;
 };
 
 export type FillAnswersRequest = {
   formVersion: number;
   answers: readonly FillAnswer[];
+};
+
+export type FillMatchesRequest = {
+  formVersion: number;
+  key: string;
+  query: string;
+};
+
+export type FillMatches = {
+  options: readonly string[];
+  reason: "no_match" | "no_result_in_time" | null;
 };
 
 export type TakeOverState = {

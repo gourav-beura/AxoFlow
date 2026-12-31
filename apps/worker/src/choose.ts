@@ -227,6 +227,65 @@ export type Outcome = { chosen: string } | { failed: "no_match" | "several" | "n
  * not be clicked. An empty list is no match only when it says that there is no result; a box that has said nothing by
  * the wait's end had no result in time.
  */
+/** Types a query and reads the options the page shows. Nothing is clicked, and the query stays in the box. */
+export async function listSearch(
+  box: Locator,
+  type: () => Promise<void>,
+  waits: Waits,
+): Promise<{ texts: string[]; none: boolean }> {
+  try {
+    const input = await box.elementHandle({ timeout: waits.action });
+    if (await input.evaluate((element) => element.matches("[role=combobox]"))) await open(box, waits);
+    await type();
+    const shown = await options(box, waits);
+    return { texts: shown.texts, none: shown.none };
+  } catch {
+    return { texts: [], none: false };
+  }
+}
+
+/**
+ * Types the query if the box does not already hold it, then clicks the one option whose whole text is `text`.
+ * The list is read again if it moved. Nothing is forced and Enter is not pressed.
+ */
+export async function pickShown(
+  box: Locator,
+  text: string,
+  type: () => Promise<void>,
+  waits: Waits,
+): Promise<Outcome> {
+  let chosen: string | null = null;
+  try {
+    const input = await box.elementHandle({ timeout: waits.action });
+    if (await input.evaluate((element) => element.matches("[role=combobox]"))) await open(box, waits);
+    const held = await box.inputValue();
+    if (held === "") await type();
+    const outcome = await again<Outcome | "stale">(
+      waits,
+      async () => {
+        const shown = await options(box, waits, (all) => all.includes(text));
+        const found = shown.texts.flatMap((option, index) => (option === text ? [index] : []));
+        if (found.length > 1) return { failed: "several" };
+        const [index] = found;
+        const option = index === undefined ? undefined : shown.texts[index];
+        if (index === undefined || option === undefined) {
+          return { failed: shown.texts.length === 0 && !shown.none ? "no_result" : "no_match" };
+        }
+        const result = await clickOption(box, index, option, waits);
+        if (result === "clicked") return { chosen: option };
+        return result === "refused" ? { failed: "not_clicked" } : "stale";
+      },
+      (result) => result === "stale",
+    );
+    if (outcome === "stale") return { failed: "not_clicked" };
+    if ("chosen" in outcome) chosen = outcome.chosen;
+    return outcome;
+  } finally {
+    if (chosen === null) await box.fill("", { timeout: waits.action }).catch(() => undefined);
+    await shut(box, waits);
+  }
+}
+
 export async function search(
   box: Locator,
   passes: (text: string) => boolean,

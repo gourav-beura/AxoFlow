@@ -2394,6 +2394,7 @@ textarea.inp {
   min-height: 44px;
 }
 .missfill .missopts .btn,
+.missfill .misscard .btn.sec,
 .missfill .missgo {
   height: auto;
   min-height: 44px;

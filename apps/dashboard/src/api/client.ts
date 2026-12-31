@@ -10,6 +10,8 @@ import type {
   ApprovalResponse,
   Fill,
   FillAnswersRequest,
+  FillMatches,
+  FillMatchesRequest,
   FillControlRequest,
   FillList,
   FileRequest,
@@ -502,6 +504,25 @@ export async function fillAnswers(
   }
   if (response?.status !== 200) return { ok: false, failure: "failed" };
   const value = await checked<Fill>(response, "Fill");
+  return value === undefined ? { ok: false, failure: "failed" } : { ok: true, value };
+}
+
+// Types a query into a held search box and returns the option texts. 409 means that the fill has moved on.
+export async function fillMatches(
+  id: string,
+  body: FillMatchesRequest,
+  options: RequestOptions,
+): Promise<SaveOutcome<FillMatches>> {
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(60_000)]);
+  const response = await postJson(`${fillPath(id)}/matches`, body, { ...options, signal });
+  if (response?.status === 403) return { ok: false, failure: "forbidden" };
+  if (response?.status === 409) return { ok: false, failure: "changed" };
+  if (response?.status === 400) {
+    const error = await checked<{ message: string }>(response, "Error");
+    if (error !== undefined) return { ok: false, failure: "invalid", message: error.message };
+  }
+  if (response?.status !== 200) return { ok: false, failure: "failed" };
+  const value = await checked<FillMatches>(response, "FillMatches");
   return value === undefined ? { ok: false, failure: "failed" } : { ok: true, value };
 }
 

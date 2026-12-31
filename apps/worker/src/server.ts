@@ -107,6 +107,16 @@ function parseValue(entry: unknown): Value | null {
       ? { key, exact: { query, name } }
       : null;
   }
+  const picked = members(entry, ["key", "pick"]);
+  if (picked !== null) {
+    const pick = members(picked["pick"], ["query", "text"]);
+    if (pick === null) return null;
+    const { query, text } = pick;
+    const key = picked["key"];
+    return typeof key === "string" && typeof query === "string" && typeof text === "string" && query !== "" && text !== ""
+      ? { key, pick: { query, text } }
+      : null;
+  }
   const attached = members(entry, ["key", "file"]);
   const file = members(attached?.["file"], ["name", "data"]);
   if (attached === null || file === null) return null;
@@ -127,7 +137,7 @@ export function parsePlan(body: unknown): Plan | null {
   if (hold !== undefined) parsed.hold = hold;
   for (const entry of values) {
     const value = parseValue(entry);
-    if (value === null) return null;
+    if (value === null || "pick" in value) return null;
     parsed.values.push(value);
   }
   for (const entry of left) {
@@ -140,7 +150,7 @@ export function parsePlan(body: unknown): Plan | null {
   return parsed;
 }
 
-/** The person's answers: text or choices only, never a search, a file, or an empty list. */
+/** The person's answers: text, choices or a search pick, never an agent search, a file, or an empty list. */
 export function parsePersonPlan(body: unknown): PersonPlan | null {
   const plan = members(body, ["formVersion", "values"]);
   if (plan === null || !Number.isInteger(plan["formVersion"])) return null;
@@ -153,6 +163,16 @@ export function parsePersonPlan(body: unknown): PersonPlan | null {
     parsed.values.push(value);
   }
   return parsed;
+}
+
+/** Show matches: one search field and the query to type. */
+export function parseMatches(body: unknown): { formVersion: number; key: string; query: string } | null {
+  const asked = members(body, ["formVersion", "key", "query"]);
+  if (asked === null || !Number.isInteger(asked["formVersion"])) return null;
+  const { key, query } = asked;
+  return typeof key === "string" && typeof query === "string" && key !== "" && query !== ""
+    ? { formVersion: asked["formVersion"] as number, key, query }
+    : null;
 }
 
 async function body(request: IncomingMessage, limit = BODY_LIMIT): Promise<unknown> {
@@ -289,6 +309,15 @@ export function createWorker(options: Options): Worker {
       const refused = await fill.personFill(plan);
       if (refused === null) send(response, 200, fill.report());
       else fail(response, 409, refused);
+    } else if (action === "matches" && method === "PUT") {
+      const asked = parseMatches(await body(request, PERSON_LIMIT));
+      if (asked === null) {
+        fail(response, 400, "invalid");
+        return;
+      }
+      const listed = await fill.personMatches(asked);
+      if (listed === "form_changed" || listed === "busy") fail(response, 409, listed);
+      else send(response, 200, listed);
     } else if (action === "control" && method === "POST") {
       const wanted = members(await body(request), ["action"])?.["action"];
       if (!oneOf(wanted, ACTIONS)) fail(response, 400, "invalid");

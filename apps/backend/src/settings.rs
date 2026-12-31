@@ -46,6 +46,8 @@ pub struct Config {
     pub tracing: Option<TracingSettings>,
     /// Where errors and page views are reported. A wrong setting turns its service off and never stops the start.
     pub reporting: ReportingSettings,
+    /// Server master switch for a real delegated click. Off unless `AXOFLOW_DELEGATED_SUBMIT_MASTER` is `on`.
+    pub delegated_submit_master: bool,
 }
 
 /// The settings of reporting (docs/adr/0057-reporting-through-the-backend.md), and the deployed commit that an error
@@ -426,8 +428,22 @@ impl Config {
                 });
             }
         };
+        let delegated_submit_master = match get("AXOFLOW_DELEGATED_SUBMIT_MASTER")
+            .as_deref()
+            .map(str::trim)
+        {
+            Some("on") => true,
+            None | Some("" | "off") => false,
+            Some(_) => {
+                return Err(ConfigError::Invalid {
+                    name: "AXOFLOW_DELEGATED_SUBMIT_MASTER",
+                    reason: "must be on or off",
+                });
+            }
+        };
         Ok(Config {
             pull_jobs,
+            delegated_submit_master,
             storage,
             tracing,
             reporting,

@@ -323,6 +323,19 @@ export function createWorker(options: Options): Worker {
       if (!oneOf(wanted, ACTIONS)) fail(response, 400, "invalid");
       else if (!fill.control(wanted)) fail(response, 409, "state");
       else send(response, 200, fill.report());
+    } else if (action === "inspect" && method === "GET") {
+      const seen = await fill.inspect();
+      if (seen === null) fail(response, 409, "form_changed");
+      else send(response, 200, seen);
+    } else if (action === "ask-hold" && method === "POST") {
+      const held = await fill.holdAsk();
+      if (!held) fail(response, 409, "form_changed");
+      else send(response, 204);
+    } else if (action === "ask-release" && method === "POST") {
+      const restore = members(await body(request), ["restoreShare"])?.["restoreShare"];
+      if (typeof restore !== "boolean") fail(response, 400, "invalid");
+      else if (!(await fill.releaseAsk(restore))) fail(response, 409, "form_changed");
+      else send(response, 204);
     } else if (action === "frame" && method === "GET") {
       const after = url.searchParams.get("after") ?? "0";
       if (!/^\d{1,15}$/.test(after)) {

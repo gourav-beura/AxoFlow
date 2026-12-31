@@ -1011,6 +1011,7 @@ async fn ac6_the_dashboard_and_the_tools_listener_stay_apart() {
         parser: None::<ClaudeReader>,
         storage: None,
         pull_jobs: false,
+        delegated_submit_master: false,
         tracer: Tracer::off(),
         reporter: Reporter::off(),
         scoring: Default::default(),

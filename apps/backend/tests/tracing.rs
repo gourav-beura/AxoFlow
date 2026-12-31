@@ -560,6 +560,7 @@ async fn the_server_traces_a_reading_and_a_stop_waits_for_it_to_be_sent() {
         parser: Some(Fake::default()),
         storage: Some(test_storage()),
         pull_jobs: false,
+        delegated_submit_master: false,
         tracer: Tracer::start(Some(&settings(slow))).unwrap(),
         reporter: Reporter::off(),
         scoring: Default::default(),

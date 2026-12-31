@@ -38,6 +38,7 @@ use crate::accounts;
 use crate::answers;
 use crate::apply_queue as queue_routes;
 use crate::approvals;
+use crate::delegated;
 use crate::files::{self, Files};
 use crate::fill;
 use crate::list_answer::{self, Steps};
@@ -88,6 +89,7 @@ pub fn router<P: ResumeParser>(
     let approval_routes = approvals::routes(store.clone(), Arc::clone(&access));
     let fill_routes = fill::routes(store.clone(), Arc::clone(&access));
     let take_over_routes = take_over::routes(store.clone(), Arc::clone(&access));
+    let delegated_routes = delegated::routes(store.clone(), Arc::clone(&access));
     let sessions = store.clone();
     let state = Arc::new(Shared {
         store,
@@ -111,6 +113,7 @@ pub fn router<P: ResumeParser>(
         .merge(approval_routes)
         .merge(fill_routes)
         .merge(take_over_routes)
+        .merge(delegated_routes)
         // The last layer runs first: the Tailscale and `Host` check, and then the session.
         .layer(middleware::from_fn_with_state(sessions, require_session))
         .layer(middleware::from_fn_with_state(access, require_access))

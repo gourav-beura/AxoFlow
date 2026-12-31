@@ -303,6 +303,35 @@ impl From<WireField> for Field {
     }
 }
 
+/// One live field as the gate reads it. `value` is never logged.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct InspectField {
+    pub key: String,
+    pub label: String,
+    pub required: bool,
+    pub value: String,
+    pub file: Option<InspectFile>,
+    pub prefilled: bool,
+}
+
+/// An attached file's size and SHA-256. The name is not sent.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InspectFile {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// The live form as the gate reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Inspect {
+    pub form_version: u32,
+    pub fields: Vec<InspectField>,
+    pub submits: u32,
+}
+
 /// Where one fill stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
@@ -864,6 +893,34 @@ impl Worker {
             number,
             jpeg: read(response).await?,
         }))
+    }
+
+    /// Live values and Submit controls for the gate. The answer holds typed values; the caller does not log them.
+    pub async fn inspect(&self, id: &str) -> Result<Inspect, Error> {
+        let path = format!("fills/{}/inspect", checked_id(id)?);
+        let response = self.send(Method::GET, &path, None, PERSON_LIMIT).await?;
+        parsed::<Inspect>(response).await
+    }
+
+    /// Hold the form for Ask. The agent does not fill.
+    pub async fn ask_hold(&self, id: &str) -> Result<(), Error> {
+        let path = format!("fills/{}/ask-hold", checked_id(id)?);
+        self.send(Method::POST, &path, Some(json!({})), CALL_LIMIT)
+            .await?;
+        Ok(())
+    }
+
+    /// End the Ask hold. `restore_share` gives shared control back.
+    pub async fn ask_release(&self, id: &str, restore_share: bool) -> Result<(), Error> {
+        let path = format!("fills/{}/ask-release", checked_id(id)?);
+        self.send(
+            Method::POST,
+            &path,
+            Some(json!({ "restoreShare": restore_share })),
+            CALL_LIMIT,
+        )
+        .await?;
+        Ok(())
     }
 
     /// Ends a fill. It succeeds also when the fill has already ended.

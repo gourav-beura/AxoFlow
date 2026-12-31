@@ -187,6 +187,8 @@ The worker fills employers' forms in Chromium ([ADR-0062](adr/0062-live-filling.
 
 To turn filling off, `docker stop axoflow-worker-dev` (the next deploy starts it again), or remove the two `AXOFLOW_WORKER_` lines from `backend.env` and recreate the backend. `sudo bash deploy/worker-firewall.sh remove` takes the rules away; the worker then refuses to fill.
 
+`AXOFLOW_DELEGATED_SUBMIT_MASTER` is the server master switch for a real delegated click ([ADR-0078](adr/0078-delegated-submit-gate.md)). Leave it unset or `off`. Only `on` turns it on, and that needs Gourav's separate approval. Dry run does not need it.
+
 ### Turning on accounts
 
 For the deploy that adds accounts ([ADR-0047](adr/0047-accounts.md)), in this order. From step 3 until step 4 nobody can open the stored data; it is not lost.

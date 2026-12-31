@@ -193,6 +193,22 @@ pub(crate) struct Entry {
     pub(crate) person_edits: Vec<String>,
     /// Last Show matches texts per search key. Memory only; never logged.
     pub(crate) last_matches: HashMap<String, (String, Vec<String>)>,
+    /// Ask or the dry-run check holds the form. The agent does not fill.
+    pub(crate) ask_hold: bool,
+    /// Shared control was on when Ask started, so cancel can restore it.
+    pub(crate) ask_from_share: bool,
+    /// The confirm snapshot, in memory only.
+    pub(crate) ask_snapshot: Option<AskSnapshot>,
+}
+
+/// A confirm snapshot. Values stay in memory and are not logged.
+#[derive(Clone)]
+pub(crate) struct AskSnapshot {
+    pub(crate) id: String,
+    pub(crate) form_version: u32,
+    pub(crate) fields: Vec<axoflow_worker_client::InspectField>,
+    pub(crate) submits: u32,
+    pub(crate) dry_run: bool,
 }
 
 /// Shared control as the list follows it. Blocks stay on.
@@ -236,6 +252,7 @@ impl Entry {
             && !self.taking
             && !self.answering
             && self.form_read
+            && !self.ask_hold
             && self.take.is_none()
             && self.phase != Phase::TakenOver
             && self.phase != Phase::Opening
@@ -488,6 +505,9 @@ impl Filling {
             person_edited: false,
             person_edits: Vec::new(),
             last_matches: HashMap::new(),
+            ask_hold: false,
+            ask_from_share: false,
+            ask_snapshot: None,
         });
         drop(list);
         inner.wake.notify_one();
@@ -685,6 +705,7 @@ fn release_held(inner: &Arc<Inner>) {
                 && !e.taking
                 && !e.answering
                 && !e.sharing
+                && !e.ask_hold
                 && e.held_since
                     .is_some_and(|(since, _)| now.saturating_sub(since) >= inner.timing.parked)
         })
@@ -704,6 +725,7 @@ fn release_held(inner: &Arc<Inner>) {
                 && !e.taking
                 && !e.answering
                 && !e.sharing
+                && !e.ask_hold
                 && e.held_since
                     .is_some_and(|(since, _)| now.saturating_sub(since) >= inner.timing.parked)
         })
@@ -915,6 +937,7 @@ impl Watch for Watched<'_> {
                         && entry.phase != Phase::TakenOver
                         && !entry.taking
                         && !entry.sharing
+                        && !entry.ask_hold
                 })
     }
 
@@ -964,7 +987,7 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
         let sharing = inner
             .list()
             .of_session(session)
-            .is_some_and(|entry| entry.sharing);
+            .is_some_and(|entry| entry.sharing || entry.ask_hold);
         if sharing {
             continue;
         }
@@ -1738,6 +1761,7 @@ async fn fill_answers(
             || entry.taking
             || entry.answering
             || entry.sharing
+            || entry.ask_hold
             || entry.worker_id.is_none()
             || entry.form_version != body.form_version
         {
@@ -1998,6 +2022,7 @@ async fn fill_matches(
             || entry.taking
             || entry.answering
             || entry.sharing
+            || entry.ask_hold
             || entry.worker_id.is_none()
             || entry.form_version != body.form_version
         {

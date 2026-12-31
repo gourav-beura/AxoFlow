@@ -1,9 +1,9 @@
 // The Live tab: one job's fill, and the presses that act on it. AxoFlow submits nothing: once you take the form over,
 // you press Submit in the employer's page yourself (docs/adr/0065-take-over.md).
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { controlFill, fillAnswers, fillJob, fillMatches, getFill, handBack, shareControl, type Failure } from "../../api/client.ts";
-import type { Fill, FillOffer, FillRow, FillSession, FormInput, Job } from "../../api/types.ts";
+import { cancelAsk, confirmAsk, controlFill, fillAnswers, fillJob, fillMatches, getDelegatedSubmit, getFill, handBack, shareControl, startAsk, type Failure } from "../../api/client.ts";
+import type { AskConfirm, DelegatedSubmit, Fill, FillOffer, FillRow, FillSession, FormInput, Job } from "../../api/types.ts";
 import { isRunning, kickFills } from "../../components/fills.ts";
 import { useKeptPress } from "../../components/fillsFocus.ts";
 import { useFillRows } from "../../components/fillsHooks.ts";
@@ -236,6 +236,10 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   const [fillNote, setFillNote] = useState<string>();
   const [noteVersion, setNoteVersion] = useState<number>();
   const [askTake, setAskTake] = useState(false);
+  const [submitSetting, setSubmitSetting] = useState<DelegatedSubmit>();
+  const [askConfirm, setAskConfirm] = useState<AskConfirm>();
+  const [askNote, setAskNote] = useState<string>();
+  const [asking, setAsking] = useState(false);
   const cards = cardsWanted(session);
   const shownNote = fillNote === "This form has moved on." && noteVersion !== session.formVersion
     ? undefined
@@ -245,6 +249,13 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   // What had been sent when "Not yet" was pressed: the question comes back after a later send.
   const [notYet, setNotYet] = useState<string>();
   const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    void getDelegatedSubmit({ signal: abort.signal }).then((outcome) => {
+      if (!abort.signal.aborted && outcome.ok) setSubmitSetting(outcome.value);
+    });
+    return () => { abort.abort(); };
+  }, []);
   const { state, takeOver: taken } = session;
   const mine = state === "taken_over";
   const shared = session.share !== null;
@@ -312,6 +323,45 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
     kickFills();
   }
 
+  const finished = state === "done" || session.verdict !== null;
+  const askOffered = submitSetting !== undefined
+    && session.formRead
+    && finished
+    && !mine
+    && !busy
+    && askConfirm === undefined
+    && (submitSetting.mode === "dry_run" || (submitSetting.mode === "on" && submitSetting.masterOn));
+
+  async function openAsk(): Promise<void> {
+    setAsking(true);
+    setAskNote(undefined);
+    const outcome = await startAsk(jobId, shareControlId === undefined ? {} : { control: shareControlId }, { signal: new AbortController().signal });
+    setAsking(false);
+    if (outcome.ok) {
+      setShareControlId(undefined);
+      setAskConfirm(outcome.value);
+    } else {
+      setAskNote(outcome.failure === "changed" ? "Approve the cover letter first." : "The form could not be checked.");
+    }
+  }
+
+  async function confirmAskNow(): Promise<void> {
+    if (askConfirm === undefined) return;
+    const outcome = await confirmAsk(jobId, { snapshotId: askConfirm.snapshotId }, { signal: new AbortController().signal });
+    setAskConfirm(undefined);
+    if (outcome.ok) setAskNote(outcome.value.message);
+    else setAskNote("Submit was not clicked. The form did not match.");
+    live.reload();
+  }
+
+  async function cancelAskNow(): Promise<void> {
+    if (askConfirm === undefined) return;
+    const outcome = await cancelAsk(jobId, { snapshotId: askConfirm.snapshotId }, { signal: new AbortController().signal });
+    setAskConfirm(undefined);
+    if (outcome.ok) live.show(outcome.value);
+    live.reload();
+  }
+
   async function giveBack(): Promise<void> {
     if (shareControlId === undefined) return;
     setSharingNow(true);
@@ -353,12 +403,35 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
             {shared && shareControlId !== undefined ? (
               <button type="button" className="btn pri" onClick={() => { void giveBack(); }}>Hand control back</button>
             ) : null}
+            {askOffered ? (
+              <button type="button" className="btn sec" disabled={asking} onClick={() => { void openAsk(); }}>
+                {submitSetting.mode === "dry_run" ? "Check the form (dry run)" : "Ask AxoFlow to submit"}
+              </button>
+            ) : null}
           </span>
         </div>
       ) : !session.formRead ? (
         <p className="small">The form is still being read.</p>
       ) : null}
       {shareNote === undefined ? null : <p role="alert" className="small">{shareNote}</p>}
+      {askNote === undefined ? null : <p role="status" className="small">{askNote}</p>}
+      {askConfirm === undefined ? null : (
+        <div className="note" role="dialog" aria-labelledby="ask-confirm-title">
+          <p id="ask-confirm-title"><b>{askConfirm.message}</b></p>
+          <ul>
+            {askConfirm.fields.map((field) => (
+              <li key={field.key}>
+                {field.label}: {field.file === null ? field.value : `file attached, ${String(field.file.bytes)} bytes`}
+                {field.prefilled ? " (prefilled by the page)" : ""}
+              </li>
+            ))}
+          </ul>
+          <span className="row wrap">
+            <button type="button" className="btn pri" onClick={() => { void confirmAskNow(); }}>Confirm</button>
+            <button type="button" className="btn sec" onClick={() => { void cancelAskNow(); }}>Cancel</button>
+          </span>
+        </div>
+      )}
       <div className="row wrap liverow">
         {/* Says each state once: the fields and their count are outside it. */}
         <p className="h" aria-live="polite" tabIndex={-1} data-focus-home>

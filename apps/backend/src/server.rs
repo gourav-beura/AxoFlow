@@ -41,6 +41,8 @@ pub struct DashboardEndpoint<P = ClaudeReader> {
     pub storage: Option<Storage>,
     /// Whether this server reads the company boards, which the dashboard is told.
     pub pull_jobs: bool,
+    /// Server master switch for a real delegated click. Ships off.
+    pub delegated_submit_master: bool,
     /// Where the record of each model call goes.
     pub tracer: Tracer,
     /// Where errors and page views go.
@@ -194,6 +196,7 @@ where
         parser,
         storage,
         pull_jobs: config.pull_jobs,
+        delegated_submit_master: config.delegated_submit_master,
         tracer,
         reporter: reporter.clone(),
         scoring,
@@ -396,7 +399,10 @@ where
             .layer(axum::Extension(endpoint.tracer.clone()))
             .layer(axum::Extension(endpoint.scoring))
             .layer(axum::Extension(endpoint.writing))
-            .layer(axum::Extension(filling));
+            .layer(axum::Extension(filling))
+            .layer(axum::Extension(crate::delegated::Master(
+                endpoint.delegated_submit_master,
+            )));
             let app = reports::with_reporter(app, endpoint.reporter);
             tracer = endpoint.tracer;
             println!("dashboard listening on {dashboard_addr}");

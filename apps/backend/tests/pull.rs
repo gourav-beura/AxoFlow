@@ -750,6 +750,7 @@ fn config(options: &sqlx::postgres::PgConnectOptions, pull_jobs: bool) -> Config
         tracing: None,
         reporting: Default::default(),
         pull_jobs,
+        delegated_submit_master: false,
     }
 }
 

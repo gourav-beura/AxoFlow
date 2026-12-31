@@ -13,6 +13,7 @@ import {
   usePageStatus,
 } from "../../components/LoadStatus.tsx";
 import { useMood, type Mood } from "../../components/MoodContext.tsx";
+import { DelegatedSubmitSection } from "./DelegatedSubmitSection.tsx";
 import { AnswersForm } from "./AnswersForm.tsx";
 import { AnswersSection, SavedAnswers } from "./AnswersSection.tsx";
 import { answersDraft, type AnswersView } from "./answersDraft.ts";
@@ -203,7 +204,7 @@ function LiveProfile() {
           <SavedProfile
             profile={server.profile}
             onEditLinks={editLinks}
-            answers={<AnswersSection />}
+            answers={<><AnswersSection /><DelegatedSubmitSection /></>}
             actions={
               server.profile.resume ? (
                 <>

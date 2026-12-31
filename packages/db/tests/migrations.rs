@@ -82,8 +82,8 @@ async fn ac13_migrations_run_twice_and_the_second_run_changes_nothing() {
         .unwrap();
     assert_eq!(before, after, "the second run applies nothing new");
     assert_eq!(
-        after, 11,
-        "each of the eleven migration files is recorded once"
+        after, 12,
+        "each of the twelve migration files is recorded once"
     );
 }
 
@@ -734,4 +734,27 @@ async fn a_database_at_0010_keeps_its_rows_and_no_job_is_taken_over() {
             "{bad}"
         );
     }
+}
+
+/// Delegated submit: 0012 only adds `accounts.delegated_submit`, default off.
+#[tokio::test]
+async fn a_database_at_0011_keeps_its_rows_and_accounts_start_off() {
+    let options = at_version(11).await;
+    let pool = server_pool(options.clone()).await;
+    let url = "https://example.com/at-0011";
+    let id = support::raw_insert(&pool, url, "shortlisted", None, false)
+        .await
+        .unwrap();
+    let store = Store::connect_with(options).await.unwrap();
+    store.migrate().await.unwrap();
+    assert_eq!(store.job(id).await.unwrap().posting.url, url);
+    let me = support::owner(&store).await;
+    assert_eq!(store.delegated_submit(&me).await.unwrap(), "off");
+    assert!(
+        sqlx::query("UPDATE accounts SET delegated_submit = 'maybe' WHERE id = $1")
+            .bind(me.account_id)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
 }

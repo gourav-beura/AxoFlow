@@ -1774,16 +1774,24 @@
         "summary": "Take shared control of the live form after the first read.",
         "description": "Pauses AxoFlow. Every send and submit block stays on. 409 fill_changed when the form cannot be taken. Needs Origin to be the dashboard's own.",
         "parameters": [
-          { "$ref": "#/components/parameters/AccountOfWrite" },
-          { "$ref": "#/components/parameters/JobId" }
+          {
+            "$ref": "#/components/parameters/AccountOfWrite"
+          },
+          {
+            "$ref": "#/components/parameters/JobId"
+          }
         ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/ShareRequest" },
+              "schema": {
+                "$ref": "#/components/schemas/ShareRequest"
+              },
               "examples": {
-                "request-share": { "externalValue": "samples/request-share.json" }
+                "request-share": {
+                  "externalValue": "samples/request-share.json"
+                }
               }
             }
           }
@@ -1793,21 +1801,41 @@
             "description": "Done.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/TakeOverResponse" },
+                "schema": {
+                  "$ref": "#/components/schemas/TakeOverResponse"
+                },
                 "examples": {
-                  "share": { "externalValue": "samples/share.json" }
+                  "share": {
+                    "externalValue": "samples/share.json"
+                  }
                 }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "401": { "$ref": "#/components/responses/SignedOut" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "409": { "$ref": "#/components/responses/FillChanged" },
-          "413": { "$ref": "#/components/responses/FileTooLarge" },
-          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
-          "500": { "$ref": "#/components/responses/Internal" }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/FillChanged"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
         }
       }
     },
@@ -1817,16 +1845,24 @@
         "summary": "Hand shared control back to AxoFlow.",
         "description": "Rereads the form, keeps person edits, and lets AxoFlow continue. Needs Origin to be the dashboard's own.",
         "parameters": [
-          { "$ref": "#/components/parameters/AccountOfWrite" },
-          { "$ref": "#/components/parameters/JobId" }
+          {
+            "$ref": "#/components/parameters/AccountOfWrite"
+          },
+          {
+            "$ref": "#/components/parameters/JobId"
+          }
         ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/RenewRequest" },
+              "schema": {
+                "$ref": "#/components/schemas/RenewRequest"
+              },
               "examples": {
-                "request-hand-back": { "externalValue": "samples/request-hand-back.json" }
+                "request-hand-back": {
+                  "externalValue": "samples/request-hand-back.json"
+                }
               }
             }
           }
@@ -1836,21 +1872,41 @@
             "description": "Done.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Fill" },
+                "schema": {
+                  "$ref": "#/components/schemas/Fill"
+                },
                 "examples": {
-                  "fill-filling": { "externalValue": "samples/fill-filling.json" }
+                  "fill-filling": {
+                    "externalValue": "samples/fill-filling.json"
+                  }
                 }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "401": { "$ref": "#/components/responses/SignedOut" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "409": { "$ref": "#/components/responses/FillChanged" },
-          "413": { "$ref": "#/components/responses/FileTooLarge" },
-          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
-          "500": { "$ref": "#/components/responses/Internal" }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/FillChanged"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
         }
       }
     },
@@ -2439,6 +2495,323 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/delegated-submit": {
+      "get": {
+        "operationId": "getDelegatedSubmit",
+        "summary": "Read this account's delegated-submit setting.",
+        "description": "Returns off, dry_run or on, and whether the server master switch is on. The master switch ships off.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountOfRead"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegatedSubmit"
+                },
+                "examples": {
+                  "delegated-submit": {
+                    "externalValue": "samples/delegated-submit.json"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      },
+      "post": {
+        "operationId": "setDelegatedSubmit",
+        "summary": "Set this account's delegated-submit setting.",
+        "description": "Writes off, dry_run or on for the signed-in account only. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountOfWrite"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelegatedSubmitRequest"
+              },
+              "examples": {
+                "request-delegated-submit": {
+                  "externalValue": "samples/request-delegated-submit.json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegatedSubmit"
+                },
+                "examples": {
+                  "delegated-submit": {
+                    "externalValue": "samples/delegated-submit.json"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/FillChanged"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/ask": {
+      "post": {
+        "operationId": "startAsk",
+        "summary": "Open the Ask or dry-run confirm.",
+        "description": "Hands control back if needed, holds the agent, rereads, and returns a snapshot. Nothing is clicked. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountOfWrite"
+          },
+          {
+            "$ref": "#/components/parameters/JobId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskRequest"
+              },
+              "examples": {
+                "request-ask": {
+                  "externalValue": "samples/request-ask.json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskConfirm"
+                },
+                "examples": {
+                  "ask-confirm": {
+                    "externalValue": "samples/ask-confirm.json"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/FillChanged"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/ask/confirm": {
+      "post": {
+        "operationId": "confirmAsk",
+        "summary": "Confirm Ask or the dry-run check.",
+        "description": "Rereads and runs the gate against the snapshot ID. This job never clicks Submit. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountOfWrite"
+          },
+          {
+            "$ref": "#/components/parameters/JobId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskSnapshotRequest"
+              },
+              "examples": {
+                "request-ask-snapshot": {
+                  "externalValue": "samples/request-ask-snapshot.json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskResult"
+                },
+                "examples": {
+                  "ask-result": {
+                    "externalValue": "samples/ask-result.json"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/FillChanged"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/ask/cancel": {
+      "post": {
+        "operationId": "cancelAsk",
+        "summary": "Cancel Ask or the dry-run check.",
+        "description": "Returns to the state before Ask. If Ask started from shared control, shared control is given back. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountOfWrite"
+          },
+          {
+            "$ref": "#/components/parameters/JobId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskSnapshotRequest"
+              },
+              "examples": {
+                "request-ask-snapshot": {
+                  "externalValue": "samples/request-ask-snapshot.json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fill"
+                },
+                "examples": {
+                  "fill-approved": {
+                    "externalValue": "samples/fill-approved.json"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/SignedOut"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/FillChanged"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
           },
           "500": {
             "$ref": "#/components/responses/Internal"
@@ -5377,8 +5750,12 @@
           },
           "share": {
             "anyOf": [
-              { "$ref": "#/components/schemas/ShareState" },
-              { "type": "null" }
+              {
+                "$ref": "#/components/schemas/ShareState"
+              },
+              {
+                "type": "null"
+              }
             ],
             "description": "Set while you have shared control. Blocks stay on."
           },
@@ -5391,10 +5768,17 @@
       "ShareState": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["connected", "idleSoon"],
+        "required": [
+          "connected",
+          "idleSoon"
+        ],
         "properties": {
-          "connected": { "type": "boolean" },
-          "idleSoon": { "type": "boolean" }
+          "connected": {
+            "type": "boolean"
+          },
+          "idleSoon": {
+            "type": "boolean"
+          }
         }
       },
       "Fill": {
@@ -5742,17 +6126,37 @@
       "ShareRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["width", "height"],
+        "required": [
+          "width",
+          "height"
+        ],
         "properties": {
-          "width": { "type": "integer", "minimum": 320, "maximum": 1600 },
-          "height": { "type": "integer", "minimum": 200, "maximum": 1600 },
+          "width": {
+            "type": "integer",
+            "minimum": 320,
+            "maximum": 1600
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 1600
+          },
           "click": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["x", "y"],
+            "required": [
+              "x",
+              "y"
+            ],
             "properties": {
-              "x": { "type": "integer", "minimum": 0 },
-              "y": { "type": "integer", "minimum": 0 }
+              "x": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0
+              }
             }
           }
         }
@@ -6293,6 +6697,177 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "DelegatedSubmit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "masterOn"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "dry_run",
+              "on"
+            ]
+          },
+          "masterOn": {
+            "type": "boolean",
+            "description": "Whether the server master switch is on. Ships off."
+          }
+        }
+      },
+      "DelegatedSubmitRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "dry_run",
+              "on"
+            ]
+          }
+        }
+      },
+      "AskRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "control": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "AskSnapshotRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "snapshotId"
+        ],
+        "properties": {
+          "snapshotId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "AskField": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "label",
+          "required",
+          "value",
+          "prefilled",
+          "file"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "value": {
+            "type": "string"
+          },
+          "prefilled": {
+            "type": "boolean"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "bytes",
+                  "sha256"
+                ],
+                "properties": {
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "sha256": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AskConfirm": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "snapshotId",
+          "dryRun",
+          "submits",
+          "fields",
+          "message"
+        ],
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "submits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskField"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "AskResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "passed",
+          "clicked",
+          "dryRun",
+          "message"
+        ],
+        "properties": {
+          "passed": {
+            "type": "boolean"
+          },
+          "clicked": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
           }
         }
       }

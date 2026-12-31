@@ -1200,7 +1200,7 @@ async fn fill_these_puts_only_the_answered_keys_into_the_held_form() {
         .or_else(|_| std::fs::read_dir("../../packages/db/migrations"))
         .unwrap()
         .count();
-    assert_eq!(migrations, 11);
+    assert_eq!(migrations, 12);
     let job = get_path(&app, &format!("/api/jobs/{id}")).await;
     assert!(!job.body.contains("reliable payment"), "{}", job.body);
     let too_big = format!(

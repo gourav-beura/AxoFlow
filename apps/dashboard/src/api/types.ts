@@ -596,6 +596,50 @@ export type Session = {
   email: string;
 };
 
+export type DelegatedSubmit = {
+  mode: "off" | "dry_run" | "on";
+  masterOn: boolean;
+};
+
+export type DelegatedSubmitRequest = {
+  mode: "off" | "dry_run" | "on";
+};
+
+export type AskRequest = {
+  control?: string;
+};
+
+export type AskSnapshotRequest = {
+  snapshotId: string;
+};
+
+export type AskField = {
+  key: string;
+  label: string;
+  required: boolean;
+  value: string;
+  prefilled: boolean;
+  file: {
+    bytes: number;
+    sha256: string;
+  } | null;
+};
+
+export type AskConfirm = {
+  snapshotId: string;
+  dryRun: boolean;
+  submits: number;
+  fields: readonly AskField[];
+  message: string;
+};
+
+export type AskResult = {
+  passed: boolean;
+  clicked: boolean;
+  dryRun: boolean;
+  message: string;
+};
+
 export type LoginRequest = {
   email: string;
   password: string;

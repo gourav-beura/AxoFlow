@@ -179,7 +179,8 @@ The apply worker fills forms in plain Chromium ([ADR-0062](docs/adr/0062-live-fi
 - Two walls keep a page off the private network: only listed hosts resolve in the browser, and a firewall on the server drops the container's traffic towards private addresses. The worker refuses to fill when either is missing.
 - A CAPTCHA stops that form and tells the person. The worker never touches it. Sites may refuse an automated browser.
 - Nothing in it logs into LinkedIn ([ADR-0011](docs/adr/0011-outreach-drafts.md)).
-- Submitting by AxoFlow, reading unfamiliar pages for a guided job and other platforms are not built.
+- Ask AxoFlow to submit is a gated check ([ADR-0078](docs/adr/0078-delegated-submit-gate.md)). The account setting defaults off. The server master switch `AXOFLOW_DELEGATED_SUBMIT_MASTER` ships off. Dry run works with master off. This job never clicks Submit. Take-over remains the person submit path until **Submit it myself** lands.
+- Reading unfamiliar pages for a guided job and other platforms are not built.
 
 ## When things go wrong
 

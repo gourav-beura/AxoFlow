@@ -14,6 +14,6 @@
 | [test-env.md](test-env.md) | Disposable loopback stack: Postgres, MinIO, backend, Vite, and a seeded invented account |
 | [reuse-job-applier.md](reuse-job-applier.md) | What to take from the earlier project |
 | [reference-career-ops.md](reference-career-ops.md) | What to take from the open-source career-ops |
-| [adr/](adr/) | Decisions |
+| [adr/](adr/) | Decisions, including [ADR-0078](adr/0078-delegated-submit-gate.md) for the delegated-submit gate |
 
 The system design is in [ARCHITECTURE.md](../ARCHITECTURE.md).

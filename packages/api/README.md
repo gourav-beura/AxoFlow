@@ -87,6 +87,11 @@ Not built yet:
 - `POST .../fill/input` takes `{"control", "seq", "seen", "events"}`, and `.../fill/file` `{"control", "box", "name", "type", "data"}`. Send one batch at a time. 409 `control_moved` or `take_over_lapsed`.
 - `POST /api/jobs/{id}/submit-outcome` takes `{"answer": "submitted" | "not_submitted", "control"?}` and returns the job.
 
+### Ask and dry run ([ADR-0078](../../docs/adr/0078-delegated-submit-gate.md))
+
+- `GET` and `POST /api/delegated-submit` read and write `{mode, masterOn}` for this account. `mode` is `off`, `dry_run` or `on`. `masterOn` is the server switch and ships false.
+- `POST /api/jobs/{id}/fill/ask` returns a confirm snapshot. `.../ask/confirm` runs the gate. `.../ask/cancel` returns to the state before Ask. This job never clicks Submit.
+
 ## Match scores
 
 A job AxoFlow found can have a match score ([ADR-0058](../../docs/adr/0058-match-scores.md)):

@@ -55,6 +55,11 @@ const EXPECTED_OPERATIONS = {
   "post /api/jobs/{id}/fill/file": "sendFile",
   "post /api/jobs/{id}/submit-outcome": "submitOutcome",
   "post /api/pull/start": "startSearch",
+  "get /api/delegated-submit": "getDelegatedSubmit",
+  "post /api/delegated-submit": "setDelegatedSubmit",
+  "post /api/jobs/{id}/fill/ask": "startAsk",
+  "post /api/jobs/{id}/fill/ask/confirm": "confirmAsk",
+  "post /api/jobs/{id}/fill/ask/cancel": "cancelAsk",
 };
 
 const ACTIONS_NEEDING_STAGE_RULES = ["send-back", "skip", "save", "pause", "resume"];

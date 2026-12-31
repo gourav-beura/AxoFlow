@@ -318,6 +318,31 @@ describe("person answers", () => {
     await run.call("DELETE", `/fills/${id}`, { reason: "stopped" });
   });
 
+  it("a CAPTCHA that appears on the last Fill these field leaves the fill needing you", async () => {
+    const fields = `
+      <label for="first_name">First Name*</label><input id="first_name" required>
+      <label for="last_name">Last Name*</label><input id="last_name">
+      <label for="email">Email*</label><input id="email" type="email">
+      <label for="phone">Phone*</label><input id="phone" type="tel">
+      <label for="question_2">Why us?</label><textarea id="question_2"></textarea>`;
+    const extra = (port) => `<script>
+      document.getElementById("question_2").addEventListener("input", () => {
+        if (!document.querySelector("iframe")) document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(captchaFrame(port))});
+      });
+    </script>`;
+    const id = await planned(run, site.address("person_captcha_last", (port) => page(extra(port), fields)), PERSON);
+    const done = await run.reaches(id, "done");
+    const why = done.fields.find((field) => field.domId === "question_2");
+    const filled = await run.call("PUT", `/fills/${id}/answers`, {
+      formVersion: done.formVersion,
+      values: [{ key: why.key, value: "I like the work.", compare: "exact" }],
+    });
+    assert.equal(filled.status, 200, JSON.stringify(filled.body));
+    assert.equal(filled.body.state, "needs_you");
+    assert.equal(filled.body.reason, "captcha");
+    await run.call("DELETE", `/fills/${id}`, { reason: "stopped" });
+  });
+
   it("a person fill does not queue a search field", async () => {
     const id = await planned(run, site.address("basic", page()), PERSON);
     const done = await run.reaches(id, "done");

@@ -956,6 +956,10 @@ export class Fill {
         await this.fillField(next);
         this.queue.shift();
       }
+      if (this.current() === "filling" && (await this.blocked())) {
+        this.personInterrupted = true;
+        this.needs("captcha");
+      }
       if (this.current() === "filling") {
         await this.verify();
         await this.personReread();

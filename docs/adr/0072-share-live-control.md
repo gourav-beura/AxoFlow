@@ -1,8 +1,6 @@
-# ADR-0071: You can take shared control of the live form after the first read
+# ADR-0072: You can take shared control of the live form after the first read
 
 Status: Accepted (2026-12-31)
-
-The number is assigned at landing if the test-environment harness takes 0071 first.
 
 ## Context
 

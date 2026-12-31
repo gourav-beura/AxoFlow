@@ -1,4 +1,4 @@
-// The user's hands (docs/adr/0065-take-over.md, docs/adr/0071-share-live-control.md): the only code that forwards free
+// The user's hands (docs/adr/0065-take-over.md, docs/adr/0072-share-live-control.md): the only code that forwards free
 // input to the page and presses Enter. It runs for a fill that was taken over, while its lift holds, or for shared
 // control, while blocks stay on, for the holder of the control ID. Nothing here decides what to press, and no value is
 // logged. The filling code does not import this file.

@@ -1,4 +1,4 @@
-# ADR-0067: A late menu is read once more, and a text plan on a combobox is refused
+# ADR-0068: A late menu is read once more, and a text plan on a combobox is refused
 
 Status: Accepted (2026-12-30)
 

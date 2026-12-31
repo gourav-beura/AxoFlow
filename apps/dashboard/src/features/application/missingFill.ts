@@ -16,7 +16,6 @@ export const isSearch = (field: FillField): boolean =>
 
 export const canFill = (field: FillField): boolean => {
   if (field.note === "not_needed" || field.kind === "file" || field.control === "file") return false;
-  if (isSearch(field)) return false;
   if (!inForm(field)) return field.status !== "typing";
   return field.reason !== null;
 };
@@ -62,7 +61,8 @@ export function answersOf(
       continue;
     }
     if (typeof draft === "string") {
-      if (field.options.length > 0) answers.push({ key: field.key, choose: [draft] });
+      if (isSearch(field)) answers.push({ key: field.key, picked: draft });
+      else if (field.options.length > 0) answers.push({ key: field.key, choose: [draft] });
       else answers.push({ key: field.key, value: draft });
     }
   }

@@ -415,7 +415,7 @@ impl core::fmt::Debug for Attachment {
     }
 }
 
-/// One answer the person typed or chose for a held form. Search values are a later job.
+/// One answer the person typed or chose for a held form. A search pick names the query and the option text.
 #[derive(Clone, PartialEq, Eq)]
 pub enum PersonValue {
     Text {
@@ -426,6 +426,11 @@ pub enum PersonValue {
     Choose {
         key: String,
         choose: Vec<String>,
+    },
+    Pick {
+        key: String,
+        query: String,
+        text: String,
     },
 }
 
@@ -442,7 +447,27 @@ impl core::fmt::Debug for PersonValue {
                 .field("key", key)
                 .field("count", &choose.len())
                 .finish(),
+            PersonValue::Pick { key, .. } => f
+                .debug_struct("Pick")
+                .field("key", key)
+                .finish_non_exhaustive(),
         }
+    }
+}
+
+/// The option texts a search box showed, or why none came. Debug prints no query and no option text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Matches {
+    pub options: Vec<String>,
+    pub reason: Option<String>,
+}
+
+impl core::fmt::Debug for Matches {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Matches")
+            .field("count", &self.options.len())
+            .field("reason", &self.reason)
+            .finish()
     }
 }
 
@@ -775,6 +800,9 @@ impl Worker {
                     json!({ "key": key, "value": value, "compare": compare })
                 }
                 PersonValue::Choose { key, choose } => json!({ "key": key, "choose": choose }),
+                PersonValue::Pick { key, query, text } => {
+                    json!({ "key": key, "pick": { "query": query, "text": text } })
+                }
             })
             .collect();
         let body = json!({ "formVersion": form_version, "values": values });
@@ -782,6 +810,32 @@ impl Worker {
             .send(Method::PUT, &path, Some(body), PERSON_LIMIT)
             .await?;
         Ok(parsed::<WireReport>(response).await?.into())
+    }
+
+    /// Types a query into a search box and returns the option texts. Nothing is clicked.
+    pub async fn person_matches(
+        &self,
+        id: &str,
+        form_version: u32,
+        key: &str,
+        query: &str,
+    ) -> Result<Matches, Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Body {
+            options: Vec<String>,
+            reason: Option<String>,
+        }
+        let path = format!("fills/{}/matches", checked_id(id)?);
+        let body = json!({ "formVersion": form_version, "key": key, "query": query });
+        let response = self
+            .send(Method::PUT, &path, Some(body), PERSON_LIMIT)
+            .await?;
+        let parsed = parsed::<Body>(response).await?;
+        Ok(Matches {
+            options: parsed.options,
+            reason: parsed.reason,
+        })
     }
 
     pub async fn control(&self, id: &str, action: Action) -> Result<Report, Error> {

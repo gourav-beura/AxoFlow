@@ -4,6 +4,9 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-31
 
+**Search picks**
+- Show matches types a query and returns option texts. Fill these then sends `{ key, picked }` only after that list. A guessed string is refused. The worker pick path is `{ key, pick: { query, text } }`. City-search match rules stay for the agent.
+
 **Shared control**
 - Shared control reuses the take-over input door. `hands.ts` still does not lift a block. A fill report now names `formRead`, `share` and `personEdits`; worker-client refuses unknown report fields, so both sides change together.
 

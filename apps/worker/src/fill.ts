@@ -9,13 +9,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { launch } from "./browser.ts";
 import type { Launched, Screen } from "./browser.ts";
-import { attach, chooseGroup, chooseMenu, chooseSelect, isExactPlace, isName, isPlace, menuOptions, search } from "./choose.ts";
+import { attach, chooseGroup, chooseMenu, chooseSelect, isExactPlace, isName, isPlace, listSearch, menuOptions, pickShown, search } from "./choose.ts";
 import type { Outcome } from "./choose.ts";
 import { isCaptchaUrl, Lift, listed, parse, requestAllowed, UploadWindow } from "./hosts.ts";
 import type { Hosts } from "./hosts.ts";
 import { chosenIn, frameCovers, frameEmpty, frameShows, guard, readForm, setGuard, shownFrames, solved } from "./page.ts";
 import type { ReadForm } from "./page.ts";
-import type { Action, Field, Frame as Picture, Note, PersonPlan, Plan, Reason, Report, State, Value } from "./types.ts";
+import type { Action, Field, Frame as Picture, Matches, Note, PersonPlan, Plan, Reason, Report, State, Value } from "./types.ts";
 
 export interface Timings {
   typeDelay: number;
@@ -174,6 +174,8 @@ export class Fill {
   private shareLive = false;
   /** Field keys the person changed or cleared, kept until the browser closes. */
   private readonly personEdits = new Set<string>();
+  /** The query Show matches typed into a search box, so Fill these can reuse it. */
+  private readonly typedQuery = new Map<string, string>();
   /** Live values at the last accepted take of shared control. */
   private shareSnapshot = new Map<string, string>();
   /** Where the fill was when shared control was taken, so hand-back can continue. */
@@ -694,6 +696,7 @@ export class Fill {
       else if ("choose" in value) await this.chooseField(field, box, value.choose);
       else if ("search" in value) await this.searchField(field, box, value.search);
       else if ("exact" in value) await this.exactField(field, box, value.exact);
+      else if ("pick" in value) await this.pickField(field, box, value.pick);
       else await this.attachFile(field, box, value.file);
     } catch {
       field.status = "could_not_fill";
@@ -823,10 +826,13 @@ export class Fill {
       field.status = "filled";
       return;
     }
-    if ((await box.inputValue()) !== "") {
+    const held = await box.inputValue();
+    const typed = this.typedQuery.get(field.key);
+    if (held !== "" && held !== typed) {
       this.hasOtherText(field);
       return;
     }
+    if (held !== "") await box.fill("");
     const attempt = (text: string) => search(box, pick, () => this.keys(box, oneLine(text)), this.searchWaits(), prefer);
     let outcome: Outcome = await attempt(query);
     // The city alone may be no match or give no result in time, so the region is typed after it once more.
@@ -846,6 +852,39 @@ export class Fill {
     this.put.set(field.key, [text]);
     await sleep(this.setup.timings.readBack);
     field.status = (await this.chosen(box, field, [text])).includes(text) ? "filled" : "could_not_fill";
+  }
+
+  /** Types the query if needed and clicks the option the person picked. */
+  private async pickField(field: Field, box: Locator, wanted: { query: string; text: string }): Promise<void> {
+    const ours = this.put.get(field.key) ?? [];
+    if (ours.length > 0 && (await this.chosen(box, field, ours)).includes(ours[0] ?? "")) {
+      field.status = "filled";
+      return;
+    }
+    const held = await box.inputValue();
+    const typed = this.typedQuery.get(field.key);
+    if (held !== "" && held !== typed && held !== wanted.query) {
+      this.hasOtherText(field);
+      return;
+    }
+    if (held !== "" && held !== wanted.query) await box.fill("");
+    this.typedQuery.set(field.key, wanted.query);
+    const outcome = await pickShown(
+      box,
+      wanted.text,
+      () => this.keys(box, oneLine(wanted.query)),
+      this.searchWaits(),
+    );
+    if ("failed" in outcome) {
+      field.status = "left_for_you";
+      field.note = FAILURE_NOTE[outcome.failed];
+      this.typedQuery.delete(field.key);
+      return;
+    }
+    this.put.set(field.key, [outcome.chosen]);
+    this.typedQuery.delete(field.key);
+    await sleep(this.setup.timings.readBack);
+    field.status = (await this.chosen(box, field, [outcome.chosen])).includes(outcome.chosen) ? "filled" : "could_not_fill";
   }
 
   /** Attaches the file, and waits for the upload the page starts, if it starts one. */
@@ -889,7 +928,7 @@ export class Fill {
       try {
         if ("value" in value) {
           if ((await box.inputValue()) === "" && !(await this.typeOnce(field, box, value))) field.status = "could_not_fill";
-        } else if ("choose" in value || "search" in value || "exact" in value) {
+        } else if ("choose" in value || "search" in value || "exact" in value || "pick" in value) {
           const texts = this.put.get(field.key) ?? [];
           const shown = await this.chosen(box, field, texts);
           if (!texts.every((text) => shown.includes(text))) field.status = "could_not_fill";
@@ -955,8 +994,9 @@ export class Fill {
     for (const value of plan.values) {
       const field = this.fields.find((candidate) => candidate.key === value.key);
       if (field === undefined) continue;
-      // A search box is a combobox with no options. This job does not fill it.
-      if (field.control === "combobox" && field.options.length === 0) continue;
+      // A search box is a combobox with no options. Only a pick from Show matches fills it.
+      if (field.control === "combobox" && field.options.length === 0 && !("pick" in value)) continue;
+      if ("pick" in value && (field.control !== "combobox" || field.options.length > 0)) continue;
       field.status = "waiting";
       field.note = null;
       this.queue.push(value);
@@ -994,6 +1034,55 @@ export class Fill {
       }
     }
     return null;
+  }
+
+  /**
+   * Types a query into a search box and returns the option texts. Nothing is clicked. Refused on the same
+   * terms as a person fill.
+   */
+  async personMatches(asked: { formVersion: number; key: string; query: string }): Promise<Matches | "form_changed" | "busy"> {
+    if (this.personBusy) return "busy";
+    if (this.closing !== null || this.released || this.page === null) return "form_changed";
+    if (this.state !== "done" || this.lift.taken || this.sharing) return "form_changed";
+    if (asked.formVersion !== this.formVersion) return "form_changed";
+    const field = this.fields.find((candidate) => candidate.key === asked.key);
+    if (field === undefined || field.control !== "combobox" || field.options.length > 0) return "form_changed";
+    const box = this.box(field);
+    if (box === null) return "form_changed";
+    this.personBusy = true;
+    this.personInterrupted = false;
+    this.state = "filling";
+    this.reason = null;
+    clearTimeout(this.closeTimer);
+    try {
+      this.typing = true;
+      if (await this.blocked()) {
+        this.personInterrupted = true;
+        this.needs("captcha");
+        return { options: [], reason: "no_result_in_time" };
+      }
+      const held = await box.inputValue();
+      const typed = this.typedQuery.get(field.key);
+      if (held !== "" && held !== typed) {
+        this.hasOtherText(field);
+        return { options: [], reason: "no_match" };
+      }
+      if (held !== "") await box.fill("");
+      this.typedQuery.set(field.key, asked.query);
+      const shown = await listSearch(box, () => this.keys(box, oneLine(asked.query)), this.searchWaits());
+      await this.shoot(true);
+      if (shown.texts.length > 0) return { options: shown.texts, reason: null };
+      return { options: [], reason: shown.none ? "no_match" : "no_result_in_time" };
+    } finally {
+      this.typing = false;
+      this.personBusy = false;
+      if (this.current() === "filling") {
+        this.state = "done";
+        this.closeTimer = setTimeout(() => void this.close(), this.setup.timings.closeAfterDone);
+      } else if (this.personInterrupted) {
+        this.closeTimer = setTimeout(() => void this.close(), this.setup.timings.closeAfterDone);
+      }
+    }
   }
 
   /** Reads the form again after a person fill, including fields that answer revealed. */

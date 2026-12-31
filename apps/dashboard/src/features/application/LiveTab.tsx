@@ -2,7 +2,7 @@
 // you press Submit in the employer's page yourself (docs/adr/0065-take-over.md).
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { controlFill, fillAnswers, fillJob, getFill, handBack, shareControl, type Failure } from "../../api/client.ts";
+import { controlFill, fillAnswers, fillJob, fillMatches, getFill, handBack, shareControl, type Failure } from "../../api/client.ts";
 import type { Fill, FillOffer, FillRow, FillSession, FormInput, Job } from "../../api/types.ts";
 import { isRunning, kickFills } from "../../components/fills.ts";
 import { useKeptPress } from "../../components/fillsFocus.ts";
@@ -14,7 +14,7 @@ import type { LoadState } from "../../components/refresh.ts";
 import { useLiveResource } from "../../components/useLiveResource.ts";
 import { dropDrafts, draftsOf, keepDrafts, keepRemaining } from "./answersDraft.ts";
 import { LivePicture } from "./LivePicture.tsx";
-import { MissingAnswers } from "./MissingAnswers.tsx";
+import { MissingAnswers, type SearchLook } from "./MissingAnswers.tsx";
 import { answersOf, canFill, cardsWanted, requiredFilled } from "./missingFill.ts";
 import {
   doneText,
@@ -230,6 +230,9 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   const [closing, setClosing] = useState(false);
   const [drafts, setDrafts] = useState(() => draftsOf(jobId, session.id));
   const [fillingThese, setFillingThese] = useState(false);
+  const [looking, setLooking] = useState(false);
+  const [queries, setQueries] = useState<{ readonly [key: string]: string }>({});
+  const [looks, setLooks] = useState<{ readonly [key: string]: SearchLook }>({});
   const [fillNote, setFillNote] = useState<string>();
   const [noteVersion, setNoteVersion] = useState<number>();
   const [askTake, setAskTake] = useState(false);
@@ -245,7 +248,8 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   const { state, takeOver: taken } = session;
   const mine = state === "taken_over";
   const shared = session.share !== null;
-  const canShare = session.canShare && !mine && !shared && !fillingThese;
+  const busy = fillingThese || looking;
+  const canShare = session.canShare && !mine && !shared && !busy;
   const over = state === "done" || state === "ended";
   const offered = session.canTakeOver && !mine;
   // Fill again follows the offer, and after a take-over that closed with nothing sent or that you said did not go
@@ -254,7 +258,9 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
     || (over && taken !== null && fill.offer !== "answer_first"));
   const primary = primaryButton(session, again);
   const needs = state === "needs_you" && session.reason !== null ? NEEDS[session.reason] : undefined;
-  const words = fillingThese
+  const words = looking
+    ? "Looking up matches"
+    : fillingThese
     ? "Filling these"
     : hands.taking
     ? "Handing you the form"
@@ -264,7 +270,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   // The effect shows a wait that is still going: opening, reading, writing (a model), filling and checking. Waiting for the
   // cover letter is the person's wait, so it stays still.
   // With no step yet the page is still being opened.
-  const moving = fillingThese || hands.taking || sharingNow || (live.sending === undefined && (state === "opening" || state === "filling") &&
+  const moving = busy || hands.taking || sharingNow || (live.sending === undefined && (state === "opening" || state === "filling") &&
     (session.step === null || SHINY_STEPS.includes(session.step)));
   const sends = taken?.sends ?? "none";
   const control = hands.control;
@@ -364,9 +370,9 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
             <button
               type="button"
               className="btn pri"
-              aria-disabled={hands.taking || fillingThese}
+              aria-disabled={hands.taking || busy}
               onClick={() => {
-                if (fillingThese || hands.taking) return;
+                if (busy || hands.taking) return;
                 if (unsent) setAskTake(true);
                 else hands.take(root.current?.clientWidth);
               }}
@@ -385,8 +391,8 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
         </span>
       </div>
       {offered && session.heldUntil !== null ? <p className="small">Held until {heldTime(session.heldUntil)}</p> : null}
-      {fillingThese ? <p className="small">The form is being filled.</p> : null}
-      {fillingThese && offered ? <p className="small">Wait for Fill these to finish</p> : null}
+      {busy ? <p className="small">The form is being filled.</p> : null}
+      {busy && offered ? <p className="small">Wait for Fill these to finish</p> : null}
       {shownNote === undefined ? null : <p role="alert" className="small">{shownNote}</p>}
       {mine ? <p className="small">Submit sends your application to the employer.</p> : null}
       {closing && mine ? (
@@ -443,9 +449,9 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
               <button
                 type="button"
                 className="btn pri"
-                aria-disabled={fillingThese}
+                aria-disabled={busy}
                 onClick={() => {
-                  if (fillingThese) return;
+                  if (busy) return;
                   dropDrafts(jobId, session.id);
                   setDrafts({});
                   setAskTake(false);
@@ -463,15 +469,43 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
         <MissingAnswers
           fields={session.fields}
           drafts={drafts}
-          filling={fillingThese}
+          queries={queries}
+          looks={looks}
+          filling={busy}
           onDraft={(key, next) => {
             const kept = { ...drafts, [key]: next };
             setDrafts(kept);
             keepDrafts(jobId, session.id, kept);
           }}
+          onQuery={(key, next) => { setQueries((now) => ({ ...now, [key]: next })); }}
+          onShow={(key) => {
+            const query = (queries[key] ?? "").trim();
+            if (busy || query === "") return;
+            setFillNote(undefined);
+            setLooking(true);
+            void fillMatches(jobId, { formVersion: session.formVersion, key, query }, { signal: new AbortController().signal })
+              .then((outcome) => {
+                if (outcome.ok) {
+                  setLooks((now) => ({ ...now, [key]: { query, options: outcome.value.options, reason: outcome.value.reason } }));
+                  const picked = drafts[key];
+                  if (typeof picked === "string" && !outcome.value.options.includes(picked)) {
+                    const kept = Object.fromEntries(Object.entries(drafts).filter(([held]) => held !== key));
+                    setDrafts(kept);
+                    keepDrafts(jobId, session.id, kept);
+                  }
+                } else {
+                  setFillNote(outcome.failure === "changed"
+                    ? "This form has moved on."
+                    : "Couldn't look up matches. Try again.");
+                  setNoteVersion(session.formVersion);
+                }
+                live.reload();
+              })
+              .finally(() => { setLooking(false); });
+          }}
           onFill={() => {
             const answers = answersOf(session.fields, drafts);
-            if (fillingThese) return;
+            if (busy) return;
             if (answers.length === 0) {
               setFillNote("Answer at least one field.");
               return;
@@ -484,6 +518,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
                   live.show(outcome.value);
                   const left = outcome.value.session?.fields.filter((field) => canFill(field)).map((field) => field.key) ?? [];
                   setDrafts(keepRemaining(jobId, session.id, left));
+                  setLooks({});
                 } else {
                   setFillNote(outcome.failure === "changed"
                     ? "This form has moved on."

@@ -8,7 +8,7 @@ Status: Accepted (2026-12-30)
 
 ## Decision
 
-1. **On a held finished Needs-you fill that you have not taken over, the Live tab shows a card for each empty text, long text, select, radio, checkbox, or menu whose options were already read.** Search boxes stay listed with their reason. File boxes and follow-ups that do not apply get no card. Required cards come first; optional empty cards sit behind a disclosure.
+1. **On a held finished Needs-you fill that you have not taken over, the Live tab shows a card for each empty text, long text, select, radio, checkbox, or menu whose options were already read.** Search boxes get a pick card in [ADR-0077](0077-pick-search-results.md). File boxes and follow-ups that do not apply get no card. Required cards come first; optional empty cards sit behind a disclosure.
 2. **Fill these** puts only the keys you answered into that same browser. A choice card has no free-text input: a few options are selectable buttons, more than six use a dropdown, a lone checkbox is a checkbox, and long text is a textarea. The answers are not saved to the profile, the application-answers list, or any other store.
 3. **The worker has one person-fill door.** It accepts a plan only while the fill is held `done` and not taken over, fills those keys with the same choose rules and the same foreign-text rule, rereads, and returns to `done`. A combobox with no options is not queued. A CAPTCHA during that fill stays `needs_you`; clearing it does not type again. Take-over and that door cannot both enter: the fill leaves `done` before the first await. The body is at most 256 KiB.
 4. **Take-over stays one-way.** After Take over, missing-answer fill is refused. While Fill these runs, Take over is refused. Unsent drafts are discarded if you confirm Take over.
@@ -17,4 +17,4 @@ Status: Accepted (2026-12-30)
 
 ## Consequences
 
-Search pick from live results remains a later job. The 30-minute hold is take-over's; a Fill these in progress is not cut off by that close.
+Search pick from live results is [ADR-0077](0077-pick-search-results.md). The 30-minute hold is take-over's; a Fill these in progress is not cut off by that close.

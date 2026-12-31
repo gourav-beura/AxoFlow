@@ -234,7 +234,7 @@ The first page is Home, at `/`: every job found, best match first or newest firs
 
 Click a card to open the application:
 
-- **Live:** the form being filled, each field with its answer and where it came from, the verdict with the failed fields first, and Pause and Stop. On a held Needs-you fill the person can fill empty text and choice fields here; search boxes stay listed. Take over puts the form in your hands, for a CAPTCHA, a question or the Submit press. The screenshots kept afterwards are not built.
+- **Live:** the form being filled, each field with its answer and where it came from, the verdict with the failed fields first, and Pause and Stop. On a held Needs-you fill the person can fill empty text and choice fields here, and pick a search result after Show matches. Take over puts the form in your hands, for a CAPTCHA, a question or the Submit press. The screenshots kept afterwards are not built.
 - **Brief:** the answers, the review and the approve button.
 - **Answer sheet:** for a guided job, each field with a copy button, and Mark submitted.
 - **Replies:** the emails for this application, readable here.

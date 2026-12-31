@@ -76,6 +76,7 @@ export type Value = { key: string } & (
   | { choose: string[] }
   | { search: { query: string; retry: string | null; matches: string[][] } }
   | { exact: { query: string; name: string } }
+  | { pick: { query: string; text: string } }
   | { file: { name: string; data: string } }
 );
 
@@ -87,10 +88,16 @@ export interface Plan {
   hold?: boolean;
 }
 
-/** The person's answers for a held finished form. Search values are not in this job. */
+/** The person's answers for a held finished form. A search pick names the query and the option text. */
 export interface PersonPlan {
   formVersion: number;
   values: Value[];
+}
+
+/** What Show matches returns: the option texts, or why none came. */
+export interface Matches {
+  options: string[];
+  reason: "no_match" | "no_result_in_time" | null;
 }
 
 export interface Frame {

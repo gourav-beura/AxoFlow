@@ -65,7 +65,7 @@ test("a held needs-you fill shows cards for empty fields this job can fill, not 
   assert.ok(page.button("Canada"));
   assert.equal(page.doc.body.querySelectorAll("input").filter((el) => el.getAttribute("aria-label") === "Country*").length, 0);
   assert.match(text, /Left for you: no search result is your city/);
-  assert.equal(page.button("Show matches"), undefined);
+  assert.ok(page.button("Show matches"));
   assert.match(text, /Optional fields/);
   assert.doesNotMatch(text, /answer bank/);
   assert.doesNotMatch(text, /Send to the Writer/);
@@ -79,27 +79,73 @@ test("a held needs-you fill shows cards for empty fields this job can fill, not 
   const cards = [...live(page).querySelectorAll(".misscard")].map((card) => card.textContent);
   assert.ok(cards.findIndex((card) => card.includes("Why us?*")) < cards.findIndex((card) => card.includes("Website")));
   assert.equal(cards.some((card) => card.includes("First Name*")), false);
-  assert.equal(cards.some((card) => card.includes("City*")), false);
+  assert.equal(cards.some((card) => card.includes("City*")), true);
   assert.equal(cards.some((card) => card.includes("Resume*")), false);
   assert.ok([...live(page).querySelectorAll("select")].some((el) => el.getAttribute("id") === "miss-f11"));
   assert.equal(page.button("G"), undefined);
   await page.unmount();
 });
 
-test("Fill these does not send a search key", async () => {
+test("Fill these does not send a search key until a match is picked", async () => {
   const fields = [
     fillField({ key: "f3", label: "Country*", status: "left_for_you", note: "choice", kind: "choice", control: "select", options: ["Canada", "United States"] }),
     fillField({ key: "f4", label: "City*", status: "left_for_you", note: "no_match", kind: "choice", control: "combobox" }),
   ];
   const page = await open(held(fields));
   const cards = [...live(page).querySelectorAll(".misscard")].map((card) => card.textContent);
-  assert.equal(cards.some((card) => card.includes("City*")), false);
-  assert.match(live(page).textContent, /City\*/);
+  assert.equal(cards.some((card) => card.includes("City*")), true);
   await page.click(page.button("Canada"));
   await page.click(page.button("Fill these"));
   const sent = page.requests.find((r) => r.url === `/api/jobs/${ID}/fill/answers`);
   assert.equal(JSON.parse(sent.init.body).answers.some((answer) => answer.key === "f4"), false);
   await page.answer(`/api/jobs/${ID}/fill/answers`, 200, held(fields));
+  await page.unmount();
+});
+
+test("Show matches lists the live option texts, and Fill these sends the pick", async () => {
+  const fields = [
+    fillField({ key: "f4", label: "City*", status: "left_for_you", note: "no_match", kind: "choice", control: "combobox" }),
+  ];
+  const answer = held(fields);
+  const page = await open(answer);
+  const box = page.doc.getElementById("miss-f4");
+  await page.act(() => { page.props(box).onChange({ target: { value: "Chicago" } }); });
+  await page.click(page.button("Show matches"));
+  const asked = page.requests.find((r) => r.url === `/api/jobs/${ID}/fill/matches`);
+  assert.equal(asked.init.body, JSON.stringify({ formVersion: 1, key: "f4", query: "Chicago" }));
+  await page.answer(`/api/jobs/${ID}/fill/matches`, 200, {
+    options: ["Chicago, Illinois, United States", "Chicago Heights, Illinois, United States"],
+    reason: null,
+  });
+  await page.answer(`/api/jobs/${ID}/fill`, 200, answer);
+  assert.ok(page.button("Chicago, Illinois, United States"));
+  assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/answers")).length, 0);
+  await page.click(page.button("Chicago, Illinois, United States"));
+  await page.click(page.button("Fill these"));
+  const sent = page.requests.find((r) => r.url === `/api/jobs/${ID}/fill/answers`);
+  assert.equal(sent.init.body, JSON.stringify({
+    formVersion: 1,
+    answers: [{ key: "f4", picked: "Chicago, Illinois, United States" }],
+  }));
+  await page.answer(`/api/jobs/${ID}/fill/answers`, 200, answer);
+  await page.unmount();
+});
+
+test("Show matches with no result says so, and a guessed string is not sent", async () => {
+  const fields = [
+    fillField({ key: "f4", label: "City*", status: "left_for_you", note: "no_match", kind: "choice", control: "combobox" }),
+  ];
+  const answer = held(fields);
+  const page = await open(answer);
+  const box = page.doc.getElementById("miss-f4");
+  await page.act(() => { page.props(box).onChange({ target: { value: "Nowhere" } }); });
+  await page.click(page.button("Show matches"));
+  await page.answer(`/api/jobs/${ID}/fill/matches`, 200, { options: [], reason: "no_match" });
+  await page.answer(`/api/jobs/${ID}/fill`, 200, answer);
+  assert.match(live(page).textContent, /The page showed no match/);
+  await page.click(page.button("Fill these"));
+  assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/answers")).length, 0);
+  assert.match(live(page).textContent, /Answer at least one field/);
   await page.unmount();
 });
 
@@ -135,6 +181,7 @@ test("the sample build holds no missing-answer cards and no Fill these", async (
   const samples = await createApp({ samples: true });
   const page = await samples.mount(`/jobs/${ID}?tab=live`);
   assert.equal(page.button("Fill these"), undefined);
+  assert.equal(page.button("Show matches"), undefined);
   assert.equal(page.requests.length, 0);
   await page.unmount();
   await samples.close();

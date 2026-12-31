@@ -10,6 +10,10 @@
       "choose": [
         "I acknowledge the privacy notice"
       ]
+    },
+    {
+      "key": "f6",
+      "picked": "Chicago, Illinois, United States"
     }
   ]
 }

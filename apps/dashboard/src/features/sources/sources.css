@@ -1,3 +1,128 @@
-.sources-stub {
+.sources-page {
+  max-width: 900px;
+}
+.sources-pull p {
   margin: 0;
+}
+.sources-run .preview-mark {
+  margin-bottom: 6px;
+}
+.sources-week .btn {
+  min-height: 44px;
+}
+.sources-scroll-hint {
+  margin: 0;
+}
+.sources-cov-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 28px), transparent 100%);
+}
+.sources-cov {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: separate;
+  border-spacing: 4px;
+}
+.sources-cov th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sec);
+  text-align: center;
+}
+.sources-cov th:first-child,
+.sources-cov tbody th {
+  text-align: left;
+}
+.sources-cv {
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+}
+.sources-cv.ok {
+  background: var(--green-bg);
+  color: var(--green-fg);
+  border-color: transparent;
+}
+.sources-cv.miss {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px dashed var(--ink);
+}
+.sources-cv.off,
+.sources-cv.none {
+  background: var(--col);
+  color: var(--sec);
+}
+.sources-cv[aria-pressed="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.sources-detail {
+  gap: 6px;
+}
+.sources-at {
+  flex: 0 0 52px;
+}
+.sources-card-h {
+  align-items: center;
+}
+.sources-av {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--col);
+  color: var(--sec);
+  flex: none;
+}
+.sources-card-name {
+  flex: 1;
+  min-width: 200px;
+}
+.sources-sw {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+.sources-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  color: var(--sec);
+}
+.sources-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sources-press,
+.sources-empty p {
+  margin: 0;
+}
+@media (max-width: 430px) {
+  .sources-card-h {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .sources-card-name {
+    min-width: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sources-cv,
+  .sources-sw .sw {
+    transition: none;
+  }
 }

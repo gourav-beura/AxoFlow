@@ -1,6 +1,6 @@
 # ADR-0064: Apply fills the whole form, checks it and says what still needs you
 
-Status: Accepted (2026-12-27). Changed by [ADR-0065](0065-take-over.md): the finished form is held for you, and you can take it over and submit it. Changed by [ADR-0069](0069-fill-missing-answers.md): you can fill the empty text and choice fields on that held form. Changed by [the search-picks ADR](pick-search-results.md): you can pick a search result on that held form. Changed by [ADR-0072](0072-share-live-control.md): after the first read you can take shared control of the live page. Changed by [ADR-0070](0070-location-address-by-code.md): code also places street, a bare address and the postal code, chooses one matching city on a location select or a shown location list, and still keeps street and postal code from the models.
+Status: Accepted (2026-12-27). Changed by [ADR-0065](0065-take-over.md): the finished form is held for you, and you can take it over and submit it. Changed by [ADR-0069](0069-fill-missing-answers.md): you can fill the empty text and choice fields on that held form. Changed by [ADR-0077](0077-pick-search-results.md): you can pick a search result on that held form. Changed by [ADR-0072](0072-share-live-control.md): after the first read you can take shared control of the live page. Changed by [ADR-0070](0070-location-address-by-code.md): code also places street, a bare address and the postal code, chooses one matching city on a location select or a shown location list, and still keeps street and postal code from the models.
 
 ## Context
 

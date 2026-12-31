@@ -1,6 +1,6 @@
-# You can pick a search result on a held form
+# ADR-0077: You can pick a search result on a held form
 
-Status: Accepted (2026-12-31). The ADR number is assigned at landing, from the next free number on the latest `dev` after the four preview pages. Do not use 0073.
+Status: Accepted (2026-12-31)
 
 ## Context
 

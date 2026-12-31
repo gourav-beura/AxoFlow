@@ -1,9 +1,10 @@
 // The person fills missing answers on a held finished form. Fixture pages only. Every value is invented.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, describe, it } from "node:test";
 
 import { parsePersonPlan } from "../src/server.ts";
-import { PERSON, fixtures, page, planned, startWorker, until } from "./support.mjs";
+import { FAST, PERSON, captchaFrame, fixtures, page, planned, startWorker, until } from "./support.mjs";
 
 let site;
 let run;
@@ -212,6 +213,137 @@ describe("person answers", () => {
     const revealed = filled.body.fields.find((field) => field.domId === "question_3");
     assert.equal(revealed?.status, "left_for_you");
     await finish(id);
+  });
+
+  it("personReread opens a late revealed menu once more with the same wait", async () => {
+    const delay = FAST.menuWait + 200;
+    const fields = `
+      <label for="first_name">First Name*</label><input id="first_name" required>
+      <label for="last_name">Last Name*</label><input id="last_name">
+      <label for="email">Email*</label><input id="email" type="email">
+      <label for="phone">Phone*</label><input id="phone" type="tel">
+      <label for="question_2">Why us?</label><textarea id="question_2"></textarea>
+      <div id="follow" style="display:none">
+        <label for="heard">How did you hear?*</label>
+        <div class="control"><div class="value"><span class="single"></span>
+        <input id="heard" role="combobox" aria-expanded="false" autocomplete="off"></div></div>
+      </div>`;
+    const extra = `<script>
+      const why = document.querySelector("#question_2");
+      const follow = document.querySelector("#follow");
+      const show = () => { follow.style.display = why.value ? "block" : "none"; };
+      why.addEventListener("input", show);
+      show();
+      const input = document.getElementById("heard");
+      const texts = ["Careers site", "Friend"];
+      const delay = ${delay};
+      let list = null;
+      let first = 0;
+      let timer = null;
+      const shut = () => { clearTimeout(timer); timer = null; list?.remove(); list = null; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-controls"); };
+      const draw = () => {
+        if (list) return;
+        list = document.createElement("div");
+        list.id = "list-heard"; list.setAttribute("role", "listbox");
+        for (const text of texts) {
+          const option = document.createElement("div");
+          option.setAttribute("role", "option"); option.textContent = text;
+          list.append(option);
+        }
+        input.closest(".control").append(list);
+        input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", list.id);
+      };
+      input.addEventListener("click", () => {
+        if (list) return;
+        if (first === 0) first = Date.now();
+        const wait = Math.max(0, delay - (Date.now() - first));
+        if (wait === 0) draw();
+        else timer = setTimeout(draw, wait);
+      });
+      input.addEventListener("blur", shut);
+    </script>`;
+    const id = await planned(run, site.address("late_follow", page(extra, fields)), PERSON);
+    const done = await run.reaches(id, "done");
+    assert.equal(done.fields.find((field) => field.domId === "heard"), undefined);
+    const why = done.fields.find((field) => field.domId === "question_2");
+    const filled = await run.call("PUT", `/fills/${id}/answers`, {
+      formVersion: done.formVersion,
+      values: [{ key: why.key, value: "I like the work.", compare: "exact" }],
+    });
+    assert.equal(filled.status, 200, JSON.stringify(filled.body));
+    const heard = filled.body.fields.find((field) => field.domId === "heard");
+    assert.deepEqual(heard?.options, ["Careers site", "Friend"]);
+    await finish(id);
+  });
+
+  it("a CAPTCHA during Fill these does not type again when the check clears", async () => {
+    const fields = `
+      <label for="first_name">First Name*</label><input id="first_name" required>
+      <label for="last_name">Last Name*</label><input id="last_name">
+      <label for="email">Email*</label><input id="email" type="email">
+      <label for="phone">Phone*</label><input id="phone" type="tel">
+      <label for="question_2">Why us?</label><textarea id="question_2"></textarea>
+      <label for="question_4">Portfolio</label><input id="question_4">`;
+    const extra = (port) => `<script>
+      document.getElementById("question_2").addEventListener("input", () => {
+        if (!document.querySelector("iframe")) document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(captchaFrame(port))});
+      });
+    </script>`;
+    const id = await planned(run, site.address("person_captcha", (port) => page(extra(port), fields)), PERSON);
+    const done = await run.reaches(id, "done");
+    const why = done.fields.find((field) => field.domId === "question_2");
+    const portfolio = done.fields.find((field) => field.domId === "question_4");
+    const filling = run.call("PUT", `/fills/${id}/answers`, {
+      formVersion: done.formVersion,
+      values: [
+        { key: why.key, value: "I like the work.", compare: "exact" },
+        { key: portfolio.key, value: "https://zoe.example", compare: "exact" },
+      ],
+    });
+    await run.reaches(id, "needs_you", "captcha");
+    const filled = await filling;
+    assert.equal(filled.status, 200, JSON.stringify(filled.body));
+    assert.equal(filled.body.state, "needs_you");
+    await run.page(id).evaluate(() => { document.querySelector("iframe")?.remove(); });
+    await until(async () => (await run.report(id)).state !== "filling", "not filling");
+    await new Promise((doneWait) => setTimeout(doneWait, 400));
+    const after = await run.report(id);
+    assert.notEqual(after.state, "filling");
+    assert.notEqual(after.state, "opening");
+    assert.equal((await run.boxes(id)).question_4, "");
+    await run.call("POST", `/fills/${id}/control`, { action: "carry_on" });
+    await new Promise((doneWait) => setTimeout(doneWait, 400));
+    assert.equal((await run.boxes(id)).question_4, "");
+    assert.notEqual((await run.report(id)).state, "filling");
+    await run.call("DELETE", `/fills/${id}`, { reason: "stopped" });
+  });
+
+  it("a person fill does not queue a search field", async () => {
+    const id = await planned(run, site.address("basic", page()), PERSON);
+    const done = await run.reaches(id, "done");
+    const country = done.fields.find((field) => field.domId === "country");
+    const why = done.fields.find((field) => field.domId === "question_2");
+    assert.equal(country.control, "combobox");
+    assert.deepEqual(country.options, []);
+    const filled = await run.call("PUT", `/fills/${id}/answers`, {
+      formVersion: done.formVersion,
+      values: [
+        { key: country.key, value: "Canada", compare: "exact" },
+        { key: why.key, value: "I like the work.", compare: "exact" },
+      ],
+    });
+    assert.equal(filled.status, 200, JSON.stringify(filled.body));
+    const left = filled.body.fields.find((field) => field.key === country.key);
+    assert.equal(left.status, "left_for_you");
+    assert.equal((await run.boxes(id)).country, "");
+    assert.equal((await run.boxes(id)).question_2, "I like the work.");
+    await finish(id);
+  });
+
+  it("resume does not type for a person-fill interruption", async () => {
+    const source = readFileSync(new URL("../src/fill.ts", import.meta.url), "utf8");
+    assert.match(source, /personInterrupted/);
+    assert.match(source, /if \(this\.personInterrupted\)/);
   });
 
   it("a person fill does not submit the fixture form", async () => {

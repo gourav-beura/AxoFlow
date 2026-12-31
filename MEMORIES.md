@@ -12,6 +12,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 **Missing answers on a held form**
 - A person fill and take-over share one held browser. The worker leaves `done` before the first await of a person fill, so take-over and Fill these cannot both enter. The person-fill body is capped at 256 KiB.
+- A CAPTCHA during Fill these is not the earlier fill's `planned` flag. Clearing that check must not call `type()` or move the fill to opening. `personFill` does not queue a combobox that has no options.
 
 ## 2026-12-28
 

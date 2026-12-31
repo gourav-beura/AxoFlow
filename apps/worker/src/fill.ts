@@ -166,6 +166,8 @@ export class Fill {
   private typing = false;
   /** A person fill is in the page: take-over is refused until it ends. */
   private personBusy = false;
+  /** A CAPTCHA stopped a person fill. `planned` is not that interruption. */
+  private personInterrupted = false;
   private scripts = 0;
   private turnedAway = 0;
   /** Whether the page asked a known check host for anything. */
@@ -535,6 +537,8 @@ export class Fill {
 
   private resume(): void {
     clearInterval(this.watch);
+    // A person fill that a CAPTCHA stopped stays held. Typing again would use `planned` from the earlier fill.
+    if (this.personInterrupted) return;
     if (!this.formRead) {
       this.move("opening");
       const failed = this.page?.url().startsWith("chrome-error:") === true;
@@ -924,6 +928,7 @@ export class Fill {
     if (this.state !== "done" || this.lift.taken) return "form_changed";
     if (plan.formVersion !== this.formVersion) return "form_changed";
     this.personBusy = true;
+    this.personInterrupted = false;
     this.state = "filling";
     this.reason = null;
     clearTimeout(this.closeTimer);
@@ -931,6 +936,8 @@ export class Fill {
     for (const value of plan.values) {
       const field = this.fields.find((candidate) => candidate.key === value.key);
       if (field === undefined) continue;
+      // A search box is a combobox with no options. This job does not fill it.
+      if (field.control === "combobox" && field.options.length === 0) continue;
       field.status = "waiting";
       field.note = null;
       this.queue.push(value);
@@ -940,6 +947,7 @@ export class Fill {
       this.typing = true;
       while (this.queue.length > 0 && this.current() === "filling") {
         if (await this.blocked()) {
+          this.personInterrupted = true;
           this.needs("captcha");
           break;
         }
@@ -957,6 +965,8 @@ export class Fill {
       this.personBusy = false;
       if (this.current() === "filling") {
         this.state = "done";
+        this.closeTimer = setTimeout(() => void this.close(), this.setup.timings.closeAfterDone);
+      } else if (this.personInterrupted) {
         this.closeTimer = setTimeout(() => void this.close(), this.setup.timings.closeAfterDone);
       }
     }

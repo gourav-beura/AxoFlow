@@ -7,6 +7,7 @@ import applicationFound from "../../../packages/api/samples/application-found.js
 import jobsSample from "../../../packages/api/samples/jobs.json" with { type: "json" };
 import { createFakeWindow, installGlobals } from "./fakeDom.mjs";
 import { fakeClock, flush } from "./fakes.mjs";
+import { fillField } from "./fillField.mjs";
 import { createApp } from "./render.mjs";
 
 let app;
@@ -121,12 +122,12 @@ const fill = (state, reason = null, offer = "can_start") => ({
   offer,
   host: "job-boards.greenhouse.io",
   session: state === null ? null : {
-    step: null, round: 1, verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null,
+    step: null, round: 1, verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1,
     id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z",
     fields: [
-      { label: "Email", required: true, status: "filled", note: null, source: null, answer: null, round: null, reason: null },
-      { label: "Phone", required: true, status: "typing", note: null, source: null, answer: null, round: null, reason: null },
-      { label: "LinkedIn", required: false, status: "waiting", note: null, source: null, answer: null, round: null, reason: null },
+      fillField({ key: "f1", label: "Email", status: "filled" }),
+      fillField({ key: "f2", label: "Phone", status: "typing" }),
+      fillField({ key: "f3", label: "LinkedIn", required: false, status: "waiting" }),
     ],
   },
 });

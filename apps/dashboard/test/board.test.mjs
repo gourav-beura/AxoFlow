@@ -307,14 +307,14 @@ test("the Jobs board is at /jobs and the shell lists every nav item", () => {
   );
 });
 
-test("nav routes other than Jobs are placeholders named for the page", () => {
+test("nav routes other than Jobs are preview pages named for the page", () => {
   for (const name of PLACEHOLDERS) {
     const html = screen(`/${name.toLowerCase()}`);
     const text = visibleText(html);
-    assert.match(text, new RegExp(`${name} is a placeholder`));
+    assert.match(text, /Preview, sample data/);
+    assert.doesNotMatch(text, new RegExp(`${name} is a placeholder`));
     assert.doesNotMatch(html, /id="bview"/);
     assert.doesNotMatch(html, /data-column=/);
-    assert.doesNotMatch(text, /match card|Review batch/i);
     assertNav(html);
   }
 });
@@ -548,7 +548,7 @@ test("reduced-motion navigation uses a short cross-fade or a static change", () 
       return { html, text: visibleText(html) };
     });
     assert.match(screens[0].text, /Northwind Analytics/);
-    assert.match(screens[1].text, /Review is a placeholder/);
+    assert.match(screens[1].text, /Preview, sample data/);
     assert.match(screens[2].text, /Northwind Analytics is hiring a data platform engineer/);
     return reducedMotionOnNavigation(screens, css);
   });

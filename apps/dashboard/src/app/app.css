@@ -2386,6 +2386,50 @@ textarea.inp {
 .bview .small {
   color: #4f4f54;
 }
+.missfill .misscard .inp,
+.missfill select.inp {
+  min-height: 44px;
+}
+.missfill .missopts .btn,
+.missfill .missgo {
+  height: auto;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
+.misscheck {
+  min-height: 44px;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  min-width: 0;
+}
+.misscheck input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+.misscheck span {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.missdrop {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 12px;
+}
+.missfill details summary,
+.missdrop summary {
+  min-height: 44px;
+  display: list-item;
+  padding-top: 12px;
+  cursor: pointer;
+}
 .livefields,
 .filling ul {
   list-style: none;

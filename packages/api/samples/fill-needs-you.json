@@ -19,7 +19,13 @@
         "source": "profile",
         "answer": "Sam",
         "round": 1,
-        "reason": null
+        "reason": null,
+        "key": "f1",
+        "kind": "text",
+        "control": "input",
+        "options": [],
+        "maxLength": null,
+        "multiple": false
       },
       {
         "label": "Email*",
@@ -29,7 +35,13 @@
         "source": "profile",
         "answer": "sam@example.com",
         "round": 1,
-        "reason": null
+        "reason": null,
+        "key": "f2",
+        "kind": "email",
+        "control": "input",
+        "options": [],
+        "maxLength": null,
+        "multiple": false
       },
       {
         "label": "How did you hear about this job?*",
@@ -39,7 +51,16 @@
         "source": "rule",
         "answer": "Northwind Example careers page",
         "round": 1,
-        "reason": null
+        "reason": null,
+        "key": "f3",
+        "kind": "choice",
+        "control": "select",
+        "options": [
+          "Northwind Example careers page",
+          "A friend"
+        ],
+        "maxLength": null,
+        "multiple": false
       },
       {
         "label": "Why us?",
@@ -49,11 +70,18 @@
         "source": "write",
         "answer": null,
         "round": 1,
-        "reason": null
+        "reason": null,
+        "key": "f4",
+        "kind": "long_text",
+        "control": "textarea",
+        "options": [],
+        "maxLength": 600,
+        "multiple": false
       }
     ],
     "canTakeOver": true,
     "heldUntil": "2026-12-26T12:30:00.000Z",
-    "takeOver": null
+    "takeOver": null,
+    "formVersion": 1
   }
 }

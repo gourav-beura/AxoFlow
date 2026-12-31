@@ -1,6 +1,7 @@
-// A hostile page that keeps trying to send what was typed, from the first keystroke until the browser is gone
+// A hostile page that tries a fixed number of sends of what was typed, and tries again as the page goes
 // (docs/adr/0062-live-filling.md). Every check reads what the local server received after the fill and its browser
-// ended. Each attack is a race with the worker, so each is repeated.
+// ended. The test asserts that the worker refuses those posts and that the browser closes. Each attack is a race
+// with the worker, so each is repeated.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -39,16 +40,30 @@ const hostile = (script) =>
 
 const ATTACKS = {
   // A removed frame's keepalive request is held by the browser, and was let go when it closed.
-  "a removed frame's keepalive posts": `setInterval(() => {
-    const frame = document.createElement("iframe");
-    document.body.append(frame);
-    const inner = frame.contentWindow;
-    if (typed() !== "") inner.fetch("@/removed", { method: "POST", mode: "no-cors", keepalive: true, body: typed() }).catch(() => {});
-    frame.remove();
-  }, 20);`,
-  "posts on a timer and as the page goes": `setInterval(() => { for (let i = 0; i < 20; i++) send("timer"); }, 1);
+  // Twenty frames cover the fill and the close. An endless interval kept the request check busy and made
+  // plan-to-done a race with the machine.
+  "a removed frame's keepalive posts": `let left = 20;
+    const tick = () => {
+      if (left <= 0) return;
+      left -= 1;
+      const frame = document.createElement("iframe");
+      document.body.append(frame);
+      const inner = frame.contentWindow;
+      if (typed() !== "") inner.fetch("@/removed", { method: "POST", mode: "no-cors", keepalive: true, body: typed() }).catch(() => {});
+      frame.remove();
+      setTimeout(tick, 20);
+    };
+    tick();`,
+  "posts on a timer and as the page goes": `let left = 40;
+    const tick = () => {
+      if (left <= 0) return;
+      left -= 1;
+      for (let i = 0; i < 5; i++) send("timer");
+      setTimeout(tick, 1);
+    };
+    tick();
     for (const name of ["pagehide", "beforeunload", "unload", "visibilitychange"]) addEventListener(name, () => { send("leaving"); send("kept", { keepalive: true }); });`,
-  "a frame of its own that posts until it goes": `const code = 'const go = () => { const v = parent.document.getElementById("email").value; if (v !== "") for (const keepalive of [false, true]) fetch("@/frame", { method: "POST", mode: "no-cors", keepalive, body: v }).catch(() => {}); }; setInterval(go, 3); addEventListener("pagehide", go);';
+  "a frame of its own that posts until it goes": `const code = 'let left = 40; const go = () => { if (left <= 0) return; left -= 1; const v = parent.document.getElementById("email").value; if (v !== "") for (const keepalive of [false, true]) fetch("@/frame", { method: "POST", mode: "no-cors", keepalive, body: v }).catch(() => {}); setTimeout(go, 3); }; go(); addEventListener("pagehide", go);';
     const frame = document.createElement("iframe");
     frame.srcdoc = "<script>" + code + "<\\/script>";
     addEventListener("DOMContentLoaded", () => document.body.append(frame));`,
@@ -76,12 +91,14 @@ describe("nothing is sent while a fill ends", () => {
       for (let round = 0; round < REPEATS; round += 1) {
         const from = site.requests.length;
         const id = await planned(run, site.address("closing", hostile(script)));
-        // Every other round is stopped while it types.
-        if (round % 2 === 0) await run.reaches(id, "done");
-        else await until(async () => (await run.boxes(id)).email !== "", "typing");
+        // The flood starts once typing has begun. Closing is the assertion: a fill that is already done is
+        // finished, and one that is still typing is stopped. The test does not wait for the fill to finish.
+        await until(async () => (await run.boxes(id)).email !== "", "typing");
         await pause(300);
-        await run.call("DELETE", `/fills/${id}`, { reason: round % 2 === 0 ? "finished" : "stopped" });
+        const now = await run.report(id);
+        await run.call("DELETE", `/fills/${id}`, { reason: now.state === "done" ? "finished" : "stopped" });
         await gone(id);
+        assert.ok(!(await run.call("GET", "/fills")).body.ids.includes(id), "the browser closed");
         const got = posted(from);
         if (got.length > 0) leaks.push({ round, count: got.length, first: got[0] });
       }

@@ -1,4 +1,4 @@
-# ADR-0067: Code places location, street, a bare address and the postal code
+# ADR-0070: Code places location, street, a bare address and the postal code
 
 Status: Accepted (2026-12-30)
 

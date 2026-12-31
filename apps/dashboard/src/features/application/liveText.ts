@@ -146,9 +146,12 @@ const SOURCES: { readonly [source in NonNullable<FillField["source"]>]: string }
 };
 
 // Where a field's answer comes from, and in which round. Nothing before the form has been read.
-export function sourceText({ source, round }: FillField): string | undefined {
+export function sourceText({ source, round, status }: FillField): string | undefined {
   if (source === null) return undefined;
-  return round === null ? SOURCES[source] : `${SOURCES[source]}, round ${String(round)}`;
+  const words = source === "you" && (status === "filled" || status === "already_there")
+    ? "You answered"
+    : SOURCES[source];
+  return round === null ? words : `${words}, round ${String(round)}`;
 }
 
 // The fields that keep a finished form from being approved come first. The others keep the page's order.

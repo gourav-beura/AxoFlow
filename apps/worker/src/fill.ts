@@ -9,13 +9,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { launch } from "./browser.ts";
 import type { Launched, Screen } from "./browser.ts";
-import { attach, chooseGroup, chooseMenu, chooseSelect, isName, isPlace, menuOptions, search } from "./choose.ts";
+import { attach, chooseGroup, chooseMenu, chooseSelect, isExactPlace, isName, isPlace, menuOptions, search } from "./choose.ts";
 import type { Outcome } from "./choose.ts";
 import { isCaptchaUrl, Lift, listed, parse, requestAllowed, UploadWindow } from "./hosts.ts";
 import type { Hosts } from "./hosts.ts";
 import { chosenIn, frameCovers, frameEmpty, frameShows, guard, readForm, setGuard, shownFrames, solved } from "./page.ts";
 import type { ReadForm } from "./page.ts";
-import type { Action, Field, Frame as Picture, Note, Plan, Reason, Report, State, Value } from "./types.ts";
+import type { Action, Field, Frame as Picture, Note, PersonPlan, Plan, Reason, Report, State, Value } from "./types.ts";
 
 export interface Timings {
   typeDelay: number;
@@ -164,6 +164,10 @@ export class Fill {
   /** The posts that carry the attached file, and how each ended. */
   private uploads: { request: Request; ended: boolean; failed: boolean }[] = [];
   private typing = false;
+  /** A person fill is in the page: take-over is refused until it ends. */
+  private personBusy = false;
+  /** A CAPTCHA stopped a person fill. `planned` is not that interruption. */
+  private personInterrupted = false;
   private scripts = 0;
   private turnedAway = 0;
   /** Whether the page asked a known check host for anything. */
@@ -459,7 +463,8 @@ export class Fill {
     return { menu: this.setup.timings.searchWait, action: this.setup.timings.actionLimit };
   }
 
-  /** Reads the options of each menu, which a menu shows only when it is open. A field read before keeps them. */
+  /** Reads the options of each menu, which a menu shows only when it is open. A field read before keeps them.
+   * A menu whose options were late is opened once more, with the same wait. A search box still has none. */
   private async readMenus(form: ReadForm): Promise<void> {
     for (const field of form.fields) {
       if (field.control !== "combobox") continue;
@@ -472,7 +477,10 @@ export class Fill {
       if (this.isOver() || (await this.blocked())) return;
       const box = this.box(field);
       if (box === null) continue;
-      const menu = await menuOptions(box, this.waits());
+      let menu = await menuOptions(box, this.waits());
+      if (menu.texts.length === 0 && !this.isOver() && !(await this.blocked())) {
+        menu = await menuOptions(box, this.waits());
+      }
       field.options = menu.texts;
       field.multiple = menu.multiple;
     }
@@ -529,6 +537,8 @@ export class Fill {
 
   private resume(): void {
     clearInterval(this.watch);
+    // A person fill that a CAPTCHA stopped stays held. Typing again would use `planned` from the earlier fill.
+    if (this.personInterrupted) return;
     if (!this.formRead) {
       this.move("opening");
       const failed = this.page?.url().startsWith("chrome-error:") === true;
@@ -585,7 +595,7 @@ export class Fill {
   }
 
   plan(plan: Plan): "form_changed" | "already_planned" | null {
-    if (plan.formVersion !== this.formVersion || this.isOver() || this.lift.taken) return "form_changed";
+    if (plan.formVersion !== this.formVersion || this.isOver() || this.lift.taken || this.personBusy) return "form_changed";
     if (this.planned) return "already_planned";
     this.planned = true;
     this.hold = plan.hold === true;
@@ -677,6 +687,11 @@ export class Fill {
   }
 
   private async typeField(field: Field, box: Locator, value: Text): Promise<void> {
+    // A text plan on a combobox can leave typed letters in the box while no option is chosen, and then look filled.
+    if (field.control === "combobox") {
+      field.status = "could_not_fill";
+      return;
+    }
     const held = await box.inputValue();
     if (held !== "") {
       const ours = this.put.get(field.key)?.[0];
@@ -763,7 +778,8 @@ export class Fill {
     wanted: { query: string; retry: string | null; matches: string[][] },
   ): Promise<void> {
     const pick = (text: string) => isPlace(text, wanted.matches);
-    await this.pickResult(field, box, pick, wanted.query, wanted.retry, (failed) => FAILURE_NOTE[failed]);
+    const exact = (text: string) => isExactPlace(text, wanted.matches);
+    await this.pickResult(field, box, pick, wanted.query, wanted.retry, (failed) => FAILURE_NOTE[failed], exact);
   }
 
   /**
@@ -781,6 +797,7 @@ export class Fill {
     query: string,
     retry: string | null,
     reason: (failed: "no_match" | "several" | "no_result" | "not_clicked") => Note | null,
+    prefer?: (text: string) => boolean,
   ): Promise<void> {
     const ours = this.put.get(field.key) ?? [];
     if (ours.length > 0 && (await this.chosen(box, field, ours)).includes(ours[0] ?? "")) {
@@ -791,10 +808,16 @@ export class Fill {
       this.hasOtherText(field);
       return;
     }
-    const attempt = (text: string) => search(box, pick, () => this.keys(box, oneLine(text)), this.searchWaits());
+    const attempt = (text: string) => search(box, pick, () => this.keys(box, oneLine(text)), this.searchWaits(), prefer);
     let outcome: Outcome = await attempt(query);
-    // The city alone may be no match, so the region is typed after it once more.
-    if ("failed" in outcome && outcome.failed === "no_match" && retry !== null) outcome = await attempt(retry);
+    // The city alone may be no match or give no result in time, so the region is typed after it once more.
+    if (
+      "failed" in outcome &&
+      (outcome.failed === "no_match" || outcome.failed === "no_result") &&
+      retry !== null
+    ) {
+      outcome = await attempt(retry);
+    }
     if ("failed" in outcome) {
       field.status = "left_for_you";
       field.note = reason(outcome.failed);
@@ -895,12 +918,101 @@ export class Fill {
   }
 
   /**
+   * Puts the person's answers into a held finished form, rereads it, and returns it to `done`. Refused when the fill is
+   * not a held `done`, is taken over, or a person fill is already running. Take-over and this door cannot both enter:
+   * this sets `personBusy` and leaves `done` before the first await.
+   */
+  async personFill(plan: PersonPlan): Promise<"form_changed" | "busy" | null> {
+    if (this.personBusy) return "busy";
+    if (this.closing !== null || this.released || this.page === null) return "form_changed";
+    if (this.state !== "done" || this.lift.taken) return "form_changed";
+    if (plan.formVersion !== this.formVersion) return "form_changed";
+    this.personBusy = true;
+    this.personInterrupted = false;
+    this.state = "filling";
+    this.reason = null;
+    clearTimeout(this.closeTimer);
+    this.queue = [];
+    for (const value of plan.values) {
+      const field = this.fields.find((candidate) => candidate.key === value.key);
+      if (field === undefined) continue;
+      // A search box is a combobox with no options. This job does not fill it.
+      if (field.control === "combobox" && field.options.length === 0) continue;
+      field.status = "waiting";
+      field.note = null;
+      this.queue.push(value);
+      this.values.set(field.key, value);
+    }
+    try {
+      this.typing = true;
+      while (this.queue.length > 0 && this.current() === "filling") {
+        if (await this.blocked()) {
+          this.personInterrupted = true;
+          this.needs("captcha");
+          break;
+        }
+        const next = this.queue[0];
+        if (next === undefined) break;
+        await this.fillField(next);
+        this.queue.shift();
+      }
+      if (this.current() === "filling" && (await this.blocked())) {
+        this.personInterrupted = true;
+        this.needs("captcha");
+      }
+      if (this.current() === "filling") {
+        await this.verify();
+        await this.personReread();
+      }
+    } finally {
+      this.typing = false;
+      this.personBusy = false;
+      if (this.current() === "filling") {
+        this.state = "done";
+        this.closeTimer = setTimeout(() => void this.close(), this.setup.timings.closeAfterDone);
+      } else if (this.personInterrupted) {
+        this.closeTimer = setTimeout(() => void this.close(), this.setup.timings.closeAfterDone);
+      }
+    }
+    return null;
+  }
+
+  /** Reads the form again after a person fill, including fields that answer revealed. */
+  private async personReread(): Promise<void> {
+    const page = this.page;
+    if (page === null) return;
+    try {
+      await this.settle(page);
+      if (this.released || this.lift.taken) return;
+      const form = await within(this.setup.timings.actionLimit, page.evaluate(readForm));
+      await this.readMenus(form);
+      if (this.current() !== "filling") return;
+      const fields: Field[] = form.fields.map((read) => {
+        const old = this.fields.find((field) => field.key === read.key || isSame(field.domId, read.domId));
+        if (old === undefined) return { ...read, status: "left_for_you" as const, note: "question" as const };
+        return { ...read, key: old.key, status: old.status, note: old.note };
+      });
+      for (const [at, old] of this.fields.entries()) {
+        const kept = old.status === "filled" || old.status === "already_there";
+        if (kept && !fields.some((field) => field.key === old.key)) fields.splice(at, 0, old);
+      }
+      this.fields = fields;
+      this.formVersion += 1;
+      this.planned = false;
+      await this.shoot(true);
+    } catch {
+      await this.end(this.launched?.browser.isConnected() === true ? "not_open" : "browser_crashed");
+    }
+  }
+
+  /**
    * The user takes over, from a state where the worker is not working in the page: it needs them, is paused, or has
    * finished. Nothing but closing leaves it. Everything the worker could still do is stopped before the lift can start,
    * and an action in progress is waited for. False when there is no browser to take over.
    */
   async takeOver(): Promise<boolean> {
     if (this.closing !== null || this.released || this.page === null) return false;
+    if (this.personBusy) return false;
     if (this.state === "taken_over") return true;
     if (this.state !== "needs_you" && this.state !== "paused" && this.state !== "done") return false;
     this.state = "taken_over";

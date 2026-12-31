@@ -113,7 +113,7 @@ pub enum Value {
     /// The texts of the options to choose.
     Choose(Vec<String>),
     /// A search box: type `query`, and choose the one result whose comma-separated parts hold one of each group. When
-    /// no result passes, `retry` is typed instead, once.
+    /// no result passes, or none comes in time, `retry` is typed instead, once.
     Search {
         query: String,
         retry: Option<String>,

@@ -54,11 +54,12 @@ test("every page has the theme button last in the toolbar and a Sample data chip
   }
 });
 
-test("a placeholder page is its sentence in a centred card under a 72px resting mascot", () => {
+test("a preview page shows Preview, sample data and is not a placeholder sentence", () => {
   for (const [url, name] of PLACEHOLDERS) {
     const main = /<main[\s\S]*<\/main>/.exec(samples.html(url))[0];
-    assert.match(main, /class="pad placeholder">[\s\S]*class="axo idle"[^>]*width="72"/, url);
-    assert.equal(visibleText(main), `${name} is a placeholder. This page is not built yet.`);
+    const text = visibleText(main);
+    assert.match(text, /Preview, sample data/, url);
+    assert.doesNotMatch(text, new RegExp(`${name} is a placeholder`), url);
   }
 });
 
@@ -133,7 +134,7 @@ test("the mascot works on the page of a job being submitted, unless it is paused
   await page.tick(30_000);
   await answer({ stage: "submitting" });
   assert.equal(page.mood(), "work");
-  await page.go("Review");
+  await page.go("Controls");
   assert.equal(page.mood(), "idle", "leaving the job ends it");
   await page.unmount();
 });

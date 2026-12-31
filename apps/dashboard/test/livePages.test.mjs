@@ -284,8 +284,13 @@ test("leaving the page stops its timer and visibility listener, and a stub previ
   for (const path of ["/sources", "/activity", "/outreach", "/controls"]) {
     const stub = await mount(path);
     await stub.tick(5 * 30_000);
-    assert.equal(stub.requests.length, 0, `${path} requests nothing`);
-    assert.equal(stub.clock.timerCount(), 0, `${path} starts no timer`);
+    if (path === "/sources") {
+      assert.ok(stub.requests.length > 0, "/sources reads GET /api/jobs");
+      assert.equal(stub.requests.every((request) => request.url === "/api/jobs" && request.init.method === "GET"), true, "/sources reads GET /api/jobs and nothing else");
+    } else {
+      assert.equal(stub.requests.length, 0, `${path} requests nothing`);
+      assert.equal(stub.clock.timerCount(), 0, `${path} starts no timer`);
+    }
     await stub.unmount();
   }
 });

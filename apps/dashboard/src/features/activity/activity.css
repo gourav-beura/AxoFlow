@@ -1,3 +1,279 @@
-.activity-stub {
-  margin: 0;
+.activity-page {
+  max-width: 960px;
+  min-width: 0;
+}
+.activity-calw {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.activity-cald {
+  display: grid;
+  grid-template-rows: repeat(7, 44px);
+  gap: 4px;
+  padding-top: 18px;
+  font-size: 11px;
+  color: var(--sec);
+}
+.activity-calx {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x pan-y;
+}
+.activity-calm {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 44px;
+  gap: 4px;
+  height: 18px;
+  font-size: 11px;
+  color: var(--sec);
+}
+.activity-cal {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 44px);
+  grid-auto-columns: 44px;
+  gap: 4px;
+}
+.activity-cc {
+  display: block;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
+}
+.activity-cc.l1 { background: color-mix(in srgb, var(--accent) 28%, var(--fill)); }
+.activity-cc.l2 { background: color-mix(in srgb, var(--accent) 48%, var(--fill)); }
+.activity-cc.l3 { background: color-mix(in srgb, var(--accent) 72%, var(--fill)); }
+.activity-cc.l4 { background: var(--accent); }
+.activity-cc[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.activity-legend .activity-cc {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
+  border-radius: 4px;
+}
+.activity-note {
+  min-height: 64px;
+}
+.activity-agrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: stretch;
+  min-width: 0;
+}
+.activity-agrid > * {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.activity-bars {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 160px;
+}
+.activity-bars::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--goal);
+  border-top: 1px dashed var(--line2);
+  pointer-events: none;
+}
+.activity-bars button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.activity-bars i {
+  display: block;
+  width: 100%;
+  max-width: 28px;
+  background: var(--accent);
+  border-radius: 6px 6px 2px 2px;
+}
+.activity-bars span {
+  font-size: 11px;
+  color: var(--sec);
+  white-space: normal;
+  text-align: center;
+  line-height: 12px;
+  max-width: 100%;
+}
+.activity-gstats {
+  display: flex;
+  gap: 16px;
+}
+.activity-gstats > div {
+  display: flex;
+  flex-direction: column;
+}
+.activity-gcal {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(44px, 1fr));
+  gap: 4px;
+  overflow-x: auto;
+  touch-action: pan-x pan-y;
+}
+.activity-gw {
+  text-align: center;
+  font-size: 11px;
+  color: var(--sec);
+}
+.activity-gd {
+  min-width: 44px;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
+  color: inherit;
+  font: inherit;
+}
+.activity-gd.off {
+  opacity: 0.45;
+}
+.activity-gd i {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) var(--p), var(--track) var(--p));
+}
+.activity-gd[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+}
+.activity-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.activity-tile b {
+  display: block;
+  font-size: 28px;
+  line-height: 32px;
+  font-weight: 600;
+}
+.activity-fun {
+  display: grid;
+  gap: 8px;
+}
+.activity-fun-row {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 11rem) minmax(0, 1fr) auto auto;
+  gap: 8px 10px;
+  align-items: center;
+}
+.activity-fun-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.activity-fun-bar {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--track);
+  min-width: 0;
+}
+.activity-fun-bar > i {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--accent);
+}
+.activity-fun-n {
+  text-align: right;
+  min-width: 2ch;
+}
+.activity-outh,
+.activity-outr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+}
+.activity-outh {
+  border-bottom: 1px solid var(--line);
+}
+.activity-outr {
+  border-bottom: 1px solid var(--line);
+  min-height: 44px;
+}
+.activity-outr > div {
+  flex: 1;
+  min-width: 0;
+}
+.activity-outr b,
+.activity-outr span {
+  display: block;
+}
+.activity-outr span {
+  overflow-wrap: anywhere;
+}
+.activity-fsel {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+.activity-tw .tbl {
+  min-width: 520px;
+}
+@media (max-width: 430px) {
+  .activity-fun-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .activity-fun-label,
+  .activity-fun-of {
+    grid-column: 1 / -1;
+  }
+  .activity-gcal {
+    grid-template-columns: repeat(7, 44px);
+  }
+  .activity-outr {
+    align-items: flex-start;
+  }
+  .activity-fsel {
+    width: 100%;
+  }
+}
+@media (max-width: 899px) {
+  .activity-page button,
+  .activity-fsel {
+    min-height: 44px;
+  }
 }

@@ -80,7 +80,17 @@ fn field(key: &str, label: &str, control: &str, options: &[&str], required: bool
 }
 
 fn report(form: &Form) -> Value {
-    json!({ "id": "fill1", "state": form.state, "reason": null, "formVersion": form.version, "fields": form.fields })
+    json!({
+        "id": "fill1",
+        "state": form.state,
+        "reason": null,
+        "formVersion": form.version,
+        "fields": form.fields,
+        "takeOver": null,
+        "formRead": form.version > 0,
+        "share": null,
+        "personEdits": [],
+    })
 }
 
 fn answer(value: Value) -> Response {

@@ -223,7 +223,7 @@ describe("shared control", () => {
 
   it("drops the taking click when the page scrolled during the pause, and still gives control", async () => {
     const id = await planned(run, site.address("s8", page(`<div style="height:2000px"></div>
-      <script>setInterval(() => window.scrollBy(0, 40), 20)</script>`)), PERSON);
+      <script>let n = 0; setInterval(() => { n += 1; document.body.dataset.n = String(n); window.scrollBy(0, 40); }, 5)</script>`)), PERSON);
     await run.reaches(id, "done");
     try {
       const answer = await run.call("POST", `/fills/${id}/share`, { ...SIZE, click: { x: 40, y: 40 } });

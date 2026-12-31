@@ -1048,7 +1048,7 @@ export class Fill {
     const page = this.page;
     if (page === null) return "";
     try {
-      return await page.evaluate(() => `${String(window.scrollX)},${String(window.scrollY)},${document.body?.innerHTML.length ?? 0}`);
+      return await page.evaluate(() => `${String(window.scrollX)},${String(window.scrollY)},${String(document.body.innerHTML.length)}`);
     } catch {
       return "";
     }
@@ -1072,10 +1072,6 @@ export class Fill {
     clearTimeout(this.closeTimer);
     if (this.state === "filling" || this.state === "pausing") this.move("paused");
     while (this.typing) await sleep(50);
-    if (!this.sharing || this.page === null) {
-      this.sharing = false;
-      return false;
-    }
     this.shareSnapshot = await this.snapshotValues();
     const after = await this.pageMark();
     await this.keepShare();
@@ -1084,7 +1080,11 @@ export class Fill {
   }
 
   /** Shared control's page is still there. Blocks stay on. */
-  async keepShare(): Promise<boolean> {
+  keepShare(): Promise<boolean> {
+    return Promise.resolve(this.markShare());
+  }
+
+  private markShare(): boolean {
     if (!this.sharing || this.page === null) return false;
     const { lease, hold } = this.setup.timings;
     this.shareLive = true;
@@ -1108,7 +1108,7 @@ export class Fill {
     this.shareLive = false;
     try {
       await this.settle(this.page);
-      if (this.released || this.page === null) return false;
+      if (this.released) return false;
       const form = await within(this.setup.timings.actionLimit, this.page.evaluate(readForm));
       await this.readMenus(form);
       const now = await this.snapshotValues();

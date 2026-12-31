@@ -1,3 +1,65 @@
 .controls-stub {
   margin: 0;
 }
+.controls-page {
+  max-width: 720px;
+}
+.controls-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--blue-bg);
+  color: var(--blue-fg);
+}
+.controls-grow {
+  flex: 1;
+  min-width: 0;
+}
+.controls-page .controls-time {
+  width: 8.25rem;
+  max-width: 100%;
+  flex: none;
+}
+.controls-page .list > .controls-start {
+  flex-wrap: nowrap;
+}
+.controls-step {
+  align-items: center;
+}
+.controls-cap {
+  display: inline-block;
+  min-width: 2.5ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.controls-mode {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.controls-status {
+  margin: 0;
+  color: var(--sec);
+}
+.controls-page .list > div {
+  flex-wrap: wrap;
+}
+@media (max-width: 899px) {
+  .controls-page .list > div {
+    min-height: 44px;
+  }
+  .controls-page .sw {
+    width: 42px;
+    height: 26px;
+  }
+  .controls-page .sw::before {
+    content: "";
+    position: absolute;
+    inset: -9px -1px;
+  }
+  .controls-page .inp {
+    font-size: 16px;
+  }
+  .controls-page .btn {
+    min-height: 44px;
+  }
+}

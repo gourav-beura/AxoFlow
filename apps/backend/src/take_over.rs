@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::access::Access;
 use crate::dashboard::{canonical_id, job_answer, json_response, not_found};
-use crate::fill::{Filling, Inner, Phase, Timing, fill_json, finish, finish_as};
+use crate::fill::{Filling, Inner, Phase, ShareHold, Timing, fill_json, finish, finish_as};
 use crate::scoring::Scoring;
 use crate::writes::{accept, internal, invalid, refusal, signed_out};
 use crate::writing::Writing;
@@ -202,6 +202,8 @@ struct Shared {
 pub(crate) fn routes(store: Store, access: Arc<Access>) -> axum::Router {
     axum::Router::new()
         .route("/api/jobs/{id}/fill/take-over", post(take_over))
+        .route("/api/jobs/{id}/fill/share", post(share))
+        .route("/api/jobs/{id}/fill/hand-back", post(hand_back))
         .route("/api/jobs/{id}/fill/renew", post(renew))
         .route("/api/jobs/{id}/fill/input", post(input))
         .route("/api/jobs/{id}/fill/file", post(file))
@@ -417,28 +419,35 @@ fn holder(inner: &Inner, account_id: i64, job_id: i64, control: &str) -> Result<
     let Some(entry) = list.of_job(account_id, job_id) else {
         return Err(changed());
     };
-    if entry.phase != Phase::TakenOver {
-        return Err(changed());
+    if entry.phase == Phase::TakenOver {
+        return match (&entry.take, &entry.worker_id) {
+            (Some(take), Some(worker)) if take.control == control => Ok(worker.clone()),
+            _ => Err(moved()),
+        };
     }
-    match (&entry.take, &entry.worker_id) {
-        (Some(take), Some(worker)) if take.control == control => Ok(worker.clone()),
-        _ => Err(moved()),
+    match (&entry.share, &entry.worker_id) {
+        (Some(share), Some(worker)) if entry.sharing && share.control == control => Ok(worker.clone()),
+        (Some(_), _) => Err(moved()),
+        _ => Err(changed()),
     }
 }
 
 /// Notes a renewal or an input of the device that has the form.
 fn heard(inner: &Inner, account_id: i64, job_id: i64, control: &str, did: bool) {
     let now = inner.now();
-    if let Some(take) = inner
-        .list()
-        .of_job(account_id, job_id)
-        .and_then(|entry| entry.take.as_mut())
-        .filter(|take| take.control == control)
-    {
-        if did {
-            take.input = now;
-        } else {
-            take.renewed = now;
+    if let Some(entry) = inner.list().of_job(account_id, job_id) {
+        if let Some(take) = entry.take.as_mut().filter(|take| take.control == control) {
+            if did {
+                take.input = now;
+            } else {
+                take.renewed = now;
+            }
+        } else if let Some(share) = entry.share.as_mut().filter(|share| share.control == control) {
+            if did {
+                share.input = now;
+            } else {
+                share.renewed = now;
+            }
         }
     }
 }
@@ -668,4 +677,217 @@ async fn outcome(
         Ok(None) => not_found(),
         _ => internal("the job"),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShareScreen {
+    width: u32,
+    height: u32,
+    #[serde(default)]
+    click: Option<Click>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Click {
+    x: u32,
+    y: u32,
+}
+
+fn grouped(prefix: &str, labels: &[String]) -> String {
+    let mut out = prefix.to_string();
+    let mut used = 0usize;
+    for (at, label) in labels.iter().enumerate() {
+        let cut: String = label.chars().take(80).collect();
+        let piece = if at == 0 {
+            format!("\"{cut}\"")
+        } else {
+            format!(", \"{cut}\"")
+        };
+        if out.len() + piece.len() + 1 > 400 {
+            let left = labels.len() - at;
+            let more = format!(" and {left} more.");
+            if out.len() + more.len() <= 400 {
+                out.push_str(&more);
+            }
+            return out;
+        }
+        out.push_str(&piece);
+        used += 1;
+    }
+    let _ = used;
+    out.push('.');
+    out.chars().take(400).collect()
+}
+
+/// Take shared control after the first read. Blocks stay on. No take-over row is written.
+async fn share(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let screen = match accept::<ShareScreen>(&shared.access, request, SMALL).await {
+        Ok(screen) => screen,
+        Err(refused) => return refused,
+    };
+    let id = match own_job(&shared, &owner, path).await {
+        Ok(id) => id,
+        Err(answer) => return answer,
+    };
+    if !WIDTH.contains(&screen.width) || !HEIGHT.contains(&screen.height) {
+        return invalid("The request is not valid.");
+    }
+    let Some((filling, inner)) = inner_of(filling) else {
+        return changed();
+    };
+    let found = {
+        let mut list = inner.list();
+        list.of_job(owner.account_id, id).and_then(|entry| {
+            if entry.answering {
+                None
+            } else if entry.can_share() || entry.sharing {
+                entry.worker_id.clone().map(|worker| (entry.session, worker))
+            } else {
+                None
+            }
+        })
+    };
+    let Some((session, worker_id)) = found else {
+        if inner
+            .list()
+            .of_job(owner.account_id, id)
+            .is_some_and(|entry| entry.answering)
+        {
+            return refusal(
+                StatusCode::CONFLICT,
+                "fill_busy",
+                "The form is being filled.",
+            );
+        }
+        return changed();
+    };
+    let size = Size {
+        width: screen.width,
+        height: screen.height,
+    };
+    let click = screen.click.map(|click| (click.x, click.y));
+    let (control, feedback, _dropped) = match inner.worker.share(&worker_id, size, click).await {
+        Ok(taken) => taken,
+        Err(error) => return refused(error),
+    };
+    let now = inner.now();
+    if let Some(entry) = inner.list().of_session(session) {
+        entry.sharing = true;
+        entry.form_read = true;
+        entry.share = Some(ShareHold {
+            control: control.clone(),
+            renewed: now,
+            input: now,
+        });
+    }
+    let _ = axoflow_db::note_share(
+        &shared.store,
+        &owner,
+        id,
+        "took_control",
+        "you",
+        "You took control of the form. AxoFlow paused.",
+    )
+    .await;
+    let offered = match filling.offer_for(&shared.store, &owner, id).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return not_found(),
+        Err(_) => return internal("the fill"),
+    };
+    json_response(
+        StatusCode::OK,
+        &json!({
+            "control": control,
+            "input": feedback,
+            "fill": fill_json(&filling, offered.0, &offered.1, owner.account_id, id),
+        }),
+    )
+}
+
+async fn hand_back(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let body = match accept::<Renewal>(&shared.access, request, SMALL).await {
+        Ok(body) => body,
+        Err(refused) => return refused,
+    };
+    let id = match own_job(&shared, &owner, path).await {
+        Ok(id) => id,
+        Err(answer) => return answer,
+    };
+    let Some((filling, inner)) = inner_of(filling) else {
+        return changed();
+    };
+    let worker_id = match holder(&inner, owner.account_id, id, &body.control) {
+        Ok(worker) => worker,
+        Err(answer) => return answer,
+    };
+    if inner.worker.hand_back(&worker_id, &body.control).await.is_err() {
+        return refusal(
+            StatusCode::CONFLICT,
+            "fill_changed",
+            "The form could not be read. You still have control.",
+        );
+    }
+    let report = inner.worker.report(&worker_id).await.ok();
+    let labels: Vec<String> = report
+        .as_ref()
+        .map(|report| {
+            report
+                .person_edits
+                .iter()
+                .filter_map(|key| {
+                    report
+                        .fields
+                        .iter()
+                        .find(|field| &field.key == key)
+                        .map(|field| field.label.clone())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(entry) = inner.list().of_job(owner.account_id, id) {
+        entry.sharing = false;
+        entry.share = None;
+        if let Some(report) = &report {
+            entry.person_edits.clone_from(&report.person_edits);
+            entry.person_edited = !report.person_edits.is_empty();
+            entry.fields.clone_from(&report.fields);
+            entry.form_version = report.form_version;
+        }
+    }
+    if !labels.is_empty() {
+        let reason = grouped("You changed ", &labels);
+        let _ = axoflow_db::note_share(&shared.store, &owner, id, "kept_edits", "you", &reason).await;
+    }
+    let _ = axoflow_db::note_share(
+        &shared.store,
+        &owner,
+        id,
+        "handed_back",
+        "you",
+        "You handed control back. Your edits were kept.",
+    )
+    .await;
+    let offered = match filling.offer_for(&shared.store, &owner, id).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return not_found(),
+        Err(_) => return internal("the fill"),
+    };
+    json_response(
+        StatusCode::OK,
+        &fill_json(&filling, offered.0, &offered.1, owner.account_id, id),
+    )
 }

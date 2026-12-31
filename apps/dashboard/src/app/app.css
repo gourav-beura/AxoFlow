@@ -2318,6 +2318,9 @@ textarea.inp {
 .liverow p {
   margin: 0;
 }
+.sharebar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:var(--blue-bg);color:var(--blue-fg);margin-bottom:12px;line-height:20px}
+.sharebar.you{background:var(--orange-bg);color:var(--orange-fg)}
+.sharebar .btn{min-height:44px}
 .browser {
   background: #fbfbfd;
   border: 1px solid var(--line);

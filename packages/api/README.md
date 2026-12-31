@@ -65,6 +65,7 @@ Filling a form ([ADR-0062](../../docs/adr/0062-live-filling.md), [ADR-0064](../.
 - `POST /api/jobs/{id}/fill` takes `{}` and fills the form (again). 409 `fill_not_offered`, 503 `fill_unavailable`.
 - `POST /api/jobs/{id}/fill/control` takes `{"action": "pause" | "continue" | "carry_on" | "stop"}`. 409 `fill_changed` when the state does not allow it.
 - Each field of a fill has `key`, `kind`, `control`, `options`, `maxLength` and `multiple`, and the session has `formVersion`. `POST /api/jobs/{id}/fill/answers` takes `{"formVersion", "answers"}` where each answer is `{"key", "value"}` or `{"key", "choose"}`. It puts only those answers into the held form. 409 `fill_changed` when the fill has moved on, is taken over, or is already being filled. The body is at most 256 KiB. Nothing typed is stored.
+- `POST /api/jobs/{id}/fill/share` takes the screen size and an optional taking click, and gives shared control after the first read. Blocks stay on. `POST /api/jobs/{id}/fill/hand-back` takes `{"control"}` and hands control back. A done fill with person edits has verdict `complete`.
 
 Reports ([ADR-0057](../../docs/adr/0057-reporting-through-the-backend.md)):
 

@@ -50,5 +50,5 @@ pub use scores::{
 };
 pub use settings::Settings;
 pub use store::{MIGRATOR, NewJob, Store};
-pub use take_over::AskedJob;
+pub use take_over::{AskedJob, note_share};
 pub use writing::{COMMIT_TO_WRITING_DAY, CallOutcome, WritingDay, WritingStation};

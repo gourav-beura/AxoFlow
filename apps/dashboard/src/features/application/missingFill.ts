@@ -25,6 +25,7 @@ export const cardsWanted = (session: FillSession): boolean =>
   session.state === "done"
   && session.verdict === "needs_you"
   && session.takeOver === null
+  && session.share === null
   && session.heldUntil !== null
   && session.fields.some(canFill);
 

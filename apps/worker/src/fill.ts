@@ -168,6 +168,18 @@ export class Fill {
   private personBusy = false;
   /** A CAPTCHA stopped a person fill. `planned` is not that interruption. */
   private personInterrupted = false;
+  /** The person has shared control. Filling code types and clicks nothing. */
+  private sharing = false;
+  /** The person's page is renewing shared control. */
+  private shareLive = false;
+  /** Field keys the person changed or cleared, kept until the browser closes. */
+  private readonly personEdits = new Set<string>();
+  /** Live values at the last accepted take of shared control. */
+  private shareSnapshot = new Map<string, string>();
+  /** Where the fill was when shared control was taken, so hand-back can continue. */
+  private shareFrom: State | null = null;
+  private shareLapse: ReturnType<typeof setTimeout> | undefined;
+  private shareHolding: ReturnType<typeof setTimeout> | undefined;
   private scripts = 0;
   private turnedAway = 0;
   /** Whether the page asked a known check host for anything. */
@@ -201,6 +213,9 @@ export class Fill {
       takeOver: this.lift.taken
         ? { connected: this.lift.active, sends: this.lift.sends, blocked: this.lift.blocked }
         : null,
+      formRead: this.formRead,
+      share: this.sharing ? { connected: this.shareLive } : null,
+      personEdits: [...this.personEdits],
     };
   }
 
@@ -530,7 +545,7 @@ export class Fill {
       looking = true;
       void this.blocked().then((still) => {
         looking = false;
-        if (!still && this.state === "needs_you" && this.reason === "captcha") this.resume();
+        if (!still && this.state === "needs_you" && this.reason === "captcha" && !this.sharing) this.resume();
       });
     }, this.setup.timings.captchaEvery);
   }
@@ -595,7 +610,9 @@ export class Fill {
   }
 
   plan(plan: Plan): "form_changed" | "already_planned" | null {
-    if (plan.formVersion !== this.formVersion || this.isOver() || this.lift.taken || this.personBusy) return "form_changed";
+    if (plan.formVersion !== this.formVersion || this.isOver() || this.lift.taken || this.personBusy || this.sharing) {
+      return "form_changed";
+    }
     if (this.planned) return "already_planned";
     this.planned = true;
     this.hold = plan.hold === true;
@@ -642,6 +659,7 @@ export class Fill {
     this.typing = true;
     try {
       while (this.current() === "filling") {
+        if (this.sharing) break;
         const next = this.queue[0];
         if (next === undefined) {
           await this.verify();
@@ -669,6 +687,7 @@ export class Fill {
     const field = this.fields.find((candidate) => candidate.key === value.key);
     const box = field === undefined ? null : this.box(field);
     if (field === undefined || box === null) return;
+    if (this.personEdits.has(field.key) || this.sharing) return;
     field.status = "typing";
     try {
       if ("value" in value) await this.typeField(field, box, value);
@@ -891,8 +910,8 @@ export class Fill {
   }
 
   control(action: Action): boolean {
-    // Nothing but Stop leaves a take-over.
-    if (this.lift.taken && action !== "stop") return false;
+    // Nothing but Stop leaves a take-over. Shared control also keeps the agent paused.
+    if ((this.lift.taken || this.sharing) && action !== "stop") return false;
     if (action === "finish") {
       if (this.state !== "filled") return false;
       void this.finish();
@@ -925,7 +944,7 @@ export class Fill {
   async personFill(plan: PersonPlan): Promise<"form_changed" | "busy" | null> {
     if (this.personBusy) return "busy";
     if (this.closing !== null || this.released || this.page === null) return "form_changed";
-    if (this.state !== "done" || this.lift.taken) return "form_changed";
+    if (this.state !== "done" || this.lift.taken || this.sharing) return "form_changed";
     if (plan.formVersion !== this.formVersion) return "form_changed";
     this.personBusy = true;
     this.personInterrupted = false;
@@ -1005,6 +1024,126 @@ export class Fill {
     }
   }
 
+  /** Live text of one field, for the person-edit snapshot. Never logged. */
+  private async heldOf(field: Field): Promise<string> {
+    const box = this.box(field);
+    if (box === null) return "";
+    try {
+      if (field.control === "checkbox" || field.control === "radio") {
+        return (await box.isChecked()) ? "1" : "";
+      }
+      return await box.inputValue();
+    } catch {
+      return ((await box.textContent().catch(() => "")) ?? "").trim();
+    }
+  }
+
+  private async snapshotValues(): Promise<Map<string, string>> {
+    const held = new Map<string, string>();
+    for (const field of this.fields) held.set(field.key, await this.heldOf(field));
+    return held;
+  }
+
+  private async pageMark(): Promise<string> {
+    const page = this.page;
+    if (page === null) return "";
+    try {
+      return await page.evaluate(() => `${String(window.scrollX)},${String(window.scrollY)},${document.body?.innerHTML.length ?? 0}`);
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * The person takes shared control after the first read. Filling stops, the queue is emptied, and every send block
+   * stays on. False when the form cannot be taken.
+   */
+  async share(): Promise<{ dropped: boolean } | false> {
+    if (this.closing !== null || this.released || this.page === null) return false;
+    if (!this.formRead || this.lift.taken || this.personBusy) return false;
+    if (this.state === "opening" || this.state === "ended") return false;
+    if (this.sharing) return { dropped: false };
+    const before = await this.pageMark();
+    this.sharing = true;
+    this.shareFrom = this.state;
+    this.queue = [];
+    clearInterval(this.watch);
+    this.watch = undefined;
+    clearTimeout(this.closeTimer);
+    if (this.state === "filling" || this.state === "pausing") this.move("paused");
+    while (this.typing) await sleep(50);
+    if (!this.sharing || this.page === null) {
+      this.sharing = false;
+      return false;
+    }
+    this.shareSnapshot = await this.snapshotValues();
+    const after = await this.pageMark();
+    await this.keepShare();
+    await this.shoot();
+    return { dropped: before !== after };
+  }
+
+  /** Shared control's page is still there. Blocks stay on. */
+  async keepShare(): Promise<boolean> {
+    if (!this.sharing || this.page === null) return false;
+    const { lease, hold } = this.setup.timings;
+    this.shareLive = true;
+    clearTimeout(this.shareHolding);
+    clearTimeout(this.shareLapse);
+    this.shareLapse = setTimeout(() => {
+      this.shareLive = false;
+      this.upload.close();
+      this.shareHolding = setTimeout(() => void this.end("parked"), hold);
+    }, lease);
+    if (this.idling === undefined) this.used();
+    return true;
+  }
+
+  /**
+   * Hand control back: refuse input, reread, keep person edits, then return the controller to the agent.
+   * False when the reread failed; the person keeps control.
+   */
+  async handBack(): Promise<boolean> {
+    if (!this.sharing || this.page === null) return false;
+    this.shareLive = false;
+    try {
+      await this.settle(this.page);
+      if (this.released || this.page === null) return false;
+      const form = await within(this.setup.timings.actionLimit, this.page.evaluate(readForm));
+      await this.readMenus(form);
+      const now = await this.snapshotValues();
+      for (const field of this.fields) {
+        const was = this.shareSnapshot.get(field.key);
+        const live = now.get(field.key) ?? "";
+        if (was !== undefined && was !== live) this.personEdits.add(field.key);
+      }
+      const fields: Field[] = form.fields.map((read) => {
+        const old = this.fields.find((field) => field.key === read.key || isSame(field.domId, read.domId));
+        if (old === undefined) return { ...read, status: "left_for_you" as const, note: "question" as const };
+        return { ...read, key: old.key, status: old.status, note: old.note };
+      });
+      this.fields = fields;
+      this.formVersion += 1;
+      this.planned = false;
+      await this.shoot(true);
+    } catch {
+      this.shareLive = true;
+      await this.keepShare();
+      return false;
+    }
+    const from = this.shareFrom;
+    this.sharing = false;
+    this.shareFrom = null;
+    clearTimeout(this.shareLapse);
+    clearTimeout(this.shareHolding);
+    if (this.state === "done") {
+      this.closeTimer = setTimeout(() => void this.close(), this.setup.timings.closeAfterDone);
+    } else if (this.state === "paused" && (from === "filling" || from === "pausing" || from === "filled")) {
+      this.move("filled");
+    }
+    return true;
+  }
+
   /**
    * The user takes over, from a state where the worker is not working in the page: it needs them, is paused, or has
    * finished. Nothing but closing leaves it. Everything the worker could still do is stopped before the lift can start,
@@ -1012,7 +1151,7 @@ export class Fill {
    */
   async takeOver(): Promise<boolean> {
     if (this.closing !== null || this.released || this.page === null) return false;
-    if (this.personBusy) return false;
+    if (this.personBusy || this.sharing) return false;
     if (this.state === "taken_over") return true;
     if (this.state !== "needs_you" && this.state !== "paused" && this.state !== "done") return false;
     this.state = "taken_over";
@@ -1032,13 +1171,19 @@ export class Fill {
 
   /** What `hands.ts` forwards the user's input to, while the user is in control and connected. */
   get seat(): { page: Page; upload: UploadWindow } | null {
-    return this.state === "taken_over" && this.lift.active && this.page !== null
-      ? { page: this.page, upload: this.upload }
-      : null;
+    if (this.page === null) return null;
+    if (this.state === "taken_over" && this.lift.active) return { page: this.page, upload: this.upload };
+    if (this.sharing && this.shareLive) return { page: this.page, upload: this.upload };
+    return null;
+  }
+
+  get heldByPerson(): boolean {
+    return this.sharing;
   }
 
   /** The user's page is there: the lift holds for one more lease. */
   async renew(): Promise<boolean> {
+    if (this.sharing) return this.keepShare();
     if (this.state !== "taken_over" || !this.lift.taken) return false;
     const { lease, hold } = this.setup.timings;
     const lifted = this.lift.active;
@@ -1180,6 +1325,8 @@ export class Fill {
       clearTimeout(this.lapse);
       clearTimeout(this.holding);
       clearTimeout(this.idling);
+      clearTimeout(this.shareLapse);
+      clearTimeout(this.shareHolding);
       this.lift.stop();
       await this.stopStream();
       await within(5000, this.launched?.close() ?? Promise.resolve()).catch(() => undefined);

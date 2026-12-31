@@ -82,6 +82,10 @@
     "canTakeOver": false,
     "heldUntil": null,
     "takeOver": null,
-    "formVersion": 1
+    "formVersion": 1,
+    "formRead": true,
+    "canShare": true,
+    "share": null,
+    "personEdited": false
   }
 }

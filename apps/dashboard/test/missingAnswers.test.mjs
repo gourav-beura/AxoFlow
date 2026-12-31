@@ -23,7 +23,7 @@ const held = (fields, more = {}) => ({
   session: {
     id: `1-${++sessions}`, state: "done", reason: null, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1,
     verdict: "needs_you", problem: null, canTakeOver: true, heldUntil: "2026-12-26T12:30:00.000Z", takeOver: null,
-    formVersion: 1, fields, ...more,
+    formVersion: 1, formRead: true, canShare: false, share: null, personEdited: false, fields, ...more,
   },
 });
 
@@ -248,7 +248,7 @@ test("a closed hold says to apply in your own browser and offers no Fill these",
     host: "job-boards.greenhouse.io",
     session: {
       id: "1-1", state: "ended", reason: "parked", startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1,
-      verdict: "needs_you", problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1,
+      verdict: "needs_you", problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1, formRead: true, canShare: false, share: null, personEdited: false,
       fields: [fillField({ key: "f2", label: "Why us?*", status: "left_for_you", note: "question" })],
     },
   });
@@ -332,7 +332,7 @@ test("a filling form shows no missing-answer cards", async () => {
     host: "job-boards.greenhouse.io",
     session: {
       id: "1-1", state: "filling", reason: null, startedAt: "2026-12-26T12:00:00.000Z", step: "filling", round: 1,
-      verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1,
+      verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1, formRead: true, canShare: false, share: null, personEdited: false,
       fields: [fillField({ key: "f2", label: "Why us?", status: "waiting" })],
     },
   });

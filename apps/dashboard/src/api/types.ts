@@ -34,9 +34,13 @@ export type FillSession = {
   fields: readonly FillField[];
   step: "reading" | "writing" | "waiting_for_letter" | "filling" | "checking" | null;
   round: number;
-  verdict: "approved" | "needs_you" | null;
+  verdict: "approved" | "needs_you" | "complete" | null;
   problem: "no_key" | "limit_reached" | "model_failed" | "too_many_fields" | "keeps_changing" | null;
   formVersion: number;
+  formRead: boolean;
+  canShare: boolean;
+  share: ShareState | null;
+  personEdited: boolean;
 };
 
 export type Fill = {
@@ -59,7 +63,7 @@ export type FillRow = {
   startedAt: Time;
   step: "reading" | "writing" | "waiting_for_letter" | "filling" | "checking" | null;
   round: number;
-  verdict: "approved" | "needs_you" | null;
+  verdict: "approved" | "needs_you" | "complete" | null;
   problem: "no_key" | "limit_reached" | "model_failed" | "too_many_fields" | "keeps_changing" | null;
   failed: readonly {
     label: string;
@@ -93,6 +97,20 @@ export type TakeOverState = {
   sends: "none" | "sent" | "failed";
   blocked: string | null;
   idleSoon: boolean;
+};
+
+export type ShareState = {
+  connected: boolean;
+  idleSoon: boolean;
+};
+
+export type ShareRequest = {
+  width: number;
+  height: number;
+  click?: {
+    x: number;
+    y: number;
+  };
 };
 
 export type FormRect = {

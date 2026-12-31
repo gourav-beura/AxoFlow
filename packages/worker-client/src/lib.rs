@@ -313,6 +313,20 @@ pub struct Report {
     pub fields: Vec<Field>,
     /// Some once the user has taken over.
     pub take_over: Option<TakeOver>,
+    /// True once the worker has finished the first read of the page.
+    pub form_read: bool,
+    /// Set while the person has shared control.
+    pub share: Option<Share>,
+    /// Field keys the person changed or cleared. Never a typed value.
+    pub person_edits: Vec<String>,
+}
+
+/// Where shared control stands in the worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Share {
+    /// The person's page renews the hold. Blocks stay on.
+    pub connected: bool,
 }
 
 /// Where a take-over stands in the worker.
@@ -345,6 +359,9 @@ struct WireReport {
     form_version: u32,
     fields: Vec<WireField>,
     take_over: Option<TakeOver>,
+    form_read: bool,
+    share: Option<Share>,
+    person_edits: Vec<String>,
 }
 
 impl From<WireReport> for Report {
@@ -355,6 +372,9 @@ impl From<WireReport> for Report {
             form_version: report.form_version,
             fields: report.fields.into_iter().map(Field::from).collect(),
             take_over: report.take_over,
+            form_read: report.form_read,
+            share: report.share,
+            person_edits: report.person_edits,
         }
     }
 }

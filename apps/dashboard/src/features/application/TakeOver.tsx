@@ -200,6 +200,7 @@ export function TakeOverView({
   hands,
   notices,
   question,
+  submitLocked = false,
 }: {
   readonly jobId: string;
   readonly host: string | null;
@@ -211,6 +212,8 @@ export function TakeOverView({
   readonly notices: ReactNode;
   // "Did you submit it?", below the frame, and on a phone as a sheet over it.
   readonly question: ReactNode;
+  // Shared control keeps Submit locked, so the take-over submit line is left out.
+  readonly submitLocked?: boolean;
 }) {
   const { control, input } = hands;
   const narrow = useNarrow();
@@ -487,7 +490,7 @@ export function TakeOverView({
       </div>
       {full ? (
         <p className="small hands-status">
-          Submit sends your application to the employer. Shift+Escape returns to AxoFlow.{" "}
+          {submitLocked ? "Submit stays locked. Shift+Escape returns to AxoFlow." : "Submit sends your application to the employer. Shift+Escape returns to AxoFlow."}{" "}
           <a className="textlink" href={postingUrl} target="_blank" rel="noopener noreferrer">Open the posting</a>
         </p>
       ) : null}

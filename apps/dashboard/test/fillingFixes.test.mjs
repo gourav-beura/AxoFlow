@@ -122,7 +122,7 @@ const fill = (state, reason = null, offer = "can_start") => ({
   offer,
   host: "job-boards.greenhouse.io",
   session: state === null ? null : {
-    step: null, round: 1, verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1,
+    step: null, round: 1, verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1, formRead: true, canShare: false, share: null, personEdited: false,
     id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z",
     fields: [
       fillField({ key: "f1", label: "Email", status: "filled" }),

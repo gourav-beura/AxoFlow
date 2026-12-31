@@ -26,7 +26,7 @@ const fill = (state, reason = null, offer = "can_start", more = {}) => ({
   offer,
   host: "job-boards.greenhouse.io",
   session: state === null ? null : {
-    id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1, verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1,
+    id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1, verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1, formRead: state !== "opening" && state !== "waiting", canShare: state !== "opening" && state !== "waiting" && state !== "taken_over", share: null, personEdited: false,
     fields: FIELDS, ...more,
   },
 });
@@ -231,6 +231,17 @@ test("the state line shines while the Writer writes, and not while the cover let
   assert.match(live(letter).textContent, /Waiting for your cover letter, round 1 of 2/);
   assert.equal(letter.doc.body.querySelectorAll(".shiny-text").length, 0);
   await letter.unmount();
+});
+
+test("after the first read the Live tab offers Take control, and opening does not", async () => {
+  const opening = await open(fill("opening"));
+  assert.equal(opening.button("Take control"), undefined);
+  assert.match(live(opening).textContent, /still being read/);
+  await opening.unmount();
+  const filling = await open(fill("filling", null, "can_start", { step: "filling" }));
+  assert.ok(filling.button("Take control"));
+  assert.match(live(filling).textContent, /Click into the form to take control/);
+  await filling.unmount();
 });
 
 test("a finished fill whose check never ran, with every field filled, names no field left", async () => {

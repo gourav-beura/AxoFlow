@@ -240,6 +240,32 @@ async fn lock_own(
     })
 }
 
+/// A same-stage history row for shared control. Labels only: no typed value.
+pub async fn note_share(
+    store: &Store,
+    owner: &Owner,
+    id: i64,
+    action: &str,
+    who: &str,
+    reason: &str,
+) -> Result<(), Error> {
+    let mut tx = store.pool.begin().await?;
+    let locked = lock_own(&mut tx, owner, id).await?;
+    let now = db_now(&mut tx).await?;
+    note(
+        &mut tx,
+        id,
+        now,
+        locked.job.state.stage().as_str(),
+        action,
+        who,
+        reason,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// A history row for something that happened to the job without a move of its stage.
 async fn note(
     tx: &mut Transaction<'_, Postgres>,

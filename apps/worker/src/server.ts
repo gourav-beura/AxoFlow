@@ -245,13 +245,18 @@ export function createWorker(options: Options): Worker {
     }
     const fill = fills.get(parts[1] ?? "");
     const action = parts[2];
-    if (fill === undefined || parts.length > (action === "hands" ? 4 : 3)) {
+    if (fill === undefined || parts.length > (action === "hands" || action === "share" ? 4 : 3)) {
       fail(response, 404, "not_found");
       return;
     }
     if (action === "hands") {
       if (method !== "POST") fail(response, 404, "not_found");
       else await takeOver(request, response, fill, parts[3]);
+      return;
+    }
+    if (action === "share") {
+      if (method !== "POST") fail(response, 404, "not_found");
+      else await shareControl(request, response, fill, parts[3]);
       return;
     }
     if (action === undefined && method === "GET") {
@@ -309,6 +314,58 @@ export function createWorker(options: Options): Worker {
   };
 
   const seats = new WeakMap<Fill, Hands>();
+  /** Shared control: taking it and handing it back. Input still goes through `/hands`. Blocks stay on. */
+  const shareControl = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+    fill: Fill,
+    what: string | undefined,
+  ): Promise<void> => {
+    if (what === "hand-back") {
+      const control = members(await body(request), ["control"])?.["control"];
+      const hands = seats.get(fill);
+      if (typeof control !== "string") fail(response, 400, "invalid");
+      else if (hands?.holds(control) !== true) fail(response, 409, "control");
+      else if (!(await fill.handBack())) fail(response, 409, "state");
+      else send(response, 200, fill.report());
+      return;
+    }
+    if (what !== undefined) {
+      fail(response, 404, "not_found");
+      return;
+    }
+    const sent = await body(request);
+    const size = parseSize(
+      sent !== null && typeof sent === "object" && !Array.isArray(sent)
+        ? { width: (sent as { width?: unknown }).width, height: (sent as { height?: unknown }).height }
+        : sent,
+    );
+    if (size === null) {
+      fail(response, 400, "invalid");
+      return;
+    }
+    const taken = await fill.share();
+    if (taken === false) {
+      fail(response, 409, fill.report().formRead ? "state" : "reading");
+      return;
+    }
+    const hands = seats.get(fill) ?? new Hands(fill);
+    seats.set(fill, hands);
+    const claimed = await hands.claimShare(size);
+    const click = sent !== null && typeof sent === "object" ? (sent as { click?: { x?: unknown; y?: unknown } }).click : undefined;
+    let dropped = taken.dropped;
+    if (
+      !dropped &&
+      click !== undefined &&
+      typeof click.x === "number" &&
+      typeof click.y === "number"
+    ) {
+      await hands.takingClick(click.x, click.y, size);
+    } else if (click !== undefined) {
+      dropped = true;
+    }
+    send(response, 200, { ...claimed, dropped });
+  };
   /** The user's take-over: taking it, renewing it, their input and their file (docs/adr/0065-take-over.md). */
   const takeOver = async (
     request: IncomingMessage,

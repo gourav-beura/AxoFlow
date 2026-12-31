@@ -18,6 +18,7 @@ import type {
   SubmitOutcomeRequest,
   TakeOverRequest,
   TakeOverResponse,
+  ShareRequest,
   Job,
   JobsResponse,
   LoginRequest,
@@ -547,6 +548,22 @@ export function takeOver(
   options: RequestOptions,
 ): Promise<HandsOutcome<TakeOverResponse>> {
   return hands<TakeOverResponse>(`${fillPath(id)}/take-over`, body, "TakeOverResponse", options);
+}
+
+export function shareControl(
+  id: string,
+  body: ShareRequest,
+  options: RequestOptions,
+): Promise<HandsOutcome<TakeOverResponse>> {
+  return hands<TakeOverResponse>(`${fillPath(id)}/share`, body, "TakeOverResponse", options);
+}
+
+export function handBack(
+  id: string,
+  control: string,
+  options: RequestOptions,
+): Promise<HandsOutcome<Fill>> {
+  return hands<Fill>(`${fillPath(id)}/hand-back`, { control }, "Fill", options);
 }
 
 export function renewControl(

@@ -1,6 +1,7 @@
-// The user's hands (docs/adr/0065-take-over.md): the only code that forwards free input to the page and presses Enter. It
-// runs for a fill that was taken over, while its lift holds, for the holder of the take-over's control ID. Nothing here
-// decides what to press, and no value is logged. The filling code does not import this file.
+// The user's hands (docs/adr/0065-take-over.md, docs/adr/0071-share-live-control.md): the only code that forwards free
+// input to the page and presses Enter. It runs for a fill that was taken over, while its lift holds, or for shared
+// control, while blocks stay on, for the holder of the control ID. Nothing here decides what to press, and no value is
+// logged. The filling code does not import this file.
 
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -237,12 +238,22 @@ export class Hands {
 
   /** A take-over, by this device: the control ID before it stops working. */
   async claim(size: Size): Promise<Feedback & { control: string }> {
+    return this.take(size, false);
+  }
+
+  /** Shared control, by this device. Blocks stay on. */
+  async claimShare(size: Size): Promise<Feedback & { control: string }> {
+    return this.take(size, true);
+  }
+
+  private async take(size: Size, shared: boolean): Promise<Feedback & { control: string }> {
     this.control = randomBytes(16).toString("hex");
     this.last = 0;
     this.menu = null;
     this.chooser = null;
     this.swallow = false;
-    await this.fill.renew();
+    if (shared) await this.fill.keepShare();
+    else await this.fill.renew();
     const page = this.fill.seat?.page;
     if (page !== undefined && page !== this.watched) {
       this.watched = page;
@@ -260,6 +271,19 @@ export class Hands {
     }
     await this.fill.resize(size.width, size.height);
     return { control: this.control, ...(await this.feedback()) };
+  }
+
+  /** Forwards the taking click after the pause, unless the caller already dropped it. */
+  async takingClick(x: number, y: number, seen: Size): Promise<void> {
+    await this.input({
+      control: this.control,
+      seq: this.last + 1,
+      seen,
+      events: [
+        { kind: "down", x, y },
+        { kind: "up", x, y },
+      ],
+    });
   }
 
   /** The user's page is still there. */

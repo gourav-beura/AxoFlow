@@ -417,7 +417,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
             {shared && shareControlId !== undefined ? (
               <button type="button" className="btn pri" onClick={() => { void giveBack(); }}>Hand control back</button>
             ) : null}
-            {shared && !mine ? (
+            {shared ? (
               <button
                 type="button"
                 className="btn sec"

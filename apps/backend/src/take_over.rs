@@ -426,7 +426,9 @@ fn holder(inner: &Inner, account_id: i64, job_id: i64, control: &str) -> Result<
         };
     }
     match (&entry.share, &entry.worker_id) {
-        (Some(share), Some(worker)) if entry.sharing && share.control == control => Ok(worker.clone()),
+        (Some(share), Some(worker)) if entry.sharing && share.control == control => {
+            Ok(worker.clone())
+        }
         (Some(_), _) => Err(moved()),
         _ => Err(changed()),
     }
@@ -442,7 +444,11 @@ fn heard(inner: &Inner, account_id: i64, job_id: i64, control: &str, did: bool) 
             } else {
                 take.renewed = now;
             }
-        } else if let Some(share) = entry.share.as_mut().filter(|share| share.control == control) {
+        } else if let Some(share) = entry
+            .share
+            .as_mut()
+            .filter(|share| share.control == control)
+        {
             if did {
                 share.input = now;
             } else {
@@ -749,7 +755,10 @@ async fn share(
             if entry.answering {
                 None
             } else if entry.can_share() || entry.sharing {
-                entry.worker_id.clone().map(|worker| (entry.session, worker))
+                entry
+                    .worker_id
+                    .clone()
+                    .map(|worker| (entry.session, worker))
             } else {
                 None
             }
@@ -834,7 +843,12 @@ async fn hand_back(
         Ok(worker) => worker,
         Err(answer) => return answer,
     };
-    if inner.worker.hand_back(&worker_id, &body.control).await.is_err() {
+    if inner
+        .worker
+        .hand_back(&worker_id, &body.control)
+        .await
+        .is_err()
+    {
         return refusal(
             StatusCode::CONFLICT,
             "fill_changed",
@@ -870,7 +884,8 @@ async fn hand_back(
     }
     if !labels.is_empty() {
         let reason = grouped("You changed ", &labels);
-        let _ = axoflow_db::note_share(&shared.store, &owner, id, "kept_edits", "you", &reason).await;
+        let _ =
+            axoflow_db::note_share(&shared.store, &owner, id, "kept_edits", "you", &reason).await;
     }
     let _ = axoflow_db::note_share(
         &shared.store,

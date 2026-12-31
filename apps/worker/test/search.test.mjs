@@ -28,16 +28,19 @@ after(async () => {
  * `redraw` puts a new element in place of the first result that the worker is about to click, and `shift` puts another
  * result above it once the worker has read it twice, which is when it takes the list as settled. Each happens once, as
  * when a late answer draws the list again. `menu` shows the results of the empty text when the box is clicked.
- * `hang` names typed texts that never answer, so the search wait ends with no result. `late` shows those texts that
- * long after the first query, even if a later query has already been typed.
+ * `hang` names typed texts that never answer, so the search wait ends with no result. A non-empty prefix of one of
+ * those texts also hangs, so a later keystroke cannot redraw the list. `late` shows those texts that long after the
+ * first query, even if a later query has already been typed, and they stay listed. `wipe` redraws a list that says
+ * there is no result as soon as the late texts have been shown, before the list can settle.
  */
-const search = (id, results, { delay = 0, busy = false, silent = false, open = null, linked = false, drop = false, redraw = false, shift = false, menu = false, hang = [], late = null, grow = null } = {}) => `<label for="${id}">Search*</label>
+const search = (id, results, { delay = 0, busy = false, silent = false, open = null, linked = false, drop = false, redraw = false, shift = false, menu = false, hang = [], late = null, grow = null, wipe = null } = {}) => `<label for="${id}">Search*</label>
   <div class="control"><div class="value"><span class="single"></span><input id="${id}" role="combobox" autocomplete="off"></div></div>
   <script>(() => {
     const results = ${JSON.stringify(results)};
     const hang = ${JSON.stringify(hang)}.map((text) => text.toLowerCase());
     const late = ${JSON.stringify(late)};
     const grow = ${JSON.stringify(grow)};
+    const wipe = ${JSON.stringify(wipe)};
     const input = document.getElementById("${id}");
     window.typed = window.typed ?? [];
     let list = null;
@@ -46,6 +49,9 @@ const search = (id, results, { delay = 0, busy = false, silent = false, open = n
     let redrawn = false;
     let shifted = false;
     let first = true;
+    let arrived = null;
+    let wiped = false;
+    const hanging = (query) => query !== "" && hang.some((text) => text === query || text.startsWith(query));
     const show = (texts) => {
       list?.remove();
       list = document.createElement("div"); list.id = "${id}-places"; list.setAttribute("role", "listbox");
@@ -91,9 +97,15 @@ const search = (id, results, { delay = 0, busy = false, silent = false, open = n
       if (late !== null && first) {
         first = false;
         clearTimeout(lateTimer);
-        lateTimer = setTimeout(() => show(late.texts), late.after);
+        lateTimer = setTimeout(() => {
+          arrived = late.texts;
+          show(arrived);
+          if (wipe !== null) { wiped = true; arrived = null; show([]); }
+        }, late.after);
       }
-      if (hang.includes(query)) { input.setAttribute("aria-busy", "true"); return; }
+      if (wiped) { show([]); return; }
+      if (arrived !== null) { show(arrived); return; }
+      if (hanging(query)) { input.setAttribute("aria-busy", "true"); return; }
       if (${silent}) return;
       if (${busy}) { input.setAttribute("aria-busy", "true"); return; }
       if (open !== null) {
@@ -209,9 +221,35 @@ describe("a search box", () => {
   }
 
   it("chooses a menu's option that is drawn again just before the click", async () => {
-    const { field, shown } = await fill("menu", { "": ["Yes", "No"] }, { choose: ["Yes"] }, { menu: true, redraw: true });
-    assert.equal(field.status, "filled", JSON.stringify(field));
-    assert.equal(shown, "Yes");
+    // FAST menuWait is 500 ms. The fixture redraws the option on the first matches() just before the click, and that
+    // stale click can take about 400 ms, so the retry often starts after the 500 ms window. Production menuWait is
+    // 2000 ms; only this test uses that wait, so the retry can read the list again. Other tests keep FAST.
+    const menuRun = await startWorker({ hosts: FORM_HOSTS, timings: { menuWait: 2000 } });
+    try {
+      const fields = `<label for="first_name">First Name*</label><input id="first_name">
+  <label for="email">Email*</label><input id="email" type="email">
+  ${search("place", { "": ["Yes", "No"] }, { menu: true, redraw: true })}
+  <label for="last_name">Last Name*</label><input id="last_name">`;
+      const id = await menuRun.start(site.address("menu", () => page("", fields)));
+      const report = await until(async () => {
+        const now = await menuRun.report(id);
+        return now.formVersion >= 1 ? now : null;
+      }, "reading");
+      const answer = await menuRun.call("PUT", `/fills/${id}/plan`, {
+        formVersion: report.formVersion,
+        values: [{ key: by(report, "place").key, choose: ["Yes"] }],
+        left: [],
+      });
+      assert.equal(answer.status, 204, JSON.stringify(answer.body));
+      const done = await menuRun.reaches(id, "done");
+      const field = by(done, "place");
+      const shown = await menuRun.page(id).evaluate(() => document.querySelector("#place")?.closest(".control")?.querySelector(".single")?.textContent ?? "");
+      await menuRun.call("DELETE", `/fills/${id}`, { reason: "finished" });
+      assert.equal(field.status, "filled", JSON.stringify(field));
+      assert.equal(shown, "Yes");
+    } finally {
+      await menuRun.close();
+    }
   });
 
   it("says that a result could not be clicked without blaming the city", async () => {
@@ -445,5 +483,19 @@ describe("a search box", () => {
     assert.equal(two.field.status, "left_for_you");
     assert.equal(two.field.note, "several_matches", JSON.stringify(two.field));
     assert.equal(two.shown, "");
+  });
+
+  it("leaves the field with no result in time when a late list is wiped before the retry wait ends", async () => {
+    const { field, shown, typed } = await fill("late_wipe", {}, PLACE, {
+      hang: ["Chicago", "Chicago IL"],
+      late: { after: 2000, texts: [CITY] },
+      wipe: true,
+    });
+    assert.equal(field.status, "left_for_you", JSON.stringify(field));
+    assert.equal(field.note, "no_result_in_time", JSON.stringify(field));
+    assert.equal(shown, "");
+    const retryAt = typed.findIndex((text) => text.trim() === "Chicago IL");
+    assert.ok(retryAt >= 0, JSON.stringify(typed));
+    assert.equal(typed.slice(retryAt + 1).some((text) => text.trim() !== ""), false, JSON.stringify(typed));
   });
 });

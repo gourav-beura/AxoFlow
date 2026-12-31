@@ -27,6 +27,8 @@ const APPLICATION_SAMPLES = [
 
 export type DashboardData = {
   jobs: readonly Job[];
+  pull: JobsResponse["pull"];
+  scoring: JobsResponse["scoring"];
   applications: { readonly [id: string]: Application };
 };
 
@@ -54,7 +56,12 @@ export function loadFromSamples(
     ) as Application;
     applications[application.job.id] = application;
   }
-  return { jobs: jobsResponse.jobs, applications };
+  return {
+    jobs: jobsResponse.jobs,
+    pull: jobsResponse.pull,
+    scoring: jobsResponse.scoring,
+    applications,
+  };
 }
 
 export function load(

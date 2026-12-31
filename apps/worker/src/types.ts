@@ -62,8 +62,8 @@ export interface Report {
 
 /**
  * What goes into one field: a text, options to choose, a search, an exact search or the file. A search types `query`,
- * chooses the one result that passes `matches`, and when none passes types `retry` once. An exact search types `query`
- * and chooses the one result whose whole text is `name`.
+ * chooses the one result that passes `matches`, and when none passes or none comes in time types `retry` once. An exact
+ * search types `query` and chooses the one result whose whole text is `name`.
  */
 export type Value = { key: string } & (
   | { value: string; compare: Compare }

@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { launch } from "./browser.ts";
 import type { Launched, Screen } from "./browser.ts";
-import { attach, chooseGroup, chooseMenu, chooseSelect, isName, isPlace, menuOptions, search } from "./choose.ts";
+import { attach, chooseGroup, chooseMenu, chooseSelect, isExactPlace, isName, isPlace, menuOptions, search } from "./choose.ts";
 import type { Outcome } from "./choose.ts";
 import { isCaptchaUrl, Lift, listed, parse, requestAllowed, UploadWindow } from "./hosts.ts";
 import type { Hosts } from "./hosts.ts";
@@ -461,7 +461,8 @@ export class Fill {
     return { menu: this.setup.timings.searchWait, action: this.setup.timings.actionLimit };
   }
 
-  /** Reads the options of each menu, which a menu shows only when it is open. A field read before keeps them. */
+  /** Reads the options of each menu, which a menu shows only when it is open. A field read before keeps them.
+   * A menu whose options were late is opened once more, with the same wait. A search box still has none. */
   private async readMenus(form: ReadForm): Promise<void> {
     for (const field of form.fields) {
       if (field.control !== "combobox") continue;
@@ -474,7 +475,10 @@ export class Fill {
       if (this.isOver() || (await this.blocked())) return;
       const box = this.box(field);
       if (box === null) continue;
-      const menu = await menuOptions(box, this.waits());
+      let menu = await menuOptions(box, this.waits());
+      if (menu.texts.length === 0 && !this.isOver() && !(await this.blocked())) {
+        menu = await menuOptions(box, this.waits());
+      }
       field.options = menu.texts;
       field.multiple = menu.multiple;
     }
@@ -679,6 +683,11 @@ export class Fill {
   }
 
   private async typeField(field: Field, box: Locator, value: Text): Promise<void> {
+    // A text plan on a combobox can leave typed letters in the box while no option is chosen, and then look filled.
+    if (field.control === "combobox") {
+      field.status = "could_not_fill";
+      return;
+    }
     const held = await box.inputValue();
     if (held !== "") {
       const ours = this.put.get(field.key)?.[0];
@@ -765,7 +774,8 @@ export class Fill {
     wanted: { query: string; retry: string | null; matches: string[][] },
   ): Promise<void> {
     const pick = (text: string) => isPlace(text, wanted.matches);
-    await this.pickResult(field, box, pick, wanted.query, wanted.retry, (failed) => FAILURE_NOTE[failed]);
+    const exact = (text: string) => isExactPlace(text, wanted.matches);
+    await this.pickResult(field, box, pick, wanted.query, wanted.retry, (failed) => FAILURE_NOTE[failed], exact);
   }
 
   /**
@@ -783,6 +793,7 @@ export class Fill {
     query: string,
     retry: string | null,
     reason: (failed: "no_match" | "several" | "no_result" | "not_clicked") => Note | null,
+    prefer?: (text: string) => boolean,
   ): Promise<void> {
     const ours = this.put.get(field.key) ?? [];
     if (ours.length > 0 && (await this.chosen(box, field, ours)).includes(ours[0] ?? "")) {
@@ -793,10 +804,16 @@ export class Fill {
       this.hasOtherText(field);
       return;
     }
-    const attempt = (text: string) => search(box, pick, () => this.keys(box, oneLine(text)), this.searchWaits());
+    const attempt = (text: string) => search(box, pick, () => this.keys(box, oneLine(text)), this.searchWaits(), prefer);
     let outcome: Outcome = await attempt(query);
-    // The city alone may be no match, so the region is typed after it once more.
-    if ("failed" in outcome && outcome.failed === "no_match" && retry !== null) outcome = await attempt(retry);
+    // The city alone may be no match or give no result in time, so the region is typed after it once more.
+    if (
+      "failed" in outcome &&
+      (outcome.failed === "no_match" || outcome.failed === "no_result") &&
+      retry !== null
+    ) {
+      outcome = await attempt(retry);
+    }
     if ("failed" in outcome) {
       field.status = "left_for_you";
       field.note = reason(outcome.failed);

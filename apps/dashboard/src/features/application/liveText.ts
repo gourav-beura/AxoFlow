@@ -63,8 +63,8 @@ export function primaryButton(session: FillSession, again: boolean): PrimaryButt
 
 // The second sentence of a note while the browser is held, so that you can take the form over.
 export const HELD_NEEDS: { readonly [reason: string]: string | undefined } = {
-  captcha: "AxoFlow never does that for you. Take over and do the check yourself, or carry on if you see no check.",
-  unknown_page: "Look at the page below. Take over to finish it yourself, or try reading it again.",
+  captcha: "AxoFlow never does that for you. Submit it myself and do the check yourself, or carry on if you see no check.",
+  unknown_page: "Look at the page below. Submit it myself to finish it yourself, or try reading it again.",
 };
 
 // The bold sentence and the rest of the note shown while a fill needs you.

@@ -88,7 +88,11 @@ pub(crate) async fn settle(inner: &Inner, job_id: i64, worker_id: &str) {
         Err(_) => false,
     };
     let saved = if nothing_sent {
-        inner.store.take_over_unsent(job_id).await
+        let unsent = inner.store.take_over_unsent(job_id).await;
+        if unsent.is_ok() {
+            let _ = inner.store.delegated_unsent(job_id).await;
+        }
+        unsent
     } else {
         inner.store.take_over_sent(job_id).await
     };
@@ -334,6 +338,15 @@ async fn take_over(
             _ => internal("the take-over"),
         };
     }
+    if let Err(error) = shared.store.person_start_submitting(&owner, id).await {
+        release(&inner);
+        return match error {
+            StoreError::NotInApplyQueue { .. } | StoreError::Refused { .. } => changed(),
+            StoreError::NotFound { .. } => not_found(),
+            StoreError::SignedOut => signed_out(),
+            _ => internal("the take-over"),
+        };
+    }
     let size = Size {
         width: screen.width,
         height: screen.height,
@@ -388,6 +401,8 @@ fn adopt(inner: &Arc<Inner>, session: u64, (job_id, worker_id): (i64, String), c
         entry.reason = None;
         entry.shown.step = None;
         entry.held_since = None;
+        entry.sharing = false;
+        entry.share = None;
         let first = entry.take.is_none();
         match entry.take.as_mut() {
             Some(take) => {

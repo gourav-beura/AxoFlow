@@ -247,10 +247,11 @@ impl Entry {
             && !self.closing
             && !self.taking
             && !self.answering
-            && matches!(
-                self.phase,
-                Phase::NeedsYou | Phase::Paused | Phase::Done | Phase::TakenOver
-            )
+            && (self.sharing
+                || matches!(
+                    self.phase,
+                    Phase::NeedsYou | Phase::Paused | Phase::Done | Phase::TakenOver
+                ))
     }
 
     /// The browser of a finished fill that the list still follows.

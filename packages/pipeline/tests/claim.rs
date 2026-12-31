@@ -136,7 +136,12 @@ fn where_a_job_stands_with_the_queue_follows_its_stage_and_flags() {
         ] {
             let started = matches!(
                 stage,
-                Stage::Drafted | Stage::AwaitingApproval | Stage::Ready | Stage::NeedsYou
+                Stage::Drafted
+                    | Stage::AwaitingApproval
+                    | Stage::Ready
+                    | Stage::NeedsYou
+                    | Stage::Submitting
+                    | Stage::WaitingCode
             );
             let expected = match (stage, held, listed) {
                 (_, false, _) => ApplyQueue::NotOffered,
@@ -236,6 +241,8 @@ fn a_form_you_took_over_blocks_until_nothing_was_sent() {
                 | Stage::AwaitingApproval
                 | Stage::Ready
                 | Stage::NeedsYou
+                | Stage::Submitting
+                | Stage::WaitingCode
         );
         assert_eq!(may_take_over(stage, true, None), open, "{stage:?}");
         assert!(!may_take_over(stage, false, None), "{stage:?}");

@@ -58,7 +58,7 @@ test("Live comes first and the page opens on it while the job is being filled", 
   assert.match(text, /<b>Resume<\/b>/);
   assert.ok(page.button("Pause"));
   assert.ok(page.button("Stop"));
-  assert.equal(page.button("Take over"), undefined);
+  assert.equal(page.button("Submit it myself"), undefined);
   await page.unmount();
 });
 

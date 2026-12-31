@@ -481,7 +481,8 @@ export function createWorker(options: Options): Worker {
         return;
       }
       // A person fill leaves `done` and is filling. Take-over waits, and answers busy rather than state.
-      if (fill.report().state === "filling") {
+      // Shared control pauses the fill, so take-over from that mode is allowed.
+      if (fill.report().state === "filling" && fill.report().share === null) {
         fail(response, 409, "busy");
         return;
       }

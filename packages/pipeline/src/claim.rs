@@ -170,9 +170,12 @@ pub fn apply_queue(stage: Stage, held: bool, listed: bool, released: bool) -> Ap
         Stage::Shortlisted if released => ApplyQueue::Started,
         Stage::Shortlisted if listed => ApplyQueue::Queued,
         Stage::Shortlisted => ApplyQueue::QueuedUnlisted,
-        Stage::Drafted | Stage::AwaitingApproval | Stage::Ready | Stage::NeedsYou => {
-            ApplyQueue::Started
-        }
+        Stage::Drafted
+        | Stage::AwaitingApproval
+        | Stage::Ready
+        | Stage::NeedsYou
+        | Stage::Submitting
+        | Stage::WaitingCode => ApplyQueue::Started,
         _ => ApplyQueue::NotOffered,
     }
 }
@@ -229,6 +232,8 @@ pub fn may_take_over(stage: Stage, held: bool, taken: Option<TakenOver>) -> bool
                 | Stage::AwaitingApproval
                 | Stage::Ready
                 | Stage::NeedsYou
+                | Stage::Submitting
+                | Stage::WaitingCode
         )
 }
 
@@ -265,6 +270,11 @@ pub fn queue_move(
         (QueueRequest::Add, ApplyQueue::CanAdd) => QueueMove::Make(Step::Shortlist),
         (QueueRequest::Add, ApplyQueue::Queued | ApplyQueue::QueuedUnlisted) => QueueMove::Release,
         (QueueRequest::Add, ApplyQueue::Started) => QueueMove::AlreadyDone,
+        (QueueRequest::TakeBack, ApplyQueue::Started)
+            if matches!(stage, Stage::Submitting | Stage::WaitingCode) =>
+        {
+            QueueMove::Refused
+        }
         (
             QueueRequest::TakeBack,
             ApplyQueue::Queued | ApplyQueue::QueuedUnlisted | ApplyQueue::Started,

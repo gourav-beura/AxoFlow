@@ -6,7 +6,7 @@ import type { Job } from "../../api/types.ts";
 import { kickFills } from "../../components/fills.ts";
 
 const FAILED: { readonly [failure in HandsFailure]: string } = {
-  moved: "Control moved to another device. Answer there, or take over here first.",
+  moved: "Control moved to another device. Answer there, or submit it myself here first.",
   changed: "This job has moved on. The page shows where it is now.",
   lapsed: "Couldn’t save your answer. Try again.",
   invalid: "Couldn’t save your answer. Try again.",

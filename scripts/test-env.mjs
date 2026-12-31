@@ -47,6 +47,57 @@ export function scrubChildEnv(env) {
       delete out[name];
     }
   }
+  return withRustupEnv(out);
+}
+
+function existingDir(dir) {
+  try {
+    return Boolean(dir) && lstatSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function findRustupHome(env) {
+  if (env.RUSTUP_HOME && existingDir(env.RUSTUP_HOME)) return env.RUSTUP_HOME;
+  if (env.HOME) {
+    const fromHome = path.join(env.HOME, ".rustup");
+    if (existingDir(fromHome)) return fromHome;
+  }
+  try {
+    const fromPasswd = path.join(os.userInfo().homedir, ".rustup");
+    if (existingDir(fromPasswd)) return fromPasswd;
+  } catch {
+    // no passwd home
+  }
+  if (existingDir("/usr/local/rustup")) return "/usr/local/rustup";
+  return undefined;
+}
+
+function findCargoHome(env) {
+  if (env.CARGO_HOME && existingDir(env.CARGO_HOME)) return env.CARGO_HOME;
+  if (env.HOME) {
+    const fromHome = path.join(env.HOME, ".cargo");
+    if (existingDir(fromHome)) return fromHome;
+  }
+  try {
+    const fromPasswd = path.join(os.userInfo().homedir, ".cargo");
+    if (existingDir(fromPasswd)) return fromPasswd;
+  } catch {
+    // no passwd home
+  }
+  if (existingDir("/usr/local/cargo")) return "/usr/local/cargo";
+  return undefined;
+}
+
+// rustup reads the default toolchain from RUSTUP_HOME, or from $HOME/.rustup.
+// A caller that overrides HOME must still reach the installed toolchain.
+export function withRustupEnv(env) {
+  const out = { ...env };
+  const rustupHome = findRustupHome(out);
+  if (rustupHome) out.RUSTUP_HOME = rustupHome;
+  const cargoHome = findCargoHome(out);
+  if (cargoHome) out.CARGO_HOME = cargoHome;
   return out;
 }
 

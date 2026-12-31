@@ -10,7 +10,7 @@ import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { withTempDir } from "./temp.mjs";
 import { IMAGE, STORAGE_IMAGE } from "../with-test-db.mjs";
-import { statePath } from "../test-env.mjs";
+import { statePath, withRustupEnv } from "../test-env.mjs";
 
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "test-env.mjs");
 const SEEDED_EMAIL = "tester@example.com";
@@ -459,6 +459,17 @@ test("stop does not follow a state symlink", async () => {
       dummy.unref();
     }
   });
+});
+
+test("cargo still finds the rustup toolchain when HOME is a temp directory", () => {
+  const env = withRustupEnv({ HOME: "/tmp/axoflow-no-rustup-home" });
+  assert.ok(env.RUSTUP_HOME, "RUSTUP_HOME is set from the installed toolchain");
+  const cargo = spawnSync("cargo", ["--version"], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: "/tmp/axoflow-no-rustup-home", RUSTUP_HOME: env.RUSTUP_HOME, CARGO_HOME: env.CARGO_HOME },
+  });
+  assert.equal(cargo.status, 0, cargo.stderr);
+  assert.match(cargo.stdout, /cargo /);
 });
 
 test("the printed dashboard URL signs in with the seeded credentials and shows seeded jobs from the live API", async () => {

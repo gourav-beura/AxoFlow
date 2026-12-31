@@ -6,6 +6,7 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 **Disposable loopback test environment**
 - `npm run test-env -- start` uses container names `axoflow-env-*` and label `axoflow-env`, not `axoflow-test-*`, so it can run beside `npm run check`. Stop removes only those names, from a state file it owns, and kills each recorded process group so the Vite child of `npm run dev` goes too. `seed-test-env` refuses unless `AXOFLOW_TEST_ENV=1`, `AXOFLOW_STATIONS=stand-in` and the database and storage addresses are literal loopback IPs, and never reads `ANTHROPIC_API_KEY`. Stand-in plus loopback is also the server `backend.env`. Production `serve` still builds Claude clients with `Client::new` only. The invented PDF is generated at runtime because `*.pdf` is gitignored.
+- rustup reads its default toolchain from `RUSTUP_HOME`, or from `$HOME/.rustup`. The live harness test overrides `HOME`, and GitHub's JavaScript job may leave `RUSTUP_HOME` unset, so start must pin `RUSTUP_HOME` from the passwd home or `/usr/local/rustup` before it runs `cargo`.
 
 **Closing floods**
 - An endless hostile flood in `closing.test.mjs` kept the request check busy, so a fill of that page missed the 30 s wait for `done`. A fixed count of keepalives, timer posts or frame posts lets the same fill finish in about 2.2 s on this VM. The test then asserts that the server received nothing and that the browser closed.

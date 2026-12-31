@@ -90,7 +90,7 @@ Not built yet:
 ### Ask and dry run ([ADR-0078](../../docs/adr/0078-delegated-submit-gate.md))
 
 - `GET` and `POST /api/delegated-submit` read and write `{mode, masterOn}` for this account. `mode` is `off`, `dry_run` or `on`. `masterOn` is the server switch and ships false.
-- `POST /api/jobs/{id}/fill/ask` returns a confirm snapshot. `.../ask/confirm` runs the gate. `.../ask/cancel` returns to the state before Ask. This job never clicks Submit.
+- `POST /api/jobs/{id}/fill/ask` returns a confirm snapshot. `.../ask/confirm` runs the gate and, for a real Ask with master and account on, records `submitting` and clicks Submit once. `.../ask/cancel` returns to the state before Ask. `.../delegated-outcome` answers "Did the application go through?". `.../finish` hands the browser to the person for a code or CAPTCHA.
 
 ## Match scores
 

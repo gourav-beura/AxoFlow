@@ -8,7 +8,7 @@ The dashboard listener (`127.0.0.1:8788` by default and `127.0.0.1:8131` on the 
 
 `take_over.rs` holds `/api/jobs/{id}/fill/take-over`, `share`, `hand-back`, `renew`, `input`, `file` and `/submit-outcome` ([ADR-0065](../../docs/adr/0065-take-over.md), [ADR-0072](../../docs/adr/0072-share-live-control.md)). The take-over is saved before the worker is asked to lift anything. Shared control never lifts a block and writes no `take_over` row. No input, file or name is stored or logged.
 
-`delegated.rs` holds `/api/delegated-submit` and `/api/jobs/{id}/fill/ask` ([ADR-0078](../../docs/adr/0078-delegated-submit-gate.md)). The master switch ships off. This job runs the gate and never clicks Submit. Snapshot values stay in memory and are not logged.
+`delegated.rs` holds `/api/delegated-submit`, `/api/jobs/{id}/fill/ask` and the click path ([ADR-0078](../../docs/adr/0078-delegated-submit-gate.md), [ADR-0079](../../docs/adr/0079-delegated-submit-click.md)). The master switch ships off. A real click saves `submitting` before the worker lifts or clicks. Snapshot values stay in memory and are not logged.
 
 `GET /api/jobs` is the only compressed route, and `list_answer.rs` gives it its tag, its 304 and its `Server-Timing` steps ([ADR-0059](../../docs/adr/0059-faster-job-list.md)). Do not compress a route that holds a secret or personal data or answers typed input. A step added to the list gets its own name in `Server-Timing`. The body must be the same bytes for the same state. The list computes a posting's mark only for text it has not marked, so keep whole-description work out of that read.
 

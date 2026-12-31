@@ -17,6 +17,7 @@ The program that fills employers' forms in plain Chromium ([ADR-0062](../../docs
 - Keep every block on from before the page opens until the browser closes. The one exception is `Lift` (`src/hosts.ts`), for a browser a person took over, while their page renews it. No setting turns a block off, and no variable widens a host list.
 - `src/hands.ts` is the only code that forwards a person's input, and only `src/server.ts` imports it. Nothing it is given is logged. `test/takeover.test.mjs` reads the source for this. Shared control ([ADR-0072](../../docs/adr/0072-share-live-control.md)) uses the same door after the first read; blocks stay on, and hand-back keeps person edits.
 - `GET /fills/{id}/inspect` reads live values, file hashes and Submit controls for the gate ([ADR-0078](../../docs/adr/0078-delegated-submit-gate.md)). It does not click. Ask hold refuses a plan. Blocks stay on.
+- `POST /fills/{id}/submit` is the agent's one Submit click ([ADR-0079](../../docs/adr/0079-delegated-submit-click.md)). The click lives in `src/submit.ts`. `choose.ts` still never clicks Submit. Filling code does not import `submit.ts` or `hands.ts`. The lift lasts at most 30 seconds unless finish-by-hand needs the person's lease.
 - No log line holds a typed value or the token. A report holds the fields and their options, and no value.
 - Values are data, never code: they are passed to the page as arguments.
 - The samples in `samples/` are read by these tests and by `packages/worker-client`'s. Change both sides together.
@@ -25,7 +26,7 @@ The program that fills employers' forms in plain Chromium ([ADR-0062](../../docs
 
 ## Later parts, not built
 
-Submitting by AxoFlow, CAPTCHA solving, verification codes and other platforms come with their own jobs. Their rules:
+CAPTCHA solving, typing a verification code and other platforms come with their own jobs. Their rules:
 
 - Before a click that submits, wait until the backend confirms `submitting` is saved. Every submit and next click goes through the gate. Dry run unless the job is marked for submission.
 - Fill only what the approved brief holds. A field it does not cover sends the job back to the Writer.

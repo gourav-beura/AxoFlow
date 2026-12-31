@@ -48,6 +48,7 @@ export const FAST = {
   lease: 3000,
   hold: 60_000,
   idle: 60_000,
+  clickLift: 2000,
 };
 
 const FIELDS = `
@@ -95,6 +96,14 @@ export async function fixtures() {
     if (url.pathname === "/apply" && request.method === "POST") {
       response.setHeader("Content-Type", "text/html; charset=utf-8");
       return void response.end("<!doctype html><title>Thanks</title><h1>Thank you for applying</h1>");
+    }
+    if (url.pathname === "/code" && request.method === "POST") {
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      return void response.end("<!doctype html><title>Code</title><label for=\"code\">Verification code</label><input id=\"code\">");
+    }
+    if (url.pathname === "/captcha" && request.method === "POST") {
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      return void response.end(`<!doctype html><title>Check</title>${captchaFrame(server.address().port)}`);
     }
     if (url.pathname === "/embed/job_board") return void response.end("<!doctype html><title>Jobs</title>Open roles");
     const entry = pages.get(url.searchParams.get("for"));

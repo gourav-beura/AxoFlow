@@ -61,6 +61,9 @@ impl Store {
         if asked && request == QueueRequest::TakeBack {
             return Err(Error::NotInApplyQueue { id, stage });
         }
+        if job.state.maybe_submitted() && request == QueueRequest::TakeBack {
+            return Err(Error::NotInApplyQueue { id, stage });
+        }
         let step = match queue_move(
             request,
             stage,

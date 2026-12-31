@@ -1,7 +1,8 @@
 //! Filling the employer's form (docs/adr/0062-live-filling.md, docs/adr/0064-fill-the-whole-form.md): Apply adds the job
 //! to the fill list, up to five fills run at once, and the dashboard watches and controls them under `/api/fills` and
 //! `/api/jobs/{id}/fill`. The core says whether a job can be filled; `form_loop` answers, checks and approves the form;
-//! the worker fills. Nothing here submits, and no job's stage or history changes because of a fill. A browser that needs
+//! the worker fills. Filling itself writes no stage. A delegated click records `submitting` in `delegated.rs` before the
+//! worker lifts or clicks. A browser that needs
 //! you, is paused or has finished is held for 30 minutes, for you to take over (`take_over.rs`) or to fill the missing
 //! answers on that same held form.
 //!
@@ -199,6 +200,18 @@ pub(crate) struct Entry {
     pub(crate) ask_from_share: bool,
     /// The confirm snapshot, in memory only.
     pub(crate) ask_snapshot: Option<AskSnapshot>,
+    /// After a delegated click: the outcome question, finish-by-hand, or proved not sent.
+    pub(crate) delegated: Option<DelegatedHold>,
+    /// The finish-by-hand control ID, while the person finishes a code or CAPTCHA.
+    pub(crate) finish_control: Option<String>,
+}
+
+/// What the Live tab shows after a delegated click. Values are not stored.
+#[derive(Clone)]
+pub(crate) struct DelegatedHold {
+    pub(crate) asking: bool,
+    pub(crate) finish: bool,
+    pub(crate) unsent: bool,
 }
 
 /// A confirm snapshot. Values stay in memory and are not logged.
@@ -508,6 +521,8 @@ impl Filling {
             ask_hold: false,
             ask_from_share: false,
             ask_snapshot: None,
+            delegated: None,
+            finish_control: None,
         });
         drop(list);
         inner.wake.notify_one();
@@ -658,6 +673,9 @@ async fn schedule(inner: Arc<Inner>) {
     // A take-over that was open when the server stopped may have sent something, so it asks.
     if inner.store.take_overs_unknown().await.is_err() {
         eprintln!("fill: the open take-overs could not be read");
+    }
+    if inner.store.delegated_restarts().await.is_err() {
+        eprintln!("fill: a submit left by a restart could not be marked");
     }
     // What the worker has from before this start is stopped before anything starts. What this misses, `reap` ends.
     stop_worker_fills(&inner).await;
@@ -1368,6 +1386,11 @@ pub(crate) fn fill_json(
                 "canShare": entry.can_share(),
                 "share": entry.share.as_ref().map(|share| share.json(now, &inner.timing)),
                 "personEdited": entry.person_edited,
+                "delegated": entry.delegated.as_ref().map(|hold| json!({
+                    "asking": hold.asking,
+                    "finish": hold.finish,
+                    "unsent": hold.unsent,
+                })),
             })
         })
     });
@@ -1463,6 +1486,21 @@ async fn fill_again(
         Ok(found) => found,
         Err(answer) => return answer,
     };
+    if job.maybe_submitted
+        || matches!(
+            job.stage,
+            axoflow_pipeline::stage::Stage::Submitting
+                | axoflow_pipeline::stage::Stage::WaitingCode
+                | axoflow_pipeline::stage::Stage::Submitted
+                | axoflow_pipeline::stage::Stage::Confirmed
+        )
+    {
+        return refusal(
+            StatusCode::CONFLICT,
+            "fill_not_offered",
+            "This job can't be filled now.",
+        );
+    }
     let held = filling.0.as_ref().is_some_and(|inner| {
         inner
             .list()

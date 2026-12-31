@@ -4,6 +4,10 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-31
 
+**Delegated submit click**
+- Filling jobs have no claim, so the click path writes `start_submitting` through `Store::delegated_start_submitting`, not `Store::start_submitting`. The master switch stays off.
+- The Submit click lives in `apps/worker/src/submit.ts`. `choose.ts` still never clicks Submit.
+
 **Delegated submit gate**
 - Controls is a preview page, so the real `accounts.delegated_submit` setting sits on Profile. The master switch ships off. **Submit it myself** is not on `dev`; take-over remains the person submit path.
 - The gate snapshot stays in memory. Inspect returns live values to the backend only. Job 1 never lifts or clicks.

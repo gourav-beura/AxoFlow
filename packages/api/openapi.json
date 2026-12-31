@@ -2681,7 +2681,7 @@
       "post": {
         "operationId": "confirmAsk",
         "summary": "Confirm Ask or the dry-run check.",
-        "description": "Rereads and runs the gate against the snapshot ID. This job never clicks Submit. Needs Origin to be the dashboard's own.",
+        "description": "Rereads and runs the gate against the snapshot ID. A real Ask with master and account on records submitting, then clicks Submit once. Dry run never clicks. Needs Origin to be the dashboard's own.",
         "parameters": [
           {
             "$ref": "#/components/parameters/AccountOfWrite"
@@ -2816,6 +2816,194 @@
           "500": {
             "$ref": "#/components/responses/Internal"
           }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/delegated-outcome": {
+      "post": {
+        "operationId": "delegatedOutcome",
+        "summary": "Answer whether the application went through.",
+        "description": "After a delegated click: yes, not yet, or it didn't go through. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/DelegatedOutcomeRequest" },
+              "examples": {
+                "request-delegated-outcome": {
+                  "externalValue": "samples/request-delegated-outcome.json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DelegatedOutcomeResult" },
+                "examples": {
+                  "delegated-outcome": {
+                    "externalValue": "samples/delegated-outcome.json"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/finish": {
+      "post": {
+        "operationId": "finishHand",
+        "summary": "Finish a code or CAPTCHA by hand.",
+        "description": "Hands the same browser to the person after a delegated click. The agent does not click again. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/FinishHandRequest" },
+              "examples": {
+                "request-finish-hand": {
+                  "externalValue": "samples/request-finish-hand.json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FinishHandResult" },
+                "examples": {
+                  "finish-hand": {
+                    "externalValue": "samples/finish-hand.json"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/FillChanged" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/finish/renew": {
+      "post": {
+        "operationId": "finishRenew",
+        "summary": "Renew finish-by-hand.",
+        "description": "Keeps the finish-by-hand lift for one more lease. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/FinishControlRequest" },
+              "examples": {
+                "request-finish-control": {
+                  "externalValue": "samples/request-finish-control.json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DelegatedOutcomeResult" },
+                "examples": {
+                  "delegated-outcome": {
+                    "externalValue": "samples/delegated-outcome.json"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/FillChanged" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/finish/input": {
+      "post": {
+        "operationId": "finishInput",
+        "summary": "Send finish-by-hand input.",
+        "description": "Forwards the person's input while finishing a code or CAPTCHA. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/InputRequest" },
+              "examples": {
+                "request-input": {
+                  "externalValue": "samples/request-input.json"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DelegatedOutcomeResult" },
+                "examples": {
+                  "delegated-outcome": {
+                    "externalValue": "samples/delegated-outcome.json"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/FillChanged" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
         }
       }
     }
@@ -5762,6 +5950,37 @@
           "personEdited": {
             "type": "boolean",
             "description": "This fill has at least one person edit."
+          },
+          "delegated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DelegatedHold"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set after a delegated click. Asking is the outcome question."
+          }
+        }
+      },
+      "DelegatedHold": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asking",
+          "finish",
+          "unsent"
+        ],
+        "properties": {
+          "asking": {
+            "type": "boolean"
+          },
+          "finish": {
+            "type": "boolean"
+          },
+          "unsent": {
+            "type": "boolean"
           }
         }
       },
@@ -6869,6 +7088,50 @@
           "message": {
             "type": "string"
           }
+        }
+      },
+      "DelegatedOutcomeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["answer"],
+        "properties": {
+          "answer": {
+            "type": "string",
+            "enum": ["yes", "not_yet", "did_not"]
+          }
+        }
+      },
+      "DelegatedOutcomeResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok"],
+        "properties": {
+          "ok": { "type": "boolean" }
+        }
+      },
+      "FinishHandRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["width", "height"],
+        "properties": {
+          "width": { "type": "integer", "minimum": 320, "maximum": 1600 },
+          "height": { "type": "integer", "minimum": 200, "maximum": 1600 }
+        }
+      },
+      "FinishHandResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["control"],
+        "properties": {
+          "control": { "type": "string" }
+        }
+      },
+      "FinishControlRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["control"],
+        "properties": {
+          "control": { "type": "string" }
         }
       }
     },

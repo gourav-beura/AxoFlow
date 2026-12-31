@@ -2,7 +2,7 @@
 // you press Submit in the employer's page yourself (docs/adr/0065-take-over.md).
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { cancelAsk, confirmAsk, controlFill, fillAnswers, fillJob, fillMatches, getDelegatedSubmit, getFill, handBack, shareControl, startAsk, type Failure } from "../../api/client.ts";
+import { answerDelegated, cancelAsk, confirmAsk, controlFill, fillAnswers, fillJob, fillMatches, getDelegatedSubmit, getFill, handBack, shareControl, startAsk, startFinish, type Failure } from "../../api/client.ts";
 import type { AskConfirm, DelegatedSubmit, Fill, FillOffer, FillRow, FillSession, FormInput, Job } from "../../api/types.ts";
 import { isRunning, kickFills } from "../../components/fills.ts";
 import { useKeptPress } from "../../components/fillsFocus.ts";
@@ -265,7 +265,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   const offered = session.canTakeOver && !mine;
   // Fill again follows the offer, and after a take-over that closed with nothing sent or that you said did not go
   // through: a shortlisted job is queued again until it is re-released, and must still be offered (AC11, AC14).
-  const again = !offered && (fill.offer === "can_start"
+  const again = session.delegated == null && !offered && (fill.offer === "can_start"
     || (over && taken !== null && fill.offer !== "answer_first"));
   const primary = primaryButton(session, again);
   const needs = state === "needs_you" && session.reason !== null ? NEEDS[session.reason] : undefined;
@@ -330,6 +330,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
     && !mine
     && !busy
     && askConfirm === undefined
+    && session.delegated == null
     && (submitSetting.mode === "dry_run" || (submitSetting.mode === "on" && submitSetting.masterOn));
 
   async function openAsk(): Promise<void> {
@@ -351,6 +352,19 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
     setAskConfirm(undefined);
     if (outcome.ok) setAskNote(outcome.value.message);
     else setAskNote("Submit was not clicked. The form did not match.");
+    live.reload();
+  }
+
+  async function answerWent(answer: "yes" | "not_yet" | "did_not"): Promise<void> {
+    const outcome = await answerDelegated(jobId, { answer }, { signal: new AbortController().signal });
+    if (!outcome.ok) setAskNote("Couldn’t save your answer. Try again.");
+    live.reload();
+  }
+
+  async function finishByHand(): Promise<void> {
+    const outcome = await startFinish(jobId, { width: 1280, height: 800 }, { signal: new AbortController().signal });
+    if (outcome.ok) setAskNote("Finish the code or CAPTCHA by hand.");
+    else setAskNote("The form could not be handed over.");
     live.reload();
   }
 
@@ -415,6 +429,23 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
       ) : null}
       {shareNote === undefined ? null : <p role="alert" className="small">{shareNote}</p>}
       {askNote === undefined ? null : <p role="status" className="small">{askNote}</p>}
+      {session.delegated?.unsent ? <p role="status" className="small">Nothing was sent.</p> : null}
+      {session.delegated?.finish ? (
+        <div className="note" role="group" aria-label="Finish by hand">
+          <p>Finish the code or CAPTCHA by hand. AxoFlow will not click Submit again.</p>
+          <button type="button" className="btn pri" onClick={() => { void finishByHand(); }}>Finish by hand</button>
+        </div>
+      ) : null}
+      {session.delegated?.asking ? (
+        <section className="card cardp stack ask" aria-label="Did the application go through?">
+          <h2 className="h">Did the application go through?</h2>
+          <div className="row wrap">
+            <button type="button" className="btn pri" onClick={() => { void answerWent("yes"); }}>Yes</button>
+            <button type="button" className="btn sec" onClick={() => { void answerWent("not_yet"); }}>Not yet</button>
+            <button type="button" className="btn ghost" onClick={() => { void answerWent("did_not"); }}>It didn&rsquo;t go through</button>
+          </div>
+        </section>
+      ) : null}
       {askConfirm === undefined ? null : (
         <div className="note" role="dialog" aria-labelledby="ask-confirm-title">
           <p id="ask-confirm-title"><b>{askConfirm.message}</b></p>

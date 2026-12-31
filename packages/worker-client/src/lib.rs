@@ -332,6 +332,17 @@ pub struct Inspect {
     pub submits: u32,
 }
 
+/// What the worker reports after the one Submit click. No typed value.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ClickOutcome {
+    pub clicked: bool,
+    pub sends: Sends,
+    pub proved_unsent: bool,
+    pub code: bool,
+    pub captcha: bool,
+}
+
 /// Where one fill stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
@@ -921,6 +932,24 @@ impl Worker {
         )
         .await?;
         Ok(())
+    }
+
+    /// Clicks Submit once on a held form. The backend has already saved `submitting`.
+    pub async fn submit(&self, id: &str) -> Result<ClickOutcome, Error> {
+        let path = format!("fills/{}/submit", checked_id(id)?);
+        let response = self
+            .send(Method::POST, &path, Some(json!({})), PERSON_LIMIT)
+            .await?;
+        parsed::<ClickOutcome>(response).await
+    }
+
+    /// Hands the same browser to the person after a code or CAPTCHA. Does not take the form over.
+    pub async fn finish_hands(
+        &self,
+        id: &str,
+        size: hands::Size,
+    ) -> Result<(String, hands::Feedback), Error> {
+        self.finish_claim(id, size).await
     }
 
     /// Ends a fill. It succeeds also when the fill has already ended.

@@ -39,6 +39,8 @@ export interface Timings {
   hold: number;
   /** How long a taken-over browser may stand with no input. The backend ends it sooner. */
   idle: number;
+  /** How long the agent's click lift may last. Hard limit 30 seconds. */
+  clickLift: number;
 }
 
 export const TIMINGS: Timings = {
@@ -59,6 +61,7 @@ export const TIMINGS: Timings = {
   lease: 20_000,
   hold: 31 * 60_000,
   idle: 61 * 60_000,
+  clickLift: 30_000,
 };
 
 export interface Setup {
@@ -168,6 +171,11 @@ export class Fill {
   private personBusy = false;
   /** Ask or the dry-run check holds the form: the agent does not fill. */
   private askHold = false;
+  /** The agent's one Submit click has been tried. Never a second click. */
+  private clicked = false;
+  /** After the click, the person may finish a code or CAPTCHA by hand. */
+  private finishing = false;
+  private clickTimer: ReturnType<typeof setTimeout> | undefined;
   /** A CAPTCHA stopped a person fill. `planned` is not that interruption. */
   private personInterrupted = false;
   /** The person has shared control. Filling code types and clicks nothing. */
@@ -281,7 +289,7 @@ export class Fill {
     page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
     page.on("crash", () => void this.end("browser_crashed"));
     page.on("response", (response) => {
-      if (this.lift.taken) this.lift.answered(response.request().method(), response.url(), response.status());
+      if (this.lift.held) this.lift.answered(response.request().method(), response.url(), response.status());
     });
     // A page that a submit opens starts blocked, as every page does.
     page.on("framenavigated", (frame) => {
@@ -341,9 +349,9 @@ export class Fill {
       if (
         !requestAllowed(hosts, request.method(), url) &&
         !uploading() &&
-        !(this.lift.taken && this.lift.permits(request.method(), url))
+        !(this.lift.held && this.lift.permits(request.method(), url))
       ) {
-        if (this.lift.taken) this.lift.refused(request.method(), url);
+        if (this.lift.held) this.lift.refused(request.method(), url);
         if (listed(parse(url)?.hostname ?? "", hosts.checks)) this.checkAsked = true;
         if (request.isNavigationRequest()) this.turnedAway += 1;
         await route.abort("blockedbyclient");
@@ -356,7 +364,7 @@ export class Fill {
         const stays =
           frame.page() !== this.page ||
           (this.formRead &&
-            !(this.lift.taken && this.lift.navigable(url)) &&
+            !(this.lift.held && this.lift.navigable(url)) &&
             (frame === main ||
               !(isCaptchaUrl(hosts, url) && (frame.url() === "" || frame.url() === "about:blank" || isCaptchaUrl(hosts, frame.url())))));
         if (stays) {
@@ -614,7 +622,7 @@ export class Fill {
   }
 
   plan(plan: Plan): "form_changed" | "already_planned" | null {
-    if (plan.formVersion !== this.formVersion || this.isOver() || this.lift.taken || this.personBusy || this.sharing || this.askHold) {
+    if (plan.formVersion !== this.formVersion || this.isOver() || this.lift.held || this.personBusy || this.sharing || this.askHold) {
       return "form_changed";
     }
     if (this.planned) return "already_planned";
@@ -952,7 +960,7 @@ export class Fill {
 
   control(action: Action): boolean {
     // Nothing but Stop leaves a take-over. Shared control also keeps the agent paused.
-    if ((this.lift.taken || this.sharing) && action !== "stop") return false;
+    if ((this.lift.held || this.sharing) && action !== "stop") return false;
     if (action === "finish") {
       if (this.state !== "filled") return false;
       void this.finish();
@@ -985,7 +993,7 @@ export class Fill {
   async personFill(plan: PersonPlan): Promise<"form_changed" | "busy" | null> {
     if (this.personBusy) return "busy";
     if (this.closing !== null || this.released || this.page === null) return "form_changed";
-    if (this.state !== "done" || this.lift.taken || this.sharing) return "form_changed";
+    if (this.state !== "done" || this.lift.held || this.sharing) return "form_changed";
     if (plan.formVersion !== this.formVersion) return "form_changed";
     this.personBusy = true;
     this.personInterrupted = false;
@@ -1045,7 +1053,7 @@ export class Fill {
   async personMatches(asked: { formVersion: number; key: string; query: string }): Promise<Matches | "form_changed" | "busy"> {
     if (this.personBusy) return "busy";
     if (this.closing !== null || this.released || this.page === null) return "form_changed";
-    if (this.state !== "done" || this.lift.taken || this.sharing) return "form_changed";
+    if (this.state !== "done" || this.lift.held || this.sharing) return "form_changed";
     if (asked.formVersion !== this.formVersion) return "form_changed";
     const field = this.fields.find((candidate) => candidate.key === asked.key);
     if (field === undefined || field.control !== "combobox" || field.options.length > 0) return "form_changed";
@@ -1093,7 +1101,7 @@ export class Fill {
     if (page === null) return;
     try {
       await this.settle(page);
-      if (this.released || this.lift.taken) return;
+      if (this.released || this.lift.held) return;
       const form = await within(this.setup.timings.actionLimit, page.evaluate(readForm));
       await this.readMenus(form);
       if (this.current() !== "filling") return;
@@ -1151,7 +1159,7 @@ export class Fill {
    */
   async share(): Promise<{ dropped: boolean } | false> {
     if (this.closing !== null || this.released || this.page === null) return false;
-    if (!this.formRead || this.lift.taken || this.personBusy || this.askHold) return false;
+    if (!this.formRead || this.lift.held || this.personBusy || this.askHold) return false;
     if (this.state === "opening" || this.state === "ended") return false;
     if (this.sharing) return { dropped: false };
     const before = await this.pageMark();
@@ -1241,7 +1249,7 @@ export class Fill {
    */
   async holdAsk(): Promise<boolean> {
     if (this.closing !== null || this.released || this.page === null) return false;
-    if (!this.formRead || this.lift.taken || this.personBusy) return false;
+    if (!this.formRead || this.lift.held || this.personBusy) return false;
     if (this.sharing) {
       const handed = await this.handBack();
       if (!handed) return false;
@@ -1323,6 +1331,118 @@ export class Fill {
     }
   }
 
+  /** The page the Submit click uses. Filling code does not call this. */
+  clickPage(): Page | null {
+    return this.page;
+  }
+
+  clickLimit(): number {
+    return this.setup.timings.actionLimit;
+  }
+
+  readyToClick(): boolean {
+    return this.askHold && !this.clicked && this.page !== null && !this.released && this.lift.agent;
+  }
+
+  markClicked(): void {
+    this.clicked = true;
+  }
+
+  alreadyClicked(): boolean {
+    return this.clicked;
+  }
+
+  sends(): "none" | "sent" | "failed" {
+    return this.lift.sends;
+  }
+
+  /** Lift this browser for the agent's one click. Take-over is not started. */
+  async beginAgentClick(): Promise<boolean> {
+    if (this.closing !== null || this.released || this.page === null) return false;
+    if (!this.askHold || this.lift.taken || this.sharing || this.clicked) return false;
+    this.lift.agent = true;
+    this.lift.renew(this.setup.timings.clickLift);
+    clearTimeout(this.clickTimer);
+    this.clickTimer = setTimeout(() => {
+      if (!this.finishing) {
+        this.lift.stop();
+        this.lift.agent = false;
+        void this.setFrames(false);
+      }
+    }, this.setup.timings.clickLift);
+    await this.setFrames(true);
+    return true;
+  }
+
+  /** After the click: wait a moment for the result page, then keep the browser open. */
+  async afterClick(): Promise<void> {
+    const page = this.page;
+    if (page === null) return;
+    await sleep(Math.min(1000, this.setup.timings.settle));
+    await this.shoot(true);
+  }
+
+  async captchaShowing(): Promise<boolean> {
+    return this.blocked();
+  }
+
+  async codeShowing(): Promise<boolean> {
+    const page = this.page;
+    if (page === null) return false;
+    try {
+      return await page.evaluate(() => {
+        const text = document.body.innerText.toLowerCase();
+        if (/\b(verification|security|one[- ]time|email) code\b/.test(text) || /\benter the code\b/.test(text)) {
+          return true;
+        }
+        return [...document.querySelectorAll("input")].some((node) => {
+          const el = node;
+          const named = el.getAttribute("aria-label") ?? "";
+          const labelled = el.labels?.[0]?.textContent ?? "";
+          const label = `${el.name} ${el.id} ${el.placeholder} ${named} ${labelled}`.toLowerCase();
+          return /\bcode\b/.test(label);
+        });
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  /** Hand the same browser to the person for a code or CAPTCHA. The agent does not click again. */
+  async beginFinish(): Promise<boolean> {
+    if (this.page === null || this.released || this.lift.taken) return false;
+    this.finishing = true;
+    this.lift.agent = true;
+    return this.renewFinish();
+  }
+
+  private async renewFinish(): Promise<boolean> {
+    if (!this.finishing || this.page === null) return false;
+    const { lease, hold } = this.setup.timings;
+    const lifted = this.lift.active;
+    this.lift.renew(lease);
+    clearTimeout(this.holding);
+    clearTimeout(this.lapse);
+    this.lapse = setTimeout(() => {
+      this.lift.stop();
+      this.upload.close();
+      void this.setFrames(false);
+      this.holding = setTimeout(() => void this.end("parked"), hold);
+    }, lease);
+    if (this.idling === undefined) this.used();
+    if (!lifted) await this.setFrames(true);
+    return true;
+  }
+
+  /** Put the agent's lift back. Finish-by-hand keeps its own lease. */
+  async endAgentClick(): Promise<void> {
+    if (this.finishing) return;
+    clearTimeout(this.clickTimer);
+    this.lift.stop();
+    this.lift.agent = false;
+    await this.setFrames(false);
+  }
+
   /**
    * The user takes over, from a state where the worker is not working in the page: it needs them, is paused, or has
    * finished. Nothing but closing leaves it. Everything the worker could still do is stopped before the lift can start,
@@ -1330,7 +1450,7 @@ export class Fill {
    */
   async takeOver(): Promise<boolean> {
     if (this.closing !== null || this.released || this.page === null) return false;
-    if (this.personBusy || this.sharing) return false;
+    if (this.personBusy || this.sharing || this.lift.agent) return false;
     if (this.state === "taken_over") return true;
     if (this.state !== "needs_you" && this.state !== "paused" && this.state !== "done") return false;
     this.state = "taken_over";
@@ -1352,6 +1472,7 @@ export class Fill {
   get seat(): { page: Page; upload: UploadWindow } | null {
     if (this.page === null) return null;
     if (this.state === "taken_over" && this.lift.active) return { page: this.page, upload: this.upload };
+    if (this.finishing && this.lift.active) return { page: this.page, upload: this.upload };
     if (this.sharing && this.shareLive) return { page: this.page, upload: this.upload };
     return null;
   }
@@ -1363,6 +1484,7 @@ export class Fill {
   /** The user's page is there: the lift holds for one more lease. */
   async renew(): Promise<boolean> {
     if (this.sharing) return this.keepShare();
+    if (this.finishing) return this.renewFinish();
     if (this.state !== "taken_over" || !this.lift.taken) return false;
     const { lease, hold } = this.setup.timings;
     const lifted = this.lift.active;
@@ -1506,6 +1628,7 @@ export class Fill {
       clearTimeout(this.idling);
       clearTimeout(this.shareLapse);
       clearTimeout(this.shareHolding);
+      clearTimeout(this.clickTimer);
       this.lift.stop();
       await this.stopStream();
       await within(5000, this.launched?.close() ?? Promise.resolve()).catch(() => undefined);

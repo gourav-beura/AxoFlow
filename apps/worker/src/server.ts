@@ -8,6 +8,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Fill, Setup } from "./fill.ts";
 import { Fills } from "./fills.ts";
 import { Hands, parseBatch, parseFile, parseSize } from "./hands.ts";
+import { clickSubmit } from "./submit.ts";
 import { isFormAddress } from "./hosts.ts";
 import type { Health } from "./walls.ts";
 import type { Action, Compare, EndReason, Note, PersonPlan, Plan, Value } from "./types.ts";
@@ -265,7 +266,7 @@ export function createWorker(options: Options): Worker {
     }
     const fill = fills.get(parts[1] ?? "");
     const action = parts[2];
-    if (fill === undefined || parts.length > (action === "hands" || action === "share" ? 4 : 3)) {
+    if (fill === undefined || parts.length > (action === "hands" || action === "share" || action === "finish-hands" ? 4 : 3)) {
       fail(response, 404, "not_found");
       return;
     }
@@ -323,6 +324,18 @@ export function createWorker(options: Options): Worker {
       if (!oneOf(wanted, ACTIONS)) fail(response, 400, "invalid");
       else if (!fill.control(wanted)) fail(response, 409, "state");
       else send(response, 200, fill.report());
+    } else if (action === "submit" && method === "POST") {
+      if (!(await fill.beginAgentClick())) {
+        fail(response, 409, "form_changed");
+        return;
+      }
+      const outcome = await clickSubmit(fill);
+      if (outcome.code || outcome.captcha) await fill.beginFinish();
+      else if (outcome.provedUnsent) await fill.endAgentClick();
+      send(response, 200, outcome);
+    } else if (action === "finish-hands") {
+      if (method !== "POST") fail(response, 404, "not_found");
+      else await finishHands(request, response, fill, parts[3]);
     } else if (action === "inspect" && method === "GET") {
       const seen = await fill.inspect();
       if (seen === null) fail(response, 409, "form_changed");
@@ -408,6 +421,52 @@ export function createWorker(options: Options): Worker {
     }
     send(response, 200, { ...claimed, dropped });
   };
+  /** Finish-by-hand after the agent's click: the same input door as take-over, without taking the form over. */
+  const finishHands = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+    fill: Fill,
+    what: string | undefined,
+  ): Promise<void> => {
+    if (what === undefined) {
+      const size = parseSize(await body(request));
+      if (size === null) {
+        fail(response, 400, "invalid");
+        return;
+      }
+      if (!(await fill.beginFinish())) {
+        fail(response, 409, "state");
+        return;
+      }
+      const hands = seats.get(fill) ?? new Hands(fill);
+      seats.set(fill, hands);
+      send(response, 200, await hands.claim(size));
+      return;
+    }
+    const hands = seats.get(fill);
+    const sent = await body(request, what === "file" ? PLAN_LIMIT : INPUT_LIMIT);
+    if (what === "renew") {
+      const control = members(sent, ["control"])?.["control"];
+      if (typeof control !== "string") fail(response, 400, "invalid");
+      else if (hands?.holds(control) !== true) fail(response, 409, "control");
+      else {
+        const state = await hands.renew();
+        if (state === null) fail(response, 409, "state");
+        else send(response, 200, state);
+      }
+      return;
+    }
+    const wanted = what === "input" ? parseBatch(sent) : what === "file" ? parseFile(sent) : undefined;
+    if (wanted === undefined) fail(response, 404, "not_found");
+    else if (wanted === null) fail(response, 400, "invalid");
+    else if (hands?.holds(wanted.control) !== true) fail(response, 409, "control");
+    else {
+      const outcome = "events" in wanted ? await hands.input(wanted) : await hands.attach(wanted);
+      if (typeof outcome === "string") fail(response, outcome === "kind" ? 422 : 409, outcome);
+      else send(response, 200, outcome);
+    }
+  };
+
   /** The user's take-over: taking it, renewing it, their input and their file (docs/adr/0065-take-over.md). */
   const takeOver = async (
     request: IncomingMessage,

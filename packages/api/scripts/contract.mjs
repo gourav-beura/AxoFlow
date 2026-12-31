@@ -60,6 +60,10 @@ const EXPECTED_OPERATIONS = {
   "post /api/jobs/{id}/fill/ask": "startAsk",
   "post /api/jobs/{id}/fill/ask/confirm": "confirmAsk",
   "post /api/jobs/{id}/fill/ask/cancel": "cancelAsk",
+  "post /api/jobs/{id}/fill/delegated-outcome": "delegatedOutcome",
+  "post /api/jobs/{id}/fill/finish": "finishHand",
+  "post /api/jobs/{id}/fill/finish/renew": "finishRenew",
+  "post /api/jobs/{id}/fill/finish/input": "finishInput",
 };
 
 const ACTIONS_NEEDING_STAGE_RULES = ["send-back", "skip", "save", "pause", "resume"];

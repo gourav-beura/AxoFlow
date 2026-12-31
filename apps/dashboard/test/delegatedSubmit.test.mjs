@@ -73,6 +73,20 @@ test("Profile holds the real delegated-submit setting", async () => {
   await page.unmount();
 });
 
+test("after a click the Live tab asks whether the application went through", async () => {
+  const page = await app.mount(`/jobs/${ID}?tab=live`);
+  await page.answer(`/api/jobs/${ID}`, 200, application);
+  await page.answer(`/api/jobs/${ID}/fill`, 200, {
+    ...fill,
+    session: { ...fill.session, delegated: { asking: true, finish: false, unsent: false } },
+  });
+  await page.answer("/api/delegated-submit", 200, { mode: "on", masterOn: false });
+  assert.match(page.doc.body.textContent, /Did the application go through\?/);
+  assert.equal(page.button("Ask AxoFlow to submit"), undefined);
+  assert.equal(page.button("Fill again"), undefined);
+  await page.unmount();
+});
+
 test("a sample build has no Ask, no dry-run check and no setting write", () => {
   const job = samples.html(`/jobs/${ID}?tab=live`);
   assert.doesNotMatch(visibleText(job), /Ask AxoFlow to submit|Check the form \(dry run\)/);

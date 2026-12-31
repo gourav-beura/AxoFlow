@@ -26,7 +26,7 @@ export interface Hosts {
    * ever reaches it.
    */
   readonly upload?: Rule & { readonly max: number };
-  /** The hosts a submit is expected to use. Only the lift of a take-over lets a send reach them. */
+  /** The hosts a submit is expected to use. Only a take-over lift or the agent's timed click lets a send reach them. */
   readonly send?: readonly string[];
   /** Names that a test points at its own server. Empty in production. */
   readonly map: Readonly<Record<string, string>>;
@@ -199,13 +199,15 @@ const READS = ["GET", "HEAD", "OPTIONS"];
 export type Sends = "none" | "sent" | "failed";
 
 /**
- * The lift of a take-over (docs/adr/0065-take-over.md): while the user is in control and their page renews it, a send may
- * go to the two hosts a submit uses, and the page may navigate there. It ends by itself at the end of its lease. It
- * also remembers what left, and the last host that was refused.
+ * The lift of a take-over (docs/adr/0065-take-over.md) or of the agent's one click (docs/adr/0079-delegated-submit-click.md):
+ * while it holds, a send may go to the two hosts a submit uses, and the page may navigate there. It ends by itself at
+ * the end of its lease. It also remembers what left, and the last host that was refused.
  */
 export class Lift {
   /** Set once, when the user takes over, and never unset. */
   taken = false;
+  /** Set for the agent's timed click, and for finish-by-hand after that click. */
+  agent = false;
   sends: Sends = "none";
   blocked: string | null = null;
   private until = 0;
@@ -215,8 +217,13 @@ export class Lift {
     this.hosts = hosts;
   }
 
+  /** Whether a take-over or the agent's click may lift a block. */
+  get held(): boolean {
+    return this.taken || this.agent;
+  }
+
   get active(): boolean {
-    return this.taken && Date.now() < this.until;
+    return this.held && Date.now() < this.until;
   }
 
   renew(lease: number): void {
@@ -250,13 +257,13 @@ export class Lift {
 
   /** The status that a send was answered with. */
   answered(method: string, url: string, status: number): void {
-    if (!this.taken || READS.includes(method) || !this.sendHost(url)) return;
+    if (!this.held || READS.includes(method) || !this.sendHost(url)) return;
     this.sends = status >= 400 ? "failed" : "sent";
   }
 
   /** A send that was refused because its host is none of the two. Only the name is kept. */
   refused(method: string, url: string): void {
-    if (!this.taken || READS.includes(method) || this.sendHost(url)) return;
+    if (!this.held || READS.includes(method) || this.sendHost(url)) return;
     this.blocked = parse(url)?.hostname ?? null;
   }
 }

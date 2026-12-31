@@ -209,6 +209,22 @@ export function cancelAsk(
   return save<Fill>(`${fillPath(id)}/ask/cancel`, body, "Fill", options);
 }
 
+export function answerDelegated(
+  id: string,
+  body: { answer: "yes" | "not_yet" | "did_not" },
+  options: RequestOptions,
+): Promise<SaveOutcome<{ ok: boolean }>> {
+  return save<{ ok: boolean }>(`${fillPath(id)}/delegated-outcome`, body, "DelegatedOutcomeResult", options);
+}
+
+export function startFinish(
+  id: string,
+  body: { width: number; height: number },
+  options: RequestOptions,
+): Promise<SaveOutcome<{ control: string }>> {
+  return save<{ control: string }>(`${fillPath(id)}/finish`, body, "FinishHandResult", options);
+}
+
 export function getAnswers(
   options: RequestOptions,
 ): Promise<Outcome<AnswersResponse>> {

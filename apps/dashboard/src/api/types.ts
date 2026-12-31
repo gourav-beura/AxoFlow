@@ -41,6 +41,7 @@ export type FillSession = {
   canShare: boolean;
   share: ShareState | null;
   personEdited: boolean;
+  delegated?: DelegatedHold | null;
 };
 
 export type Fill = {
@@ -638,6 +639,33 @@ export type AskResult = {
   clicked: boolean;
   dryRun: boolean;
   message: string;
+};
+
+export type DelegatedHold = {
+  asking: boolean;
+  finish: boolean;
+  unsent: boolean;
+};
+
+export type DelegatedOutcomeRequest = {
+  answer: "yes" | "not_yet" | "did_not";
+};
+
+export type DelegatedOutcomeResult = {
+  ok: boolean;
+};
+
+export type FinishHandRequest = {
+  width: number;
+  height: number;
+};
+
+export type FinishHandResult = {
+  control: string;
+};
+
+export type FinishControlRequest = {
+  control: string;
 };
 
 export type LoginRequest = {

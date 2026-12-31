@@ -1,12 +1,12 @@
-//! Ask AxoFlow to submit, and the dry-run check (docs/adr/0078-delegated-submit-gate.md). This job
-//! runs the gate and never clicks Submit. The master switch ships off. Typed values stay in memory
+//! Ask AxoFlow to submit, the dry-run check, and the one click (docs/adr/0078-delegated-submit-gate.md,
+//! docs/adr/0079-delegated-submit-click.md). The master switch ships off. Typed values stay in memory
 //! and are not logged.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axoflow_db::{FillJob, Owner, Store};
+use axoflow_db::{DelegatedAnswer, FillJob, Owner, Store};
 use axoflow_pipeline::stage::Stage;
 use axoflow_worker_client::Inspect;
 use axum::Extension;
@@ -43,6 +43,13 @@ pub(crate) fn routes(store: Store, access: Arc<Access>) -> axum::Router {
         .route("/api/jobs/{id}/fill/ask", post(start_ask))
         .route("/api/jobs/{id}/fill/ask/confirm", post(confirm_ask))
         .route("/api/jobs/{id}/fill/ask/cancel", post(cancel_ask))
+        .route(
+            "/api/jobs/{id}/fill/delegated-outcome",
+            post(delegated_outcome),
+        )
+        .route("/api/jobs/{id}/fill/finish", post(finish_hand))
+        .route("/api/jobs/{id}/fill/finish/renew", post(finish_renew))
+        .route("/api/jobs/{id}/fill/finish/input", post(finish_input))
         .with_state(Arc::new(Shared { store, access }))
 }
 
@@ -154,6 +161,13 @@ async fn start_ask(
     }
     if let Some(reason) = refuse_job(&job, dry_run) {
         return refusal(StatusCode::CONFLICT, "fill_changed", reason);
+    }
+    if !dry_run && shared.store.delegated_started(id).await.unwrap_or(true) {
+        return refusal(
+            StatusCode::CONFLICT,
+            "fill_changed",
+            "This job may already have been sent.",
+        );
     }
     if !dry_run {
         match shared.store.settings().await {
@@ -332,15 +346,14 @@ async fn confirm_ask(
         .list()
         .of_session(session)
         .is_some_and(|entry| entry.ask_from_share);
-    let _ = inner.worker.ask_release(&worker_id, false).await;
-    if let Some(entry) = inner.list().of_session(session) {
-        entry.ask_hold = false;
-        entry.ask_snapshot = None;
-        entry.ask_from_share = false;
-        let _ = from_share;
-    }
-    let _ = (job, master_of(master));
+    let _ = from_share;
     if let Some(reason) = doubt {
+        let _ = inner.worker.ask_release(&worker_id, false).await;
+        if let Some(entry) = inner.list().of_session(session) {
+            entry.ask_hold = false;
+            entry.ask_snapshot = None;
+            entry.ask_from_share = false;
+        }
         return json_response(
             StatusCode::OK,
             &json!({
@@ -351,16 +364,152 @@ async fn confirm_ask(
             }),
         );
     }
+    if snapshot.dry_run {
+        let _ = inner.worker.ask_release(&worker_id, false).await;
+        if let Some(entry) = inner.list().of_session(session) {
+            entry.ask_hold = false;
+            entry.ask_snapshot = None;
+            entry.ask_from_share = false;
+        }
+        return json_response(
+            StatusCode::OK,
+            &json!({
+                "passed": true,
+                "clicked": false,
+                "dryRun": true,
+                "message": "Dry run: checked, Submit not clicked.",
+            }),
+        );
+    }
+    let mode = match shared.store.delegated_submit(&owner).await {
+        Ok(mode) => mode,
+        Err(_) => return internal("the setting"),
+    };
+    if mode != "on" || !master_of(master) {
+        let _ = inner.worker.ask_release(&worker_id, false).await;
+        if let Some(entry) = inner.list().of_session(session) {
+            entry.ask_hold = false;
+            entry.ask_snapshot = None;
+            entry.ask_from_share = false;
+        }
+        return json_response(
+            StatusCode::OK,
+            &json!({
+                "passed": true,
+                "clicked": false,
+                "dryRun": false,
+                "message": "The form matches. Submit was not clicked.",
+            }),
+        );
+    }
+    if shared
+        .store
+        .delegated_start_submitting(&owner, id)
+        .await
+        .is_err()
+    {
+        let _ = inner.worker.ask_release(&worker_id, false).await;
+        if let Some(entry) = inner.list().of_session(session) {
+            entry.ask_hold = false;
+            entry.ask_snapshot = None;
+            entry.ask_from_share = false;
+        }
+        return refusal(
+            StatusCode::CONFLICT,
+            "fill_changed",
+            "Submit was not clicked. Submitting could not be saved.",
+        );
+    }
+    let outcome = inner.worker.submit(&worker_id).await;
+    if let Some(entry) = inner.list().of_session(session) {
+        entry.ask_snapshot = None;
+        entry.ask_from_share = false;
+    }
+    let Ok(outcome) = outcome else {
+        let _ = shared.store.delegated_unknown(id).await;
+        if let Some(entry) = inner.list().of_session(session) {
+            entry.ask_hold = false;
+            entry.delegated = Some(crate::fill::DelegatedHold {
+                asking: true,
+                finish: false,
+                unsent: false,
+            });
+        }
+        return json_response(
+            StatusCode::OK,
+            &json!({
+                "passed": true,
+                "clicked": false,
+                "dryRun": false,
+                "message": "Did the application go through?",
+            }),
+        );
+    };
+    if outcome.code {
+        let _ = shared.store.delegated_code_needed(id).await;
+        let _ = axoflow_db::note_share(
+            &shared.store,
+            &owner,
+            id,
+            "waiting_code",
+            "axoflow",
+            "The form asked for a code.",
+        )
+        .await;
+    }
+    if outcome.proved_unsent && !outcome.code && !outcome.captcha {
+        let _ = shared.store.delegated_unsent(id).await;
+        let _ = inner.worker.ask_release(&worker_id, false).await;
+        if let Some(entry) = inner.list().of_session(session) {
+            entry.ask_hold = false;
+            entry.delegated = Some(crate::fill::DelegatedHold {
+                asking: false,
+                finish: false,
+                unsent: true,
+            });
+        }
+        return json_response(
+            StatusCode::OK,
+            &json!({
+                "passed": true,
+                "clicked": outcome.clicked,
+                "dryRun": false,
+                "message": "Nothing was sent.",
+            }),
+        );
+    }
+    let finish = outcome.code || outcome.captcha;
+    if !finish {
+        let _ = shared.store.delegated_unknown(id).await;
+        let _ = axoflow_db::note_share(
+            &shared.store,
+            &owner,
+            id,
+            "submit_asked",
+            "axoflow",
+            "Did the application go through?",
+        )
+        .await;
+    }
+    if let Some(entry) = inner.list().of_session(session) {
+        entry.ask_hold = finish;
+        entry.delegated = Some(crate::fill::DelegatedHold {
+            asking: !finish,
+            finish,
+            unsent: false,
+        });
+    }
+    let _ = job;
     json_response(
         StatusCode::OK,
         &json!({
             "passed": true,
-            "clicked": false,
-            "dryRun": snapshot.dry_run,
-            "message": if snapshot.dry_run {
-                "Dry run: checked, Submit not clicked."
+            "clicked": outcome.clicked,
+            "dryRun": false,
+            "message": if finish {
+                "Finish the code or CAPTCHA by hand."
             } else {
-                "The form matches. Submit was not clicked."
+                "Did the application go through?"
             },
         }),
     )
@@ -549,6 +698,204 @@ fn confirm_json(id: &str, inspect: &Inspect, dry_run: bool) -> Value {
             "AxoFlow will check this form and click Submit once. This cannot be undone."
         },
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OutcomeBody {
+    answer: String,
+}
+
+async fn delegated_outcome(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let body = match accept::<OutcomeBody>(&shared.access, request, SMALL).await {
+        Ok(body) => body,
+        Err(answer) => return answer,
+    };
+    let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
+        return not_found();
+    };
+    let answer = match body.answer.as_str() {
+        "yes" => DelegatedAnswer::Yes,
+        "not_yet" => DelegatedAnswer::NotYet,
+        "did_not" => DelegatedAnswer::No,
+        _ => return invalid("The request is not valid."),
+    };
+    if shared
+        .store
+        .delegated_outcome(&owner, id, answer)
+        .await
+        .is_err()
+    {
+        return refusal(
+            StatusCode::CONFLICT,
+            "wrong_stage",
+            "This job is not in a stage where you can do that.",
+        );
+    }
+    if answer != DelegatedAnswer::NotYet {
+        let filling = filling_of(filling);
+        if let Some(inner) = filling.0.as_ref()
+            && let Some(entry) = inner.list().of_job(owner.account_id, id)
+        {
+            entry.delegated = None;
+            entry.ask_hold = false;
+        }
+    }
+    json_response(StatusCode::OK, &json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FinishSize {
+    width: u32,
+    height: u32,
+}
+
+async fn finish_hand(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let body = match accept::<FinishSize>(&shared.access, request, SMALL).await {
+        Ok(body) => body,
+        Err(answer) => return answer,
+    };
+    let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
+        return not_found();
+    };
+    let filling = filling_of(filling);
+    let Some(inner) = filling.0.as_ref() else {
+        return changed();
+    };
+    let worker_id = {
+        let mut list = inner.list();
+        let Some(entry) = list.of_job(owner.account_id, id) else {
+            return changed();
+        };
+        if !entry.delegated.as_ref().is_some_and(|hold| hold.finish) {
+            return changed();
+        }
+        entry.worker_id.clone().unwrap_or_default()
+    };
+    let size = axoflow_worker_client::Size {
+        width: body.width,
+        height: body.height,
+    };
+    match inner.worker.finish_hands(&worker_id, size).await {
+        Ok((control, _)) => {
+            if let Some(entry) = inner.list().of_job(owner.account_id, id) {
+                if let Some(hold) = entry.delegated.as_mut() {
+                    hold.finish = true;
+                }
+                entry.finish_control = Some(control.clone());
+            }
+            json_response(StatusCode::OK, &json!({ "control": control }))
+        }
+        Err(_) => changed(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FinishControl {
+    control: String,
+}
+
+async fn finish_renew(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let body = match accept::<FinishControl>(&shared.access, request, SMALL).await {
+        Ok(body) => body,
+        Err(answer) => return answer,
+    };
+    let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
+        return not_found();
+    };
+    let filling = filling_of(filling);
+    let Some(inner) = filling.0.as_ref() else {
+        return changed();
+    };
+    let worker_id = {
+        let mut list = inner.list();
+        let Some(entry) = list.of_job(owner.account_id, id) else {
+            return changed();
+        };
+        if entry.finish_control.as_deref() != Some(body.control.as_str()) {
+            return changed();
+        }
+        entry.worker_id.clone().unwrap_or_default()
+    };
+    match inner.worker.finish_renew(&worker_id, &body.control).await {
+        Ok(_) => json_response(StatusCode::OK, &json!({ "ok": true })),
+        Err(_) => changed(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FinishInput {
+    control: String,
+    seq: u64,
+    seen: axoflow_worker_client::Size,
+    events: Vec<axoflow_worker_client::Input>,
+}
+
+async fn finish_input(
+    State(shared): State<Arc<Shared>>,
+    Extension(owner): Extension<Owner>,
+    filling: Option<Extension<Filling>>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let body = match accept::<FinishInput>(&shared.access, request, 128 * 1024).await {
+        Ok(body) => body,
+        Err(answer) => return answer,
+    };
+    let Some(id) = path.ok().and_then(|Path(text)| canonical_id(&text)) else {
+        return not_found();
+    };
+    let filling = filling_of(filling);
+    let Some(inner) = filling.0.as_ref() else {
+        return changed();
+    };
+    let (worker_id, control) = {
+        let mut list = inner.list();
+        let Some(entry) = list.of_job(owner.account_id, id) else {
+            return changed();
+        };
+        let Some(control) = entry.finish_control.clone() else {
+            return changed();
+        };
+        if control != body.control {
+            return changed();
+        }
+        (entry.worker_id.clone().unwrap_or_default(), control)
+    };
+    let batch = axoflow_worker_client::Batch {
+        seq: body.seq,
+        seen: body.seen,
+        events: body.events,
+    };
+    match inner
+        .worker
+        .finish_input(&worker_id, &control, &batch)
+        .await
+    {
+        Ok(_) => json_response(StatusCode::OK, &json!({ "ok": true })),
+        Err(_) => changed(),
+    }
 }
 
 fn snapshot_id() -> String {

@@ -181,6 +181,52 @@ impl Worker {
         self.send(Method::POST, &path, Some(body), limit).await
     }
 
+    async fn finish_call(
+        &self,
+        id: &str,
+        what: &str,
+        body: Value,
+        limit: std::time::Duration,
+    ) -> Result<reqwest::Response, Error> {
+        let path = format!("fills/{}/finish-hands{what}", checked_id(id)?);
+        self.send(Method::POST, &path, Some(body), limit).await
+    }
+
+    pub(crate) async fn finish_claim(
+        &self,
+        id: &str,
+        size: Size,
+    ) -> Result<(String, Feedback), Error> {
+        let body = json!({ "width": size.width, "height": size.height });
+        let claimed: Claimed = parsed(self.finish_call(id, "", body, PLAN_LIMIT).await?).await?;
+        let feedback = Feedback {
+            boxes: claimed.boxes,
+            menu: claimed.menu,
+            file: claimed.file,
+        };
+        Ok((claimed.control, feedback))
+    }
+
+    pub async fn finish_renew(&self, id: &str, control: &str) -> Result<Feedback, Error> {
+        let body = json!({ "control": control });
+        parsed(self.finish_call(id, "/renew", body, CALL_LIMIT).await?).await
+    }
+
+    pub async fn finish_input(
+        &self,
+        id: &str,
+        control: &str,
+        batch: &Batch,
+    ) -> Result<Feedback, Error> {
+        let body = json!({
+            "control": control,
+            "seq": batch.seq,
+            "seen": batch.seen,
+            "events": batch.events,
+        });
+        parsed(self.finish_call(id, "/input", body, PLAN_LIMIT).await?).await
+    }
+
     /// The person takes shared control. Blocks stay on. `dropped` is true when a taking click was not forwarded.
     pub async fn share(
         &self,

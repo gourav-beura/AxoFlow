@@ -131,7 +131,8 @@ describe("nothing can be submitted", () => {
       if (file === "hands.ts") continue;
       // The worker writes the lift onto the page's guard; that assignment is not a click or a key.
       const source = readFileSync(new URL(file, folder), "utf8");
-      if (file !== "choose.ts") assert.doesNotMatch(source, /\b(click|selectOption|setInputFiles)\(/, file);
+      // choose.ts clicks menus and choices. submit.ts clicks Submit once (docs/adr/0079-delegated-submit-click.md).
+      if (file !== "choose.ts" && file !== "submit.ts") assert.doesNotMatch(source, /\b(click|selectOption|setInputFiles)\(/, file);
       assert.doesNotMatch(source, /\.(dblclick|tap|press|setChecked|uncheck|dispatchEvent)\(|keyboard\.|mouse\.|dispatchKeyEvent|dispatchMouseEvent|["']Enter["']|force\s*:/, file);
     }
   });

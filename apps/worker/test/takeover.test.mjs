@@ -452,9 +452,12 @@ describe("the code", () => {
   it("forwards free input and presses Enter in the input file only, which the filling code does not import", () => {
     const free = /\.keyboard\b|\.mouse\b|insertText|setFiles\(|\.press\(/;
     assert.deepEqual(sources.filter((name) => free.test(read(name))), ["hands.ts"]);
-    for (const name of ["fill.ts", "choose.ts", "page.ts", "gate.ts", "fills.ts"]) {
+    for (const name of ["fill.ts", "choose.ts", "page.ts", "gate.ts", "fills.ts", "submit.ts"]) {
       assert.ok(!read(name).includes("./hands.ts"), name);
     }
     assert.deepEqual(sources.filter((name) => read(name).includes('"./hands.ts"')), ["server.ts"]);
+    assert.deepEqual(sources.filter((name) => read(name).includes('"./submit.ts"')), ["server.ts"]);
+    assert.ok(!read("fill.ts").includes("./submit.ts"));
+    assert.ok(!read("choose.ts").includes("Submit"));
   });
 });

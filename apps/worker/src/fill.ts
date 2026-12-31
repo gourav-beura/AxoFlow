@@ -459,7 +459,8 @@ export class Fill {
     return { menu: this.setup.timings.searchWait, action: this.setup.timings.actionLimit };
   }
 
-  /** Reads the options of each menu, which a menu shows only when it is open. A field read before keeps them. */
+  /** Reads the options of each menu, which a menu shows only when it is open. A field read before keeps them.
+   * A menu whose options were late is opened once more, with the same wait. A search box still has none. */
   private async readMenus(form: ReadForm): Promise<void> {
     for (const field of form.fields) {
       if (field.control !== "combobox") continue;
@@ -472,7 +473,10 @@ export class Fill {
       if (this.isOver() || (await this.blocked())) return;
       const box = this.box(field);
       if (box === null) continue;
-      const menu = await menuOptions(box, this.waits());
+      let menu = await menuOptions(box, this.waits());
+      if (menu.texts.length === 0 && !this.isOver() && !(await this.blocked())) {
+        menu = await menuOptions(box, this.waits());
+      }
       field.options = menu.texts;
       field.multiple = menu.multiple;
     }
@@ -677,6 +681,11 @@ export class Fill {
   }
 
   private async typeField(field: Field, box: Locator, value: Text): Promise<void> {
+    // A text plan on a combobox can leave typed letters in the box while no option is chosen, and then look filled.
+    if (field.control === "combobox") {
+      field.status = "could_not_fill";
+      return;
+    }
     const held = await box.inputValue();
     if (held !== "") {
       const ours = this.put.get(field.key)?.[0];

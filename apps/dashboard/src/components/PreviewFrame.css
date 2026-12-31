@@ -1,0 +1,20 @@
+.preview-frame {
+  max-width: 960px;
+}
+.preview-label {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--orange-fg);
+  background: var(--orange-bg);
+  border-radius: 8px;
+  padding: 8px 12px;
+  width: fit-content;
+}
+.preview-mark {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sec);
+}

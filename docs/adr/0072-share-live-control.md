@@ -18,4 +18,4 @@ Status: Accepted (2026-12-31)
 
 ## Consequences
 
-The Live tab can operate the employer's page without unlocking Submit. Search result picks are ADR-0073. Job 2 adds **Submit it myself** as take-over with confirmation.
+The Live tab can operate the employer's page without unlocking Submit. Search result picks are [the search-picks ADR](pick-search-results.md). Job 2 adds **Submit it myself** as take-over with confirmation.

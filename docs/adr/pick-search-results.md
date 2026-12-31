@@ -1,10 +1,10 @@
-# ADR-0073: You can pick a search result on a held form
+# You can pick a search result on a held form
 
-Status: Accepted (2026-12-31)
+Status: Accepted (2026-12-31). The ADR number is assigned at landing, from the next free number on the latest `dev` after the four preview pages. Do not use 0073.
 
 ## Context
 
-[ADR-0069](0069-fill-missing-answers.md) lets you fill empty text and choice fields on a held Needs-you form. A location or school search that chose nothing stayed listed with its reason. [ADR-0072](0072-share-live-control.md) added shared control. The ADR number is assigned at landing; 0073 is the next free number on `dev` `fe8518f`.
+[ADR-0069](0069-fill-missing-answers.md) lets you fill empty text and choice fields on a held Needs-you form. A location or school search that chose nothing stayed listed with its reason. [ADR-0072](0072-share-live-control.md) added shared control.
 
 ## Decision
 

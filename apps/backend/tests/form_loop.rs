@@ -52,6 +52,8 @@ struct Form {
     plan_failures: u32,
     /// Keys the worker plans but leaves unfilled: they read as a question the worker kept, not as filled.
     unfilled: Vec<String>,
+    /// A search plan is left unfilled, as a miss.
+    fail_search: bool,
     plans: Vec<Value>,
     ended: Option<String>,
 }
@@ -123,14 +125,21 @@ async fn plan(State(page): State<Page>, Path(_): Path<String>, body: Bytes) -> R
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     let unfilled = form.unfilled.clone();
+    let fail_search = form.fail_search;
     for entry in &mut form.fields {
         let key = entry["key"].clone();
-        if body["values"].as_array().unwrap().iter().any(|v| {
-            v["key"] == key
-                && !unfilled
-                    .iter()
-                    .any(|k| k == key.as_str().unwrap_or_default())
-        }) {
+        let planned = body["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["key"] == key);
+        let search_miss = fail_search && planned.is_some_and(|v| v.get("search").is_some());
+        if planned.is_some()
+            && !search_miss
+            && !unfilled
+                .iter()
+                .any(|k| k == key.as_str().unwrap_or_default())
+        {
             entry["status"] = json!("filled");
             entry["note"] = Value::Null;
         } else if body["values"]
@@ -239,9 +248,34 @@ fn reply(models: &Models, body: &Value) -> Value {
             if round_two && !models.omits.is_empty() && label.starts_with(models.omits) {
                 return None;
             }
-            Some(
-                json!({ "key": key, "options": [], "text": WRITTEN, "evidence": [models.evidence] }),
-            )
+            let options = fields
+                .iter()
+                .find(|field| field["key"] == key)
+                .and_then(|field| field["options"].as_array().cloned())
+                .unwrap_or_default();
+            if options.is_empty() {
+                Some(json!({
+                    "key": key,
+                    "options": [],
+                    "text": WRITTEN,
+                    "evidence": [models.evidence]
+                }))
+            } else {
+                let index = options
+                    .iter()
+                    .position(|option| {
+                        option
+                            .as_str()
+                            .is_some_and(|text| text.to_lowercase().contains("chicago"))
+                    })
+                    .unwrap_or(0);
+                Some(json!({
+                    "key": key,
+                    "options": [index],
+                    "text": null,
+                    "evidence": [models.evidence]
+                }))
+            }
         });
         // An answer to a field that was not asked is not typed.
         answers
@@ -309,6 +343,9 @@ fn details() -> Details {
         ..Details::default()
     };
     details.address.street = Some(STREET.to_string());
+    details.address.city = Some("Chicago".to_string());
+    details.address.region = Some("IL".to_string());
+    details.address.country = Some("United States".to_string());
     details.address.postal_code = Some(POSTAL.to_string());
     details
 }
@@ -727,7 +764,7 @@ async fn ac10_a_too_big_form_halts_even_after_another_problem() {
 }
 
 #[tokio::test]
-async fn ac7_there_is_no_third_round_and_the_browser_is_freed() {
+async fn ac7_there_is_no_third_round_and_the_form_is_held_for_you() {
     let models = good();
     *models.fails.lock().unwrap() = 9;
     let app = app("loop needs you", form(), models, true).await;
@@ -743,16 +780,9 @@ async fn ac7_there_is_no_third_round_and_the_browser_is_freed() {
         7,
         "read, then write, check and approve twice"
     );
-    for _ in 0..200 {
-        if app.page.0.lock().unwrap().ended.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(
-        app.page.0.lock().unwrap().ended.as_deref(),
-        Some("finished")
-    );
+    // The finished form is held for you, so its browser is not closed (docs/adr/0065-take-over.md).
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(app.page.0.lock().unwrap().ended, None);
     let fills = app.get("/api/fills").await;
     assert_eq!(fills["fills"][0]["verdict"], "needs_you");
     assert_eq!(fills["fills"][0]["failed"][0]["reason"], "Too vague.");
@@ -989,4 +1019,76 @@ async fn a_follow_up_box_that_does_not_apply_is_not_needed_and_not_asked() {
             .any(|body| body["messages"].to_string().contains("please specify")),
         "no model is asked about the box"
     );
+}
+
+fn models_hold_no_address(app: &App) {
+    for body in app.models.asked.lock().unwrap().iter() {
+        let text = body["messages"].to_string();
+        for value in [STREET, POSTAL] {
+            assert!(!text.contains(value), "{value}: {text}");
+        }
+        let system = body["system"].as_str().unwrap_or("");
+        assert!(
+            !system.contains(STREET) && !system.contains(POSTAL),
+            "instruction holds an address"
+        );
+    }
+}
+
+/// Street, a bare Address and a postal code are placed by code, and no model request holds them.
+#[tokio::test]
+async fn address_street_and_postal_code_are_placed_and_kept_from_models() {
+    let mut fields = form();
+    fields.push(field("fa", "Address*", "input", &[], true));
+    fields.push(field("fs", "Street Address", "input", &[], true));
+    fields.push(field("fz", "ZIP", "input", &[], true));
+    let app = app("loop address", fields, good(), true).await;
+    let session = app.finished().await;
+    assert_eq!(
+        of(&session, "Address")["answer"],
+        json!("12 Invented Street, Chicago, IL, 60601"),
+        "{session}"
+    );
+    assert_eq!(
+        of(&session, "Street Address")["answer"],
+        json!(STREET),
+        "{session}"
+    );
+    assert_eq!(of(&session, "ZIP")["answer"], json!(POSTAL), "{session}");
+    models_hold_no_address(&app);
+    let plan = app.page.0.lock().unwrap().plans[0].to_string();
+    assert!(plan.contains(STREET), "{plan}");
+    assert!(plan.contains(POSTAL), "{plan}");
+}
+
+/// A location menu with no city match is searched, and the Writer may answer only after that search finds nothing.
+#[tokio::test]
+async fn a_location_menu_asks_the_writer_only_after_the_search_finds_nothing() {
+    let mut fields = form();
+    fields.push(field(
+        "fl",
+        "Location*",
+        "combobox",
+        &["New York", "Chicago Office"],
+        true,
+    ));
+    let app = app("loop location fallback", fields, good(), true).await;
+    app.page.0.lock().unwrap().fail_search = true;
+    let session = app.finished().await;
+    let plan = app.page.0.lock().unwrap().plans.clone();
+    assert!(
+        plan[0].to_string().contains("\"search\""),
+        "first plan searches: {plan:?}"
+    );
+    assert!(
+        plan.iter()
+            .any(|entry| entry.to_string().contains("Chicago Office")),
+        "Writer fallback chooses: {plan:?}"
+    );
+    assert_eq!(
+        of(&session, "Location")["answer"],
+        json!("Chicago Office"),
+        "{session}"
+    );
+    models_hold_no_address(&app);
 }

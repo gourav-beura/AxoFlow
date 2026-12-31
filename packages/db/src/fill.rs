@@ -1,7 +1,7 @@
 //! What filling a form needs to know about one of an account's jobs (docs/adr/0062-live-filling.md). One read: it
 //! changes no job, and nothing about a fill is stored.
 
-use axoflow_pipeline::claim::{ApplyQueue, apply_queue};
+use axoflow_pipeline::claim::{ApplyQueue, TakenOver, apply_queue};
 use axoflow_pipeline::stage::Stage;
 use sqlx::Row;
 
@@ -18,10 +18,12 @@ pub struct FillJob {
     /// `platform/board` of the company list that last listed the posting, while its board still lists it.
     pub board: Option<String>,
     pub apply_queue: ApplyQueue,
+    /// Where a form you took over stands, or None for one that never was.
+    pub taken_over: Option<TakenOver>,
 }
 
 const READ: &str = "SELECT p.company, p.title, p.platform, p.requisition_id, p.board, j.stage, w.held, w.listed, \
-    w.released_for_writing FROM jobs j JOIN postings p ON p.id = j.posting_id JOIN job_work w ON w.job_id = j.id \
+    w.released_for_writing, w.take_over FROM jobs j JOIN postings p ON p.id = j.posting_id JOIN job_work w ON w.job_id = j.id \
     WHERE j.id = $1 AND j.account_id = $2";
 
 impl Store {
@@ -40,7 +42,9 @@ impl Store {
             id,
             problem: StoredProblem::Stage(name),
         })?;
+        let taken_over = crate::take_over::taken_from(id, row.try_get("take_over")?)?;
         Ok(Some(FillJob {
+            taken_over,
             company: row.try_get("company")?,
             title: row.try_get("title")?,
             platform: row.try_get("platform")?,

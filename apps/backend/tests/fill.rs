@@ -20,7 +20,9 @@ use std::time::Duration;
 use axoflow_backend::access::Access;
 use axoflow_backend::dashboard::router;
 use axoflow_backend::fill::{Clock, Filling, Timing};
-use axoflow_backend::settings::Dashboard;
+use axoflow_backend::reports;
+use axoflow_backend::settings::{Dashboard, ReportingSettings, TracingSettings};
+use axoflow_backend::tracing::Tracer;
 use axoflow_db::Store;
 use axoflow_pipeline::profile::Details;
 use axoflow_resume::ClaudeReader;
@@ -48,6 +50,9 @@ struct FakeFill {
     state: &'static str,
     reason: Option<&'static str>,
     plan: Option<Value>,
+    /// The person's missing answers, once Fill these ran.
+    answers: Option<Value>,
+    form_version: u32,
     /// The reason it was deleted with.
     ended: Option<String>,
 }
@@ -104,12 +109,19 @@ impl StandIn {
 fn report(fill: &FakeFill) -> Value {
     let planned = fill.plan.is_some();
     let field = |key: &str, id: Value, label: &str, kind: &str| {
-        let typed = planned
+        let typed = (planned
             && fill.plan.as_ref().unwrap()["values"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|value| value["key"] == key);
+                .any(|value| value["key"] == key))
+            || fill.answers.as_ref().is_some_and(|answers| {
+                answers["values"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|value| value["key"] == key)
+            });
         let status = match (planned, typed) {
             (false, _) => "waiting",
             (true, false) => "left_for_you",
@@ -125,7 +137,7 @@ fn report(fill: &FakeFill) -> Value {
         "id": fill.id,
         "state": fill.state,
         "reason": fill.reason,
-        "formVersion": 1,
+        "formVersion": fill.form_version,
         "fields": [
             field("f1", json!("first_name"), "First Name*", "text"),
             field("f2", json!("last_name"), "Last Name*", "text"),
@@ -183,6 +195,8 @@ async fn start(State(worker): State<StandIn>, body: Bytes) -> Response {
         state: "opening",
         reason: None,
         plan: None,
+        answers: None,
+        form_version: 1,
         ended: None,
     });
     if fake.loses_starts {
@@ -231,6 +245,22 @@ async fn plan(State(worker): State<StandIn>, Path(id): Path<String>, body: Bytes
     })
 }
 
+async fn answers(State(worker): State<StandIn>, Path(id): Path<String>, body: Bytes) -> Response {
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    on(&worker, &id, |fill| {
+        if fill.state != "done" {
+            return refused(StatusCode::CONFLICT, "form_changed");
+        }
+        fill.answers = Some(body);
+        fill.form_version = fill.form_version.saturating_add(1);
+        if fill.url.ends_with("token=4112") {
+            fill.state = "needs_you";
+            fill.reason = Some("captcha");
+        }
+        answer(StatusCode::OK, report(fill))
+    })
+}
+
 async fn control(State(worker): State<StandIn>, Path(id): Path<String>, body: Bytes) -> Response {
     let body: Value = serde_json::from_slice(&body).unwrap();
     on(&worker, &id, |fill| {
@@ -256,6 +286,7 @@ async fn stand_in_worker() -> (StandIn, Worker) {
         .route("/fills", get(list).post(start))
         .route("/fills/{id}", get(read).delete(end))
         .route("/fills/{id}/plan", put(plan))
+        .route("/fills/{id}/answers", put(answers))
         .route("/fills/{id}/control", post(control))
         .route("/fills/{id}/frame", get(frame))
         .with_state(worker.clone());
@@ -640,9 +671,14 @@ async fn ac2_five_fill_at_once_and_the_rest_wait_their_turn() {
     assert_eq!(app.worker.lock().started, 5);
 
     app.worker.set("500", "done", None);
+    reaches(&app, ids[0], "done", None).await;
+    // The finished form is held for you, so its browser keeps its place.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(app.worker.of("505").is_none());
+    assert_eq!(app.worker.of("500").unwrap().ended, None);
+    // After 30 minutes it is closed, and the place goes to the sixth.
+    app.clock.advance(30 * 60);
     until("the sixth", async || app.worker.of("505").is_some()).await;
-    assert_eq!(of(&fills(&app).await, ids[6])["position"], 1);
-    // The finished fill's browser is closed to make room.
     assert_eq!(
         app.worker.of("500").unwrap().ended.as_deref(),
         Some("finished")
@@ -954,24 +990,21 @@ async fn ac11_take_back_and_the_limits_end_only_that_fill() {
 
     app.worker.set("7002", "needs_you", Some("unknown_page"));
     reaches(&app, idle, "needs_you", Some("unknown_page")).await;
-    app.clock.advance(9 * 60);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The 20 minutes are the time a fill works, not the time it waits for you.
+    app.clock.advance(20 * 60 + 1);
+    reaches(&app, busy, "ended", Some("time_limit")).await;
     assert_eq!(fill_of(&app, idle).await["session"]["state"], "needs_you");
-    app.clock.advance(61);
+    app.clock.advance(10 * 60);
     reaches(&app, idle, "ended", Some("parked")).await;
     assert_eq!(
         app.worker.of("7002").unwrap().ended.as_deref(),
         Some("parked")
     );
-    assert_eq!(fill_of(&app, busy).await["session"]["state"], "filling");
-
-    app.clock.advance(10 * 60);
-    reaches(&app, busy, "ended", Some("time_limit")).await;
 }
 
 #[tokio::test]
-async fn ac11_a_parked_fill_ends_after_two_minutes_when_another_job_waits() {
-    let app = app("fill two minutes").await;
+async fn ac11_a_held_form_is_not_closed_to_make_room_for_a_waiting_job() {
+    let app = app("fill held").await;
     let mut ids = Vec::new();
     for n in 0..5 {
         ids.push(filling_job(&app, &format!("80{n}")).await);
@@ -981,9 +1014,10 @@ async fn ac11_a_parked_fill_ends_after_two_minutes_when_another_job_waits() {
     reaches(&app, sixth, "waiting", None).await;
     app.worker.set("800", "paused", None);
     reaches(&app, ids[0], "paused", None).await;
-    app.clock.advance(121);
-    reaches(&app, ids[0], "ended", Some("parked")).await;
-    reaches(&app, sixth, "filling", None).await;
+    app.clock.advance(10 * 60);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fill_of(&app, ids[0]).await["session"]["state"], "paused");
+    assert_eq!(fill_of(&app, sixth).await["session"]["state"], "waiting");
     // Stop takes a waiting job off the list, and takes no place.
     let seventh = pulled(&app, "806").await;
     press(&app, seventh, "queue").await;
@@ -993,6 +1027,9 @@ async fn ac11_a_parked_fill_ends_after_two_minutes_when_another_job_waits() {
         "stopped"
     );
     assert!(app.worker.of("806").is_none());
+    app.clock.advance(20 * 60);
+    reaches(&app, ids[0], "ended", Some("parked")).await;
+    reaches(&app, sixth, "filling", None).await;
 }
 
 #[tokio::test]
@@ -1055,6 +1092,8 @@ async fn ac12_a_started_backend_stops_the_fills_the_worker_has_and_starts_none()
         state: "filling",
         reason: None,
         plan: None,
+        answers: None,
+        form_version: 1,
         ended: None,
     });
     let filling = Filling::start(store.clone(), client, quick(), TestClock::default().clock());
@@ -1065,4 +1104,317 @@ async fn ac12_a_started_backend_stops_the_fills_the_worker_has_and_starts_none()
     assert_eq!(worker.lock().started, 0);
     assert!(me.first);
     filling.stop_all().await;
+}
+
+#[tokio::test]
+async fn fill_these_puts_only_the_answered_keys_into_the_held_form() {
+    let app = app("fill answers").await;
+    let id = filling_job(&app, "4108").await;
+    app.worker.set("4108", "done", None);
+    reaches(&app, id, "done", None).await;
+    let before = fill_of(&app, id).await;
+    validates(
+        "Fill",
+        &get_path(&app, &format!("/api/jobs/{id}/fill")).await.body,
+    );
+    assert_eq!(before["session"]["fields"][4]["key"], "f5");
+    assert_eq!(before["session"]["formVersion"], 1);
+    let body = json!({
+        "formVersion": 1,
+        "answers": [{ "key": "f5", "value": "I want to work on reliable payment services." }]
+    })
+    .to_string();
+    let answer = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &body,
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    validates("Fill", &answer.body);
+    let sent = app.worker.of("4108").unwrap().answers.unwrap();
+    assert_eq!(sent["values"][0]["key"], "f5");
+    assert_eq!(
+        sent["values"][0]["value"],
+        "I want to work on reliable payment services."
+    );
+    let answers = get_path(&app, "/api/answers").await;
+    assert!(
+        !answers.body.contains("reliable payment"),
+        "{}",
+        answers.body
+    );
+    let profile = get_path(&app, "/api/profile").await;
+    assert!(
+        !profile.body.contains("reliable payment"),
+        "{}",
+        profile.body
+    );
+    let migrations = std::fs::read_dir("packages/db/migrations")
+        .or_else(|_| std::fs::read_dir("../../packages/db/migrations"))
+        .unwrap()
+        .count();
+    assert_eq!(migrations, 11);
+    let job = get_path(&app, &format!("/api/jobs/{id}")).await;
+    assert!(!job.body.contains("reliable payment"), "{}", job.body);
+    let too_big = format!(
+        "{{\"formVersion\":1,\"answers\":[{{\"key\":\"f5\",\"value\":\"{}\"}}]}}",
+        "a".repeat(300_000)
+    );
+    let refused = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &too_big,
+    )
+    .await;
+    assert_eq!(refused.status, 413);
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM application_answers WHERE array_to_string(answer, ' ') ILIKE '%reliable payment%'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, 0);
+}
+
+/// Records every request a stand-in service receives.
+async fn recorder() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&seen);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut bytes = vec![0; 16384];
+            let read = tokio::io::AsyncReadExt::read(&mut stream, &mut bytes)
+                .await
+                .unwrap_or(0);
+            kept.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&bytes[..read]).into_owned());
+            let _ = tokio::io::AsyncWriteExt::write_all(
+                &mut stream,
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+        }
+    });
+    (addr, seen)
+}
+
+/// AC10: Fill these writes no typed value to the test output, and Langfuse, GlitchTip and Umami, turned on for this
+/// server, receive no request that holds it.
+#[tokio::test]
+async fn fill_these_logs_no_typed_value() {
+    let (langfuse, langfuse_seen) = recorder().await;
+    let (glitchtip, glitchtip_seen) = recorder().await;
+    let (umami, umami_seen) = recorder().await;
+    let tracing = TracingSettings::from_lookup(&|name: &str| match name {
+        "AXOFLOW_LANGFUSE_URL" => Some(format!("http://{langfuse}/llmops")),
+        "AXOFLOW_LANGFUSE_PROJECT_ID" => Some("invented-project".to_string()),
+        "AXOFLOW_LANGFUSE_SECRET_KEY" => Some("sk-lf-invented-never-real".to_string()),
+        _ => None,
+    })
+    .unwrap();
+    let dsn = format!("http://abc123@{glitchtip}/errors/2");
+    let umami_url = format!("http://{umami}");
+    let reporting = ReportingSettings::from_lookup(&|name: &str| match name {
+        "GLITCHTIP_DSN" => Some(dsn.clone()),
+        "UMAMI_URL" => Some(umami_url.clone()),
+        "UMAMI_WEBSITE_ID" => Some("01234567-89ab-cdef-0123-456789abcdef".to_string()),
+        _ => None,
+    });
+    let tracer = Tracer::start(tracing.as_ref()).unwrap();
+    let reporter = reports::start(&reporting);
+
+    let (store, options) = fresh("fill answers logs").await;
+    let pool = server_pool(options).await;
+    let me = sign_in(&store).await;
+    store
+        .save_profile(
+            &me,
+            None,
+            None,
+            Details {
+                name: Some("Zoe Private".to_string()),
+                email: Some(EMAIL.to_string()),
+                phone: Some(PHONE.to_string()),
+                ..Details::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (worker, client) = stand_in_worker().await;
+    let clock = TestClock::default();
+    let filling = Filling::start(store.clone(), client, quick(), clock.clock());
+    let access = Access::new(&Dashboard {
+        login: LOGIN.to_string(),
+        addr: "127.0.0.1:8131".parse().unwrap(),
+        hosts: Vec::new(),
+        files: None,
+    });
+    let app_router = reports::with_reporter(
+        router(
+            store.clone(),
+            None,
+            access,
+            None::<ClaudeReader>,
+            None,
+            false,
+        )
+        .layer(axum::Extension(filling.clone()))
+        .layer(axum::Extension(tracer)),
+        reporter,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app_router).await.unwrap();
+    });
+    let app = App {
+        addr,
+        store,
+        pool,
+        worker,
+        clock,
+    };
+    let id = filling_job(&app, "4111").await;
+    app.worker.set("4111", "done", None);
+    reaches(&app, id, "done", None).await;
+    let answer = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &json!({
+            "formVersion": 1,
+            "answers": [{ "key": "f5", "value": "I want to work on reliable payment services." }]
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    for (name, seen) in [
+        ("Langfuse", langfuse_seen),
+        ("GlitchTip", glitchtip_seen),
+        ("Umami", umami_seen),
+    ] {
+        let received = seen.lock().unwrap().join("\n");
+        assert!(
+            !received.contains("reliable payment"),
+            "{name} received {received}"
+        );
+    }
+
+    let this = std::env::current_exe().unwrap();
+    let output = Command::new(this)
+        .args([
+            "fill_these_puts_only_the_answered_keys_into_the_held_form",
+            "--exact",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{text}");
+    assert!(!text.contains("reliable payment"), "{text}");
+}
+
+#[tokio::test]
+async fn fill_these_is_refused_for_another_account_and_when_the_fill_is_not_held() {
+    let app = app("fill answers refuse").await;
+    let id = filling_job(&app, "4109").await;
+    let body = json!({
+        "formVersion": 1,
+        "answers": [{ "key": "f5", "value": "Hello." }]
+    })
+    .to_string();
+    let early = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &body,
+    )
+    .await;
+    assert_eq!(early.status, 409);
+    app.worker.set("4109", "done", None);
+    reaches(&app, id, "done", None).await;
+    let token = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+    let cookie = format!("__Host-axoflow_session={token}");
+    app.store
+        .create_account(
+            "second@example.com",
+            support::db::NO_PASSWORD,
+            false,
+            axoflow_backend::session::hash_secret(token),
+        )
+        .await
+        .unwrap();
+    let other = send_as(
+        (cookie.as_str(), "c2Vjb25kQGV4YW1wbGUuY29t"),
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &body,
+    )
+    .await;
+    assert_eq!(other.status, 404);
+}
+
+#[tokio::test]
+async fn fill_these_is_refused_after_the_hold_closes() {
+    let app = app("fill answers hold").await;
+    let id = filling_job(&app, "4110").await;
+    app.worker.set("4110", "done", None);
+    reaches(&app, id, "done", None).await;
+    app.clock.advance(30 * 60);
+    until("the hold to close", async || {
+        app.worker.of("4110").unwrap().ended.is_some()
+    })
+    .await;
+    let refused = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &json!({
+            "formVersion": 1,
+            "answers": [{ "key": "f5", "value": "Too late." }]
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(refused.status, 409);
+}
+
+#[tokio::test]
+async fn fill_these_that_meets_a_captcha_leaves_the_form_needing_you() {
+    let app = app("fill answers captcha").await;
+    let id = filling_job(&app, "4112").await;
+    app.worker.set("4112", "done", None);
+    reaches(&app, id, "done", None).await;
+    let answer = send(
+        app.addr,
+        "POST",
+        &format!("/api/jobs/{id}/fill/answers"),
+        &json!({
+            "formVersion": 1,
+            "answers": [{ "key": "f5", "value": "I want to work on reliable payment services." }]
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let fill = fill_of(&app, id).await;
+    assert_eq!(fill["session"]["state"], "needs_you");
+    assert_eq!(fill["session"]["reason"], "captcha");
+    assert_eq!(fill["session"]["verdict"], Value::Null);
 }

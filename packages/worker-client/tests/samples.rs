@@ -14,7 +14,8 @@ use std::sync::mpsc::{Receiver, channel};
 use axoflow_pipeline::fill::{Compare, LeftField, Note};
 use axoflow_pipeline::formfill::Value as Entry;
 use axoflow_worker_client::{
-    Action, Attachment, End, Error, FormPlan, Planned, Reason, State, Status, Worker,
+    Action, Attachment, Batch, ChosenFile, End, Error, FormPlan, Input, Planned, Reason, Size,
+    State, Status, Worker,
 };
 use serde_json::Value;
 
@@ -238,4 +239,102 @@ async fn refusals_and_pictures_are_typed() {
         worker.report("../health").await.unwrap_err(),
         Error::Missing
     );
+}
+
+#[tokio::test]
+async fn a_take_over_is_taken_renewed_and_sent_input_and_a_file() {
+    let claimed = r#"{"control":"c0ffee","boxes":[{"x":1,"y":2,"width":30,"height":4}],"menu":null,"file":null}"#;
+    let (worker, sent) = answering("200 OK", "", claimed);
+    let size = Size {
+        width: 390,
+        height: 700,
+    };
+    let (control, feedback) = worker.take_over("abc", size).await.unwrap();
+    assert_eq!(control, "c0ffee");
+    assert_eq!(feedback.boxes.len(), 1);
+    let request = sent.recv().unwrap();
+    assert!(
+        request.starts_with("POST /fills/abc/hands HTTP/1.1"),
+        "{request}"
+    );
+    assert_eq!(
+        body_of(&request),
+        serde_json::json!({ "width": 390, "height": 700 })
+    );
+
+    let empty = r#"{"boxes":[],"menu":{"id":"m","label":"Pick","multiple":false,"options":[{"label":"One","selected":true}]},"file":{"id":"f","accept":".pdf"}}"#;
+    let (worker, sent) = answering("200 OK", "", empty);
+    let batch = Batch {
+        seq: 3,
+        seen: size,
+        events: vec![
+            Input::Down { x: 5, y: 6 },
+            Input::Key {
+                key: "Enter".into(),
+                shift: false,
+                ctrl: false,
+            },
+        ],
+    };
+    let feedback = worker.input("abc", "c0ffee", &batch).await.unwrap();
+    assert_eq!(feedback.menu.unwrap().options[0].label, "One");
+    assert_eq!(feedback.file.unwrap().accept, ".pdf");
+    let request = sent.recv().unwrap();
+    assert!(
+        request.starts_with("POST /fills/abc/hands/input "),
+        "{request}"
+    );
+    assert_eq!(
+        body_of(&request),
+        serde_json::json!({ "control": "c0ffee", "seq": 3, "seen": { "width": 390, "height": 700 },
+            "events": [{ "kind": "down", "x": 5, "y": 6 }, { "kind": "key", "key": "Enter", "shift": false, "ctrl": false }] })
+    );
+
+    let (worker, sent) = answering("200 OK", "", r#"{"boxes":[],"menu":null,"file":null}"#);
+    let file = ChosenFile {
+        field: "f".into(),
+        name: "cv.pdf".into(),
+        media: "application/pdf".into(),
+        data: "JVBERg==".into(),
+    };
+    worker.attach("abc", "c0ffee", &file).await.unwrap();
+    let request = sent.recv().unwrap();
+    assert!(
+        request.starts_with("POST /fills/abc/hands/file "),
+        "{request}"
+    );
+    assert_eq!(body_of(&request)["box"], "f");
+    assert!(!format!("{file:?} {batch:?}").contains("cv.pdf"));
+
+    let (worker, sent) = answering("200 OK", "", r#"{"boxes":[],"menu":null,"file":null}"#);
+    worker.renew("abc", "c0ffee").await.unwrap();
+    assert!(
+        sent.recv()
+            .unwrap()
+            .starts_with("POST /fills/abc/hands/renew ")
+    );
+}
+
+#[tokio::test]
+async fn each_refusal_of_a_take_over_has_its_own_error() {
+    for (status, body, error) in [
+        ("409 Conflict", r#"{"error":"state"}"#, Error::State),
+        ("409 Conflict", r#"{"error":"control"}"#, Error::Control),
+        ("409 Conflict", r#"{"error":"lapsed"}"#, Error::Lapsed),
+        ("409 Conflict", r#"{"error":"gone"}"#, Error::Gone),
+        (
+            "422 Unprocessable Entity",
+            r#"{"error":"kind"}"#,
+            Error::Kind,
+        ),
+        ("400 Bad Request", r#"{"error":"invalid"}"#, Error::Invalid),
+    ] {
+        let (worker, _sent) = answering(status, "", body);
+        assert_eq!(worker.renew("abc", "c").await.unwrap_err(), error, "{body}");
+    }
+}
+
+/// The body of a request as received.
+fn body_of(request: &str) -> Value {
+    json(request.split_once("\r\n\r\n").unwrap().1)
 }

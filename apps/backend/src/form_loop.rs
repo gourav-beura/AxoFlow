@@ -14,7 +14,8 @@ use axoflow_pipeline::answers::{Key, Reply};
 use axoflow_pipeline::fill::{Kind, LeftField, Note};
 use axoflow_pipeline::formfill::{
     Asked, Context, Control, Decision, Item, MAX_FIELDS, MAX_READINGS, MAX_ROUNDS, Reading, Source,
-    Value, Why, Written, after_reading, check_written, decide, settle_follow_ups, text_limit,
+    Value, Why, Written, after_reading, asks_after_location_search, check_written, decide,
+    settle_follow_ups, text_limit,
 };
 use axoflow_pipeline::letter::writing_ceiling;
 use axoflow_pipeline::model_call::cost_nanodollars;
@@ -178,6 +179,8 @@ pub(crate) struct Loop {
     poll: Duration,
     /// Set once a model could not be asked, so no further call is tried.
     stopped_calls: AtomicBool,
+    /// A location search that had shown options has already been given to the Writer after a miss.
+    location_asked: bool,
 }
 
 fn item_of(field: &Field) -> Item {
@@ -242,6 +245,7 @@ impl Loop {
             letter_until: Instant::now() + letter_wait,
             poll,
             stopped_calls: AtomicBool::new(false),
+            location_asked: false,
         }
     }
 
@@ -971,6 +975,112 @@ impl Loop {
         Next::Finish
     }
 
+    /// After a location search that had shown options finds nothing, Ask the Writer from those options once.
+    async fn ask_after_location_search(
+        &mut self,
+        store: &Store,
+        helpers: &Helpers,
+        watch: &impl Watch,
+        fields: &[Field],
+        failed: &BTreeMap<String, String>,
+    ) -> Option<Next> {
+        if self.location_asked {
+            return None;
+        }
+        let keys: Vec<String> = fields
+            .iter()
+            .filter(|field| failed.contains_key(&field.key))
+            .filter_map(|field| {
+                let memo = self.memo.get(&field.key)?;
+                (matches!(memo.value, Some(Value::Search { .. }))
+                    && asks_after_location_search(&memo.item))
+                .then(|| field.key.clone())
+            })
+            .collect();
+        if keys.is_empty() {
+            return None;
+        }
+        self.location_asked = true;
+        let details = self.snapshot.as_ref()?.details.clone();
+        let asked: Vec<SentField> = keys
+            .iter()
+            .filter_map(|key| self.memo.get(key).map(|memo| sent(&memo.item)))
+            .collect();
+        if asked.is_empty() {
+            return None;
+        }
+        self.step(watch, Step::Reading);
+        let request = FormRequest {
+            call: FormCall::Read,
+            blocks: vec![form_block(&details, &asked)],
+        };
+        let readings = self
+            .call(store, helpers, request, FormStation::Reader, |claude, r| {
+                tokio::spawn(async move { claude.read_form(&r).await })
+            })
+            .await;
+        let snapshot = self.snapshot.as_ref()?;
+        let readings: Option<Vec<Reading>> = readings.map(|entries| {
+            entries
+                .into_iter()
+                .map(|entry| Reading {
+                    key: entry.key,
+                    asked: match entry.source {
+                        ReadSource::Profile => Asked::Profile,
+                        ReadSource::SavedAnswer => Asked::SavedAnswer,
+                        ReadSource::Write => Asked::Write,
+                        ReadSource::You => Asked::You,
+                    },
+                    question: entry.question,
+                    country: entry.country,
+                    meanings: entry
+                        .meanings
+                        .into_iter()
+                        .filter_map(|m| Some((usize::try_from(m.option).ok()?, m.value)))
+                        .collect(),
+                })
+                .collect()
+        });
+        let decided: Vec<(Item, Decision)> = keys
+            .iter()
+            .filter_map(|key| {
+                let memo = self.memo.get(key)?;
+                let item = memo.item.clone();
+                let decision = match &readings {
+                    Some(readings) => after_reading(
+                        &item,
+                        &snapshot.context(),
+                        readings.iter().find(|r| r.key == item.key),
+                    ),
+                    None => Decision::Leave {
+                        source: Source::You,
+                        why: Why::NotChecked,
+                    },
+                };
+                Some((item, decision))
+            })
+            .collect();
+        for (item, decision) in decided {
+            self.remember(item, decision);
+        }
+        let written: Vec<String> = keys
+            .iter()
+            .filter(|key| self.memo.get(*key).is_some_and(|m| m.written))
+            .cloned()
+            .collect();
+        self.write(store, helpers, watch, &written).await;
+        if !watch.wanted() {
+            return Some(Next::Stopped);
+        }
+        let plan = self.plan_of(&keys, false);
+        if plan.values.is_empty() {
+            return None;
+        }
+        self.publish(watch, &BTreeMap::new());
+        self.step(watch, Step::Filling);
+        Some(Next::Plan(plan))
+    }
+
     /// What to do with one reading of the form: the plan for what is new, or the checks and the verdict, or the second
     /// round. `first` is true for the reading that the worker made before anything was filled.
     pub(crate) async fn read(
@@ -1024,6 +1134,12 @@ impl Loop {
             return Ok(Next::Stopped);
         }
         self.settle_follow_ups(fields, &failed);
+        if let Some(next) = self
+            .ask_after_location_search(store, helpers, watch, fields, &failed)
+            .await
+        {
+            return Ok(next);
+        }
         // A required field that only you can answer ends the fill without a second round.
         let yours = fields.iter().any(|field| {
             field.required

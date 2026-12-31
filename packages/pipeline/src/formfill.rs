@@ -113,7 +113,7 @@ pub enum Value {
     /// The texts of the options to choose.
     Choose(Vec<String>),
     /// A search box: type `query`, and choose the one result whose comma-separated parts hold one of each group. When
-    /// no result passes, `retry` is typed instead, once.
+    /// no result passes, or none comes in time, `retry` is typed instead, once.
     Search {
         query: String,
         retry: Option<String>,
@@ -1535,10 +1535,27 @@ fn location(item: &Item, details: &Details) -> Decision {
         names.dedup();
         groups.push(names);
     }
+    if matches!(item.control, Control::Select | Control::Combobox) && !item.options.is_empty() {
+        return match unique_city_option(item, city, region, country) {
+            Some(option) => Decision::Place {
+                source: Source::Profile,
+                value: Value::Choose(vec![option]),
+            },
+            None if item.control == Control::Combobox => Decision::Place {
+                source: Source::Profile,
+                value: Value::Search {
+                    query: city.to_string(),
+                    retry: region.map(|region| format!("{city} {region}")),
+                    matches: groups,
+                },
+            },
+            None => Decision::Leave {
+                source: Source::Profile,
+                why: Why::NoOption,
+            },
+        };
+    }
     let value = if item.control == Control::Combobox {
-        if !item.options.is_empty() {
-            return Decision::Ask;
-        }
         Value::Search {
             query: city.to_string(),
             retry: region.map(|region| format!("{city} {region}")),
@@ -1560,6 +1577,80 @@ fn location(item: &Item, details: &Details) -> Decision {
         source: Source::Profile,
         value,
     }
+}
+
+/// The one option that is the city, when exactly one is. A bare city name matches only as that city. An option with
+/// commas uses the same city, region and country parts as a search, and a part the option does not hold is not required.
+fn unique_city_option(
+    item: &Item,
+    city: &str,
+    region: Option<&str>,
+    country: Option<&str>,
+) -> Option<String> {
+    let mut found = item
+        .options
+        .iter()
+        .filter(|option| option_is_city(option, city, region, country));
+    match (found.next(), found.next()) {
+        (Some(option), None) => Some(option.clone()),
+        _ => None,
+    }
+}
+
+fn option_is_city(option: &str, city: &str, region: Option<&str>, country: Option<&str>) -> bool {
+    let parts: Vec<String> = option
+        .split(',')
+        .map(plain)
+        .filter(|part| !part.is_empty())
+        .collect();
+    let Some(first) = parts.first() else {
+        return false;
+    };
+    if *first != plain(city) {
+        return false;
+    }
+    if parts.len() == 1 {
+        return true;
+    }
+    let rest = &parts[1..];
+    if let Some(region) = region {
+        let names = region_names(region);
+        let held = rest
+            .iter()
+            .any(|part| names.contains(part) || is_state_name(part));
+        if held && !rest.iter().any(|part| names.contains(part)) {
+            return false;
+        }
+    }
+    if let Some(country) = country {
+        let names = country_names(country);
+        let leftover: Vec<&String> = rest
+            .iter()
+            .filter(|part| {
+                region.is_none_or(|region| {
+                    let names = region_names(region);
+                    !names.contains(*part) && !is_state_name(part)
+                })
+            })
+            .collect();
+        if !leftover.is_empty() && !leftover.iter().any(|part| names.contains(*part)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_state_name(part: &str) -> bool {
+    STATES
+        .iter()
+        .any(|(code, name)| *code == part || *name == part)
+}
+
+/// A location combobox that showed options, none of which was the unique city: after a search that finds nothing, the
+/// Writer may still answer from those options, as it could when such a box was Asked.
+pub fn asks_after_location_search(item: &Item) -> bool {
+    let label = lower_label(&item.label);
+    item.control == Control::Combobox && !item.options.is_empty() && is_location(item, &label)
 }
 
 fn country_menu(item: &Item, details: &Details) -> Decision {
@@ -1588,9 +1679,93 @@ fn country_menu(item: &Item, details: &Details) -> Decision {
     }
 }
 
+fn is_city_label(label: &str) -> bool {
+    ["location", "location (city)", "city", "current location"].contains(&label)
+}
+
 fn is_location(item: &Item, label: &str) -> bool {
     item.id.as_deref() == Some("candidate-location")
-        || ["location", "location (city)", "city", "current location"].contains(&label)
+        || is_city_label(label)
+        || (is_address_label(label) && matches!(item.control, Control::Combobox | Control::Select))
+}
+
+/// Labels a form uses for the street or the whole address. A longer question that merely contains "address" is not one.
+fn is_address_label(label: &str) -> bool {
+    [
+        "address",
+        "street",
+        "street address",
+        "address line 1",
+        "address 1",
+        "home address",
+        "current address",
+        "mailing address",
+    ]
+    .contains(&label)
+}
+
+fn is_street_only_label(label: &str) -> bool {
+    ["street", "street address", "address line 1", "address 1"].contains(&label)
+}
+
+fn is_postal_label(label: &str) -> bool {
+    ["postal code", "zip", "zip code"].contains(&label)
+}
+
+fn has_city_field(items: &[Item]) -> bool {
+    items.iter().any(|item| {
+        let label = lower_label(&item.label);
+        item.id.as_deref() == Some("candidate-location") || is_city_label(&label)
+    })
+}
+
+fn leave_profile() -> Decision {
+    Decision::Leave {
+        source: Source::Profile,
+        why: Why::NoAnswer,
+    }
+}
+
+fn place_text(text: String) -> Decision {
+    Decision::Place {
+        source: Source::Profile,
+        value: Value::Text {
+            text,
+            compare: Compare::Exact,
+        },
+    }
+}
+
+fn street_text(item: &Item, details: &Details, whole_address: bool) -> Decision {
+    if !matches!(item.control, Control::Input | Control::Textarea) {
+        return leave_profile();
+    }
+    let Some(street) = part(&details.address.street) else {
+        return leave_profile();
+    };
+    if !whole_address {
+        return place_text(street.to_string());
+    }
+    let parts: Vec<&str> = [
+        Some(street),
+        part(&details.address.city),
+        part(&details.address.region),
+        part(&details.address.postal_code),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    place_text(parts.join(", "))
+}
+
+fn postal_code(item: &Item, details: &Details) -> Decision {
+    if item.control != Control::Input {
+        return leave_profile();
+    }
+    match part(&details.address.postal_code) {
+        Some(code) => place_text(code.to_string()),
+        None => leave_profile(),
+    }
 }
 
 /// What code does with each field, in page order.
@@ -1605,6 +1780,7 @@ pub fn decide(items: &[Item], context: &Context<'_>) -> Vec<Decision> {
         })
         .collect();
     let contacts = plan(&fields, context.details);
+    let city_field = has_city_field(items);
     let mut decisions: Vec<Decision> = items
         .iter()
         .map(|item| {
@@ -1617,7 +1793,7 @@ pub fn decide(items: &[Item], context: &Context<'_>) -> Vec<Decision> {
                     },
                 };
             }
-            decide_one(item, context)
+            decide_one(item, context, city_field)
         })
         .collect();
     for at in 0..items.len() {
@@ -1647,7 +1823,7 @@ pub fn decide(items: &[Item], context: &Context<'_>) -> Vec<Decision> {
     decisions
 }
 
-fn decide_one(item: &Item, context: &Context<'_>) -> Decision {
+fn decide_one(item: &Item, context: &Context<'_>, city_field: bool) -> Decision {
     let label = lower_label(&item.label);
     let yours = |source| Decision::Leave {
         source,
@@ -1737,8 +1913,21 @@ fn decide_one(item: &Item, context: &Context<'_>) -> Decision {
         }
         None => {}
     }
+    if is_postal_label(&label) {
+        return postal_code(item, context.details);
+    }
     if is_location(item, &label) {
         return location(item, context.details);
+    }
+    if label == "address line 2" {
+        return Decision::Leave {
+            source: Source::You,
+            why: Why::OnlyYou,
+        };
+    }
+    if is_address_label(&label) {
+        let whole = !is_street_only_label(&label) && !city_field;
+        return street_text(item, context.details, whole);
     }
     if is_school(&label) {
         return school(item, context.details);

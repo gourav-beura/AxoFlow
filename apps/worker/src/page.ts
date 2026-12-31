@@ -5,9 +5,10 @@ import type { Control, Kind } from "./types.ts";
 
 /**
  * Runs before any of the page's scripts, in every frame: WebRTC is removed everywhere, and outside CAPTCHA frames a
- * form cannot be submitted.
+ * form cannot be submitted. A take-over lifts that and sets it again on a window property named `toggle`, a word that
+ * the page cannot guess. The network checks stand whether or not this does (docs/adr/0065-take-over.md).
  */
-export function guard(captcha: readonly string[]): void {
+export function guard({ captcha, toggle }: { captcha: readonly string[]; toggle: string }): void {
   const gone = [
     "RTCPeerConnection",
     "webkitRTCPeerConnection",
@@ -20,9 +21,21 @@ export function guard(captcha: readonly string[]): void {
   }
   const host = location.hostname;
   if (captcha.some((name) => (name.startsWith("*.") ? host.endsWith(name.slice(1)) : host === name))) return;
+  let lifted = false;
+  Object.defineProperty(window, toggle, {
+    configurable: false,
+    enumerable: false,
+    get() {
+      return lifted;
+    },
+    set(value: boolean) {
+      lifted = value;
+    },
+  });
   window.addEventListener(
     "submit",
     (event) => {
+      if (lifted) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     },
@@ -35,9 +48,25 @@ export function guard(captcha: readonly string[]): void {
     terminate(): void {}
   }
   Object.defineProperty(window, "Worker", { value: Idle, writable: false, configurable: false });
-  const nothing = { value: () => undefined, writable: false, configurable: false };
-  Object.defineProperty(HTMLFormElement.prototype, "submit", nothing);
-  Object.defineProperty(HTMLFormElement.prototype, "requestSubmit", nothing);
+  // Saved before the guard replaces them. Calling through the prototype later would recurse into the guard.
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the native submit is saved before the guard replaces it
+  const nativeSubmit = HTMLFormElement.prototype.submit;
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the native requestSubmit is saved before the guard replaces it
+  const nativeRequestSubmit = HTMLFormElement.prototype.requestSubmit;
+  Object.defineProperty(HTMLFormElement.prototype, "submit", {
+    value(this: HTMLFormElement): void {
+      if (lifted) nativeSubmit.call(this);
+    },
+    writable: false,
+    configurable: false,
+  });
+  Object.defineProperty(HTMLFormElement.prototype, "requestSubmit", {
+    value(this: HTMLFormElement, submitter?: HTMLElement): void {
+      if (lifted) nativeRequestSubmit.call(this, submitter);
+    },
+    writable: false,
+    configurable: false,
+  });
   Object.defineProperty(window, "open", { value: () => null, writable: false, configurable: false });
   // With three arguments, `document.open` opens a window too. A window that got past this is held by the browser's check,
   // and its opener waits with it.
@@ -50,6 +79,11 @@ export function guard(captcha: readonly string[]): void {
     configurable: false,
   });
   Object.defineProperty(Navigator.prototype, "sendBeacon", { value: () => false, writable: false, configurable: false });
+}
+
+/** Tells the guard of one frame whether the lift holds. The only write the worker itself makes on the page. */
+export function setGuard({ name, detail }: { name: string; detail: boolean }): void {
+  (window as unknown as Record<string, boolean>)[name] = detail;
 }
 
 export interface ReadField {

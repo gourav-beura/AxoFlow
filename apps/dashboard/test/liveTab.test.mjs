@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import applicationFound from "../../../packages/api/samples/application-found.json" with { type: "json" };
 import { setVisibility } from "./fakeDom.mjs";
+import { fillField } from "./fillField.mjs";
 import { createApp } from "./render.mjs";
 
 let app;
@@ -16,16 +17,16 @@ const application = (job = {}) => ({
   job: { ...applicationFound.job, platform: "greenhouse", stage: "shortlisted", applyQueue: "started", ...job },
 });
 const FIELDS = [
-  { label: "First Name*", required: true, status: "filled", note: null, source: null, answer: null, round: null, reason: null },
-  { label: "LinkedIn", required: false, status: "already_there", note: null, source: null, answer: null, round: null, reason: null },
-  { label: "Why us?", required: false, status: "left_for_you", note: "question", source: null, answer: null, round: null, reason: null },
-  { label: "<b>Resume</b>", required: true, status: "left_for_you", note: "file", source: null, answer: null, round: null, reason: null },
+  fillField({ key: "f1", label: "First Name*", status: "filled" }),
+  fillField({ key: "f2", label: "LinkedIn", required: false, status: "already_there" }),
+  fillField({ key: "f3", label: "Why us?", required: false, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
+  fillField({ key: "f4", label: "<b>Resume</b>", status: "left_for_you", note: "file", kind: "file", control: "file" }),
 ];
 const fill = (state, reason = null, offer = "can_start", more = {}) => ({
   offer,
   host: "job-boards.greenhouse.io",
   session: state === null ? null : {
-    id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1, verdict: null, problem: null,
+    id: "1-1", state, reason, startedAt: "2026-12-26T12:00:00.000Z", step: null, round: 1, verdict: null, problem: null, canTakeOver: false, heldUntil: null, takeOver: null, formVersion: 1,
     fields: FIELDS, ...more,
   },
 });
@@ -155,7 +156,7 @@ test("an open fill says its step and round, and only typing can pause", async ()
 });
 
 const answered = (label, source, answer, reason = null) =>
-  ({ label, required: true, status: "filled", note: null, source, answer, round: 1, reason });
+  fillField({ key: label, label, status: "filled", source, answer, round: 1, reason });
 
 test("a finished fill that needs you names the failed field and gives the next step, with the posting's link", async () => {
   const fields = [

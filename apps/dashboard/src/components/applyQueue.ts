@@ -19,6 +19,7 @@ export type QueueJob = {
   readonly outcome: string | null;
   readonly activity: string | null;
   readonly applyQueue?: string | undefined;
+  readonly takeOver?: string | undefined;
   readonly writing?: Writing | null | undefined;
   readonly updatedAt: string;
 };

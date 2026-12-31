@@ -85,7 +85,8 @@ test("a default production build holds no sample job and no sample label, and as
     execFileSync(process.execPath, [viteBin, "build", "--outDir", outDir, "--emptyOutDir"], { cwd: appDir, stdio: "pipe", env });
     const text = readAll(outDir);
     assert.equal(text.includes("Northwind Analytics"), false, "the build holds a sample job");
-    assert.equal(text.includes("Sample data"), false, "the build holds the sample label");
+    assert.equal(text.replaceAll("Preview, sample data", "").includes("Sample data"), false, "the build holds the sample label");
+    assert.equal(text.includes("Preview, sample data"), true, "the build holds the preview label");
     assert.equal(text.includes("Priya Raman"), false, "the build holds the sample profile");
     assert.equal(text.includes("ANTHROPIC_API_KEY"), false, "the build names the key setting");
     assert.equal(text.includes("api.anthropic.com"), false, "the build holds an Anthropic address");

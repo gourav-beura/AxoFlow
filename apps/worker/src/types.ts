@@ -1,6 +1,6 @@
 // The worker's words, as its HTTP API uses them (docs/adr/0062-live-filling.md).
 
-export type State = "opening" | "filling" | "pausing" | "paused" | "needs_you" | "filled" | "done" | "ended";
+export type State = "opening" | "filling" | "pausing" | "paused" | "needs_you" | "filled" | "done" | "taken_over" | "ended";
 export type Reason =
   | "captcha"
   | "check_blocked"
@@ -56,12 +56,14 @@ export interface Report {
   reason: Reason | null;
   formVersion: number;
   fields: Field[];
+  /** Null until the user takes over. It stays after the fill ends. */
+  takeOver: { connected: boolean; sends: "none" | "sent" | "failed"; blocked: string | null } | null;
 }
 
 /**
  * What goes into one field: a text, options to choose, a search, an exact search or the file. A search types `query`,
- * chooses the one result that passes `matches`, and when none passes types `retry` once. An exact search types `query`
- * and chooses the one result whose whole text is `name`.
+ * chooses the one result that passes `matches`, and when none passes or none comes in time types `retry` once. An exact
+ * search types `query` and chooses the one result whose whole text is `name`.
  */
 export type Value = { key: string } & (
   | { value: string; compare: Compare }
@@ -77,6 +79,12 @@ export interface Plan {
   left: { key: string; note: Note }[];
   /** Read the form again after filling and wait for a review, rather than finish. */
   hold?: boolean;
+}
+
+/** The person's answers for a held finished form. Search values are not in this job. */
+export interface PersonPlan {
+  formVersion: number;
+  values: Value[];
 }
 
 export interface Frame {

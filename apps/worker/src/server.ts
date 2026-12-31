@@ -5,16 +5,21 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 
-import type { Setup } from "./fill.ts";
+import type { Fill, Setup } from "./fill.ts";
 import { Fills } from "./fills.ts";
+import { Hands, parseBatch, parseFile, parseSize } from "./hands.ts";
 import { isFormAddress } from "./hosts.ts";
 import type { Health } from "./walls.ts";
-import type { Action, Compare, EndReason, Note, Plan, Value } from "./types.ts";
+import type { Action, Compare, EndReason, Note, PersonPlan, Plan, Value } from "./types.ts";
 
 const VERSION = "1";
 const BODY_LIMIT = 1024 * 1024;
 /** A plan carries the résumé file, of at most 5 MB, as base64. */
 const PLAN_LIMIT = 8 * 1024 * 1024;
+/** A batch of the user's input. */
+const INPUT_LIMIT = 128 * 1024;
+/** The person's missing answers: several long texts, and no file. */
+const PERSON_LIMIT = 256 * 1024;
 
 export interface Options {
   token: string;
@@ -135,6 +140,21 @@ export function parsePlan(body: unknown): Plan | null {
   return parsed;
 }
 
+/** The person's answers: text or choices only, never a search, a file, or an empty list. */
+export function parsePersonPlan(body: unknown): PersonPlan | null {
+  const plan = members(body, ["formVersion", "values"]);
+  if (plan === null || !Number.isInteger(plan["formVersion"])) return null;
+  const { values } = plan;
+  if (!Array.isArray(values) || values.length === 0) return null;
+  const parsed: PersonPlan = { formVersion: plan["formVersion"] as number, values: [] };
+  for (const entry of values) {
+    const value = parseValue(entry);
+    if (value === null || "search" in value || "exact" in value || "file" in value) return null;
+    parsed.values.push(value);
+  }
+  return parsed;
+}
+
 async function body(request: IncomingMessage, limit = BODY_LIMIT): Promise<unknown> {
   const parts: Buffer[] = [];
   let size = 0;
@@ -225,8 +245,13 @@ export function createWorker(options: Options): Worker {
     }
     const fill = fills.get(parts[1] ?? "");
     const action = parts[2];
-    if (fill === undefined || parts.length > 3) {
+    if (fill === undefined || parts.length > (action === "hands" ? 4 : 3)) {
       fail(response, 404, "not_found");
+      return;
+    }
+    if (action === "hands") {
+      if (method !== "POST") fail(response, 404, "not_found");
+      else await takeOver(request, response, fill, parts[3]);
       return;
     }
     if (action === undefined && method === "GET") {
@@ -250,6 +275,15 @@ export function createWorker(options: Options): Worker {
       const refused = fill.plan(plan);
       if (refused === null) send(response, 204);
       else fail(response, 409, refused);
+    } else if (action === "answers" && method === "PUT") {
+      const plan = parsePersonPlan(await body(request, PERSON_LIMIT));
+      if (plan === null) {
+        fail(response, 400, "invalid");
+        return;
+      }
+      const refused = await fill.personFill(plan);
+      if (refused === null) send(response, 200, fill.report());
+      else fail(response, 409, refused);
     } else if (action === "control" && method === "POST") {
       const wanted = members(await body(request), ["action"])?.["action"];
       if (!oneOf(wanted, ACTIONS)) fail(response, 400, "invalid");
@@ -271,6 +305,58 @@ export function createWorker(options: Options): Worker {
         .end(picture.jpeg);
     } else {
       fail(response, 404, "not_found");
+    }
+  };
+
+  const seats = new WeakMap<Fill, Hands>();
+  /** The user's take-over: taking it, renewing it, their input and their file (docs/adr/0065-take-over.md). */
+  const takeOver = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+    fill: Fill,
+    what: string | undefined,
+  ): Promise<void> => {
+    if (what === undefined) {
+      const size = parseSize(await body(request));
+      if (size === null) {
+        fail(response, 400, "invalid");
+        return;
+      }
+      // A person fill leaves `done` and is filling. Take-over waits, and answers busy rather than state.
+      if (fill.report().state === "filling") {
+        fail(response, 409, "busy");
+        return;
+      }
+      if (!(await fill.takeOver())) {
+        fail(response, 409, "state");
+        return;
+      }
+      const hands = seats.get(fill) ?? new Hands(fill);
+      seats.set(fill, hands);
+      send(response, 200, await hands.claim(size));
+      return;
+    }
+    const hands = seats.get(fill);
+    const sent = await body(request, what === "file" ? PLAN_LIMIT : INPUT_LIMIT);
+    if (what === "renew") {
+      const control = members(sent, ["control"])?.["control"];
+      if (typeof control !== "string") fail(response, 400, "invalid");
+      else if (hands?.holds(control) !== true) fail(response, 409, "control");
+      else {
+        const state = await hands.renew();
+        if (state === null) fail(response, 409, "state");
+        else send(response, 200, state);
+      }
+      return;
+    }
+    const wanted = what === "input" ? parseBatch(sent) : what === "file" ? parseFile(sent) : undefined;
+    if (wanted === undefined) fail(response, 404, "not_found");
+    else if (wanted === null) fail(response, 400, "invalid");
+    else if (hands?.holds(wanted.control) !== true) fail(response, 409, "control");
+    else {
+      const outcome = "events" in wanted ? await hands.input(wanted) : await hands.attach(wanted);
+      if (typeof outcome === "string") fail(response, outcome === "kind" ? 422 : 409, outcome);
+      else send(response, 200, outcome);
     }
   };
 

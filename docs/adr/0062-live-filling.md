@@ -1,6 +1,6 @@
-# ADR-0062: Apply fills the employer's form in plain Chromium, and nothing can submit it
+# ADR-0062: Apply fills the employer's form in plain Chromium; AxoFlow does not submit it
 
-Status: Accepted (2026-12-26). Changed by [ADR-0064](0064-fill-the-whole-form.md): the whole form is filled, menus are clicked and the résumé is uploaded. Nothing still submits.
+Status: Accepted (2026-12-26). Changed by [ADR-0064](0064-fill-the-whole-form.md): the whole form is filled, menus are clicked and the résumé is uploaded. AxoFlow still does not submit. Changed by [ADR-0065](0065-take-over.md): you can take over a form and submit it yourself. Changed by [ADR-0069](0069-fill-missing-answers.md): you can fill missing text and choice answers on that held form before take-over.
 
 ## Context
 
@@ -12,12 +12,12 @@ Status: Accepted (2026-12-26). Changed by [ADR-0064](0064-fill-the-whole-form.md
 2. **Up to 5 forms at once.** More wait their turn. Each has its own browser process, profile folder, virtual screen and state.
 3. **Plain Chromium, not CloakBrowser** (supersedes [ADR-0003](0003-cloakbrowser.md)): `playwright-core` 1.66.1 (Apache-2.0) with the Chromium that belongs to it, and Debian's `xvfb`. No key, and nothing is done to hide automation.
 4. **The browsers run on cephi-server**, in `apps/worker`, one container beside the backend with at most 6 processors and 8 GB (changes [ADR-0025](0025-two-hosts-grpc-nginx.md) and [ADR-0037](0037-tools-server-and-grpc.md)). The backend calls it over HTTP and JSON on `127.0.0.1:8161`, with a bearer token. The worker never calls the backend, and is told values without knowing whose they are.
-5. **You submit, in batches, after reviewing.** That is a later job. Nothing here submits.
+5. **You submit after reviewing.** Submitting by AxoFlow is a later job. Take-over ([ADR-0065](0065-take-over.md)) lets you submit yourself from the dashboard. AxoFlow's own filling never submits.
 6. **Fills, results and pictures are in the backend's memory only**, for at most 24 hours. There is no database change, the job's stage does not move, and no Claude call is made.
 
-## Nothing can be submitted
+## AxoFlow does not submit
 
-All of these are on from before the page opens until the browser closes, and no setting turns them off:
+These blocks hold for every browser you have not taken over, and for AxoFlow's own filling after you have. [ADR-0065](0065-take-over.md) lifts some of them in that one browser while you are connected, so you can submit yourself. No setting turns them off:
 
 1. The worker has no code that clicks a button or presses Enter. A test reads the source for it.
 2. Every request other than `GET`, `HEAD` and `OPTIONS` is aborted, except to the CAPTCHA providers. The check is set on the whole browser before any page exists (`apps/worker/src/gate.ts`), as well as on the page, so no window or frame has a moment without it. Service workers are blocked. Outside CAPTCHA frames the page gets a `Worker` that runs nothing; a page that needs one does not work here.
@@ -49,7 +49,7 @@ The worker checks both at start and every 10 minutes. When either is missing it 
 
 ## CAPTCHAs
 
-A visible, unsolved CAPTCHA stops only that form and tells the person. The worker never clicks, types in, reloads or removes anything in a CAPTCHA frame, and reads only whether the response field is filled. Solving it from the dashboard comes with take-over, in a later job. A check is often served with status 403 or 429: such a page stays open for the person, and is not loaded again. A full-page CAPTCHA frame that shows nothing is not a CAPTCHA.
+A visible, unsolved CAPTCHA stops only that form and tells the person. The worker never clicks, types in, reloads or removes anything in a CAPTCHA frame, and reads only whether the response field is filled. Solving it from the dashboard is take-over ([ADR-0065](0065-take-over.md)). A check is often served with status 403 or 429: such a page stays open for the person, and is not loaded again. A full-page CAPTCHA frame that shows nothing is not a CAPTCHA.
 
 ## A browser that the backend has let go
 

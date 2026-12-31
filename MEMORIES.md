@@ -7,7 +7,24 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 **Disposable loopback test environment**
 - `npm run test-env -- start` uses container names `axoflow-env-*` and label `axoflow-env`, not `axoflow-test-*`, so it can run beside `npm run check`. Stop removes only those names, from a state file it owns, and kills each recorded process group so the Vite child of `npm run dev` goes too. `seed-test-env` refuses unless `AXOFLOW_TEST_ENV=1`, `AXOFLOW_STATIONS=stand-in` and the database and storage addresses are literal loopback IPs, and never reads `ANTHROPIC_API_KEY`. Stand-in plus loopback is also the server `backend.env`. Production `serve` still builds Claude clients with `Client::new` only. The invented PDF is generated at runtime because `*.pdf` is gitignored.
 
+**Closing floods**
+- An endless hostile flood in `closing.test.mjs` kept the request check busy, so a fill of that page missed the 30 s wait for `done`. A fixed count of keepalives, timer posts or frame posts lets the same fill finish in about 2.2 s on this VM. The test then asserts that the server received nothing and that the browser closed.
+
+**Take-over**
+- `closing.test.mjs` waits 30 seconds for a fill of a page that posts on a 1 ms timer. Parsing the lift on every blocked request, a window listener for the take-over toggle, and `Reflect.apply` on the guarded `submit` methods made that fill miss the wait on this VM, while `dev` still finished in time. The lift is asked only after take-over, the toggle is a window property, and the guarded methods call the native ones directly.
+
+**Missing answers on a held form**
+- A person fill and take-over share one held browser. The worker leaves `done` before the first await of a person fill, so take-over and Fill these cannot both enter. The person-fill body is capped at 256 KiB.
+- A CAPTCHA during Fill these is not the earlier fill's `planned` flag. Clearing that check must not call `type()` or move the fill to opening. `personFill` does not queue a combobox that has no options.
+
 ## 2026-12-28
+
+**Take-over**
+- The dashboard's fake DOM has no `matchMedia`, `visualViewport`, `ResizeObserver`, `setPointerCapture` or `animate`, so the take-over view guards each. The phone view is checked in a real browser only.
+- A test that reads the source for input calls (`takeover.test.mjs`, `tests/take_over.rs`) fails on a new use of `.keyboard`, `.mouse`, `insertText`, `setFiles` or a worker input call outside their files.
+- A database test allows one `UPDATE jobs` statement in the adapter, so the take-over's columns are on `job_work`.
+- Taking over does not un-release the job. Pickup skips `take_over` other than `not_submitted`. Shift+Escape focuses a control in the take-over bar (`data-focus-home` on Leave or Keyboard), not the Live tab behind a full-screen phone view.
+
 
 **Search boxes that draw their list again**
 - Playwright's click on an element handle fails with "Element is not attached to the DOM" when the page drew the option again after it was read. A fixture that shows its results on a timer per keystroke does this under load: it passed on the Mac and failed on a 2-core runner. To repeat such a failure, pin the test and a few busy loops to two cores with `taskset -c 0,1`.

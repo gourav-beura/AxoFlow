@@ -10,7 +10,7 @@ after(async () => { await renderer.close(); });
 const row = (jobId, state, more = {}) => ({
   jobId, company: `co${jobId}`, title: "Engineer", state, reason: null, position: null, filled: 3, total: 5,
   startedAt: "2026-12-26T12:00:00.000Z",
-  step: null, round: 1, verdict: null, problem: null, failed: [], ...more,
+  step: null, round: 1, verdict: null, problem: null, failed: [], question: false, connected: false, ...more,
 });
 const list = (rows, choice = "off") => renderer.component(
   "/src/features/home/FillingNow.tsx",

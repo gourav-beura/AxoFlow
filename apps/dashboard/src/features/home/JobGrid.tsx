@@ -1,17 +1,21 @@
 import { Link } from "react-router";
 import type { Job } from "../../api/types.ts";
-import { Chip } from "../../components/Chip.tsx";
-import { CompanyMark, tint } from "../../components/CompanyMark.tsx";
+import { Chip, StatusChip } from "../../components/Chip.tsx";
+import { CompanyMark } from "../../components/CompanyMark.tsx";
 import { homeJobHref, type HomeFilters } from "../../components/homeFilter.ts";
+import { inApplyQueue, isUnlisted, jobStatus, UNLISTED_WARNING, waitsForReview } from "../../components/jobStatus.ts";
 import { cardReason } from "../../components/matchText.ts";
-import { isUnlisted, UNLISTED_WARNING } from "../../components/jobStatus.ts";
 import { ScoreRing } from "../../components/ScoreRing.tsx";
 import { ApplyActions } from "../../components/ApplyActions.tsx";
 import type { ApplyQueue } from "../../components/applyQueue.ts";
 import { jobText } from "./jobText.ts";
 
-// The prototype's cards. The coloured top is one link to the job, and "Read description" is text inside it. The footer
-// beside it holds the company and the actions.
+// A found job that can be added shows Apply, and no Found chip. Every other card names its status in the header.
+function showHeaderStatus(job: Job, queue: ApplyQueue<Job> | undefined): boolean {
+  return !(queue !== undefined && job.applyQueue === "can_add" && !waitsForReview(job) && !inApplyQueue(job));
+}
+
+// The prototype's v3 card: company and status on top, the body as the link, quiet actions and Apply in the footer.
 export function JobGrid({
   jobs,
   filters,
@@ -31,31 +35,39 @@ export function JobGrid({
         const reason = job.match === null ? "" : cardReason(job.match);
         return (
           <article key={job.id} className={added.includes(job.id) ? "card jc added" : "card jc"}>
-            <Link to={homeJobHref(job.id, filters)} data-job={job.id} className={`jc-top a${String(tint(text.name))}`}>
-              <span className="sr">{text.name}. </span>
-              <span className="jc-h">
-                <span className="jc-where">
-                  <span className="jc-place">
-                    <b>{text.place}</b>
-                    {text.remote ? <Chip label="Remote" tone="gray" /> : null}
-                  </span>
-                  <span className="small">Found {text.found} · {text.platform}</span>
+            <div className="jc-h">
+              <CompanyMark name={text.name} />
+              <b className="jc-co" title={text.name}>{text.name}</b>
+              {showHeaderStatus(job, queue) ? (
+                <span className="jc-st">
+                  <StatusChip status={jobStatus(job)} />
                 </span>
+              ) : null}
+            </div>
+            <Link to={homeJobHref(job.id, filters)} data-job={job.id} className="jc-b">
+              <span className="sr">{text.name}. </span>
+              <span className="jc-t">
+                <h2 title={text.title}>{text.title}</h2>
                 {job.score === null ? <span className="small jc-unscored">Not scored</span> : <ScoreRing score={job.score} card />}
               </span>
-              <h2>{text.title}</h2>
+              <span className="jc-m">
+                <span className="jc-place">
+                  <b>{text.place}</b>
+                  {text.remote ? <Chip label="Remote" tone="gray" /> : null}
+                </span>
+                <span className="small">Found {text.found} · {text.platform}</span>
+              </span>
               {reason === "" ? null : <span className="small jc-why">{reason}</span>}
-              <span className="btn ghost jc-d">Read description</span>
+              <span className="jc-d">Read description</span>
             </Link>
             <div className="jc-f">
-              <CompanyMark name={text.name} />
-              <b className="jc-co">{text.name}</b>
               <ApplyActions
                 job={job}
                 name={text.name}
                 title={text.title}
                 queue={queue}
                 to={homeJobHref(job.id, filters)}
+                place="card"
               />
               {isUnlisted(job) ? <p className="small jc-unlisted">{UNLISTED_WARNING}</p> : null}
             </div>

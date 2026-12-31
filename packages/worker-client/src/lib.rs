@@ -3,6 +3,10 @@
 //!
 //! No error holds the address, the token, a value or an answer's body.
 
+mod hands;
+
+pub use hands::{Batch, Choice, ChosenFile, Feedback, FileWanted, Input, Menu, Rect, Size};
+
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -21,6 +25,8 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(2);
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// How long a plan, which carries the résumé file, may take.
 const PLAN_LIMIT: Duration = Duration::from_secs(20);
+/// How long putting the person's answers into a held form may take.
+const PERSON_LIMIT: Duration = Duration::from_secs(60);
 /// The fewest characters of a token.
 pub const MIN_TOKEN_CHARS: usize = 32;
 
@@ -45,6 +51,16 @@ pub enum Error {
     State,
     /// The worker has no such fill.
     Missing,
+    /// Another device has taken control since, or the fill was never taken over.
+    Control,
+    /// The user's page stopped renewing, so the block is back on.
+    Lapsed,
+    /// The file box asked for another file, or for none.
+    Gone,
+    /// The file box does not take this kind of file.
+    Kind,
+    /// The worker refuses what was sent.
+    Invalid,
 }
 
 impl core::fmt::Display for Error {
@@ -59,6 +75,11 @@ impl core::fmt::Display for Error {
             Error::AlreadyPlanned => "the form already has a plan",
             Error::State => "the fill's state does not allow this",
             Error::Missing => "the worker has no such fill",
+            Error::Control => "the take-over moved on",
+            Error::Lapsed => "the take-over lapsed",
+            Error::Gone => "the file box is gone",
+            Error::Kind => "the file box refuses this kind of file",
+            Error::Invalid => "the worker refuses the request",
         })
     }
 }
@@ -76,6 +97,8 @@ pub enum State {
     /// The plan is filled and the fill waits for its review.
     Filled,
     Done,
+    /// The user has the form: the worker does nothing in it.
+    TakenOver,
     Ended,
 }
 
@@ -288,6 +311,28 @@ pub struct Report {
     /// Grows by one each time the form is read. Zero before the first reading.
     pub form_version: u32,
     pub fields: Vec<Field>,
+    /// Some once the user has taken over.
+    pub take_over: Option<TakeOver>,
+}
+
+/// Where a take-over stands in the worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sends {
+    None,
+    Sent,
+    /// Sent, and answered with an error status.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakeOver {
+    /// The user's page renews the lift.
+    pub connected: bool,
+    pub sends: Sends,
+    /// The host of the last send that was refused.
+    pub blocked: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -299,6 +344,7 @@ struct WireReport {
     reason: Option<Reason>,
     form_version: u32,
     fields: Vec<WireField>,
+    take_over: Option<TakeOver>,
 }
 
 impl From<WireReport> for Report {
@@ -308,6 +354,7 @@ impl From<WireReport> for Report {
             reason: report.reason,
             form_version: report.form_version,
             fields: report.fields.into_iter().map(Field::from).collect(),
+            take_over: report.take_over,
         }
     }
 }
@@ -345,6 +392,37 @@ pub struct Attachment {
 impl core::fmt::Debug for Attachment {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("Attachment(..)")
+    }
+}
+
+/// One answer the person typed or chose for a held form. Search values are a later job.
+#[derive(Clone, PartialEq, Eq)]
+pub enum PersonValue {
+    Text {
+        key: String,
+        value: String,
+        compare: Compare,
+    },
+    Choose {
+        key: String,
+        choose: Vec<String>,
+    },
+}
+
+impl core::fmt::Debug for PersonValue {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            PersonValue::Text { key, compare, .. } => f
+                .debug_struct("Text")
+                .field("key", key)
+                .field("compare", compare)
+                .finish_non_exhaustive(),
+            PersonValue::Choose { key, choose } => f
+                .debug_struct("Choose")
+                .field("key", key)
+                .field("count", &choose.len())
+                .finish(),
+        }
     }
 }
 
@@ -534,6 +612,11 @@ async fn refusal(response: Response) -> Error {
         (StatusCode::CONFLICT, Ok("form_changed")) => Error::FormChanged,
         (StatusCode::CONFLICT, Ok("already_planned")) => Error::AlreadyPlanned,
         (StatusCode::CONFLICT, Ok("state")) => Error::State,
+        (StatusCode::CONFLICT, Ok("control")) => Error::Control,
+        (StatusCode::CONFLICT, Ok("lapsed")) => Error::Lapsed,
+        (StatusCode::CONFLICT, Ok("gone")) => Error::Gone,
+        (StatusCode::UNPROCESSABLE_ENTITY, Ok("kind")) => Error::Kind,
+        (StatusCode::BAD_REQUEST, _) => Error::Invalid,
         (StatusCode::UNPROCESSABLE_ENTITY, _) => Error::Address,
         (StatusCode::SERVICE_UNAVAILABLE, _) => Error::NotReady,
         _ => Error::Unreachable,
@@ -647,6 +730,38 @@ impl Worker {
         self.send(Method::PUT, &path, Some(body), PLAN_LIMIT)
             .await?;
         Ok(())
+    }
+
+    /// Puts the person's answers into a held finished form and returns the report after the reread.
+    pub async fn person_fill(
+        &self,
+        id: &str,
+        form_version: u32,
+        values: &[PersonValue],
+    ) -> Result<Report, Error> {
+        let path = format!("fills/{}/answers", checked_id(id)?);
+        let values: Vec<Value> = values
+            .iter()
+            .map(|value| match value {
+                PersonValue::Text {
+                    key,
+                    value,
+                    compare,
+                } => {
+                    let compare = match compare {
+                        Compare::Exact => "exact",
+                        Compare::Digits => "digits",
+                    };
+                    json!({ "key": key, "value": value, "compare": compare })
+                }
+                PersonValue::Choose { key, choose } => json!({ "key": key, "choose": choose }),
+            })
+            .collect();
+        let body = json!({ "formVersion": form_version, "values": values });
+        let response = self
+            .send(Method::PUT, &path, Some(body), PERSON_LIMIT)
+            .await?;
+        Ok(parsed::<WireReport>(response).await?.into())
     }
 
     pub async fn control(&self, id: &str, action: Action) -> Result<Report, Error> {

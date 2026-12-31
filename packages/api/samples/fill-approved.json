@@ -19,7 +19,13 @@
         "source": "profile",
         "answer": "Sam",
         "round": 1,
-        "reason": null
+        "reason": null,
+        "key": "f1",
+        "kind": "text",
+        "control": "input",
+        "options": [],
+        "maxLength": null,
+        "multiple": false
       },
       {
         "label": "Resume/CV*",
@@ -29,7 +35,13 @@
         "source": "resume",
         "answer": "sam-example.pdf",
         "round": 1,
-        "reason": null
+        "reason": null,
+        "key": "f2",
+        "kind": "file",
+        "control": "file",
+        "options": [],
+        "maxLength": null,
+        "multiple": false
       },
       {
         "label": "Are you authorized to work in the United States?*",
@@ -39,7 +51,16 @@
         "source": "saved_answer",
         "answer": "Yes",
         "round": 1,
-        "reason": null
+        "reason": null,
+        "key": "f3",
+        "kind": "choice",
+        "control": "radio",
+        "options": [
+          "Yes",
+          "No"
+        ],
+        "maxLength": null,
+        "multiple": false
       },
       {
         "label": "Why do you want to work here?*",
@@ -49,7 +70,13 @@
         "source": "write",
         "answer": "I have built payment services in Go, which is what this team does. I want to keep doing that work where reliability matters.",
         "round": 2,
-        "reason": null
+        "reason": null,
+        "key": "f4",
+        "kind": "long_text",
+        "control": "textarea",
+        "options": [],
+        "maxLength": 600,
+        "multiple": false
       },
       {
         "label": "Website",
@@ -59,8 +86,18 @@
         "source": "profile",
         "answer": null,
         "round": 1,
-        "reason": null
+        "reason": null,
+        "key": "f5",
+        "kind": "url",
+        "control": "input",
+        "options": [],
+        "maxLength": null,
+        "multiple": false
       }
-    ]
+    ],
+    "canTakeOver": true,
+    "heldUntil": "2026-12-26T12:30:00.000Z",
+    "takeOver": null,
+    "formVersion": 1
   }
 }

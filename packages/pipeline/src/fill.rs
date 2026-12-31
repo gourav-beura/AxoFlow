@@ -27,6 +27,8 @@ pub enum Offer {
     NotYours,
     NotSupported,
     NotApplied,
+    /// You took the form over, and have not said whether you submitted it.
+    AnswerFirst,
     NotListed,
     NoProfile,
     Full,
@@ -41,6 +43,7 @@ impl Offer {
             Offer::NotYours => "not_yours",
             Offer::NotSupported => "not_supported",
             Offer::NotApplied => "not_applied",
+            Offer::AnswerFirst => "answer_first",
             Offer::NotListed => "not_listed",
             Offer::NoProfile => "no_profile",
             Offer::Full => "full",
@@ -58,6 +61,8 @@ pub struct Facts<'a> {
     pub platform: &'a str,
     pub requisition_id: Option<&'a str>,
     pub queue: ApplyQueue,
+    /// Whether you took it over and may have submitted it.
+    pub taken_over: bool,
     /// `platform/board` of the company list that last listed the posting.
     pub board: Option<&'a str>,
     pub has_profile: bool,
@@ -75,6 +80,8 @@ pub fn offer(facts: &Facts<'_>) -> Offer {
         Offer::NotSupported
     } else if facts.queue != ApplyQueue::Started {
         Offer::NotApplied
+    } else if facts.taken_over {
+        Offer::AnswerFirst
     } else if facts.board.is_none_or(|board| board_name(board).is_none()) {
         Offer::NotListed
     } else if !facts.has_profile {

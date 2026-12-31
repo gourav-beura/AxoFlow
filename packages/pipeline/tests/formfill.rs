@@ -187,13 +187,18 @@ fn rules_answer_how_heard_and_marketing_and_leave_consent() {
 fn location_is_placed_from_the_address_with_each_part_to_match() {
     let field = item("Location (City)*", Control::Combobox, &[]);
     let Decision::Place {
-        value: Value::Search { query, matches, .. },
+        value: Value::Search {
+            query,
+            retry,
+            matches,
+        },
         source,
     } = one(&field, &[])
     else {
         panic!("not searched");
     };
     assert_eq!((query.as_str(), source), ("Chicago", Source::Profile));
+    assert_eq!(retry.as_deref(), Some("Chicago IL"));
     assert!(matches[1].contains(&"illinois".to_string()));
     assert!(matches[2].contains(&"united states".to_string()));
     let country = item(
@@ -202,6 +207,214 @@ fn location_is_placed_from_the_address_with_each_part_to_match() {
         &["Canada +1", "United States +1"],
     );
     assert_eq!(chosen(one(&country, &[])), ["United States +1"]);
+}
+
+fn details_with_street() -> Details {
+    let mut details = details();
+    details.address.street = Some("12 Invented Street".to_string());
+    details.address.postal_code = Some("60601".to_string());
+    details
+}
+
+fn decide_all(items: &[Item], details: &Details) -> Vec<Decision> {
+    let context = Context {
+        details,
+        answers: &[],
+        company: Some("Acme"),
+        location: None,
+        has_resume: true,
+    };
+    decide(items, &context)
+}
+
+fn text_of(decision: Decision) -> String {
+    match decision {
+        Decision::Place {
+            value: Value::Text { text, .. },
+            source: Source::Profile,
+        } => text,
+        other => panic!("not profile text: {other:?}"),
+    }
+}
+
+fn searched(decision: &Decision) -> bool {
+    matches!(
+        decision,
+        Decision::Place {
+            value: Value::Search { .. },
+            source: Source::Profile,
+        }
+    )
+}
+
+#[test]
+fn address_and_street_are_placed_by_code() {
+    let details = details_with_street();
+    let address_box = item("Address*", Control::Combobox, &[]);
+    let Decision::Place {
+        value: Value::Search {
+            query,
+            retry,
+            matches,
+        },
+        source,
+    } = decide_all(core::slice::from_ref(&address_box), &details).remove(0)
+    else {
+        panic!("Address combobox was not searched");
+    };
+    assert_eq!((query.as_str(), source), ("Chicago", Source::Profile));
+    assert_eq!(retry.as_deref(), Some("Chicago IL"));
+    assert!(matches[1].contains(&"illinois".to_string()));
+
+    for label in ["Street Address", "Street", "Address Line 1"] {
+        let field = item(label, Control::Input, &[]);
+        assert_eq!(
+            text_of(decide_all(core::slice::from_ref(&field), &details).remove(0)),
+            "12 Invented Street",
+            "{label}"
+        );
+    }
+
+    let with_city = [
+        item("Address", Control::Input, &[]),
+        item("City", Control::Input, &[]),
+    ];
+    let placed = decide_all(&with_city, &details);
+    assert_eq!(text_of(placed[0].clone()), "12 Invented Street");
+    assert_eq!(text_of(placed[1].clone()), "Chicago, IL, United States");
+
+    for label in [
+        "Address",
+        "Home Address",
+        "Current Address",
+        "Mailing Address",
+    ] {
+        let field = item(label, Control::Input, &[]);
+        assert_eq!(
+            text_of(decide_all(core::slice::from_ref(&field), &details).remove(0)),
+            "12 Invented Street, Chicago, IL, 60601",
+            "{label}"
+        );
+    }
+
+    let email = item("Email Address", Control::Input, &[]);
+    assert!(
+        !matches!(
+            decide_all(core::slice::from_ref(&email), &details).remove(0),
+            Decision::Place {
+                source: Source::Profile,
+                ..
+            }
+        ),
+        "email address is not a street box"
+    );
+
+    let line2 = item("Address Line 2", Control::Input, &[]);
+    assert_eq!(
+        left(&decide_all(core::slice::from_ref(&line2), &details).remove(0)),
+        Why::OnlyYou
+    );
+
+    let mut no_street = details.clone();
+    no_street.address.street = None;
+    let street = item("Street", Control::Input, &[]);
+    assert_eq!(
+        left(&decide_all(core::slice::from_ref(&street), &no_street).remove(0)),
+        Why::NoAnswer
+    );
+}
+
+#[test]
+fn postal_code_is_placed_by_code() {
+    let details = details_with_street();
+    for label in ["Postal Code", "ZIP", "ZIP code"] {
+        let field = item(label, Control::Input, &[]);
+        assert_eq!(
+            text_of(decide_all(core::slice::from_ref(&field), &details).remove(0)),
+            "60601",
+            "{label}"
+        );
+    }
+    let mut none = details;
+    none.address.postal_code = None;
+    let zip = item("ZIP", Control::Input, &[]);
+    assert_eq!(
+        left(&decide_all(core::slice::from_ref(&zip), &none).remove(0)),
+        Why::NoAnswer
+    );
+}
+
+#[test]
+fn a_native_location_select_chooses_one_city() {
+    let details = details();
+    let one_city = item("City", Control::Select, &["New York", "Chicago", "Remote"]);
+    assert_eq!(
+        chosen(decide_all(core::slice::from_ref(&one_city), &details).remove(0)),
+        ["Chicago"]
+    );
+    let with_region = item(
+        "Location",
+        Control::Select,
+        &[
+            "Chicago, Indiana, United States",
+            "Chicago, Illinois, United States",
+        ],
+    );
+    assert_eq!(
+        chosen(decide_all(core::slice::from_ref(&with_region), &details).remove(0)),
+        ["Chicago, Illinois, United States"]
+    );
+    let two = item(
+        "Location",
+        Control::Select,
+        &["Chicago", "Chicago, Illinois"],
+    );
+    assert_eq!(
+        left(&decide_all(core::slice::from_ref(&two), &details).remove(0)),
+        Why::NoOption
+    );
+}
+
+#[test]
+fn a_location_combobox_with_options_chooses_or_searches() {
+    let details = details();
+    let unique = item(
+        "Location (City)*",
+        Control::Combobox,
+        &["Recent", "Chicago, Illinois, United States", "Boston"],
+    );
+    assert_eq!(
+        chosen(decide_all(core::slice::from_ref(&unique), &details).remove(0)),
+        ["Chicago, Illinois, United States"]
+    );
+    let none = item(
+        "Current Location",
+        Control::Combobox,
+        &["New York", "Remote"],
+    );
+    assert!(searched(
+        &decide_all(core::slice::from_ref(&none), &details).remove(0)
+    ));
+    let two = item(
+        "City*",
+        Control::Combobox,
+        &["Chicago", "Chicago, Illinois"],
+    );
+    assert!(searched(
+        &decide_all(core::slice::from_ref(&two), &details).remove(0)
+    ));
+    for label in ["Location (City)*", "City*", "Current Location", "Address*"] {
+        let field = item(label, Control::Combobox, &[]);
+        assert!(
+            searched(&decide_all(core::slice::from_ref(&field), &details).remove(0)),
+            "{label}"
+        );
+    }
+    let mut named = item("Anything", Control::Combobox, &[]);
+    named.id = Some("candidate-location".to_string());
+    assert!(searched(
+        &decide_all(core::slice::from_ref(&named), &details).remove(0)
+    ));
 }
 
 #[test]

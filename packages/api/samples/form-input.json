@@ -1,0 +1,28 @@
+{
+  "input": {
+    "boxes": [
+      {
+        "x": 24,
+        "y": 180,
+        "width": 342,
+        "height": 44
+      }
+    ],
+    "menu": {
+      "id": "menu-1",
+      "label": "Country",
+      "multiple": false,
+      "options": [
+        {
+          "label": "Canada",
+          "selected": false
+        },
+        {
+          "label": "United States",
+          "selected": true
+        }
+      ]
+    },
+    "file": null
+  }
+}

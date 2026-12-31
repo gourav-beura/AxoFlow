@@ -14,7 +14,9 @@
       "round": 1,
       "verdict": null,
       "problem": null,
-      "failed": []
+      "failed": [],
+      "question": false,
+      "connected": false
     },
     {
       "jobId": "12",
@@ -30,7 +32,9 @@
       "round": 1,
       "verdict": null,
       "problem": null,
-      "failed": []
+      "failed": [],
+      "question": false,
+      "connected": false
     },
     {
       "jobId": "9",
@@ -46,7 +50,9 @@
       "round": 1,
       "verdict": null,
       "problem": null,
-      "failed": []
+      "failed": [],
+      "question": false,
+      "connected": false
     },
     {
       "jobId": "4",
@@ -62,7 +68,9 @@
       "round": 1,
       "verdict": "approved",
       "problem": null,
-      "failed": []
+      "failed": [],
+      "question": false,
+      "connected": false
     },
     {
       "jobId": "3",
@@ -83,7 +91,9 @@
           "label": "I acknowledge the privacy notice*",
           "reason": "Only you can answer this."
         }
-      ]
+      ],
+      "question": false,
+      "connected": false
     }
   ]
 }

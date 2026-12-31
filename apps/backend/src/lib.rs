@@ -27,6 +27,7 @@ pub mod resume;
 pub mod runner;
 mod scores;
 pub mod scoring;
+pub mod seed_test_env;
 pub mod server;
 pub mod session;
 pub mod settings;

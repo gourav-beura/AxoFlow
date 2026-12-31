@@ -13,6 +13,38 @@ const appDir = path.dirname(fileURLToPath(import.meta.url));
 const DEV_BACKEND = "http://127.0.0.1:8788";
 const DEV_LOGIN = "dev@example.com";
 
+/// The backend dashboard the development `/api` proxy talks to. `AXOFLOW_DASHBOARD_ADDR` follows a harness that picked
+/// another loopback port, and is refused unless it is a loopback IP; with it unset the existing default stays
+/// `http://127.0.0.1:8788`.
+export function apiProxyTarget(env: NodeJS.Dict<string> = process.env): string {
+  const addr = env.AXOFLOW_DASHBOARD_ADDR?.trim();
+  if (!addr) {
+    return DEV_BACKEND;
+  }
+  if (!loopbackDashboardAddr(addr)) {
+    throw new Error(
+      "AXOFLOW_DASHBOARD_ADDR must be a loopback IP and port (127.0.0.1:8788 or [::1]:8788)",
+    );
+  }
+  return `http://${addr}`;
+}
+
+function loopbackDashboardAddr(addr: string): boolean {
+  const v4 = /^127\.0\.0\.1:(\d+)$/.exec(addr);
+  if (v4) {
+    const port = Number(v4[1]);
+    return port > 0 && port <= 65535;
+  }
+  const v6 = /^\[::1\]:(\d+)$/.exec(addr);
+  if (v6) {
+    const port = Number(v6[1]);
+    return port > 0 && port <= 65535;
+  }
+  return false;
+}
+
+const backend = apiProxyTarget();
+
 // The data PDF.js asks for only when a PDF needs it: character maps, stand-ins for the standard fonts, and the image
 // decoders that scanned pages use. They are served from the dashboard's own origin, at assets/pdfjs/. The script sandbox
 // (quickjs) is left out.
@@ -53,7 +85,7 @@ export default defineConfig({
     },
     proxy: {
       "/api": {
-        target: DEV_BACKEND,
+        target: backend,
         changeOrigin: true,
         configure: (proxy) => {
           proxy.on("proxyReq", (proxyRequest, incoming) => {
@@ -62,7 +94,7 @@ export default defineConfig({
             // server's own origin becomes the backend's; any other is passed on, and refused.
             const { origin, host } = incoming?.headers ?? {};
             if (origin !== undefined && (origin === `http://${host}` || origin === `https://${host}`)) {
-              proxyRequest.setHeader("Origin", DEV_BACKEND);
+              proxyRequest.setHeader("Origin", backend);
             }
           });
         },

@@ -27,6 +27,7 @@ fn the_commands_parse_and_bad_input_says_what_to_type() {
         parse(&args("remove-test-jobs")),
         Ok(Command::RemoveTestJobs)
     );
+    assert_eq!(parse(&args("seed-test-env")), Ok(Command::SeedTestEnv));
     assert_eq!(parse(&args("pause 7")), Ok(Command::Pause(Target::Job(7))));
     assert_eq!(
         parse(&args("resume --all")),

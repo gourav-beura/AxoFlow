@@ -1,4 +1,4 @@
-//! The commands: `add`, `pause`, `resume`, `cap`, `add-test-jobs`, `remove-test-jobs`, `reset-code`, `move-resumes`, `check-storage`, `check-tracing` and `check-reporting`. The first five are how you try the
+//! The commands: `add`, `pause`, `resume`, `cap`, `add-test-jobs`, `remove-test-jobs`, `seed-test-env`, `reset-code`, `move-resumes`, `check-storage`, `check-tracing` and `check-reporting`. The first five are how you try the
 //! system until the dashboard's controls exist. Each one changes the database and prints one line; bad input names what
 //! to fix. `reset-code` is how the owner lets a candidate set a new password (docs/adr/0047-accounts.md). The deploy runs
 //! `check-storage` and `move-resumes` (docs/adr/0049-resume-files-in-minio.md).
@@ -25,6 +25,9 @@ pub enum Command {
     Cap(i64),
     /// Adds the fixed set of invented jobs. Refused unless the stand-in stations are set (checked by the caller).
     AddTestJobs,
+    /// Seeds the invented first account, résumé, profile, answers and test jobs. The caller checks `AXOFLOW_TEST_ENV`,
+    /// stand-in stations and loopback addresses before it connects.
+    SeedTestEnv,
     /// Deletes the invented jobs that `add-test-jobs` added, and nothing else.
     RemoveTestJobs,
     /// Prints a one-use code with which the account of this email sets a new password.
@@ -51,12 +54,13 @@ pub enum Target {
 
 /// Reads the arguments after the program name. A usage error says what to type.
 pub fn parse(args: &[String]) -> Result<Command, String> {
-    let usage = "usage: axoflow-backend serve | add --platform P --company C --title T --url U | pause <job-id>|--all | resume <job-id>|--all | cap <number> | add-test-jobs | remove-test-jobs | reset-code <email> | move-resumes | check-storage | check-tracing | check-reporting";
+    let usage = "usage: axoflow-backend serve | add --platform P --company C --title T --url U | pause <job-id>|--all | resume <job-id>|--all | cap <number> | add-test-jobs | remove-test-jobs | seed-test-env | reset-code <email> | move-resumes | check-storage | check-tracing | check-reporting";
     let (name, rest) = args.split_first().ok_or_else(|| usage.to_string())?;
     match name.as_str() {
         "serve" if rest.is_empty() => Ok(Command::Serve),
         "add-test-jobs" if rest.is_empty() => Ok(Command::AddTestJobs),
         "remove-test-jobs" if rest.is_empty() => Ok(Command::RemoveTestJobs),
+        "seed-test-env" if rest.is_empty() => Ok(Command::SeedTestEnv),
         "move-resumes" if rest.is_empty() => Ok(Command::MoveResumes),
         "check-storage" if rest.is_empty() => Ok(Command::CheckStorage),
         "check-tracing" if rest.is_empty() => Ok(Command::CheckTracing),
@@ -138,6 +142,9 @@ fn target(rest: &[String]) -> Result<Target, String> {
 pub async fn execute(store: &Store, command: Command) -> Result<String, String> {
     match command {
         Command::Serve => Err("serve is started by the caller".to_string()),
+        Command::SeedTestEnv => {
+            Err("the caller runs this command, with the file store".to_string())
+        }
         Command::MoveResumes | Command::CheckStorage => {
             Err("the caller runs this command, with the file store".to_string())
         }

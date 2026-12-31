@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use axoflow_backend::commands::{self, Command};
 use axoflow_backend::move_resumes::{check_storage, move_resumes};
 use axoflow_backend::reports::check_reporting;
+use axoflow_backend::seed_test_env;
 use axoflow_backend::server;
 use axoflow_backend::settings::{self, Config};
 use axoflow_backend::tracing::check_tracing;
@@ -36,6 +37,7 @@ async fn main() -> ExitCode {
             Err(error) => Err(error.to_string()),
         },
         Command::CheckReporting => check_reporting(Config::reporting_from_env()).await,
+        Command::SeedTestEnv => seed_command().await,
         other => run_command(other).await,
     };
     match outcome {
@@ -45,6 +47,20 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+async fn seed_command() -> Result<(), String> {
+    // AXOFLOW_TEST_ENV, stand-in stations and loopback addresses are checked before any connection, so a production
+    // process whose backend.env already has stand-in stations and loopback stores still writes nothing.
+    let seed = settings::seed_test_env_from_env().map_err(|error| error.to_string())?;
+    let store = Store::connect(&seed.database_url)
+        .await
+        .map_err(|error| error.to_string())?;
+    store.migrate().await.map_err(|error| error.to_string())?;
+    let storage = seed.open_storage().map_err(|error| error.to_string())?;
+    let line = seed_test_env::run(&store, &storage).await?;
+    println!("{line}");
+    Ok(())
 }
 
 async fn run_command(command: Command) -> Result<(), String> {

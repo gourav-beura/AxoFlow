@@ -1,5 +1,5 @@
 //! `seed-test-env`: the invented first account, résumé, profile, answers and board jobs for the loopback harness
-//! (`docs/adr/0067-test-env-harness.md`). The caller has already refused unless `AXOFLOW_TEST_ENV=1`, the stand-in
+//! (`docs/adr/0071-test-env-harness.md`). The caller has already refused unless `AXOFLOW_TEST_ENV=1`, the stand-in
 //! stations are set and the database and storage addresses are literal loopback IPs. It never reads a résumé through Claude.
 
 use axoflow_db::{Owner, Store, StoredFile};

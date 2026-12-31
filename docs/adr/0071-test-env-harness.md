@@ -1,4 +1,4 @@
-# ADR-0067: Disposable loopback test harness
+# ADR-0071: Disposable loopback test harness
 
 Status: Accepted (2026-12-30)
 

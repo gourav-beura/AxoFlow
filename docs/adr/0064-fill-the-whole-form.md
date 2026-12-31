@@ -1,6 +1,6 @@
 # ADR-0064: Apply fills the whole form, checks it and says what still needs you
 
-Status: Accepted (2026-12-27). Changed by [ADR-0065](0065-take-over.md): the finished form is held for you, and you can take it over and submit it.
+Status: Accepted (2026-12-27). Changed by [ADR-0065](0065-take-over.md): the finished form is held for you, and you can take it over and submit it. Changed by [ADR-0069](0069-fill-missing-answers.md): you can fill the empty text and choice fields on that held form.
 
 ## Context
 

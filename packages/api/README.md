@@ -1,6 +1,6 @@
 # Dashboard API: guide for the frontend
 
-The backend serves five endpoints for accounts and sessions, two for the board and the job page, four for the profile, two for the application answers, one for reports and five for filling an employer's form, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
+The backend serves five endpoints for accounts and sessions, two for the board and the job page, four for the profile, two for the application answers, one for reports and six for filling an employer's form, in the shape of [openapi.json](openapi.json). The rest of the contract is not built yet.
 
 ## Where it is
 
@@ -64,6 +64,7 @@ Filling a form ([ADR-0062](../../docs/adr/0062-live-filling.md), [ADR-0064](../.
 - `GET /api/jobs/{id}/fill/frame?after=N` returns `image/jpeg` with the header `AxoFlow-Frame`, waiting up to 10 seconds for a picture newer than `N`; 204 when there is none, 404 with no fill.
 - `POST /api/jobs/{id}/fill` takes `{}` and fills the form (again). 409 `fill_not_offered`, 503 `fill_unavailable`.
 - `POST /api/jobs/{id}/fill/control` takes `{"action": "pause" | "continue" | "carry_on" | "stop"}`. 409 `fill_changed` when the state does not allow it.
+- Each field of a fill has `key`, `kind`, `control`, `options`, `maxLength` and `multiple`, and the session has `formVersion`. `POST /api/jobs/{id}/fill/answers` takes `{"formVersion", "answers"}` where each answer is `{"key", "value"}` or `{"key", "choose"}`. It puts only those answers into the held form. 409 `fill_changed` when the fill has moved on, is taken over, or is already being filled. The body is at most 256 KiB. Nothing typed is stored.
 
 Reports ([ADR-0057](../../docs/adr/0057-reporting-through-the-backend.md)):
 

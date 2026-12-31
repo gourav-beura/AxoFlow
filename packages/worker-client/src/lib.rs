@@ -25,6 +25,8 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(2);
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// How long a plan, which carries the résumé file, may take.
 const PLAN_LIMIT: Duration = Duration::from_secs(20);
+/// How long putting the person's answers into a held form may take.
+const PERSON_LIMIT: Duration = Duration::from_secs(60);
 /// The fewest characters of a token.
 pub const MIN_TOKEN_CHARS: usize = 32;
 
@@ -393,6 +395,37 @@ impl core::fmt::Debug for Attachment {
     }
 }
 
+/// One answer the person typed or chose for a held form. Search values are a later job.
+#[derive(Clone, PartialEq, Eq)]
+pub enum PersonValue {
+    Text {
+        key: String,
+        value: String,
+        compare: Compare,
+    },
+    Choose {
+        key: String,
+        choose: Vec<String>,
+    },
+}
+
+impl core::fmt::Debug for PersonValue {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            PersonValue::Text { key, compare, .. } => f
+                .debug_struct("Text")
+                .field("key", key)
+                .field("compare", compare)
+                .finish_non_exhaustive(),
+            PersonValue::Choose { key, choose } => f
+                .debug_struct("Choose")
+                .field("key", key)
+                .field("count", &choose.len())
+                .finish(),
+        }
+    }
+}
+
 /// The values for one reading of the form.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FormPlan {
@@ -697,6 +730,38 @@ impl Worker {
         self.send(Method::PUT, &path, Some(body), PLAN_LIMIT)
             .await?;
         Ok(())
+    }
+
+    /// Puts the person's answers into a held finished form and returns the report after the reread.
+    pub async fn person_fill(
+        &self,
+        id: &str,
+        form_version: u32,
+        values: &[PersonValue],
+    ) -> Result<Report, Error> {
+        let path = format!("fills/{}/answers", checked_id(id)?);
+        let values: Vec<Value> = values
+            .iter()
+            .map(|value| match value {
+                PersonValue::Text {
+                    key,
+                    value,
+                    compare,
+                } => {
+                    let compare = match compare {
+                        Compare::Exact => "exact",
+                        Compare::Digits => "digits",
+                    };
+                    json!({ "key": key, "value": value, "compare": compare })
+                }
+                PersonValue::Choose { key, choose } => json!({ "key": key, "choose": choose }),
+            })
+            .collect();
+        let body = json!({ "formVersion": form_version, "values": values });
+        let response = self
+            .send(Method::PUT, &path, Some(body), PERSON_LIMIT)
+            .await?;
+        Ok(parsed::<WireReport>(response).await?.into())
     }
 
     pub async fn control(&self, id: &str, action: Action) -> Result<Report, Error> {

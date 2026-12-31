@@ -1,0 +1,15 @@
+{
+  "formVersion": 1,
+  "answers": [
+    {
+      "key": "f2",
+      "value": "I want to work on reliable payment services."
+    },
+    {
+      "key": "f3",
+      "choose": [
+        "I acknowledge the privacy notice"
+      ]
+    }
+  ]
+}

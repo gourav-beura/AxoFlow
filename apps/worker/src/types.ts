@@ -81,6 +81,12 @@ export interface Plan {
   hold?: boolean;
 }
 
+/** The person's answers for a held finished form. Search values are not in this job. */
+export interface PersonPlan {
+  formVersion: number;
+  values: Value[];
+}
+
 export interface Frame {
   number: number;
   jpeg: Uint8Array;

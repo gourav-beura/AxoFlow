@@ -10,6 +10,10 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 **Take-over**
 - `closing.test.mjs` waits 30 seconds for a fill of a page that posts on a 1 ms timer. Parsing the lift on every blocked request, a window listener for the take-over toggle, and `Reflect.apply` on the guarded `submit` methods made that fill miss the wait on this VM, while `dev` still finished in time. The lift is asked only after take-over, the toggle is a window property, and the guarded methods call the native ones directly.
 
+**Missing answers on a held form**
+- A person fill and take-over share one held browser. The worker leaves `done` before the first await of a person fill, so take-over and Fill these cannot both enter. The person-fill body is capped at 256 KiB.
+- A CAPTCHA during Fill these is not the earlier fill's `planned` flag. Clearing that check must not call `type()` or move the fill to opening. `personFill` does not queue a combobox that has no options.
+
 ## 2026-12-28
 
 **Take-over**

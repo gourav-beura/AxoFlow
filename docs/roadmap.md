@@ -39,8 +39,9 @@ Target: a working first version in 2 to 3 days.
 - [x] **Built:** `take-over`: you take over a held form from the dashboard, on a phone or a desktop, solve its CAPTCHA, finish it and submit it yourself ([ADR-0065](adr/0065-take-over.md)). The send hosts are not verified against a real submit.
 - [x] **Built:** `fill-missing-answers`: on a held Needs-you fill the Live tab can put the person's missing text and choice answers into that same form. Search pick is [ADR-0077](adr/0077-pick-search-results.md). Nothing is saved, and take-over stays one-way ([ADR-0069](adr/0069-fill-missing-answers.md)).
 - [x] **Built:** `share-live-control`: after the first read you can take shared control of the live form, edit it with Submit locked, and hand control back ([ADR-0072](adr/0072-share-live-control.md)).
-- [ ] **On this branch, not landed:** `pick-search-results`: on a held Needs-you fill you can Show matches for a left search box and pick one of the live results ([ADR-0077](adr/0077-pick-search-results.md)).
-- [ ] **Later parts of filling:** review in batches and submit by AxoFlow, more platforms.
+- [x] **Built:** `pick-search-results`: on a held Needs-you fill you can Show matches for a left search box and pick one of the live results ([ADR-0077](adr/0077-pick-search-results.md)).
+- [ ] **On this branch, not landed:** `delegated-submit-gate`: Ask and the dry-run check, with the master switch off ([ADR-0078](adr/0078-delegated-submit-gate.md)). The click job is later.
+- [ ] **Later parts of filling:** review in batches, the delegated click, more platforms.
 - [ ] **Later parts of preparing:** the Review page with batch approval, editing by hand, the résumé order with a PDF, reading and answering form questions.
 - [ ] **Day 2:** the writing, answering and review [skills](skills.md), web search, Scout, Writer and Reviewer on real providers, brief approval in the dashboard, link intake with guided mode, cold-email drafts, Sheet sync.
 - [ ] **Day 3:** filler and gate for Greenhouse in dry run, the live card, then the first real submissions.

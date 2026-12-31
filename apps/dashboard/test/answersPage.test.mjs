@@ -49,6 +49,9 @@ async function open(answers = NONE, status = 200, options = {}) {
   };
   await page.answer("/api/profile", 200, profileSample);
   await page.answer("/api/answers", status, answers);
+  if (page.requests.some((request) => request.url === "/api/delegated-submit" && !request.done)) {
+    await page.answer("/api/delegated-submit", 200, { mode: "off", masterOn: false });
+  }
   page.text = () => page.doc.body.textContent;
   page.byId = (id) => page.doc.getElementById(id);
   page.press = (name) => page.act(() => { page.button(name).click(); });

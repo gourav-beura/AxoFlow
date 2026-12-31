@@ -33,6 +33,12 @@ import type {
   SaveAnswersRequest,
   SaveProfileRequest,
   Session,
+  DelegatedSubmit,
+  DelegatedSubmitRequest,
+  AskRequest,
+  AskSnapshotRequest,
+  AskConfirm,
+  AskResult,
 } from "./types.ts";
 
 export type Failure = "forbidden" | "not-found" | "failed";
@@ -106,7 +112,7 @@ type Reuse<T> = {
 // means the value that was sent with it.
 async function getJson<T>(
   path: string,
-  schemaName: "JobsResponse" | "Application" | "ProfileResponse" | "AnswersResponse" | "Fill" | "FillList",
+  schemaName: "JobsResponse" | "Application" | "ProfileResponse" | "AnswersResponse" | "Fill" | "FillList" | "DelegatedSubmit",
   options: RequestOptions,
   reuse?: Reuse<T>,
 ): Promise<Outcome<T>> {
@@ -164,6 +170,43 @@ export function getProfile(
   options: RequestOptions,
 ): Promise<Outcome<ProfileResponse>> {
   return getJson<ProfileResponse>("/api/profile", "ProfileResponse", options);
+}
+
+export function getDelegatedSubmit(
+  options: RequestOptions,
+): Promise<Outcome<DelegatedSubmit>> {
+  return getJson<DelegatedSubmit>("/api/delegated-submit", "DelegatedSubmit", options);
+}
+
+export function saveDelegatedSubmit(
+  body: DelegatedSubmitRequest,
+  options: RequestOptions,
+): Promise<SaveOutcome<DelegatedSubmit>> {
+  return save<DelegatedSubmit>("/api/delegated-submit", body, "DelegatedSubmit", options);
+}
+
+export function startAsk(
+  id: string,
+  body: AskRequest,
+  options: RequestOptions,
+): Promise<SaveOutcome<AskConfirm>> {
+  return save<AskConfirm>(`${fillPath(id)}/ask`, body, "AskConfirm", options);
+}
+
+export function confirmAsk(
+  id: string,
+  body: AskSnapshotRequest,
+  options: RequestOptions,
+): Promise<SaveOutcome<AskResult>> {
+  return save<AskResult>(`${fillPath(id)}/ask/confirm`, body, "AskResult", options);
+}
+
+export function cancelAsk(
+  id: string,
+  body: AskSnapshotRequest,
+  options: RequestOptions,
+): Promise<SaveOutcome<Fill>> {
+  return save<Fill>(`${fillPath(id)}/ask/cancel`, body, "Fill", options);
 }
 
 export function getAnswers(

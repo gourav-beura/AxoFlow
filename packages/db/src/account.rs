@@ -111,6 +111,32 @@ impl Store {
         })
     }
 
+    /// The account's delegated-submit mode: `off`, `dry_run` or `on`. Default `off`.
+    pub async fn delegated_submit(&self, owner: &Owner) -> Result<String, Error> {
+        let mut tx = self.pool.begin().await?;
+        require_session(&mut tx, owner).await?;
+        let mode: String =
+            sqlx::query_scalar("SELECT delegated_submit FROM accounts WHERE id = $1")
+                .bind(owner.account_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.commit().await?;
+        Ok(mode)
+    }
+
+    /// Sets this account's delegated-submit mode. The caller passes only `off`, `dry_run` or `on`.
+    pub async fn set_delegated_submit(&self, owner: &Owner, mode: &str) -> Result<(), Error> {
+        let mut tx = self.pool.begin().await?;
+        require_session(&mut tx, owner).await?;
+        sqlx::query("UPDATE accounts SET delegated_submit = $1 WHERE id = $2")
+            .bind(mode)
+            .bind(owner.account_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// The account's email, or None.
     pub async fn account_email(&self, account_id: i64) -> Result<Option<String>, Error> {
         Ok(

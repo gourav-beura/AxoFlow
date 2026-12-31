@@ -4,6 +4,10 @@ Facts and pitfalls learned while working here that the code does not show. Newes
 
 ## 2026-12-31
 
+**Delegated submit gate**
+- Controls is a preview page, so the real `accounts.delegated_submit` setting sits on Profile. The master switch ships off. **Submit it myself** is not on `dev`; take-over remains the person submit path.
+- The gate snapshot stays in memory. Inspect returns live values to the backend only. Job 1 never lifts or clicks.
+
 **Search picks**
 - Show matches types a query and returns option texts. Fill these then sends `{ key, picked }` only after that list. A guessed string is refused. The worker pick path is `{ key, pick: { query, text } }`. City-search match rules stay for the agent.
 

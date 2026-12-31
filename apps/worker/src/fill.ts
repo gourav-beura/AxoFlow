@@ -166,6 +166,8 @@ export class Fill {
   private typing = false;
   /** A person fill is in the page: take-over is refused until it ends. */
   private personBusy = false;
+  /** Ask or the dry-run check holds the form: the agent does not fill. */
+  private askHold = false;
   /** A CAPTCHA stopped a person fill. `planned` is not that interruption. */
   private personInterrupted = false;
   /** The person has shared control. Filling code types and clicks nothing. */
@@ -612,7 +614,7 @@ export class Fill {
   }
 
   plan(plan: Plan): "form_changed" | "already_planned" | null {
-    if (plan.formVersion !== this.formVersion || this.isOver() || this.lift.taken || this.personBusy || this.sharing) {
+    if (plan.formVersion !== this.formVersion || this.isOver() || this.lift.taken || this.personBusy || this.sharing || this.askHold) {
       return "form_changed";
     }
     if (this.planned) return "already_planned";
@@ -1149,7 +1151,7 @@ export class Fill {
    */
   async share(): Promise<{ dropped: boolean } | false> {
     if (this.closing !== null || this.released || this.page === null) return false;
-    if (!this.formRead || this.lift.taken || this.personBusy) return false;
+    if (!this.formRead || this.lift.taken || this.personBusy || this.askHold) return false;
     if (this.state === "opening" || this.state === "ended") return false;
     if (this.sharing) return { dropped: false };
     const before = await this.pageMark();
@@ -1231,6 +1233,94 @@ export class Fill {
       this.move("filled");
     }
     return true;
+  }
+
+  /**
+   * Hold the form for Ask or the dry-run check. If the person has shared control, reread and keep edits, but do not
+   * return the controller to the agent. Blocks stay on.
+   */
+  async holdAsk(): Promise<boolean> {
+    if (this.closing !== null || this.released || this.page === null) return false;
+    if (!this.formRead || this.lift.taken || this.personBusy) return false;
+    if (this.sharing) {
+      const handed = await this.handBack();
+      if (!handed) return false;
+    }
+    this.askHold = true;
+    this.queue = [];
+    clearTimeout(this.closeTimer);
+    return true;
+  }
+
+  /** End the Ask hold. `restoreShare` gives shared control back when Ask was cancelled from that mode. */
+  async releaseAsk(restoreShare: boolean): Promise<boolean> {
+    this.askHold = false;
+    if (!restoreShare) {
+      if (this.state === "done") {
+        this.closeTimer = setTimeout(() => void this.close(), this.setup.timings.closeAfterDone);
+      }
+      return true;
+    }
+    const taken = await this.share();
+    return taken !== false;
+  }
+
+  /**
+   * Live values, file hashes and Submit controls for the gate. Values stay in this answer and are not logged.
+   */
+  async inspect(): Promise<{
+    formVersion: number;
+    fields: { key: string; label: string; required: boolean; value: string; file: { bytes: number; sha256: string } | null; prefilled: boolean }[];
+    submits: number;
+  } | null> {
+    const page = this.page;
+    if (page === null || this.released) return null;
+    try {
+      await this.settle(page);
+      const values = await this.snapshotValues();
+      const submits = await page.evaluate(() => {
+        const nodes = [...document.querySelectorAll("button, input[type=submit], input[type=button]")];
+        return nodes.filter((node) => {
+          const el = node as HTMLButtonElement | HTMLInputElement;
+          if (el.disabled) return false;
+          const style = window.getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") return false;
+          const text = `${el.getAttribute("type") ?? ""} ${el.textContent} ${"value" in el ? el.value : ""}`.toLowerCase();
+          if (el.getAttribute("type") === "submit") return true;
+          return /\bsubmit\b/.test(text) && el.tagName !== "A";
+        }).length;
+      });
+      const fields = [];
+      for (const field of this.fields) {
+        const value = values.get(field.key) ?? "";
+        let file: { bytes: number; sha256: string } | null = null;
+        if (field.control === "file" && field.domId !== null) {
+          const hashed = await page.evaluate(async (id) => {
+            const input = document.getElementById(id) as HTMLInputElement | null;
+            const chosen = input?.files?.[0];
+            if (chosen === undefined) return null;
+            const buffer = await chosen.arrayBuffer();
+            const digest = await crypto.subtle.digest("SHA-256", buffer);
+            const sha256 = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+            return { bytes: chosen.size, sha256 };
+          }, field.domId);
+          file = hashed;
+        }
+        const put = this.put.get(field.key) ?? [];
+        const prefilled = value !== "" && !put.includes(value) && !this.personEdits.has(field.key);
+        fields.push({
+          key: field.key,
+          label: field.label,
+          required: field.required,
+          value,
+          file,
+          prefilled,
+        });
+      }
+      return { formVersion: this.formVersion, fields, submits };
+    } catch {
+      return null;
+    }
   }
 
   /**

@@ -42,6 +42,9 @@ async function open(answer, job, { width } = {}) {
   const page = await app.mount(`/jobs/${ID}?tab=live`, width === undefined ? {} : { width });
   await page.answer(`/api/jobs/${ID}`, 200, application(job));
   await page.answer(`/api/jobs/${ID}/fill`, 200, answer);
+  if (page.requests.some((request) => request.url === "/api/delegated-submit" && !request.done)) {
+    await page.answer("/api/delegated-submit", 200, { mode: "off", masterOn: false });
+  }
   return page;
 }
 

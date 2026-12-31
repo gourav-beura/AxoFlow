@@ -12,6 +12,7 @@ mod apply_queue;
 mod approvals;
 pub mod commands;
 pub mod dashboard;
+mod delegated;
 pub mod files;
 pub mod fill;
 mod form_loop;

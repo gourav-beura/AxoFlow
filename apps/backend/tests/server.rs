@@ -325,6 +325,7 @@ fn config(options: &sqlx::postgres::PgConnectOptions) -> Config {
         tracing: None,
         reporting: Default::default(),
         pull_jobs: false,
+        delegated_submit_master: false,
     }
 }
 
@@ -385,6 +386,7 @@ async fn the_stop_signal_stops_both_listeners() {
             parser: None::<ClaudeReader>,
             storage: None,
             pull_jobs: false,
+            delegated_submit_master: false,
             tracer: Tracer::off(),
             reporter: Reporter::off(),
             scoring: Default::default(),

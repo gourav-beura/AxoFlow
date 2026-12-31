@@ -56,8 +56,8 @@ async function mount(url) {
   globalThis.fetch = (path, init) =>
     new Promise((resolve, reject) => {
       // The answers section below a saved profile loads on its own, and answersPage.test.mjs tests it. Its request
-      // stays unanswered here and is not counted among the profile's.
-      if (path === "/api/answers") return;
+      // stays unanswered here and is not counted among the profile's. The delegated-submit setting is the same.
+      if (path === "/api/answers" || path === "/api/delegated-submit") return;
       requests.push({ url: path, init, resolve, reject });
       init.signal.addEventListener("abort", () => { reject(new Error("aborted")); });
     });

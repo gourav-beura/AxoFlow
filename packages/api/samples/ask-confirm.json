@@ -1,0 +1,16 @@
+{
+  "snapshotId": "ask-1",
+  "dryRun": true,
+  "submits": 1,
+  "fields": [
+    {
+      "key": "f1",
+      "label": "First Name*",
+      "required": true,
+      "value": "Sam",
+      "prefilled": false,
+      "file": null
+    }
+  ],
+  "message": "AxoFlow will check this form and will not click Submit."
+}

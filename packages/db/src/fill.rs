@@ -20,10 +20,17 @@ pub struct FillJob {
     pub apply_queue: ApplyQueue,
     /// Where a form you took over stands, or None for one that never was.
     pub taken_over: Option<TakenOver>,
+    /// The job's stage. Filling itself does not move it.
+    pub stage: Stage,
+    /// Whether the letter was approved.
+    pub approved: bool,
+    /// Whether the job may already have been sent.
+    pub maybe_submitted: bool,
 }
 
-const READ: &str = "SELECT p.company, p.title, p.platform, p.requisition_id, p.board, j.stage, w.held, w.listed, \
-    w.released_for_writing, w.take_over FROM jobs j JOIN postings p ON p.id = j.posting_id JOIN job_work w ON w.job_id = j.id \
+const READ: &str = "SELECT p.company, p.title, p.platform, p.requisition_id, p.board, j.stage, j.approved, \
+    j.maybe_submitted, w.held, w.listed, w.released_for_writing, w.take_over FROM jobs j \
+    JOIN postings p ON p.id = j.posting_id JOIN job_work w ON w.job_id = j.id \
     WHERE j.id = $1 AND j.account_id = $2";
 
 impl Store {
@@ -56,6 +63,9 @@ impl Store {
                 row.try_get("listed")?,
                 row.try_get("released_for_writing")?,
             ),
+            stage,
+            approved: row.try_get("approved")?,
+            maybe_submitted: row.try_get("maybe_submitted")?,
         }))
     }
 }

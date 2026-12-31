@@ -1450,8 +1450,38 @@ export class Fill {
    */
   async takeOver(): Promise<boolean> {
     if (this.closing !== null || this.released || this.page === null) return false;
-    if (this.personBusy || this.sharing || this.lift.agent) return false;
+    if (this.personBusy || this.lift.agent) return false;
     if (this.state === "taken_over") return true;
+    if (this.sharing) {
+      this.shareLive = false;
+      try {
+        await this.settle(this.page);
+        const form = await within(this.setup.timings.actionLimit, this.page.evaluate(readForm));
+        await this.readMenus(form);
+        const now = await this.snapshotValues();
+        for (const field of this.fields) {
+          const was = this.shareSnapshot.get(field.key);
+          const live = now.get(field.key) ?? "";
+          if (was !== undefined && was !== live) this.personEdits.add(field.key);
+        }
+        const fields: Field[] = form.fields.map((read) => {
+          const old = this.fields.find((field) => field.key === read.key || isSame(field.domId, read.domId));
+          if (old === undefined) return { ...read, status: "left_for_you" as const, note: "question" as const };
+          return { ...read, key: old.key, status: old.status, note: old.note };
+        });
+        this.fields = fields;
+        this.formVersion += 1;
+        await this.shoot(true);
+      } catch {
+        this.shareLive = true;
+        await this.keepShare();
+        return false;
+      }
+      this.sharing = false;
+      this.shareFrom = null;
+      clearTimeout(this.shareLapse);
+      clearTimeout(this.shareHolding);
+    }
     if (this.state !== "needs_you" && this.state !== "paused" && this.state !== "done") return false;
     this.state = "taken_over";
     this.reason = null;

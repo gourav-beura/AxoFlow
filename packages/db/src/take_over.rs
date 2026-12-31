@@ -1,6 +1,6 @@
 //! The record of a form you took over (docs/adr/0065-take-over.md). The take-over is saved before the worker's block is
-//! lifted. A job is `submitted` only when you say so, and until you answer, it is neither filled nor taken back. A stage
-//! changes only on your "submitted", through the stage rules; every other step adds a history row at the same stage.
+//! lifted. `submitting` is saved before that lift too (docs/adr/0081-submit-it-myself.md). A job is `submitted` only when
+//! you say so, still maybe submitted until Outlook confirms. Until you answer, it is neither filled nor taken back.
 
 use axoflow_pipeline::claim::{TakenOver, may_take_over};
 use axoflow_pipeline::stage::{Action, Actor, Step, decide};
@@ -79,6 +79,34 @@ impl Store {
         Ok(())
     }
 
+    /// Records `submitting`, marked maybe submitted, before a take-over lift. Already `submitting` or `waiting_code`
+    /// writes nothing. A failed write means the caller lifts nothing.
+    pub async fn person_start_submitting(&self, owner: &Owner, id: i64) -> Result<(), Error> {
+        let mut tx = self.pool.begin().await?;
+        let locked = lock_own(&mut tx, owner, id).await?;
+        let stage = locked.job.state.stage();
+        if matches!(
+            stage,
+            axoflow_pipeline::stage::Stage::Submitting
+                | axoflow_pipeline::stage::Stage::WaitingCode
+        ) {
+            tx.commit().await?;
+            return Ok(());
+        }
+        let now = db_now(&mut tx).await?;
+        let action = Action::new(
+            Step::YouStartSubmitting,
+            Actor::You,
+            "You started submitting. No confirmation email has been checked.",
+        );
+        let change = decide(&locked.job.state, &action, now)
+            .map_err(|refusal| Error::Refused { id, refusal })?;
+        update_job_keeping(&mut tx, id, &change, &locked.job.reason).await?;
+        insert_history(&mut tx, id, &change).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Something was sent from a taken-over form, or it can no longer be known whether something was: the job asks you.
     pub async fn take_over_sent(&self, id: i64) -> Result<(), Error> {
         sqlx::query(
@@ -140,9 +168,22 @@ impl Store {
         }
         let now = db_now(&mut tx).await?;
         if submitted {
-            let action = Action::new(Step::YouSubmittedForm, Actor::You, SUBMITTED);
-            let change = decide(&locked.job.state, &action, now)
-                .map_err(|refusal| Error::Refused { id, refusal })?;
+            let mut state = locked.job.state.clone();
+            if stage == axoflow_pipeline::stage::Stage::WaitingCode {
+                let found = Action::new(Step::CodeFound, Actor::You, SUBMITTED);
+                let change = decide(&state, &found, now)
+                    .map_err(|refusal| Error::Refused { id, refusal })?;
+                update_job_keeping(&mut tx, id, &change, &locked.job.reason).await?;
+                insert_history(&mut tx, id, &change).await?;
+                state = change.into_state();
+            }
+            let action = if state.stage() == axoflow_pipeline::stage::Stage::Submitting {
+                Action::new(Step::ConfirmationSeen, Actor::You, SUBMITTED)
+            } else {
+                Action::new(Step::YouSubmittedForm, Actor::You, SUBMITTED)
+            };
+            let change =
+                decide(&state, &action, now).map_err(|refusal| Error::Refused { id, refusal })?;
             update_job_keeping(&mut tx, id, &change, &locked.job.reason).await?;
             insert_history(&mut tx, id, &change).await?;
             release(&mut tx, id, false).await?;

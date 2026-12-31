@@ -80,6 +80,7 @@ pub fn all_steps() -> Vec<Step> {
         Step::FilledInDryRun,
         Step::DryRunOff,
         Step::StartSubmitting,
+        Step::YouStartSubmitting,
         Step::CodeNeeded,
         Step::CodeFound,
         Step::ConfirmationSeen,
@@ -136,6 +137,19 @@ fn table() -> Vec<(Stage, Step, Stage)> {
         (Stage::Ready, Step::NewQuestion, Stage::Shortlisted),
         (Stage::Ready, Step::FilledInDryRun, Stage::Filled),
         (Stage::Ready, Step::StartSubmitting, Stage::Submitting),
+        (
+            Stage::Shortlisted,
+            Step::YouStartSubmitting,
+            Stage::Submitting,
+        ),
+        (Stage::Drafted, Step::YouStartSubmitting, Stage::Submitting),
+        (
+            Stage::AwaitingApproval,
+            Step::YouStartSubmitting,
+            Stage::Submitting,
+        ),
+        (Stage::Ready, Step::YouStartSubmitting, Stage::Submitting),
+        (Stage::NeedsYou, Step::YouStartSubmitting, Stage::Submitting),
         (Stage::Ready, Step::NeedsYou, Stage::NeedsYou),
         (Stage::Ready, Step::Skip, Stage::Skipped),
         (Stage::Ready, Step::Save, Stage::Saved),
@@ -682,6 +696,32 @@ fn a_job_that_needs_you_for_another_reason_cannot_be_asked_again_and_one_maybe_s
         assert_eq!(
             decide(&maybe, &Action::new(step, you(), "x"), T0),
             Err(Refusal::MaybeSubmitted { step }),
+        );
+    }
+}
+
+#[test]
+fn you_start_submitting_marks_maybe_and_only_you_can_do_it() {
+    for from in [
+        Stage::Shortlisted,
+        Stage::Drafted,
+        Stage::AwaitingApproval,
+        Stage::Ready,
+        Stage::NeedsYou,
+    ] {
+        let next = go(&fixture(from), Step::YouStartSubmitting, you(), T0);
+        assert_eq!(next.stage(), Stage::Submitting, "{from:?}");
+        assert!(next.maybe_submitted());
+        let refused = decide(
+            &fixture(from),
+            &Action::new(Step::YouStartSubmitting, station(), "test"),
+            T0,
+        );
+        assert_eq!(
+            refused,
+            Err(Refusal::NotYou {
+                step: Step::YouStartSubmitting
+            })
         );
     }
 }

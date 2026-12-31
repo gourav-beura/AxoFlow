@@ -167,16 +167,16 @@ test("choosing an option selects it on the card and does not fill the form until
   await page.unmount();
 });
 
-test("when every required field is filled the tab says the form is complete and offers Take over", async () => {
+test("when every required field is filled the tab says the form is complete and offers Submit it myself", async () => {
   const fields = [
     fillField({ key: "f1", label: "First Name*", status: "filled", answer: "Sam", source: "profile", round: 1 }),
     fillField({ key: "f6", label: "Website", required: false, status: "left_for_you", note: "not_in_profile" }),
   ];
   const page = await open(held(fields));
   const text = live(page).textContent;
-  assert.match(text, /The form is complete. Take over to review and submit./);
+  assert.match(text, /The form is complete. Submit it myself to review and submit./);
   assert.doesNotMatch(text, /approved by the Approver/);
-  assert.ok(page.button("Take over"));
+  assert.ok(page.button("Submit it myself"));
   await page.unmount();
 });
 
@@ -190,26 +190,27 @@ test("the sample build holds no missing-answer cards and no Fill these", async (
   await samples.close();
 });
 
-test("Take over with unsent drafts asks first, and confirming discards them", async () => {
+test("Submit it myself with unsent drafts asks first, and confirming discards them", async () => {
   const fields = [
     fillField({ key: "f2", label: "Why us?*", required: true, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
   ];
   const page = await open(held(fields));
   const box = live(page).querySelector("textarea");
   await page.act(() => { page.props(box).onChange({ target: { value: "A draft that is not filled yet." } }); });
-  await page.click(page.button("Take over"));
+  await page.click(page.button("Submit it myself"));
+  assert.match(live(page).textContent, /Submit unlocks for this form/);
   assert.match(live(page).textContent, /The answers you have not filled in will not be put on the form/);
   assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/take-over")).length, 0);
-  await page.click(page.button("Keep filling"));
+  await page.click(page.button("Cancel"));
   assert.equal(live(page).querySelector("textarea").value, "A draft that is not filled yet.");
-  await page.click(page.button("Take over"));
-  const confirm = live(page).querySelector('[aria-label="Take over"]');
-  await page.click([...confirm.querySelectorAll("button")].find((button) => button.textContent === "Take over"));
+  await page.click(page.button("Submit it myself"));
+  const confirm = live(page).querySelector('[aria-label="Submit it myself"]');
+  await page.click([...confirm.querySelectorAll("button")].find((button) => button.textContent === "Submit it myself"));
   assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/take-over")).length, 1);
   await page.unmount();
 });
 
-test("Take over is refused while Fill these is running, and the tab says the form is being filled", async () => {
+test("Submit it myself is refused while Fill these is running, and the tab says the form is being filled", async () => {
   const fields = [
     fillField({ key: "f2", label: "Why us?*", required: true, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
   ];
@@ -218,18 +219,16 @@ test("Take over is refused while Fill these is running, and the tab says the for
   await page.act(() => { page.props(box).onChange({ target: { value: "Ready to fill." } }); });
   await page.click(page.button("Fill these"));
   assert.match(live(page).textContent, /The form is being filled/);
-  assert.equal(page.button("Take over").getAttribute("aria-disabled"), "true");
+  assert.equal(page.button("Submit it myself").getAttribute("aria-disabled"), "true");
   assert.match(live(page).textContent, /Wait for Fill these to finish/);
-  await page.click(page.button("Take over"));
+  await page.click(page.button("Submit it myself"));
   assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/take-over")).length, 0);
   await page.answer(`/api/jobs/${ID}/fill/answers`, 200, held(fields));
   await page.answer(`/api/jobs/${ID}/fill`, 200, held(fields));
-  assert.notEqual(page.button("Take over").getAttribute("aria-disabled"), "true");
-  await page.click(page.button("Take over"));
-  const confirm = live(page).querySelector('[aria-label="Take over"]');
-  if (confirm !== null) {
-    await page.click([...confirm.querySelectorAll("button")].find((button) => button.textContent === "Take over"));
-  }
+  assert.notEqual(page.button("Submit it myself").getAttribute("aria-disabled"), "true");
+  await page.click(page.button("Submit it myself"));
+  const confirm = live(page).querySelector('[aria-label="Submit it myself"]');
+  await page.click([...confirm.querySelectorAll("button")].find((button) => button.textContent === "Submit it myself"));
   assert.equal(page.requests.filter((r) => r.url.endsWith("/fill/take-over")).length, 1);
   await page.unmount();
 });
@@ -258,8 +257,10 @@ test("after take-over the missing-answer cards hide and stay hidden on a later o
     fillField({ key: "take1", label: "Why us?*", required: true, status: "left_for_you", note: "question", kind: "long_text", control: "textarea" }),
   ];
   const page = await open(held(fields));
-  assert.ok(page.button("Take over"));
-  await page.click(page.button("Take over"));
+  assert.ok(page.button("Submit it myself"));
+  await page.click(page.button("Submit it myself"));
+  const confirm = live(page).querySelector('[aria-label="Submit it myself"]');
+  await page.click([...confirm.querySelectorAll("button")].find((button) => button.textContent === "Submit it myself"));
   assert.equal(page.requests.some((r) => r.url.endsWith("/fill/take-over")), true, page.requests.map((r) => r.url).join(","));
   await page.answer(`/api/jobs/${ID}/fill/take-over`, 200, {
     ...takeOverSample,

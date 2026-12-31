@@ -272,6 +272,25 @@ fn transition(state: &JobState, step: Step, now: i64) -> Result<JobState, Refusa
                 .enter(Stage::Submitting, Stage::Ready, now)
                 .with_maybe_submitted(true))
         }
+        Step::YouStartSubmitting => {
+            allowed(
+                state,
+                step,
+                &[
+                    Stage::Shortlisted,
+                    Stage::Drafted,
+                    Stage::AwaitingApproval,
+                    Stage::Ready,
+                    Stage::NeedsYou,
+                ],
+            )?;
+            let next = if state.stage() == Stage::NeedsYou {
+                state.leave_hold(Stage::Submitting, now)
+            } else {
+                state.enter(Stage::Submitting, state.stage(), now)
+            };
+            Ok(next.with_maybe_submitted(true))
+        }
         Step::CodeNeeded => simple(state, step, &[Stage::Submitting], Stage::WaitingCode, now),
         Step::CodeFound => simple(state, step, &[Stage::WaitingCode], Stage::Submitting, now),
         Step::ConfirmationSeen => simple(state, step, &[Stage::Submitting], Stage::Submitted, now),

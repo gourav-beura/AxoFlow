@@ -262,7 +262,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
   const busy = fillingThese || looking;
   const canShare = session.canShare && !mine && !shared && !busy;
   const over = state === "done" || state === "ended";
-  const offered = session.canTakeOver && !mine;
+  const offered = (session.canTakeOver || shared) && !mine;
   // Fill again follows the offer, and after a take-over that closed with nothing sent or that you said did not go
   // through: a shortlisted job is queued again until it is re-released, and must still be offered (AC11, AC14).
   const again = session.delegated == null && !offered && (fill.offer === "can_start"
@@ -407,7 +407,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
                 <span>Click into the form to take control.</span>
               </>
             ) : (
-              <span>Click into the form or press Take control to edit with Submit locked.</span>
+              <span>Click into the form or press Take control to edit with Submit locked. Submit it myself asks first, then unlocks Submit, and AxoFlow will not take the form back.</span>
             )}
           </div>
           <span className="row wrap">
@@ -416,6 +416,19 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
             ) : null}
             {shared && shareControlId !== undefined ? (
               <button type="button" className="btn pri" onClick={() => { void giveBack(); }}>Hand control back</button>
+            ) : null}
+            {shared ? (
+              <button
+                type="button"
+                className="btn sec"
+                aria-disabled={hands.taking || busy}
+                onClick={() => {
+                  if (busy || hands.taking) return;
+                  setAskTake(true);
+                }}
+              >
+                Submit it myself
+              </button>
             ) : null}
             {askOffered ? (
               <button type="button" className="btn sec" disabled={asking} onClick={() => { void openAsk(); }}>
@@ -470,18 +483,17 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
         </p>
         {/* Stop is last, so it keeps its place while the button before it changes. */}
         <span className="sp row wrap">
-          {offered || (mine && control === undefined) ? (
+          {(!shared && offered) || (mine && control === undefined) ? (
             <button
               type="button"
               className="btn pri"
               aria-disabled={hands.taking || busy}
               onClick={() => {
                 if (busy || hands.taking) return;
-                if (unsent) setAskTake(true);
-                else hands.take(root.current?.clientWidth);
+                setAskTake(true);
               }}
             >
-              {mine ? "Take over here" : "Take over"}
+              {mine ? "Submit it myself here" : "Submit it myself"}
             </button>
           ) : null}
           {primary === undefined || mine ? null : (
@@ -518,6 +530,7 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
           {hands.lost === "moved"
             ? "Control moved to another device."
             : hands.lost === "changed" ? "This form has moved on." : "Couldn’t take over. Nothing changed. Try again."}
+
         </p>
       )}
       {needs === undefined ? null : (
@@ -533,11 +546,11 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
       {state === "done" && session.verdict === "needs_you" ? (
         <p className="card cardp small">
           {cards && requiredFilled(session.fields)
-            ? "The form is complete. Take over to review and submit."
+            ? "The form is complete. Submit it myself to review and submit."
             : offered && cards
-              ? "Fill the empty fields here. Take over to use the live page."
+              ? "Fill the empty fields here. Submit it myself to use the live page."
               : offered
-                ? "Take over to finish the form and submit it yourself."
+                ? "Submit it myself to finish the form and submit it yourself."
                 : leftCount(session.fields) === 0
                   ? "Apply in your own browser."
                   : "The fields left for you cannot be finished here yet. Apply in your own browser."}{" "}
@@ -545,10 +558,11 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
         </p>
       ) : null}
       {askTake ? (
-        <div className="note warn" role="group" aria-label="Take over">
+        <div className="note warn" role="group" aria-label="Submit it myself">
           <Icon name="alert" size={18} stroke={2} />
           <div className="stack">
-            <p>Take over? The answers you have not filled in will not be put on the form.</p>
+            <p>Submit unlocks for this form. AxoFlow will not take the form back.</p>
+            {unsent ? <p>The answers you have not filled in will not be put on the form.</p> : null}
             <div className="row wrap">
               <button
                 type="button"
@@ -556,15 +570,17 @@ function Session({ jobId, fill, session, live, shown, postingUrl, onAnswered }: 
                 aria-disabled={busy}
                 onClick={() => {
                   if (busy) return;
-                  dropDrafts(jobId, session.id);
-                  setDrafts({});
+                  if (unsent) {
+                    dropDrafts(jobId, session.id);
+                    setDrafts({});
+                  }
                   setAskTake(false);
                   hands.take(root.current?.clientWidth);
                 }}
               >
-                Take over
+                Submit it myself
               </button>
-              <button type="button" className="btn sec" onClick={() => { setAskTake(false); }}>Keep filling</button>
+              <button type="button" className="btn sec" onClick={() => { setAskTake(false); }}>Cancel</button>
             </div>
           </div>
         </div>

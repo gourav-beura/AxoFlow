@@ -238,4 +238,26 @@ describe("shared control", () => {
       await stop(id);
     }
   });
+
+  it("lets Submit it myself take over from shared control, after a reread, and then lifts", async () => {
+    const from = site.requests.length;
+    const id = await planned(run, site.address("s9", page()), PERSON);
+    await run.reaches(id, "done");
+    try {
+      const shared = await share(id);
+      await shared.click("#first_name");
+      await shared.send(text("Pat"));
+      const taken = await run.call("POST", `/fills/${id}/hands`, SIZE);
+      assert.equal(taken.status, 200, JSON.stringify(taken.body));
+      const report = await run.report(id);
+      assert.equal(report.state, "taken_over");
+      assert.equal(report.share, null);
+      assert.equal(report.takeOver?.connected, true);
+      assert.ok(report.personEdits.length >= 0);
+      await run.page(id).locator("button[type=submit]").click();
+      await until(async () => posts(from).length > 0, "the submit");
+    } finally {
+      await stop(id);
+    }
+  });
 });

@@ -58,6 +58,8 @@ pub enum Step {
     FilledInDryRun,
     DryRunOff,
     StartSubmitting,
+    /// You confirmed Submit it myself: record `submitting` before the take-over lift (docs/adr/0081-submit-it-myself.md).
+    YouStartSubmitting,
     CodeNeeded,
     CodeFound,
     ConfirmationSeen,
@@ -85,6 +87,7 @@ impl Step {
                 | Step::SendBack
                 | Step::YouSubmitted
                 | Step::YouSubmittedForm
+                | Step::YouStartSubmitting
                 | Step::PutBack
                 | Step::NotSent
                 | Step::Skip
@@ -112,6 +115,7 @@ impl Step {
             Step::FilledInDryRun => "filled_in_dry_run",
             Step::DryRunOff => "dry_run_off",
             Step::StartSubmitting => "start_submitting",
+            Step::YouStartSubmitting => "start_submitting",
             Step::CodeNeeded => "code_needed",
             Step::CodeFound => "code_found",
             Step::ConfirmationSeen => "confirmation_seen",

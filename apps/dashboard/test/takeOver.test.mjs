@@ -53,21 +53,29 @@ const text = (page) => page.doc.body.textContent;
 const form = (page) => page.doc.body.querySelector(".takeover");
 
 async function takeOver(page, session = taken()) {
-  await page.click(page.button("Take over") ?? page.button("Take over here"));
+  await page.click(page.button("Submit it myself") ?? page.button("Submit it myself here"));
+  assert.match(text(page), /Submit unlocks for this form/);
+  const confirm = page.doc.body.querySelector('[aria-label="Submit it myself"]');
+  await page.click([...confirm.querySelectorAll("button")].find((button) => button.textContent === "Submit it myself"));
   assert.match(text(page), /Handing you the form/);
   await page.answer(`/api/jobs/${ID}/fill/take-over`, 200, { ...takeOverSample, fill: session });
 }
 
-test("a held form offers Take over, how long it is held, and a Stop that says it closes the form", async () => {
+test("a held form offers Submit it myself, how long it is held, and a Stop that says it closes the form", async () => {
   const page = await open(held);
-  assert.ok(page.button("Take over"));
+  assert.ok(page.button("Submit it myself"));
   assert.ok(page.button("Stop and close the form"));
   assert.match(text(page), /Held until /);
-  assert.match(text(page), /Take over and do the check yourself/);
+  assert.match(text(page), /Submit it myself and do the check yourself/);
+  await page.click(page.button("Submit it myself"));
+  assert.match(text(page), /Submit unlocks for this form. AxoFlow will not take the form back./);
+  assert.equal(sent(page, "fill/take-over").length, 0);
+  await page.click(page.button("Cancel"));
+  assert.equal(sent(page, "fill/take-over").length, 0);
   await page.unmount();
 
   const filling = await open(fill("filling", { canTakeOver: false }));
-  assert.equal(filling.button("Take over"), undefined);
+  assert.equal(filling.button("Submit it myself"), undefined);
   await filling.unmount();
 });
 
@@ -102,7 +110,7 @@ test("taking over sends the screen's size, says who is in control, and renews th
 
 test("after a send it asks, and a job is recorded as not submitted only on a second press", async () => {
   const page = await open(taken("sent"));
-  assert.ok(page.button("Take over here"));
+  assert.ok(page.button("Submit it myself here"));
   assert.match(text(page), /Did you submit it\?/);
   assert.match(text(page), /Don.t press Submit again unless the employer.s page says it failed/);
   await page.click(page.button("It didn’t go through"));
@@ -148,7 +156,9 @@ test("Stop while you have the form asks first", async () => {
 
 test("a take-over that failed says that nothing changed, and a blocked request and the idle limit are said", async () => {
   const page = await open(held);
-  await page.click(page.button("Take over"));
+  await page.click(page.button("Submit it myself"));
+  const confirm = page.doc.body.querySelector('[aria-label="Submit it myself"]');
+  await page.click([...confirm.querySelectorAll("button")].find((button) => button.textContent === "Submit it myself"));
   await page.answer(`/api/jobs/${ID}/fill/take-over`, 500, { code: "internal", message: "No." });
   assert.match(text(page), /Couldn.t take over\. Nothing changed\./);
   await page.unmount();
@@ -266,7 +276,7 @@ test("a reloaded job page for a shortlisted take-over keeps the Live tab and sho
   }
   const live = page.doc.body.querySelectorAll("div").find((d) => d.getAttribute("data-tab") === "live");
   assert.ok(live, "the Live tab stays after a reload");
-  assert.ok(page.button("Take over here") ?? form(page), "the form can still be operated");
+  assert.ok(page.button("Submit it myself here") ?? form(page), "the form can still be operated");
   assert.doesNotMatch(
     text(page),
     /Queued\. AxoFlow can't submit applications yet, so nothing is sent\. You can take it back\./,
@@ -312,13 +322,13 @@ test("after Not yet on a closed form, Did you submit it is a 44px target", async
   await page.unmount();
 });
 
-test("a held finished form offers Take over and not Fill again", async () => {
+test("a held finished form offers Submit it myself and not Fill again", async () => {
   const page = await open(fill("done", {
     verdict: "approved",
     canTakeOver: true,
     heldUntil: "2026-12-26T12:30:00.000Z",
   }));
-  assert.ok(page.button("Take over"));
+  assert.ok(page.button("Submit it myself"));
   assert.equal(page.button("Fill again"), undefined);
   await page.unmount();
 });
@@ -401,7 +411,7 @@ test("the live-fill and fill-whole-form docs no longer say that nothing can be s
 test("the sample build holds no take-over and no request for one", async () => {
   const samples = await createApp({ samples: true });
   const page = await samples.mount(`/jobs/${ID}?tab=live`);
-  assert.equal(page.button("Take over"), undefined);
+  assert.equal(page.button("Submit it myself"), undefined);
   assert.equal(page.requests.length, 0);
   await page.unmount();
   await samples.close();

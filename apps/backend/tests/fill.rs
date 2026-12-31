@@ -145,6 +145,10 @@ fn report(fill: &FakeFill) -> Value {
             field("f4", json!("phone"), "Phone*", "tel"),
             field("f5", Value::Null, &"Why us? ".repeat(60), "long_text"),
         ],
+        "takeOver": null,
+        "formRead": fill.form_version > 0,
+        "share": null,
+        "personEdits": [],
     })
 }
 

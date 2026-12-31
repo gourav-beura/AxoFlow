@@ -28,7 +28,10 @@ export function stateText(
   if ((state === "filling" || state === "opening") && step !== null) {
     return `${STEPS[step] ?? STATES[state]}, round ${String(round)} of 2`;
   }
-  if (state === "done" && verdict !== null) return verdict === "approved" ? "Filled and approved" : "Needs you";
+  if (state === "done" && verdict !== null) {
+    if (verdict === "complete") return "The form is complete";
+    return verdict === "approved" ? "Filled and approved" : "Needs you";
+  }
   return state === "waiting" && position !== null ? `${STATES[state]}, ${ordinal(position)} in line` : STATES[state];
 }
 
@@ -126,7 +129,7 @@ export function doneText({ fields, verdict, problem }: Pick<FillSession, "fields
   const left = leftCount(fields);
   const failing = fields.filter(failed).length;
   return [
-    verdict === "approved" ? "Every filled field was checked and approved." : undefined,
+    verdict === "complete" ? "The form is complete." : verdict === "approved" ? "Every filled field was checked and approved." : undefined,
     problem === null ? undefined : PROBLEMS[problem],
     failing === 0
       ? undefined

@@ -2,6 +2,11 @@
 
 Facts and pitfalls learned while working here that the code does not show. Newest first, one item per bullet, with a date. Decisions go in [docs/adr/](docs/adr/) instead.
 
+## 2026-12-31
+
+**Shared control**
+- Shared control reuses the take-over input door. `hands.ts` still does not lift a block. A fill report now names `formRead`, `share` and `personEdits`; worker-client refuses unknown report fields, so both sides change together.
+
 ## 2026-12-30
 
 **Disposable loopback test environment**

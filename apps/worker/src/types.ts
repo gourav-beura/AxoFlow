@@ -58,6 +58,12 @@ export interface Report {
   fields: Field[];
   /** Null until the user takes over. It stays after the fill ends. */
   takeOver: { connected: boolean; sends: "none" | "sent" | "failed"; blocked: string | null } | null;
+  /** True once the worker has finished the first read of the page. */
+  formRead: boolean;
+  /** Set while the person has shared control. Blocks stay on. */
+  share: { connected: boolean } | null;
+  /** Field keys the person changed or cleared during this fill. Never a typed value. */
+  personEdits: string[];
 }
 
 /**

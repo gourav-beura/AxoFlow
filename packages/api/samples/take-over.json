@@ -98,7 +98,11 @@
         "blocked": null,
         "idleSoon": false
       },
-      "formVersion": 1
+      "formVersion": 1,
+      "formRead": true,
+      "canShare": false,
+      "share": null,
+      "personEdited": false
     }
   }
 }

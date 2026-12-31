@@ -1768,6 +1768,92 @@
         }
       }
     },
+    "/api/jobs/{id}/fill/share": {
+      "post": {
+        "operationId": "shareControl",
+        "summary": "Take shared control of the live form after the first read.",
+        "description": "Pauses AxoFlow. Every send and submit block stays on. 409 fill_changed when the form cannot be taken. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ShareRequest" },
+              "examples": {
+                "request-share": { "externalValue": "samples/request-share.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TakeOverResponse" },
+                "examples": {
+                  "share": { "externalValue": "samples/share.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/FillChanged" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/jobs/{id}/fill/hand-back": {
+      "post": {
+        "operationId": "handBack",
+        "summary": "Hand shared control back to AxoFlow.",
+        "description": "Rereads the form, keeps person edits, and lets AxoFlow continue. Needs Origin to be the dashboard's own.",
+        "parameters": [
+          { "$ref": "#/components/parameters/AccountOfWrite" },
+          { "$ref": "#/components/parameters/JobId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RenewRequest" },
+              "examples": {
+                "request-hand-back": { "externalValue": "samples/request-hand-back.json" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Fill" },
+                "examples": {
+                  "fill-filling": { "externalValue": "samples/fill-filling.json" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/SignedOut" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/FillChanged" },
+          "413": { "$ref": "#/components/responses/FileTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
     "/api/jobs/{id}/fill/take-over": {
       "post": {
         "operationId": "takeOver",
@@ -5102,7 +5188,11 @@
           "canTakeOver",
           "heldUntil",
           "takeOver",
-          "formVersion"
+          "formVersion",
+          "formRead",
+          "canShare",
+          "share",
+          "personEdited"
         ],
         "properties": {
           "canTakeOver": {
@@ -5178,9 +5268,10 @@
             "enum": [
               "approved",
               "needs_you",
+              "complete",
               null
             ],
-            "description": "Set when the fill is done: whether the filled form passed every check."
+            "description": "Set when the fill is done: approved, needs you, or complete after person edits."
           },
           "problem": {
             "type": [
@@ -5201,7 +5292,35 @@
             "type": "integer",
             "minimum": 0,
             "description": "The reading of the form. Fill these sends it back."
+          },
+          "formRead": {
+            "type": "boolean",
+            "description": "The worker has finished the first read of the page."
+          },
+          "canShare": {
+            "type": "boolean",
+            "description": "Shared control may be taken: the first read has finished and the fill is not taken over."
+          },
+          "share": {
+            "anyOf": [
+              { "$ref": "#/components/schemas/ShareState" },
+              { "type": "null" }
+            ],
+            "description": "Set while you have shared control. Blocks stay on."
+          },
+          "personEdited": {
+            "type": "boolean",
+            "description": "This fill has at least one person edit."
           }
+        }
+      },
+      "ShareState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["connected", "idleSoon"],
+        "properties": {
+          "connected": { "type": "boolean" },
+          "idleSoon": { "type": "boolean" }
         }
       },
       "Fill": {
@@ -5333,9 +5452,10 @@
             "enum": [
               "approved",
               "needs_you",
+              "complete",
               null
             ],
-            "description": "Set when the fill is done: whether the filled form passed every check."
+            "description": "Set when the fill is done: approved, needs you, or complete after person edits."
           },
           "problem": {
             "type": [
@@ -5544,6 +5664,24 @@
           }
         },
         "description": "What your device needs: where the text boxes are, and a menu or file box that was opened."
+      },
+      "ShareRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["width", "height"],
+        "properties": {
+          "width": { "type": "integer", "minimum": 320, "maximum": 1600 },
+          "height": { "type": "integer", "minimum": 200, "maximum": 1600 },
+          "click": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["x", "y"],
+            "properties": {
+              "x": { "type": "integer", "minimum": 0 },
+              "y": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
       },
       "TakeOverRequest": {
         "type": "object",

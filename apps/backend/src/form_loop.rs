@@ -181,6 +181,8 @@ pub(crate) struct Loop {
     stopped_calls: AtomicBool,
     /// A location search that had shown options has already been given to the Writer after a miss.
     location_asked: bool,
+    /// Fields the person edited. Their values are never sent to a model.
+    person_edits: std::collections::BTreeSet<String>,
 }
 
 fn item_of(field: &Field) -> Item {
@@ -246,7 +248,12 @@ impl Loop {
             poll,
             stopped_calls: AtomicBool::new(false),
             location_asked: false,
+            person_edits: std::collections::BTreeSet::new(),
         }
+    }
+
+    pub(crate) fn keep_person_edits(&mut self, keys: &[String]) {
+        self.person_edits.extend(keys.iter().cloned());
     }
 
     async fn load(&self, store: &Store, helpers: &Helpers) -> Result<Snapshot, axoflow_db::Error> {
@@ -835,6 +842,7 @@ impl Loop {
         let filled: Vec<&Memo> = fields
             .iter()
             .filter(|f| matches!(f.status, Status::Filled | Status::AlreadyThere))
+            .filter(|f| !self.person_edits.contains(&f.key))
             .filter_map(|f| self.memo.get(&f.key))
             .collect();
         // A model sees an answer only when a model wrote or chose it: code's own values stay with code.

@@ -98,6 +98,9 @@ fn report(fill: &FakeFill) -> Value {
         "formVersion": 1,
         "fields": [],
         "takeOver": taken.then(|| json!({ "connected": true, "sends": fill.sends, "blocked": null })),
+        "formRead": true,
+        "share": null,
+        "personEdits": [],
     })
 }
 

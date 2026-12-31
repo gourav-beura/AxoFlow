@@ -30,6 +30,7 @@ export function rowText(row: FillRow): string {
   if (row.state === "paused") return "Paused";
   if (row.state === "needs_you") return "Needs you";
   if (row.state === "done") {
+    if (row.verdict === "complete") return "The form is complete";
     if (row.verdict === "approved") return "Filled and approved";
     return row.verdict === "needs_you" ? "Needs you" : "Filled";
   }

@@ -15,7 +15,7 @@ The program that fills employers' forms in plain Chromium ([ADR-0062](../../docs
 - Never ask a browser to close. `Launched.close` kills its process group; `browser.close()` alone takes the checks off while the page still runs.
 - A test of a block reads what the server received after the browser has gone, and repeats the attack (`test/closing.test.mjs`).
 - Keep every block on from before the page opens until the browser closes. The one exception is `Lift` (`src/hosts.ts`), for a browser a person took over, while their page renews it. No setting turns a block off, and no variable widens a host list.
-- `src/hands.ts` is the only code that forwards a person's input, and only `src/server.ts` imports it. Nothing it is given is logged. `test/takeover.test.mjs` reads the source for this.
+- `src/hands.ts` is the only code that forwards a person's input, and only `src/server.ts` imports it. Nothing it is given is logged. `test/takeover.test.mjs` reads the source for this. Shared control ([ADR-0072](../../docs/adr/0072-share-live-control.md)) uses the same door after the first read; blocks stay on, and hand-back keeps person edits.
 - No log line holds a typed value or the token. A report holds the fields and their options, and no value.
 - Values are data, never code: they are passed to the page as arguments.
 - The samples in `samples/` are read by these tests and by `packages/worker-client`'s. Change both sides together.

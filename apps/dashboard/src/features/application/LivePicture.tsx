@@ -24,6 +24,7 @@ export function LivePicture({
   saved,
   version,
   surface,
+  onTake,
 }: {
   readonly jobId: string;
   readonly host: string | null;
@@ -35,6 +36,8 @@ export function LivePicture({
   readonly version?: number;
   // Set while you have the form: what the picture does with your presses.
   readonly surface?: ImgHTMLAttributes<HTMLImageElement> | undefined;
+  // A click or tap takes shared control. Keyboard focus does not.
+  readonly onTake?: ((point: { x: number; y: number }) => void) | undefined;
 }) {
   const [picture, setPicture] = useState<string>();
   const [reconnecting, setReconnecting] = useState(false);
@@ -85,7 +88,19 @@ export function LivePicture({
           <p className="small">No picture yet.</p>
         ) : (
           surface === undefined ? (
-            <img src={picture} alt={saved ? WHOLE_NAME : PICTURE_NAME} width={1280} height={800} />
+            <img
+              src={picture}
+              alt={saved ? WHOLE_NAME : PICTURE_NAME}
+              width={1280}
+              height={800}
+              onClick={onTake === undefined ? undefined : (event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                onTake({
+                  x: Math.round(((event.clientX - box.left) / box.width) * 1280),
+                  y: Math.round(((event.clientY - box.top) / box.height) * 800),
+                });
+              }}
+            />
           ) : (
             <img src={picture} alt={HANDS_NAME} {...surface} />
           )

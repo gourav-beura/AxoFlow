@@ -46,6 +46,8 @@ const EXPECTED_OPERATIONS = {
   "get /api/jobs/{id}/fill/frame": "getFillFrame",
   "post /api/jobs/{id}/fill/control": "controlFill",
   "post /api/jobs/{id}/fill/answers": "fillAnswers",
+  "post /api/jobs/{id}/fill/share": "shareControl",
+  "post /api/jobs/{id}/fill/hand-back": "handBack",
   "post /api/jobs/{id}/fill/take-over": "takeOver",
   "post /api/jobs/{id}/fill/renew": "renewControl",
   "post /api/jobs/{id}/fill/input": "sendInput",

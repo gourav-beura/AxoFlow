@@ -98,6 +98,10 @@
     "canTakeOver": true,
     "heldUntil": "2026-12-26T12:30:00.000Z",
     "takeOver": null,
-    "formVersion": 1
+    "formVersion": 1,
+    "formRead": true,
+    "canShare": false,
+    "share": null,
+    "personEdited": false
   }
 }

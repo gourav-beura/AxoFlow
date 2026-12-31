@@ -1,6 +1,6 @@
 # ADR-0065: You can take over a filling form, finish it and submit it yourself
 
-Status: Accepted (2026-12-28)
+Status: Accepted (2026-12-28). Changed by [ADR-0072](0072-share-live-control.md): after the first read you can take shared control, edit with Submit locked, and hand control back. Take-over stays one-way.
 
 ## Context
 

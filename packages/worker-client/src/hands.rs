@@ -148,6 +148,16 @@ struct Claimed {
     file: Option<FileWanted>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SharedClaim {
+    control: String,
+    boxes: Vec<Rect>,
+    menu: Option<Menu>,
+    file: Option<FileWanted>,
+    dropped: bool,
+}
+
 impl Worker {
     async fn hands(
         &self,
@@ -158,6 +168,44 @@ impl Worker {
     ) -> Result<reqwest::Response, Error> {
         let path = format!("fills/{}/hands{what}", checked_id(id)?);
         self.send(Method::POST, &path, Some(body), limit).await
+    }
+
+    async fn share_call(
+        &self,
+        id: &str,
+        what: &str,
+        body: Value,
+        limit: std::time::Duration,
+    ) -> Result<reqwest::Response, Error> {
+        let path = format!("fills/{}/share{what}", checked_id(id)?);
+        self.send(Method::POST, &path, Some(body), limit).await
+    }
+
+    /// The person takes shared control. Blocks stay on. `dropped` is true when a taking click was not forwarded.
+    pub async fn share(
+        &self,
+        id: &str,
+        size: Size,
+        click: Option<(u32, u32)>,
+    ) -> Result<(String, Feedback, bool), Error> {
+        let mut body = json!({ "width": size.width, "height": size.height });
+        if let Some((x, y)) = click {
+            body["click"] = json!({ "x": x, "y": y });
+        }
+        let claimed: SharedClaim = parsed(self.share_call(id, "", body, PLAN_LIMIT).await?).await?;
+        let feedback = Feedback {
+            boxes: claimed.boxes,
+            menu: claimed.menu,
+            file: claimed.file,
+        };
+        Ok((claimed.control, feedback, claimed.dropped))
+    }
+
+    /// Hand control back after a reread. The report is the worker's.
+    pub async fn hand_back(&self, id: &str, control: &str) -> Result<(), Error> {
+        let body = json!({ "control": control });
+        self.share_call(id, "/hand-back", body, PLAN_LIMIT).await?;
+        Ok(())
     }
 
     /// The user takes over the fill, or takes control back on this device. The control ID before it stops working.

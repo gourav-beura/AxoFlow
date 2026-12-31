@@ -181,6 +181,32 @@ pub(crate) struct Entry {
     pub(crate) form_version: u32,
     /// The person is putting missing answers in: take-over waits.
     pub(crate) answering: bool,
+    /// The worker has finished the first read.
+    pub(crate) form_read: bool,
+    /// The person has shared control. The loop sends nothing.
+    pub(crate) sharing: bool,
+    /// The device that has shared control.
+    pub(crate) share: Option<ShareHold>,
+    /// This fill has at least one person edit.
+    pub(crate) person_edited: bool,
+    /// Field keys the person edited, for the loop and the field list.
+    pub(crate) person_edits: Vec<String>,
+}
+
+/// Shared control as the list follows it. Blocks stay on.
+pub(crate) struct ShareHold {
+    pub(crate) control: String,
+    pub(crate) renewed: Duration,
+    pub(crate) input: Duration,
+}
+
+impl ShareHold {
+    pub(crate) fn json(&self, now: Duration, timing: &Timing) -> Value {
+        json!({
+            "connected": now.saturating_sub(self.renewed) < timing.connected,
+            "idleSoon": now.saturating_sub(self.input) >= timing.idle.saturating_sub(Duration::from_secs(5 * 60)),
+        })
+    }
 }
 
 impl Entry {
@@ -199,6 +225,20 @@ impl Entry {
     /// The browser of a finished fill that the list still follows.
     fn holds_finished(&self) -> bool {
         self.phase == Phase::Done && self.worker_id.is_some()
+    }
+
+    /// Shared control may be taken: first read finished, not take-over, not filling missing answers.
+    pub(crate) fn can_share(&self) -> bool {
+        self.worker_id.is_some()
+            && !self.closing
+            && !self.taking
+            && !self.answering
+            && self.form_read
+            && self.take.is_none()
+            && self.phase != Phase::TakenOver
+            && self.phase != Phase::Opening
+            && self.phase != Phase::Waiting
+            && self.phase != Phase::Ended
     }
 }
 
@@ -440,6 +480,11 @@ impl Filling {
             take: None,
             form_version: 0,
             answering: false,
+            form_read: false,
+            sharing: false,
+            share: None,
+            person_edited: false,
+            person_edits: Vec::new(),
         });
         drop(list);
         inner.wake.notify_one();
@@ -636,6 +681,7 @@ fn release_held(inner: &Arc<Inner>) {
             e.holds_finished()
                 && !e.taking
                 && !e.answering
+                && !e.sharing
                 && e.held_since
                     .is_some_and(|(since, _)| now.saturating_sub(since) >= inner.timing.parked)
         })
@@ -654,6 +700,7 @@ fn release_held(inner: &Arc<Inner>) {
             e.phase == Phase::NeedsYou
                 && !e.taking
                 && !e.answering
+                && !e.sharing
                 && e.held_since
                     .is_some_and(|(since, _)| now.saturating_sub(since) >= inner.timing.parked)
         })
@@ -824,6 +871,20 @@ fn take(inner: &Inner, session: u64, report: &Report) -> bool {
     }
     entry.fields.clone_from(&report.fields);
     entry.form_version = report.form_version;
+    entry.form_read = report.form_read;
+    entry.person_edits.clone_from(&report.person_edits);
+    if !report.person_edits.is_empty() {
+        entry.person_edited = true;
+    }
+    if let Some(share) = &report.share {
+        entry.sharing = true;
+        if let Some(held) = entry.share.as_mut() {
+            let _ = share.connected;
+            held.renewed = inner.now();
+        }
+    } else if entry.sharing && report.share.is_none() {
+        entry.sharing = false;
+    }
     let phase = phase_of(report.state);
     // Done is shown once its last picture is here.
     if phase != Phase::Done && phase != Phase::Ended && phase != Phase::TakenOver {
@@ -847,7 +908,10 @@ impl Watch for Watched<'_> {
                 .list()
                 .of_session(self.session)
                 .is_some_and(|entry| {
-                    entry.phase.is_active() && entry.phase != Phase::TakenOver && !entry.taking
+                    entry.phase.is_active()
+                        && entry.phase != Phase::TakenOver
+                        && !entry.taking
+                        && !entry.sharing
                 })
     }
 
@@ -892,6 +956,13 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
             return;
         }
         if taking {
+            continue;
+        }
+        let sharing = inner
+            .list()
+            .of_session(session)
+            .is_some_and(|entry| entry.sharing);
+        if sharing {
             continue;
         }
         let now = inner.now();
@@ -975,6 +1046,9 @@ async fn follow(inner: &Arc<Inner>, session: u64, account_id: i64, job_id: i64, 
                 Some((version, next)) if version == report.form_version => (version, next),
                 _ => {
                     let first = report.state == WorkerState::Opening;
+                    if let Some(entry) = inner.list().of_session(session) {
+                        looped.keep_person_edits(&entry.person_edits);
+                    }
                     let next = looped
                         .read(&inner.store, &inner.helpers, &watch, &report.fields, first)
                         .await;
@@ -1187,7 +1261,13 @@ fn verdict_of(entry: &Entry) -> Option<&'static str> {
         .shown
         .approved
         .filter(|_| entry.phase == Phase::Done)?;
-    Some(if approved { "approved" } else { "needs_you" })
+    Some(if entry.person_edited && approved {
+        "complete"
+    } else if approved {
+        "approved"
+    } else {
+        "needs_you"
+    })
 }
 
 fn problem_of(entry: &Entry) -> Option<&'static str> {
@@ -1222,8 +1302,16 @@ pub(crate) fn fill_json(
                         "required": field.required,
                         "status": field.status.as_str(),
                         "note": note.map(Note::as_str),
-                        "source": info.map(|info| info.source.as_str()),
-                        "answer": info.and_then(|info| info.answer.as_deref()),
+                        "source": if entry.person_edits.iter().any(|key| key == &field.key) {
+                            Some("you")
+                        } else {
+                            info.map(|info| info.source.as_str())
+                        },
+                        "answer": if entry.person_edits.iter().any(|key| key == &field.key) {
+                            None
+                        } else {
+                            info.and_then(|info| info.answer.as_deref())
+                        },
                         "round": info.map(|info| info.round),
                         "reason": info.and_then(|info| info.reason.as_deref()),
                         "key": field.key,
@@ -1249,6 +1337,10 @@ pub(crate) fn fill_json(
                 "heldUntil": held_until(inner, entry, now),
                 "takeOver": entry.take.as_ref().map(|take| take.json(now, &inner.timing)),
                 "formVersion": entry.form_version,
+                "formRead": entry.form_read,
+                "canShare": entry.can_share(),
+                "share": entry.share.as_ref().map(|share| share.json(now, &inner.timing)),
+                "personEdited": entry.person_edited,
             })
         })
     });
